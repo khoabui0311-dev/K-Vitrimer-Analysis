@@ -21,6 +21,7 @@ from can_relax.core.kinetic_inputs import kinetic_inputs, no_eligible_message
 from can_relax.core.observations import relaxation_crossing
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from .thermodynamic_figures import draw_eyring, draw_van_t_hoff
+from .arrhenius_policy import MEAN_POLICY, fit_arrhenius, temperature_means
 from .persistence import VitriFitStore
 
 # Same sequence as can_relax.gui.app.PLOTLY_STYLE["colorway"].
@@ -303,7 +304,8 @@ def _relaxation(ax, runs: list[dict], style: dict) -> None:
 
 
 def _kinetics(ax, runs: list[dict], style: dict, model: str,
-              windows: dict[str, list[float]] | None) -> dict:
+              windows: dict[str, list[float]] | None,
+              arrhenius_policy: str = MEAN_POLICY) -> dict:
     if model not in ("Arrhenius", "VFT"):
         raise ValueError("Kinetic publication plots support Arrhenius or VFT")
     # Distinct fit runs of the same measured curve are alternative models,
@@ -331,7 +333,13 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
                    alpha=.8, edgecolors="black", linewidth=.8, color=color,
                    label=name, zorder=3)
         engine = KineticsEngine()
-        fit = engine.fit_arrhenius(temps, taus) if model == "Arrhenius" else engine.fit_vft(temps, taus)
+        fit = fit_arrhenius(temps, taus, arrhenius_policy) if model == "Arrhenius" else engine.fit_vft(temps, taus)
+        if model == "Arrhenius" and arrhenius_policy == MEAN_POLICY and len(set(temps)) < len(temps):
+            means = temperature_means(temps, taus)
+            ax.scatter([1000/(m["temperature_c"]+273.15) for m in means],
+                       [m["mean_ln_tau"] for m in means], marker="D", s=28,
+                       facecolors="none", edgecolors=color, zorder=4,
+                       label=f"{name}: mean ln(τ)")
         if fit is None:
             raise ValueError(f"{name}: {model} fit could not be determined from the selected measurements")
         if fit:
@@ -341,6 +349,7 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
                 yfit = params["slope"]/(tc+273.15) + params["intercept"]
                 description = (r"$E_\mathrm{a} = %.1f\ \mathrm{kJ\,mol}^{-1}$" %
                                fit["Ea"])
+                description += "\nMean ln(τ) per T" if arrhenius_policy == MEAN_POLICY else "\nAll observations (legacy)"
             else:
                 params = fit["Params"]
                 yfit = params["A"] + params["B"]/(tc+273.15-params["T0"])
@@ -420,7 +429,8 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
                               fmt: str = "tiff", dpi: int = 300,
                               *, kinetic_model: str = "Arrhenius",
                               windows: dict[str, list[float]] | None = None,
-                              temperature_c: float | None = None) -> tuple[bytes, str]:
+                              temperature_c: float | None = None,
+                              arrhenius_policy: str = MEAN_POLICY) -> tuple[bytes, str]:
     """Render saved analyses at exact pinned revisions; return bytes and MIME type.
 
     Uses the current v1 format serializer, RGB/CMYK restrictions, 40 MP pixel
@@ -473,7 +483,7 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
                 if kind == "relaxation":
                     _relaxation(ax, runs, settings)
                 elif kind == "kinetics":
-                    _kinetics(ax, runs, settings, kinetic_model, windows)
+                    _kinetics(ax, runs, settings, kinetic_model, windows, arrhenius_policy)
                 else:
                     _fixed_temperature(ax, runs, settings, temperature_c)
                 ax.xaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))

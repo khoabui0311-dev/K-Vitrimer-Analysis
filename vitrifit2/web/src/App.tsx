@@ -79,6 +79,7 @@ export default function App() {
   const [compareMode, setCompareMode] = useState("kinetics");
   const [figureKind, setFigureKind] = useState("curves");
   const [kineticModel, setKineticModel] = useState("Arrhenius");
+  const [arrheniusPolicy, setArrheniusPolicy] = useState("equal_temperature_mean_ln_tau_v1");
   const [fitWindows, setFitWindows] = useState<Record<string, [number, number]>>({});
   const [savedComparisons, setSavedComparisons] = useState<Item[]>([]);
   const [activeComparisonId, setActiveComparisonId] = useState("");
@@ -251,7 +252,7 @@ export default function App() {
     });
   }
   const fitSettings = {model,plateau_mode:plateau,fixed_plateau_mpa:fixedPlateau,component};
-  const comparisonKey = JSON.stringify([selectedRuns,compareMode,temperature,kineticModel,fitWindows]);
+  const comparisonKey = JSON.stringify([selectedRuns,compareMode,temperature,kineticModel,fitWindows,arrheniusPolicy]);
   const [shownComparisonKey, setShownComparisonKey] = useState("");
   const comparisonIsCurrent = Boolean(comparison && shownComparisonKey===comparisonKey);
 
@@ -281,7 +282,7 @@ export default function App() {
     if (selectedRuns.length < 2) return;
     await run(async () => {
       setComparison(await api("/compare","POST",
-        {run_ids:selectedRuns, mode:compareMode, temperature_c:temperature, kinetic_model:kineticModel, windows:fitWindows}));
+        {run_ids:selectedRuns, mode:compareMode, temperature_c:temperature, kinetic_model:kineticModel, windows:fitWindows, arrhenius_policy:arrheniusPolicy}));
       setShownComparisonKey(comparisonKey);
     });
   }
@@ -289,7 +290,7 @@ export default function App() {
     if (!comparisonIsCurrent) return;
     const name=window.prompt("Name this comparison","Cross-sample comparison"); if(!name?.trim()) return;
     await run(async () => {const saved = await api<{id:string}>("/comparisons","POST",
-      {name,run_ids:selectedRuns,mode:compareMode,settings:{temperature_c:temperature,kinetic_model:kineticModel,windows:fitWindows}});
+      {name,run_ids:selectedRuns,mode:compareMode,settings:{temperature_c:temperature,kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy}});
       setActiveComparisonId(saved.id);
       await refreshComparisons();});
   }
@@ -300,7 +301,7 @@ export default function App() {
   const figureSettings = {
     run_ids:selectedRuns,
     composition:{plot_type:figureKind,kinetic_model:kineticModel,
-      temperature_c:temperature,windows:fitWindows},
+      temperature_c:temperature,windows:fitWindows,arrhenius_policy:arrheniusPolicy},
     overrides:style,
   };
   const figureKey = JSON.stringify(figureSettings);
@@ -334,15 +335,17 @@ export default function App() {
       setTemperature(Number(saved.settings.temperature_c ?? 100));
       setKineticModel(saved.settings.kinetic_model || "Arrhenius");
       setFitWindows(saved.settings.windows || {});
+      const policy = saved.settings.arrhenius_policy || "equal_temperature_mean_ln_tau_v1";
+      setArrheniusPolicy(policy);
       setComparison(null);
       setShownComparisonKey(JSON.stringify([
         saved.run_ids,saved.mode,Number(saved.settings.temperature_c ?? 100),
-        saved.settings.kinetic_model || "Arrhenius",saved.settings.windows || {},
+        saved.settings.kinetic_model || "Arrhenius",saved.settings.windows || {},policy,
       ]));
       setComparison(await api("/compare","POST",{
         run_ids:saved.run_ids,mode:saved.mode,temperature_c:saved.settings.temperature_c,
         kinetic_model:saved.settings.kinetic_model || "Arrhenius",
-        windows:saved.settings.windows || {}
+        windows:saved.settings.windows || {}, arrhenius_policy:policy
       }));
     });
   }
@@ -356,6 +359,7 @@ export default function App() {
       setTemperature(Number(saved.composition.temperature_c ?? 100));
       setKineticModel(saved.composition.kinetic_model || "Arrhenius");
       setFitWindows(saved.composition.windows || {});
+      setArrheniusPolicy(saved.composition.arrhenius_policy || "equal_temperature_mean_ln_tau_v1");
       setDraftFigure(null);
       setActiveFigureId(id);
       setSavedEligibility(await api<Eligibility|null>("/figures/"+id+"/eligibility"));
@@ -415,6 +419,11 @@ export default function App() {
       const x=r.observations.map((a:any)=>1000/(a.temperature_c+273.15));
       const y=r.observations.map((a:any)=>Math.log(a.tau_s));
       traces.push({x,y,type:"scatter",mode:"markers",name:r.sample});
+      if (r.arrhenius_policy==="equal_temperature_mean_ln_tau_v1" && r.temperature_means?.some((m:any)=>m.n_replicates>1)) {
+        traces.push({x:r.temperature_means.map((m:any)=>1000/(m.temperature_c+273.15)),
+          y:r.temperature_means.map((m:any)=>m.mean_ln_tau),type:"scatter",mode:"markers",
+          marker:{symbol:"diamond-open",size:10},name:r.sample+" · mean ln(τ)"});
+      }
       if (r.fitted_curve?.x_1000_per_k?.length && r.fitted_curve?.ln_tau?.length) {
         traces.push({x:r.fitted_curve.x_1000_per_k,y:r.fitted_curve.ln_tau,
           type:"scatter",mode:"lines",showlegend:false,name:r.sample+" fit"});
@@ -624,6 +633,11 @@ export default function App() {
             <button className="primary" disabled={busy||selectedRuns.length<2} onClick={doComparison}>Compare</button>
             <button className="subtle" disabled={busy||!comparisonIsCurrent} onClick={saveComparison}>Save comparison</button>
           </div>
+          {compareMode==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">
+            {arrheniusPolicy==="legacy_all_observations_v0"?
+              <>Historical all-observation fit; confidence interval provisional. <button className="subtle" onClick={()=>setArrheniusPolicy("equal_temperature_mean_ln_tau_v1")}>Use current policy</button></>:
+              "Equal-weight mean ln(τ) per exact stored temperature (no rounding or tolerance). All replicates remain visible. CI is conditional on fitted τ; fit uncertainty and unequal variances are not propagated. R² on individual observations describes scatter around the same fitted line, not a separate fit."}
+          </p>}
           {compareMode==="kinetics"&&selectedRuns.length>0&&kineticWindowEditor()}
           {comparisonIsCurrent&&comparison?.mode==="curves"&&<label>
             <input type="checkbox" checked={showExcluded} onChange={e=>setShowExcluded(e.target.checked)}/>
@@ -633,20 +647,31 @@ export default function App() {
           {comparisonIsCurrent&&<EligibilityNotes data={comparison?.eligibility}/>}
           {comparisonIsCurrent&&comparison?.samples&&<table className="results"><thead>
             <tr><th>Sample</th><th>Temperatures</th><th>Points</th>
+              {kineticModel==="Arrhenius"&&<th>CI df</th>}
               {kineticModel==="VFT"?<><th>A</th><th>B (K)</th><th>T₀ (K)</th></>:
                 <><th>Ea (kJ/mol)</th><th>Ea 95% CI (kJ/mol)</th></>}
-              <th>R²</th><th>Notes</th></tr></thead>
+              <th>{kineticModel==="Arrhenius"&&arrheniusPolicy==="equal_temperature_mean_ln_tau_v1"?"R² (means)":"R²"}</th>
+              {kineticModel==="Arrhenius"&&arrheniusPolicy==="equal_temperature_mean_ln_tau_v1"&&<th>R² (individual observations)</th>}
+              <th>Notes</th></tr></thead>
             <tbody>{comparison.samples.map((s:any)=><tr key={s.sample_id}>
               <td>{s.sample}</td><td>{s.n_distinct_temperatures}</td><td>{s.observations.length}</td>
+              {kineticModel==="Arrhenius"&&<td>{s.ci_df??"—"}</td>}
               {kineticModel==="VFT"?["A","B","T0"].map(parameter=>
                 <td key={parameter}>{s.parameters?.[parameter]?.toPrecision(4)??"—"}</td>):
                 <><td>{s.Ea_kj_mol?.toFixed(2)??"—"}</td>
                   <td>{s.Ea_ci95_kj_mol?.map((value:number)=>value.toFixed(2)).join(" to ")??"—"}</td></>}
-              <td>{s.r2?.toFixed(4)??"—"}</td><td>{s.warning||"Fit available"}</td></tr>)}</tbody>
+              <td>{s.r2?.toFixed(4)??"—"}</td>
+              {kineticModel==="Arrhenius"&&arrheniusPolicy==="equal_temperature_mean_ln_tau_v1"&&<td>{s.r2_observations?.toFixed(4)??"—"}</td>}
+              <td>{s.warning||"Fit available"}</td></tr>)}</tbody>
           </table>}
         </section>}
         {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>
           <p className="muted">Select saved analyses, preview your settings, and save a figure to export with its source revisions.</p>
+          {figureKind==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">
+            {arrheniusPolicy==="legacy_all_observations_v0"?
+              <>Historical all-observation regression. <button className="subtle" onClick={()=>setArrheniusPolicy("equal_temperature_mean_ln_tau_v1")}>Use current policy for new preview</button></>:
+              "Arrhenius: equal-weight mean ln(τ) per temperature; individual replicates remain plotted."}
+          </p>}
           <label className="field" style={{maxWidth:360}}>Reopen figure project
             <select aria-label="Reopen figure project" value={activeFigureId} onChange={e=>{
               if (e.target.value) void reopenFigure(e.target.value);
