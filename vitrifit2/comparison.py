@@ -12,6 +12,8 @@ from scipy.stats import t as student_t
 from can_relax.core.kinetics import KineticsEngine
 from can_relax.core.kinetic_inputs import kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW, no_eligible_message
 from .persistence import VitriFitStore
+from .arrhenius_policy import (MEAN_POLICY, LEGACY_POLICY, LIMITATIONS,
+                               fit_arrhenius, temperature_means, validate_policy)
 
 
 def _finite(value):
@@ -22,7 +24,8 @@ def _finite(value):
 def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                  temperature_c: float | None = None,
                  kinetic_model: str = "Arrhenius",
-                 windows: dict[str, list[float]] | None = None) -> dict:
+                 windows: dict[str, list[float]] | None = None,
+                 arrhenius_policy: str = MEAN_POLICY) -> dict:
     if not run_ids or len(set(run_ids)) < 2:
         raise ValueError("Select at least two different analysis runs")
     if mode not in ("curves", "fixed_temperature", "kinetics"):
@@ -104,6 +107,8 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
 
     if kinetic_model not in ("Arrhenius", "VFT"):
         raise ValueError("Unknown kinetic model")
+    if kinetic_model == "Arrhenius":
+        validate_policy(arrhenius_policy)
     rows_by_id = {row["run_id"]: row for row in rows}
     grouped = {sample: [rows_by_id[run["id"]] for run, _ in pairs]
                for sample, pairs in groups.items()}
@@ -114,13 +119,20 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
         ts = [r["temperature_c"] for r in group]
         taus = [r["tau_s"] for r in group]
         engine = KineticsEngine()
-        fit = engine.fit_arrhenius(ts, taus) if kinetic_model == "Arrhenius" else engine.fit_vft(ts, taus)
+        fit = fit_arrhenius(ts, taus, arrhenius_policy) if kinetic_model == "Arrhenius" else engine.fit_vft(ts, taus)
         entry = {"sample_id": sample_id, "sample": group[0]["sample"],
                  "project": group[0]["project"],
                  "observations": group, "fit_available": fit is not None,
                  "n_observations": len(group),
                  "n_distinct_temperatures": len(set(ts)),
                  "retained_temperature_range_c": [min(ts), max(ts)]}
+        if kinetic_model == "Arrhenius":
+            entry.update(arrhenius_policy=arrhenius_policy,
+                         regression_df=max(0, (len(set(ts)) if arrhenius_policy == MEAN_POLICY else len(ts))-2),
+                         ci_df=max(0, len(set(ts))-2),
+                         temperature_means=temperature_means(ts, taus),
+                         uncertainty_limitations=LIMITATIONS if arrhenius_policy == MEAN_POLICY else
+                         "Historical all-observation standard error with distinct-temperature quantile; interval is provisional and not calibrated for replicates.")
         if fit is None:
             entry["warning"] = "Insufficient distinct temperatures or unsuccessful fit"
         else:
@@ -171,12 +183,15 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                     "measured_window_c": [min(ts), max(ts)],
                     "extrapolated": False,
                 }
+        if kinetic_model == "Arrhenius" and arrhenius_policy == LEGACY_POLICY:
+            entry["warning"] = (entry.get("warning") or "") + " Historical regression; confidence interval is provisional."
         samples.append(entry)
     return {"mode": mode, "kinetic_model": kinetic_model, "samples": samples,
             "tau_definition": records[0]["tau_definition"],
             "windows_c": windows or {},
             "excluded_unresolved_run_ids": excluded_unresolved,
             "eligibility": eligibility,
+            "arrhenius_policy": arrhenius_policy if kinetic_model == "Arrhenius" else None,
             "warning": no_eligible_message(eligibility) if not samples else None,
             "exclusion_policy": "Exclude fitted tau outside measured time window from kinetics",
             "fit_input": "measured fitted relaxation times; independent windows per sample"}

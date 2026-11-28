@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .comparison import compare_runs
+from .arrhenius_policy import MEAN_POLICY
 from .comparison_export import comparison_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
@@ -95,6 +96,7 @@ class CompareRequest(BaseModel):
     temperature_c: float | None = None
     kinetic_model: str = "Arrhenius"
     windows: dict[str, list[float]] = Field(default_factory=dict)
+    arrhenius_policy: str = MEAN_POLICY
 
 
 class SavedComparison(BaseModel):
@@ -254,7 +256,7 @@ def analysis(run_id: str, store: VitriFitStore = Depends(get_store)):
 @app.post("/api/compare")
 def compare(req: CompareRequest, store: VitriFitStore = Depends(get_store)):
     return compare_runs(store, req.run_ids, req.mode, req.temperature_c,
-                        req.kinetic_model, req.windows)
+                        req.kinetic_model, req.windows, req.arrhenius_policy)
 
 
 @app.get("/api/comparisons")
@@ -354,7 +356,8 @@ def _render_figure(store: VitriFitStore, figure: dict, fmt: str, dpi: int,
         store, figure["run_ids"], kind, settings, fmt=fmt, dpi=dpi,
         kinetic_model=composition.get("kinetic_model", "Arrhenius"),
         windows=composition.get("windows", {}),
-        temperature_c=composition.get("temperature_c"))
+        temperature_c=composition.get("temperature_c"),
+        arrhenius_policy=composition.get("arrhenius_policy", MEAN_POLICY))
 
 
 @app.get("/api/figures/{figure_id}/export")

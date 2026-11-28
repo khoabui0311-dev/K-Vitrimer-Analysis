@@ -19,6 +19,8 @@ import sqlite3
 from typing import Any
 from uuid import uuid4
 
+from .arrhenius_policy import policy_settings
+
 
 class NotesConflict(ValueError):
     """The sample notes were saved by another editor."""
@@ -401,7 +403,8 @@ class VitriFitStore:
             for run_id in run_ids:
                 self._require(db, "analysis_runs", run_id)
             db.execute("INSERT INTO comparison_sessions VALUES (?,?,?,?,?,?)",
-                       (key, name, mode, _json(run_ids), _json(settings or {}), _now()))
+                       (key, name, mode, _json(run_ids),
+                        _json(policy_settings(settings) if mode == "kinetics" else settings or {}), _now()))
         return key
 
     def get_comparison(self, comparison_id: str) -> dict:
@@ -409,7 +412,8 @@ class VitriFitStore:
             row = self._require(db, "comparison_sessions", comparison_id)
             return {"id": comparison_id, "name": row["name"], "mode": row["mode"],
                     "run_ids": json.loads(row["run_ids_json"]),
-                    "settings": json.loads(row["settings_json"])}
+                    "settings": (policy_settings(json.loads(row["settings_json"]), historical=True)
+                                 if row["mode"] == "kinetics" else json.loads(row["settings_json"]))}
 
     def save_figure_preset(self, name: str, settings: dict) -> str:
         """Preserve existing v1 publication widget/state keys without rewriting."""
@@ -439,17 +443,20 @@ class VitriFitStore:
                 self._require(db, "figure_presets", preset_id)
             db.execute("INSERT INTO saved_figures VALUES (?,?,?,?,?,?,?)",
                        (key, name, _json(run_ids), preset_id, _json(overrides or {}),
-                        _json(composition), _now()))
+                        _json(policy_settings(composition) if composition.get("plot_type") == "kinetics" else composition), _now()))
         return key
 
     def get_figure(self, figure_id: str) -> dict:
         with self._db() as db:
             row = self._require(db, "saved_figures", figure_id)
+            composition = json.loads(row["composition_json"])
+            if composition.get("plot_type") == "kinetics":
+                composition = policy_settings(composition, historical=True)
             return {"id": figure_id, "name": row["name"],
                     "run_ids": json.loads(row["run_ids_json"]),
                     "preset_id": row["preset_id"],
                     "overrides": json.loads(row["overrides_json"]),
-                    "composition": json.loads(row["composition_json"])}
+                    "composition": composition}
 
     # Read-only library queries for the browser UI.
     def list_projects(self) -> list[dict]:
