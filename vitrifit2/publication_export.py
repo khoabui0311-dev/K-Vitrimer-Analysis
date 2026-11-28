@@ -17,6 +17,7 @@ import matplotlib.ticker as ticker
 import numpy as np
 
 from can_relax.core.kinetics import KineticsEngine
+from can_relax.core.kinetic_inputs import kinetic_inputs, no_eligible_message
 from can_relax.core.observations import relaxation_crossing
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from .thermodynamic_figures import draw_eyring, draw_van_t_hoff
@@ -165,6 +166,18 @@ def _get_pinned_runs(store: VitriFitStore, run_ids: list[str]) -> list[dict]:
     return records
 
 
+def figure_eligibility(store: VitriFitStore, run_ids: list[str],
+                       composition: dict) -> dict | None:
+    """Expose exclusion provenance separately from publication artwork."""
+    kind = composition.get("plot_type")
+    if kind not in ("kinetics", "eyring", "van_t_hoff"):
+        return None
+    runs = _get_pinned_runs(store, run_ids)
+    observable = "reference_modulus" if kind == "van_t_hoff" else "tau"
+    _, eligibility = kinetic_inputs(runs, observable, composition.get("windows"))
+    return eligibility
+
+
 def _relaxation(ax, runs: list[dict], style: dict) -> None:
     norm = str(_val(style, "pub_ynorm", "Normalized (G/G₀ or E/E₀)")).startswith("Normalized")
     modulus_type = str(_val(style, "pub_ylabel", "G (Shear Modulus)"))
@@ -290,7 +303,7 @@ def _relaxation(ax, runs: list[dict], style: dict) -> None:
 
 
 def _kinetics(ax, runs: list[dict], style: dict, model: str,
-              windows: dict[str, list[float]] | None) -> None:
+              windows: dict[str, list[float]] | None) -> dict:
     if model not in ("Arrhenius", "VFT"):
         raise ValueError("Kinetic publication plots support Arrhenius or VFT")
     # Distinct fit runs of the same measured curve are alternative models,
@@ -301,32 +314,9 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
     defs = {r["tau_definition"] for r in runs}
     if len(defs) != 1:
         raise ValueError("Do not mix different definitions of relaxation time")
-    grouped = defaultdict(list)
-    for r in runs:
-        try:
-            temperature_c = float(r["temperature_c"])
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError("Kinetics requires finite temperatures above absolute zero") from exc
-        if not math.isfinite(temperature_c) or temperature_c <= -273.15:
-            raise ValueError("Kinetics requires finite temperatures above absolute zero")
-        window = (windows or {}).get(r["sample_id"])
-        if window is not None:
-            if (len(window) != 2 or
-                    not all(math.isfinite(float(v)) for v in window) or
-                    float(window[0]) > float(window[1])):
-                raise ValueError("Invalid independent sample temperature window")
-            if not float(window[0]) <= temperature_c <= float(window[1]):
-                continue
-        tau = r["analysis"]["results"].get("tau_s")
-        try:
-            tau = float(tau)
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError("Selected analysis does not contain a positive relaxation time") from exc
-        if not math.isfinite(tau) or tau <= 0:
-            raise ValueError("Selected analysis does not contain a positive relaxation time")
-        grouped[r["sample_id"]].append((r, tau))
+    grouped, eligibility = kinetic_inputs(runs, "tau", windows)
     if not grouped:
-        raise ValueError("No points within the selected sample temperature windows")
+        raise ValueError(no_eligible_message(eligibility))
     for sample_points in grouped.values():
         if len({float(r["temperature_c"]) for r, _ in sample_points}) < 2:
             raise ValueError("Kinetic comparison requires at least two distinct measured temperatures per sample")
@@ -365,6 +355,7 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
         ax.autoscale(enable=True, axis="both", tight=False)
     _legend(ax, style, "pub_kin")
     _panel(ax, style, 2)
+    return eligibility
 
 
 def _fixed_temperature(ax, runs: list[dict], style: dict, temp: float | None) -> None:

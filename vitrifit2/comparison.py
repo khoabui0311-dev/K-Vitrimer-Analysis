@@ -5,12 +5,12 @@ reuse the existing KineticsEngine and permit a separate window per sample.
 """
 from __future__ import annotations
 
-from collections import defaultdict
 import math
 
 from scipy.stats import t as student_t
 
 from can_relax.core.kinetics import KineticsEngine
+from can_relax.core.kinetic_inputs import kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW, no_eligible_message
 from .persistence import VitriFitStore
 
 
@@ -32,17 +32,27 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
     if missing:
         raise KeyError(f"Unknown analysis run: {missing[0]}")
     records = [catalog[r] for r in run_ids]
+    if mode != "curves":
+        require_unique_curves(records)
     definitions = {r["tau_definition"] for r in records}
     if len(definitions) != 1:
         raise ValueError("Comparisons require a consistent relaxation-time definition")
     if any(not r["is_current"] for r in records):
         raise ValueError("A selected fit is stale after trimming; re-fit or explicitly restore its revision")
 
+    if mode == "kinetics":
+        groups, eligibility = kinetic_inputs(records, "tau", windows)
+        visible_records = [run for pairs in groups.values() for run, _ in pairs]
+    else:
+        visible_records = records
     rows = []
-    for r in records:
+    for r in visible_records:
         result = r["results"]
-        tau = result.get("tau_s")
-        if tau is None or not math.isfinite(float(tau)) or tau <= 0:
+        try:
+            tau = float(result.get("tau_s"))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"Missing valid tau in analysis {r['id']}") from exc
+        if not math.isfinite(tau) or tau <= 0:
             raise ValueError(f"Missing valid tau in analysis {r['id']}")
         rows.append({
             "run_id": r["id"], "curve_id": r["curve_id"],
@@ -94,20 +104,11 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
 
     if kinetic_model not in ("Arrhenius", "VFT"):
         raise ValueError("Unknown kinetic model")
-    grouped = defaultdict(list)
-    excluded_unresolved = []
-    for row in rows:
-        if any("Tau outside measurement window" in str(flag)
-               for flag in row["fit_flags"]):
-            excluded_unresolved.append(row["run_id"])
-            continue
-        bounds = (windows or {}).get(row["sample_id"])
-        if bounds is not None:
-            if len(bounds) != 2 or bounds[0] > bounds[1]:
-                raise ValueError("Each sample window needs [minimum °C, maximum °C]")
-            if not bounds[0] <= row["temperature_c"] <= bounds[1]:
-                continue
-        grouped[row["sample_id"]].append(row)
+    rows_by_id = {row["run_id"]: row for row in rows}
+    grouped = {sample: [rows_by_id[run["id"]] for run, _ in pairs]
+               for sample, pairs in groups.items()}
+    excluded_unresolved = [item["run_id"] for item in eligibility["excluded"]
+                           if item["reason"] == TAU_OUTSIDE_WINDOW]
     samples = []
     for sample_id, group in grouped.items():
         ts = [r["temperature_c"] for r in group]
@@ -172,8 +173,10 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                 }
         samples.append(entry)
     return {"mode": mode, "kinetic_model": kinetic_model, "samples": samples,
-            "tau_definition": rows[0]["tau_definition"],
+            "tau_definition": records[0]["tau_definition"],
             "windows_c": windows or {},
             "excluded_unresolved_run_ids": excluded_unresolved,
+            "eligibility": eligibility,
+            "warning": no_eligible_message(eligibility) if not samples else None,
             "exclusion_policy": "Exclude fitted tau outside measured time window from kinetics",
             "fit_input": "measured fitted relaxation times; independent windows per sample"}

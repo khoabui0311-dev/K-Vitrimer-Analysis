@@ -186,7 +186,7 @@ def test_kinetic_publication_rejects_invalid_temperatures_before_window_filter(
     runs[0] = dict(runs[0], temperature_c=invalid)
     fig, ax = plt.subplots()
     try:
-        with pytest.raises(ValueError, match="finite temperatures above absolute zero"):
+        with pytest.raises(ValueError, match="above absolute zero"):
             _kinetics(ax, runs, {}, model, {runs[0]["sample_id"]: [100, 120]})
     finally:
         plt.close(fig)
@@ -518,7 +518,7 @@ def test_kinetic_figure_rejects_malformed_temperature(populated, bad_temperature
     runs[0] = dict(runs[0], temperature_c=bad_temperature)
     fig, ax = plt.subplots()
     try:
-        with pytest.raises(ValueError, match="finite temperatures above absolute zero"):
+        with pytest.raises(ValueError, match="above absolute zero"):
             _kinetics(ax, runs, {}, "Arrhenius", None)
     finally:
         plt.close(fig)
