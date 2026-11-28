@@ -13,6 +13,7 @@ from can_relax.core.processing import DataProcessor
 from can_relax.core.models import PRONY, TAU_INDICES
 from can_relax.core.observations import relaxation_crossing
 from .persistence import VitriFitStore
+from .fit_reliability import fit_evidence, engine_identity
 
 
 class SelectionProcessor(DataProcessor):
@@ -99,11 +100,13 @@ def fit_saved_curve(store: VitriFitStore, curve_id: str, model: str = "Single_KW
         "fit_normalized_observed": np.asarray(analyzed["Raw"]["g"], dtype=float).tolist(),
         "fit_normalized_prediction": predicted.tolist(),
         "revision_id": curve["active_revision_id"],
+        "reliability": fit_evidence(model, analyzed, fit),
     }
     config = {"plateau_mode": plateau_mode,
               "fixed_plateau_mpa": float(fixed_plateau_mpa),
               "component": component, "origin": "original_elapsed_time",
-              "preprocessing": "manual_per_curve_mask", "scientific_engine": "can_relax.CurveAnalyzer"}
+              "preprocessing": "manual_per_curve_mask", "scientific_engine": "can_relax.CurveAnalyzer",
+              "engine_identity": engine_identity()}
     run_id = store.save_analysis(curve_id, model, definition, config, result,
                                  revision_id=curve["active_revision_id"])
     return {"run_id": run_id, "model": model, "tau_definition": definition,
