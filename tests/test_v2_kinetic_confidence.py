@@ -92,6 +92,7 @@ def test_arrhenius_temperature_mean_fixtures_and_publication_parity(tmp_path, de
         assert np.polyfit(x,y,1)[0]*R_GAS == pytest.approx(ea, abs=.0001)
         assert len(ax.collections[0].get_offsets()) == len(ids)
         assert len(ax.collections[1].get_offsets()) == len(design)
+        assert "Mean ln(τ) per T" in ax.lines[0].get_label()
     finally:
         plt.close(fig)
     key = store.save_comparison("Replicates", "kinetics", ids)
@@ -137,3 +138,33 @@ def test_seeded_temperature_mean_interval_coverage(n, shared):
         fit = fit_arrhenius(temps, np.exp(base+errors))
         count += abs(fit["Ea"]-65) <= critical*fit["Ea_std"]
     assert .93 <= count/1600 <= .97
+
+
+def test_arrhenius_r2_reports_same_line_replicate_scatter_and_csv(tmp_path):
+    import numpy as np
+    from vitrifit2.comparison_export import comparison_rows
+    store, ids = _replicate_store(tmp_path, [
+        (140, [.03,0,-.03]), (160,[.04,.01,-.02]), (180,[-.05,-.02,.01])])
+    row = compare_runs(store, ids, "kinetics")["samples"][0]
+    x = np.array([1/(r["temperature_c"]+273.15) for r in row["observations"]])
+    y = np.log([r["tau_s"] for r in row["observations"]])
+    expected = 1 - np.sum((y - (row["slope"]*x+row["intercept"]))**2)/np.sum((y-y.mean())**2)
+    assert row["r2_basis"] == "temperature_means"
+    assert row["r2_regression"] == row["r2"]
+    assert row["r2_observations"] == pytest.approx(expected)
+    assert row["r2_observations"] < row["r2"]
+    assert "zero-width" in row["warning"]
+    key = store.save_comparison("R2", "kinetics", ids)
+    for exported in comparison_rows(store, key):
+        assert exported["r2_basis"] == row["r2_basis"]
+        assert exported["r2_regression"] == pytest.approx(row["r2"])
+        assert exported["r2_observations"] == pytest.approx(expected)
+        assert exported["temperature_grouping"] == "exact_stored_temperature_no_tolerance"
+
+
+def test_exact_temperature_grouping_does_not_merge_nearby_values():
+    from vitrifit2.arrhenius_policy import temperature_means
+    groups = temperature_means([140, 140.01, 140, 160], [1, 2, 4, 5])
+    assert [g["temperature_c"] for g in groups] == [140, 140.01, 160]
+    assert [g["n_replicates"] for g in groups] == [2, 1, 1]
+    assert groups[0]["mean_ln_tau"] == pytest.approx(math.log(2))

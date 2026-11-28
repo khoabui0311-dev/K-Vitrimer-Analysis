@@ -636,7 +636,7 @@ export default function App() {
           {compareMode==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">
             {arrheniusPolicy==="legacy_all_observations_v0"?
               <>Historical all-observation fit; confidence interval provisional. <button className="subtle" onClick={()=>setArrheniusPolicy("equal_temperature_mean_ln_tau_v1")}>Use current policy</button></>:
-              "Equal-weight mean ln(τ) per measured temperature. All replicates remain visible. CI is conditional on fitted τ; fit uncertainty and unequal variances are not propagated."}
+              "Equal-weight mean ln(τ) per exact stored temperature (no rounding or tolerance). All replicates remain visible. CI is conditional on fitted τ; fit uncertainty and unequal variances are not propagated. R² on individual observations describes scatter around the same fitted line, not a separate fit."}
           </p>}
           {compareMode==="kinetics"&&selectedRuns.length>0&&kineticWindowEditor()}
           {comparisonIsCurrent&&comparison?.mode==="curves"&&<label>
@@ -650,7 +650,9 @@ export default function App() {
               {kineticModel==="Arrhenius"&&<th>CI df</th>}
               {kineticModel==="VFT"?<><th>A</th><th>B (K)</th><th>T₀ (K)</th></>:
                 <><th>Ea (kJ/mol)</th><th>Ea 95% CI (kJ/mol)</th></>}
-              <th>R²</th><th>Notes</th></tr></thead>
+              <th>{kineticModel==="Arrhenius"&&arrheniusPolicy==="equal_temperature_mean_ln_tau_v1"?"R² (means)":"R²"}</th>
+              {kineticModel==="Arrhenius"&&arrheniusPolicy==="equal_temperature_mean_ln_tau_v1"&&<th>R² (individual observations)</th>}
+              <th>Notes</th></tr></thead>
             <tbody>{comparison.samples.map((s:any)=><tr key={s.sample_id}>
               <td>{s.sample}</td><td>{s.n_distinct_temperatures}</td><td>{s.observations.length}</td>
               {kineticModel==="Arrhenius"&&<td>{s.ci_df??"—"}</td>}
@@ -658,7 +660,9 @@ export default function App() {
                 <td key={parameter}>{s.parameters?.[parameter]?.toPrecision(4)??"—"}</td>):
                 <><td>{s.Ea_kj_mol?.toFixed(2)??"—"}</td>
                   <td>{s.Ea_ci95_kj_mol?.map((value:number)=>value.toFixed(2)).join(" to ")??"—"}</td></>}
-              <td>{s.r2?.toFixed(4)??"—"}</td><td>{s.warning||"Fit available"}</td></tr>)}</tbody>
+              <td>{s.r2?.toFixed(4)??"—"}</td>
+              {kineticModel==="Arrhenius"&&arrheniusPolicy==="equal_temperature_mean_ln_tau_v1"&&<td>{s.r2_observations?.toFixed(4)??"—"}</td>}
+              <td>{s.warning||"Fit available"}</td></tr>)}</tbody>
           </table>}
         </section>}
         {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>

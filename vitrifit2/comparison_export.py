@@ -11,7 +11,7 @@ import json
 
 from .persistence import VitriFitStore
 from can_relax.core.kinetic_inputs import kinetic_inputs
-from .arrhenius_policy import MEAN_POLICY, temperature_means
+from .arrhenius_policy import MEAN_POLICY, fit_arrhenius, r2_diagnostics, temperature_means
 
 COLUMNS = (
     "comparison_id", "comparison_name", "comparison_mode", "run_id",
@@ -20,6 +20,7 @@ COLUMNS = (
     "tau_definition", "revision_id", "is_current",
     "config_json", "results_json", "kinetic_eligibility", "kinetic_reason", "kinetic_warning",
     "arrhenius_policy", "n_distinct_temperatures", "regression_df", "ci_df", "n_replicates_at_temperature", "mean_ln_tau",
+    "temperature_grouping", "r2_basis", "r2_regression", "r2_observations",
 )
 
 
@@ -52,12 +53,23 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
             warnings = {item["run_id"]: item["reason"] for item in eligibility["warnings"]}
             if policy:
                 for sample, pairs in groups.items():
-                    means = temperature_means([r["temperature_c"] for r, _ in pairs], [v for _, v in pairs])
+                    temps = [float(r["temperature_c"]) for r, _ in pairs]
+                    taus = [v for _, v in pairs]
+                    means = temperature_means(temps, taus)
+                    # A CSV is still a record of pinned observations if a fit
+                    # cannot be evaluated (e.g. numerically identical inverse T).
+                    try:
+                        fit = fit_arrhenius(temps, taus, policy)
+                    except ValueError:
+                        fit = None
+                    diagnostics = r2_diagnostics(fit, temps, taus, policy)
                     by_temp = {m["temperature_c"]: m for m in means}
                     for run, _ in pairs:
                         m = by_temp[float(run["temperature_c"])]
                         regression_metadata[run["id"]] = {
                             "n_distinct_temperatures": len(means),
+                            "temperature_grouping": "exact_stored_temperature_no_tolerance",
+                            **diagnostics,
                             "regression_df": max(0, (len(means) if policy == MEAN_POLICY else len(pairs))-2),
                             "ci_df": max(0, len(means)-2),
                             "n_replicates_at_temperature": m["n_replicates"], "mean_ln_tau": m["mean_ln_tau"]}

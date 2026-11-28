@@ -13,7 +13,7 @@ from can_relax.core.kinetics import KineticsEngine
 from can_relax.core.kinetic_inputs import kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW, no_eligible_message
 from .persistence import VitriFitStore
 from .arrhenius_policy import (MEAN_POLICY, LEGACY_POLICY, LIMITATIONS,
-                               fit_arrhenius, temperature_means, validate_policy)
+                               fit_arrhenius, r2_diagnostics, temperature_means, validate_policy)
 
 
 def _finite(value):
@@ -127,10 +127,12 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                  "n_distinct_temperatures": len(set(ts)),
                  "retained_temperature_range_c": [min(ts), max(ts)]}
         if kinetic_model == "Arrhenius":
+            entry.update(r2_diagnostics(fit, ts, taus, arrhenius_policy))
             entry.update(arrhenius_policy=arrhenius_policy,
                          regression_df=max(0, (len(set(ts)) if arrhenius_policy == MEAN_POLICY else len(ts))-2),
                          ci_df=max(0, len(set(ts))-2),
                          temperature_means=temperature_means(ts, taus),
+                         temperature_grouping="exact_stored_temperature_no_tolerance",
                          uncertainty_limitations=LIMITATIONS if arrhenius_policy == MEAN_POLICY else
                          "Historical all-observation standard error with distinct-temperature quantile; interval is provisional and not calibrated for replicates.")
         if fit is None:
@@ -157,7 +159,7 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                     else:
                         entry["Ea_ci95_kj_mol"] = None
                     entry["warning"] = (
-                        "Only three distinct temperatures; confidence interval is highly uncertain"
+                        "Only three distinct temperatures (CI df=1); R² and confidence interval are weak evidence. A zero-width interval does not imply certainty"
                         if n_distinct == 3 else fit.get("Warning"))
             else:
                 entry["parameters"] = {k: _finite(v) for k,v in fit["Params"].items()}
@@ -184,7 +186,7 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                     "extrapolated": False,
                 }
         if kinetic_model == "Arrhenius" and arrhenius_policy == LEGACY_POLICY:
-            entry["warning"] = (entry.get("warning") or "") + " Historical regression; confidence interval is provisional."
+            entry["warning"] = " ".join(filter(None, [entry.get("warning"), "Historical regression; confidence interval is provisional."]))
         samples.append(entry)
     return {"mode": mode, "kinetic_model": kinetic_model, "samples": samples,
             "tau_definition": records[0]["tau_definition"],

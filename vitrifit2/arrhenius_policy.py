@@ -12,7 +12,8 @@ from can_relax.core.kinetics import KineticsEngine, R_GAS
 MEAN_POLICY = "equal_temperature_mean_ln_tau_v1"
 LEGACY_POLICY = "legacy_all_observations_v0"
 LIMITATIONS = ("Conditional on fitted tau; tau-fit uncertainty is not propagated. "
-               "Equal temperature weights ignore unequal replicate counts and heteroscedasticity.")
+               "Equal temperature weights ignore unequal replicate counts and heteroscedasticity. "
+               "Grouping uses exact stored temperatures; no rounding or tolerance.")
 
 
 def validate_policy(policy):
@@ -59,3 +60,24 @@ def fit_arrhenius(temps, taus, policy=MEAN_POLICY):
         "Warning": None,
         "Plot": {"x": x, "y": y, "y_pred": regression.slope*x + regression.intercept},
     }
+
+def r2_diagnostics(fit, temps, taus, policy):
+    """Distinguish regression R² from scatter about that same fitted line.
+
+    The observation diagnostic is 1 - SSE/SST on the individual log-times,
+    not a second fitted model. It can be negative. For <=2 distinct
+    temperatures, neither diagnostic is reported.
+    """
+    basis = "temperature_means" if policy == MEAN_POLICY else "individual_observations"
+    result = {"r2_basis": basis, "r2_regression": None, "r2_observations": None}
+    if fit is None or len(set(temps)) <= 2:
+        return result
+    y = np.log(np.asarray(taus, dtype=float))
+    x = 1.0 / (np.asarray(temps, dtype=float) + 273.15)
+    prediction = fit["Params"]["slope"] * x + fit["Params"]["intercept"]
+    sst = float(np.sum((y - np.mean(y))**2))
+    sse = float(np.sum((y - prediction)**2))
+    score = 1.0 - sse/sst if sst > 0 else None
+    result["r2_regression"] = float(fit["R2"]) if math.isfinite(float(fit["R2"])) else None
+    result["r2_observations"] = score if score is not None and math.isfinite(score) else None
+    return result

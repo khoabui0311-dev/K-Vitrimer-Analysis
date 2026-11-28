@@ -250,3 +250,39 @@ def test_thermodynamic_metrics_scope_eligibility_by_sample(tmp_path):
                 assert len(eligibility["included_run_ids"]) == (4 if eligibility["observable"] == "tau" else 5)
     finally:
         plt.close(fig)
+
+
+def test_minimum_retained_temperatures_across_comparison_and_publication(tmp_path):
+    import matplotlib.pyplot as plt
+    import pytest
+    from vitrifit2.publication_export import _get_pinned_runs, _kinetics
+    from vitrifit2.thermodynamic_figures import draw_eyring, draw_van_t_hoff
+
+    store, ids, sample = _fixture(tmp_path)
+    runs = _get_pinned_runs(store, ids)
+    for n, upper in enumerate((140, 160, 180), 1):
+        windows = {sample: [140, upper]}
+        comparison = compare_runs(store, ids, "kinetics", windows=windows)
+        result = comparison["samples"][0]
+        assert result["n_distinct_temperatures"] == n
+        assert result["fit_available"] == (n >= 2)
+        if n == 2:
+            assert result["Ea_ci95_kj_mol"] is None and result["r2"] is None
+        vft = compare_runs(store, ids, "kinetics", kinetic_model="VFT", windows=windows)
+        assert not vft["samples"][0]["fit_available"]
+        fig, axes = plt.subplots(1, 4)
+        try:
+            if n < 2:
+                with pytest.raises(ValueError, match="two distinct"):
+                    _kinetics(axes[0], runs, {}, "Arrhenius", windows)
+                with pytest.raises(ValueError, match="2 distinct"):
+                    draw_eyring(axes[1], runs, {}, windows)
+            else:
+                assert _kinetics(axes[0], runs, {}, "Arrhenius", windows) == comparison["eligibility"]
+                assert draw_eyring(axes[1], runs, {}, windows)[0]["eligibility"] == comparison["eligibility"]
+            with pytest.raises(ValueError):
+                _kinetics(axes[2], runs, {}, "VFT", windows)
+            with pytest.raises(ValueError, match="4 distinct"):
+                draw_van_t_hoff(axes[3], runs, {}, windows)
+        finally:
+            plt.close(fig)

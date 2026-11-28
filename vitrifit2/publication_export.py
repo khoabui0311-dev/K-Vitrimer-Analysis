@@ -349,6 +349,7 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
                 yfit = params["slope"]/(tc+273.15) + params["intercept"]
                 description = (r"$E_\mathrm{a} = %.1f\ \mathrm{kJ\,mol}^{-1}$" %
                                fit["Ea"])
+                description += "\nMean ln(τ) per T" if arrhenius_policy == MEAN_POLICY else "\nAll observations (legacy)"
             else:
                 params = fit["Params"]
                 yfit = params["A"] + params["B"]/(tc+273.15-params["T0"])
