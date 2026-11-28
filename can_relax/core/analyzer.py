@@ -159,6 +159,7 @@ class CurveAnalyzer:
                 r2, aicc, bic = self._calculate_metrics(g, pred, n_params)
                 q = float(popt[-1]) if plateau_mode == 'Fit' else (fixed_plateau/G0 if plateau_mode == 'Fixed' else 0.0)
                 flags = []
+                flag_codes = []
                 residual_check = residual_diagnostics(g-pred)
                 if residual_check['structured_residuals']:
                     flags.append('Residuals show adjacent-point correlation (|r| ≥ 0.5); review systematic model mismatch or correlated measurement error.')
@@ -168,6 +169,7 @@ class CurveAnalyzer:
                 taus = [popt[i] for i in tau_indices]
                 if any(tau < t[0] or tau > t[-1] for tau in taus):
                     flags.append('Tau outside measurement window; review before kinetics.')
+                    flag_codes.append('tau_outside_window')
                 errors = np.sqrt(np.maximum(np.diag(covariance), 0))
                 if any(not np.isfinite(errors[i]) or errors[i] > .5*popt[i] for i in tau_indices):
                     flags.append('Tau has large local fit uncertainty.')
@@ -193,7 +195,8 @@ class CurveAnalyzer:
                     'full_covariance': covariance, 'n_params': n_params, 'residuals': g-pred,
                     'plateau_mode': plateau_mode, 'G_inf': q*G0,
                     'G_inf_std': float(errors[-1]*G0) if plateau_mode == 'Fit' else None,
-                    'flags': flags, 'optimization': optimization, 'residual_diagnostics': residual_check}
+                    'flags': flags, 'flag_codes': flag_codes,
+                    'optimization': optimization, 'residual_diagnostics': residual_check}
                 if name == PRONY:
                     result['Fits'][name]['mode_moduli_MPa'] = np.where(np.isfinite(moduli), moduli, np.nan)
             except (RuntimeError, ValueError, FloatingPointError) as exc:

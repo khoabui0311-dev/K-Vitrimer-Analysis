@@ -596,6 +596,13 @@ def render_publication(tab_pub, PLOTLY_STYLE: dict, Tg_input: float, G_prime_inp
     with tab_pub:
         st.header("📝 Publication Figures")
         style_slot = render_style_controls()
+        # Optional v2 presets must never prevent the legacy publication tab loading.
+        try:
+            from vitrifit2.publication_presets import render_preset_controls
+        except ImportError:
+            render_preset_controls = None
+        if render_preset_controls is not None:
+            render_preset_controls(st)
         if 'active_results' in st.session_state and st.session_state.active_results:
             active_res = st.session_state.active_results
             kinetics_df = st.session_state.get('kinetics_df', pd.DataFrame())
