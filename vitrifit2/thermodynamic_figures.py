@@ -13,7 +13,7 @@ import matplotlib.ticker as ticker
 import numpy as np
 
 from can_relax.core.kinetics import KineticsEngine, predict_van_t_hoff
-from can_relax.core.kinetic_inputs import kinetic_inputs
+from can_relax.core.kinetic_inputs import kinetic_inputs, eligibility_for_sample, no_eligible_message
 
 LEGEND_POSITIONS = {
     "Best (Auto)": "best", "Upper Right": "upper right",
@@ -100,7 +100,7 @@ def _groups(runs: list[dict], windows: dict | None, property_name: str):
     observable = "tau" if property_name == "tau" else "reference_modulus"
     groups, eligibility = kinetic_inputs(runs, observable, windows)
     if not groups:
-        raise ValueError("No measurements remain within the selected temperature windows")
+        raise ValueError(no_eligible_message(eligibility))
     return groups, eligibility
 
 
@@ -122,7 +122,7 @@ def draw_eyring(ax, runs: list[dict], style: dict, windows: dict | None):
     groups, eligibility = _groups(runs, windows, "tau")
     one_sample = len(groups) == 1
     metrics = []
-    for i, (_, points) in enumerate(groups.items()):
+    for i, (sample_id, points) in enumerate(groups.items()):
         temps = [r["temperature_c"] for r, _ in points]
         taus = [value for _, value in points]
         fit = KineticsEngine().fit_eyring(temps, taus)
@@ -144,15 +144,13 @@ def draw_eyring(ax, runs: list[dict], style: dict, windows: dict | None):
         ax.plot(curve_x, curve_y, "--", color=line_color,
                 linewidth=_number(style, "eyr_lw", 1.5, .5, 6),
                 label=label, zorder=2)
-        metrics.append({"sample": name, "dH_kj_mol": float(fit["dH"]),
+        metrics.append({"sample": name, "eligibility": eligibility_for_sample(eligibility, sample_id), "dH_kj_mol": float(fit["dH"]),
                         "dS_j_mol_k": float(fit["dS"]), "r2": float(fit["R2"]),
                         "temperature_min_c": min(temps), "temperature_max_c": max(temps)})
     ax.set_xlabel(r"$1000/T\ (\mathrm{K}^{-1})$", fontdict=font)
     ax.set_ylabel(r"$\ln(\tau \cdot T)$", fontdict=font)
     _limits(ax, style, "eyr")
     _legend(ax, style, "eyr")
-    for metric in metrics:
-        metric["eligibility"] = eligibility
     return metrics
 
 
@@ -171,7 +169,7 @@ def draw_van_t_hoff(ax, runs: list[dict], style: dict, windows: dict | None):
     groups, eligibility = _groups(runs, windows, "reference modulus")
     one_sample = len(groups) == 1
     metrics = []
-    for i, (_, points) in enumerate(groups.items()):
+    for i, (sample_id, points) in enumerate(groups.items()):
         temps = [r["temperature_c"] for r, _ in points]
         values = [v for _, v in points]
         fit = KineticsEngine().fit_van_t_hoff(temps, values)
@@ -193,7 +191,7 @@ def draw_van_t_hoff(ax, runs: list[dict], style: dict, windows: dict | None):
         ax.plot(curve_x, prediction, "--", color=line_color,
                 linewidth=_number(style, "vh_lw", 1.5, .5, 6),
                 label=label, zorder=2)
-        metrics.append({"sample": name, "dH_kj_mol": float(fit["dH_diss"]),
+        metrics.append({"sample": name, "eligibility": eligibility_for_sample(eligibility, sample_id), "dH_kj_mol": float(fit["dH_diss"]),
                         "dS_j_mol_k": float(fit["dS_diss"]), "r2": float(fit["R2"]),
                         "temperature_min_c": min(temps), "temperature_max_c": max(temps),
                         "interpretation": "empirical reference-modulus trend"})
@@ -208,6 +206,4 @@ def draw_van_t_hoff(ax, runs: list[dict], style: dict, windows: dict | None):
     ax.set_ylabel(r"$G_0$ (MPa)", fontdict=font)
     _limits(ax, style, "vh")
     _legend(ax, style, "vh")
-    for metric in metrics:
-        metric["eligibility"] = eligibility
     return metrics

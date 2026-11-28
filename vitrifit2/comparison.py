@@ -10,7 +10,7 @@ import math
 from scipy.stats import t as student_t
 
 from can_relax.core.kinetics import KineticsEngine
-from can_relax.core.kinetic_inputs import kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW
+from can_relax.core.kinetic_inputs import kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW, no_eligible_message
 from .persistence import VitriFitStore
 
 
@@ -177,5 +177,6 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
             "windows_c": windows or {},
             "excluded_unresolved_run_ids": excluded_unresolved,
             "eligibility": eligibility,
+            "warning": no_eligible_message(eligibility) if not samples else None,
             "exclusion_policy": "Exclude fitted tau outside measured time window from kinetics",
             "fit_input": "measured fitted relaxation times; independent windows per sample"}

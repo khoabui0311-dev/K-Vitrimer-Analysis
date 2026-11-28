@@ -17,7 +17,7 @@ import matplotlib.ticker as ticker
 import numpy as np
 
 from can_relax.core.kinetics import KineticsEngine
-from can_relax.core.kinetic_inputs import kinetic_inputs
+from can_relax.core.kinetic_inputs import kinetic_inputs, no_eligible_message
 from can_relax.core.observations import relaxation_crossing
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from .thermodynamic_figures import draw_eyring, draw_van_t_hoff
@@ -316,7 +316,7 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
         raise ValueError("Do not mix different definitions of relaxation time")
     grouped, eligibility = kinetic_inputs(runs, "tau", windows)
     if not grouped:
-        raise ValueError("No points within the selected sample temperature windows")
+        raise ValueError(no_eligible_message(eligibility))
     for sample_points in grouped.values():
         if len({float(r["temperature_c"]) for r, _ in sample_points}) < 2:
             raise ValueError("Kinetic comparison requires at least two distinct measured temperatures per sample")

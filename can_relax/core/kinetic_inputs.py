@@ -5,7 +5,7 @@ saved analyses can still be read without changing their original values.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 import math
 
 from .models import TAU_INDICES
@@ -34,6 +34,8 @@ def kinetic_inputs(runs, observable="tau", windows=None):
     if observable not in ("tau", "reference_modulus"):
         raise ValueError("Unknown kinetic observable")
     require_unique_curves(runs)
+    if windows is not None and not isinstance(windows, dict):
+        raise ValueError("Temperature windows must be keyed by sample ID")
     groups = defaultdict(list)
     excluded = []
     warnings = []
@@ -62,10 +64,11 @@ def kinetic_inputs(runs, observable="tau", windows=None):
                 continue
         if observable == "tau":
             codes = result.get("flag_codes")
+            legacy_outside = LEGACY_OUTSIDE_WINDOW in (result.get("flags") or [])
             if codes is None:
                 # Historical exact text is the only stable signal in some
                 # old records; absent structured provenance is disclosed.
-                outside = LEGACY_OUTSIDE_WINDOW in (result.get("flags") or [])
+                outside = legacy_outside
                 if not outside:
                     # Old fits with full provenance can be checked against the
                     # original analyzer's exact all-component window rule.
@@ -82,6 +85,9 @@ def kinetic_inputs(runs, observable="tau", windows=None):
                         warnings.append({**identity, "reason": "legacy_tau_eligibility_unverified"})
             else:
                 outside = TAU_OUTSIDE_WINDOW in codes
+                if legacy_outside and not outside:
+                    warnings.append({**identity, "reason": "legacy_flag_conflict"})
+                    outside = True
             if outside:
                 excluded.append({**identity, "reason": TAU_OUTSIDE_WINDOW})
                 continue
@@ -118,3 +124,24 @@ def kinetic_inputs(runs, observable="tau", windows=None):
         },
     }
     return groups, metadata
+
+
+def no_eligible_message(metadata):
+    """Explain an empty selection without conflating distinct exclusions."""
+    counts = Counter(item["reason"] for item in metadata["excluded"])
+    reasons = ", ".join(f"{reason}: {count}" for reason, count in sorted(counts.items()))
+    return "No eligible observations remain" + (f" ({reasons})." if reasons else ".")
+
+
+def eligibility_for_sample(metadata, sample_id):
+    """Return only the evidence relevant to a sample-level figure metric."""
+    included = [item for item in metadata["included"] if item["sample_id"] == sample_id]
+    return {
+        "observable": metadata["observable"],
+        "included": included,
+        "included_run_ids": [item["run_id"] for item in included],
+        "excluded": [item for item in metadata["excluded"] if item["sample_id"] == sample_id],
+        "warnings": [item for item in metadata["warnings"] if item["sample_id"] == sample_id],
+        "retained_windows_c": {key: value for key, value in metadata["retained_windows_c"].items()
+                               if key == sample_id},
+    }

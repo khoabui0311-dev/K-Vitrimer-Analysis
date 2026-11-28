@@ -158,3 +158,95 @@ def test_saved_csv_and_figure_metadata_preserve_exclusion(tmp_path):
             assert client.get("/api/figures/"+saved.json()["id"]+"/eligibility").json() == response.json()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_conflicting_flags_conservatively_excluded():
+    from can_relax.core.kinetic_inputs import kinetic_inputs, LEGACY_OUTSIDE_WINDOW
+
+    run = {"id": "1", "curve_id": "1", "sample_id": "S",
+           "temperature_c": 100, "model": "Maxwell",
+           "results": {"tau_s": 10, "flag_codes": [], "flags": [LEGACY_OUTSIDE_WINDOW]}}
+    groups, metadata = kinetic_inputs([run])
+    assert not groups
+    assert metadata["excluded"][0]["reason"] == "tau_outside_window"
+    assert metadata["warnings"][0]["reason"] == "legacy_flag_conflict"
+
+
+def test_empty_kinetic_selection_explains_both_exclusion_reasons(tmp_path):
+    import matplotlib.pyplot as plt
+    import pytest
+    from vitrifit2.publication_export import _get_pinned_runs, _kinetics
+    from vitrifit2.thermodynamic_figures import draw_eyring
+
+    store, ids, sample = _fixture(tmp_path)
+    windows = {sample: [120, 120]}
+    result = compare_runs(store, ids, "kinetics", windows=windows)
+    assert result["samples"] == []
+    assert "No eligible observations remain" in result["warning"]
+    assert "tau_outside_window: 1" in result["warning"]
+    assert "temperature_outside_window: 4" in result["warning"]
+    runs = _get_pinned_runs(store, ids)
+    fig, axes = plt.subplots(1, 2)
+    try:
+        with pytest.raises(ValueError, match="No eligible observations remain") as err:
+            _kinetics(axes[0], runs, {}, "Arrhenius", windows)
+        assert str(err.value) == result["warning"]
+        with pytest.raises(ValueError, match="No eligible observations remain") as err:
+            draw_eyring(axes[1], runs, {}, windows)
+        assert str(err.value) == result["warning"]
+    finally:
+        plt.close(fig)
+
+
+def test_historical_invalid_selection_csv_preserves_all_rows(tmp_path):
+    import csv
+    from io import StringIO
+    from vitrifit2.comparison_export import comparison_csv
+
+    store, ids, sample = _fixture(tmp_path)
+    orig = store.get_analysis(ids[0])
+    alternate = store.save_analysis(orig["curve_id"], "Maxwell",
+                                    "fit:Maxwell:characteristic", {}, orig["results"])
+    for run_ids, settings, reason in (
+        ([ids[0], alternate, ids[1]], {}, "duplicate_curve"),
+        (ids, {"windows": {sample: [200, 120]}}, "eligibility_validation_failed"),
+        (ids, {"windows": [1, 2]}, "eligibility_validation_failed"),
+    ):
+        key = store.save_comparison("Legacy invalid", "kinetics", run_ids, settings)
+        rows = list(csv.DictReader(StringIO(comparison_csv(store, key))))
+        assert [row["run_id"] for row in rows] == run_ids
+        assert all(row["kinetic_eligibility"] == "invalid" for row in rows)
+        assert all(row["kinetic_reason"] == reason for row in rows)
+        assert all("Invalid saved selection:" in row["kinetic_warning"] for row in rows)
+        assert all(row["results_json"] for row in rows)
+
+
+def test_thermodynamic_metrics_scope_eligibility_by_sample(tmp_path):
+    import copy
+    import matplotlib.pyplot as plt
+    from vitrifit2.publication_export import _get_pinned_runs
+    from vitrifit2.thermodynamic_figures import draw_eyring, draw_van_t_hoff
+
+    store, ids, sample = _fixture(tmp_path)
+    first = _get_pinned_runs(store, ids)
+    second = copy.deepcopy(first)
+    for run in second:
+        run["id"] += "-other"
+        run["curve_id"] += "-other"
+        run["sample_id"] = "other"
+        run["sample_name"] = "Other"
+    fig, axes = plt.subplots(1, 2)
+    try:
+        for metrics in (draw_eyring(axes[0], first + second, {}, None),
+                        draw_van_t_hoff(axes[1], first + second, {}, None)):
+            assert len(metrics) == 2
+            for metric, expected in zip(metrics, (sample, "other")):
+                eligibility = metric["eligibility"]
+                assert set(eligibility["retained_windows_c"]) == {expected}
+                for key in ("included", "excluded", "warnings"):
+                    assert all(item["sample_id"] == expected for item in eligibility[key])
+                expected_ids = [run["id"] for run in (first if expected == sample else second)]
+                assert set(eligibility["included_run_ids"]).issubset(expected_ids)
+                assert len(eligibility["included_run_ids"]) == (4 if eligibility["observable"] == "tau" else 5)
+    finally:
+        plt.close(fig)

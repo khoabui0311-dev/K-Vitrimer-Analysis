@@ -20,9 +20,9 @@ type Eligibility = { included_run_ids: string[]; excluded: {run_id:string;temper
   warnings:{run_id:string;temperature_c:number;reason:string}[] };
 function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   if(!data) return null;
-  return <div className="hint"><p>{data.included_run_ids.length} eligible observations.</p>
+  return <div className="hint"><p className={data.included_run_ids.length ? undefined : "warning"}>{data.included_run_ids.length ? `${data.included_run_ids.length} eligible observations.` : "No eligible observations remain. Review the exclusion reasons below."}</p>
     {data.excluded.map(r=><p className="warning" key={r.run_id}>Excluded: {r.temperature_c} °C · {r.reason} · {r.run_id}</p>)}
-    {data.warnings.map(r=><p className="warning" key={r.run_id}>Unverified legacy eligibility: {r.temperature_c} °C · {r.run_id}</p>)}
+    {data.warnings.map(r=><p className="warning" key={r.run_id+":"+r.reason}>{r.reason === "legacy_flag_conflict" ? "Conflicting legacy/structured tau flags; conservatively excluded" : r.reason === "legacy_tau_eligibility_unverified" ? "Unverified legacy eligibility" : r.reason}: {r.temperature_c} °C · {r.run_id}</p>)}
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
