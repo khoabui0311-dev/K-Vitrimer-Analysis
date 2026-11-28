@@ -30,7 +30,9 @@ jobs:
       - run: python -m venv .venv
       - run: .\.venv\Scripts\python.exe -m pip install -r requirements-desktop-lock.txt
       - run: .\.venv\Scripts\python.exe -m pip check
-      - run: .\.venv\Scripts\python.exe -m pytest -q --tb=short
+      # The locked installer is the reference Streamlit product. The matrix
+      # Project checks job covers the entire merged tree, including FastAPI.
+      - run: .\.venv\Scripts\python.exe -m pytest -q --tb=short --ignore-glob=tests/test_v2_*.py
       - run: .\.github\scripts\install_inno.ps1
       - run: .\desktop\build_windows.ps1
       - id: candidate
