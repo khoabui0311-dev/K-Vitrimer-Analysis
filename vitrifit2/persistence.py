@@ -112,6 +112,12 @@ class VitriFitStore:
                 config_json TEXT NOT NULL, results_json TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS fit_reliability_reviews (
+                id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES analysis_runs(id),
+                revision_id TEXT NOT NULL REFERENCES processing_revisions(id),
+                report_json TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_fit_reviews_run ON fit_reliability_reviews(run_id);
             CREATE TABLE IF NOT EXISTS comparison_sessions (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, mode TEXT NOT NULL,
                 run_ids_json TEXT NOT NULL, settings_json TEXT NOT NULL,
@@ -393,6 +399,25 @@ class VitriFitStore:
                     "model": run["model"], "tau_definition": run["tau_definition"],
                     "config": json.loads(run["config_json"]),
                     "results": json.loads(run["results_json"])}
+
+    def save_fit_reliability_review(self, run_id: str, report: dict) -> dict:
+        """Append evidence, never modify the original analysis or revision."""
+        key, timestamp = _id(), _now()
+        with self._db() as db:
+            run = self._require(db, "analysis_runs", run_id)
+            if report.get("run_id") != run_id or report.get("revision_id") != run["revision_id"]:
+                raise ValueError("Review must reference the original analysis revision")
+            db.execute("INSERT INTO fit_reliability_reviews VALUES (?,?,?,?,?)",
+                       (key, run_id, run["revision_id"], _json(report), timestamp))
+        return {"id": key, "created_at": timestamp, **report}
+
+    def list_fit_reliability_reviews(self, run_id: str) -> list[dict]:
+        with self._db() as db:
+            self._require(db, "analysis_runs", run_id)
+            return [{"id": row["id"], "created_at": row["created_at"], **json.loads(row["report_json"])}
+                    for row in db.execute(
+                        "SELECT * FROM fit_reliability_reviews WHERE run_id=? ORDER BY created_at DESC, id DESC",
+                        (run_id,))]
 
     def save_comparison(self, name: str, mode: str, run_ids: list[str],
                         settings: dict | None = None) -> str:

@@ -23,6 +23,7 @@ from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
 from .science import fit_saved_curve, suggest_automatic_trim
+from .fit_reliability import review_saved_fit
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -251,6 +252,16 @@ def list_analyses(project_id: str | None = None,
 @app.get("/api/analyses/{run_id}")
 def analysis(run_id: str, store: VitriFitStore = Depends(get_store)):
     return store.get_analysis(run_id)
+
+
+@app.get("/api/analyses/{run_id}/reliability")
+def list_reliability_reviews(run_id: str, store: VitriFitStore = Depends(get_store)):
+    return store.list_fit_reliability_reviews(run_id)
+
+
+@app.post("/api/analyses/{run_id}/reliability", status_code=201)
+def create_reliability_review(run_id: str, store: VitriFitStore = Depends(get_store)):
+    return review_saved_fit(store, run_id)
 
 
 @app.post("/api/compare")
