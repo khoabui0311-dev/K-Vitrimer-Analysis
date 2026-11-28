@@ -10,13 +10,14 @@ from io import StringIO
 import json
 
 from .persistence import VitriFitStore
+from can_relax.core.kinetic_inputs import kinetic_inputs
 
 COLUMNS = (
     "comparison_id", "comparison_name", "comparison_mode", "run_id",
     "project_id", "project_name", "sample_id", "sample_name",
     "curve_id", "source_curve_id", "temperature_c", "model",
     "tau_definition", "revision_id", "is_current",
-    "config_json", "results_json",
+    "config_json", "results_json", "kinetic_eligibility", "kinetic_reason", "kinetic_warning",
 )
 
 
@@ -28,6 +29,14 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
     """
     comparison = store.get_comparison(comparison_id)
     metadata = {run["id"]: run for run in store.list_analysis_runs()}
+    included, excluded, warnings = set(), {}, {}
+    if comparison["mode"] == "kinetics":
+        _, eligibility = kinetic_inputs(
+            [metadata[key] for key in comparison["run_ids"]], "tau",
+            comparison["settings"].get("windows"))
+        included = set(eligibility["included_run_ids"])
+        excluded = {item["run_id"]: item["reason"] for item in eligibility["excluded"]}
+        warnings = {item["run_id"]: item["reason"] for item in eligibility["warnings"]}
     rows = []
     for run_id in comparison["run_ids"]:
         run = store.get_analysis(run_id)
@@ -50,6 +59,10 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
             "is_current": run["is_current"],
             "config_json": json.dumps(run["config"], sort_keys=True, allow_nan=False),
             "results_json": json.dumps(run["results"], sort_keys=True, allow_nan=False),
+            "kinetic_eligibility": ("included" if run_id in included else
+                                    "excluded" if run_id in excluded else ""),
+            "kinetic_reason": excluded.get(run_id, ""),
+            "kinetic_warning": warnings.get(run_id, ""),
         })
     return rows
 

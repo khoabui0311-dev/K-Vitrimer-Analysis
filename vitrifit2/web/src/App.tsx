@@ -16,6 +16,15 @@ type Curve = { curve_id: string; source_curve_id: string; temperature_c: number;
 type Run = { id: string; curve_id: string; project_name: string; sample_name: string; sample_id: string;
   temperature_c: number; original_filename: string; source_curve_id: string; model: string; tau_definition: string; is_current: boolean;
   results: { tau_s?: number; r2?: number; beta?: number; flags?: string[] } };
+type Eligibility = { included_run_ids: string[]; excluded: {run_id:string;temperature_c:number;reason:string}[];
+  warnings:{run_id:string;temperature_c:number;reason:string}[] };
+function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
+  if(!data) return null;
+  return <div className="hint"><p>{data.included_run_ids.length} eligible observations.</p>
+    {data.excluded.map(r=><p className="warning" key={r.run_id}>Excluded: {r.temperature_c} °C · {r.reason} · {r.run_id}</p>)}
+    {data.warnings.map(r=><p className="warning" key={r.run_id}>Unverified legacy eligibility: {r.temperature_c} °C · {r.run_id}</p>)}
+  </div>;
+}
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
 type Tab = "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Comparison" | "Figure Studio";
 const tabs: Tab[] = ["Library", "Sample Profile", "Preparation", "Analysis", "Comparison", "Figure Studio", "Notes"];
@@ -79,7 +88,8 @@ export default function App() {
   const [comparison, setComparison] = useState<any>(null);
   const [style, setStyle] = useState<Record<string, unknown>>({ ...initialStyle });
   const [activeFigureId, setActiveFigureId] = useState("");
-  const [draftFigure, setDraftFigure] = useState<{url:string; key:string} | null>(null);
+  const [draftFigure, setDraftFigure] = useState<{url:string; key:string; eligibility:Eligibility|null} | null>(null);
+  const [savedEligibility, setSavedEligibility] = useState<Eligibility|null>(null);
   const [exportFormat, setExportFormat] = useState("tiff");
   const [exportDpi, setExportDpi] = useState(1200);
 
@@ -297,8 +307,9 @@ export default function App() {
 
   async function previewFigure() {
     await run(async()=>{
+      const eligibility = await api<Eligibility|null>("/figures/eligibility","POST",figureSettings);
       const blob = await apiBlob("/figures/preview","POST",figureSettings);
-      setDraftFigure({url:URL.createObjectURL(blob),key:figureKey});
+      setDraftFigure({url:URL.createObjectURL(blob),key:figureKey,eligibility});
     });
   }
 
@@ -310,6 +321,7 @@ export default function App() {
       const created = await api<{id:string}>("/figures","POST",{name,...figureSettings});
       setDraftFigure(null);
       setActiveFigureId(created.id);
+      setSavedEligibility(await api<Eligibility|null>("/figures/"+created.id+"/eligibility"));
       await refreshFigures();
     });
   }
@@ -346,6 +358,7 @@ export default function App() {
       setFitWindows(saved.composition.windows || {});
       setDraftFigure(null);
       setActiveFigureId(id);
+      setSavedEligibility(await api<Eligibility|null>("/figures/"+id+"/eligibility"));
     });
   }
   async function exportFigure() {
@@ -617,6 +630,7 @@ export default function App() {
             Show excluded observations
           </label>}
           {comparisonGraph()}
+          {comparisonIsCurrent&&<EligibilityNotes data={comparison?.eligibility}/>}
           {comparisonIsCurrent&&comparison?.samples&&<table className="results"><thead>
             <tr><th>Sample</th><th>Temperatures</th><th>Points</th>
               {kineticModel==="VFT"?<><th>A</th><th>B (K)</th><th>T₀ (K)</th></>:
@@ -741,6 +755,7 @@ export default function App() {
           </div>
           {draftFigure&&<div className="saved-figure-preview">
             <h3>Draft figure preview</h3>
+            {draftFigure.key===figureKey&&<EligibilityNotes data={draftFigure.eligibility}/>}
             {draftFigure.key===figureKey?<img alt="Draft publication figure" src={draftFigure.url}/>:
               <p className="hint">Settings changed. Preview again to see the updated figure.</p>}
             {String(style.pub_colorspace).startsWith("CMYK")&&<p className="hint">
@@ -749,6 +764,7 @@ export default function App() {
           </div>}
           {activeFigureId&&<div className="saved-figure-preview">
             <h3>Saved-figure preview</h3>
+            <EligibilityNotes data={savedEligibility}/>
             <p className="hint">This preview comes from the saved source-analysis revisions and stored figure settings. To use new controls, save a new figure project.</p>
             <img alt="Saved publication figure" loading="lazy"
               src={"/api/figures/"+activeFigureId+"/export?fmt=svg&dpi=300&inline=true"}/>

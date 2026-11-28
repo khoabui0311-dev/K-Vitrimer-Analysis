@@ -84,7 +84,8 @@ def fit_saved_curve(store: VitriFitStore, curve_id: str, model: str = "Single_KW
         "tau_s": tau, "beta": beta,
         "r2": float(fit["r2"]), "aicc": float(fit["aic"]), "bic": float(fit["bic"]),
         "parameters": [float(v) for v in params],
-        "flags": list(fit.get("flags", [])), "warnings": list(analyzed.get("Warnings", [])),
+        "flags": list(fit.get("flags", [])),
+        "flag_codes": list(fit["flag_codes"]), "warnings": list(analyzed.get("Warnings", [])),
         "raw_1e": {
             "status": raw_crossing["status"],
             "tau_s": float(raw_crossing["tau"]) if raw_crossing["status"] == "observed" else None,

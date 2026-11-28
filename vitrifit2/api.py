@@ -20,7 +20,7 @@ from .comparison import compare_runs
 from .comparison_export import comparison_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
-from .publication_export import export_publication_figure
+from .publication_export import export_publication_figure, figure_eligibility
 from .science import fit_saved_curve, suggest_automatic_trim
 from .sample_api import router as sample_router
 
@@ -317,6 +317,17 @@ def preview_publication(req: FigureDraft, store: VitriFitStore = Depends(get_sto
     content, media_type = _render_figure(store, dict(req), fmt="svg", dpi=300,
                                          browser_preview=True)
     return Response(content, media_type=media_type, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/figures/eligibility")
+def draft_figure_eligibility(req: FigureDraft, store: VitriFitStore = Depends(get_store)):
+    return figure_eligibility(store, req.run_ids, req.composition)
+
+
+@app.get("/api/figures/{figure_id}/eligibility")
+def saved_figure_eligibility(figure_id: str, store: VitriFitStore = Depends(get_store)):
+    figure = store.get_figure(figure_id)
+    return figure_eligibility(store, figure["run_ids"], figure["composition"])
 
 
 @app.get("/api/figures/{figure_id}")

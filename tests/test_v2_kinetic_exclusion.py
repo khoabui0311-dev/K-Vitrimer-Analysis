@@ -29,3 +29,132 @@ def test_kinetics_excludes_out_of_window_tau_but_keeps_curve_comparison(tmp_path
     assert kinetic["samples"][0]["fit_available"]
     curves = compare_runs(store, ids, "curves")
     assert len(curves["curves"]) == 4
+
+
+def _fixture(tmp_path):
+    import math
+    from can_relax.core.kinetics import R_GAS
+
+    store = VitriFitStore(tmp_path / "parity")
+    sample = store.create_sample(store.create_project("Synthetic"), "S")
+    ids = []
+    # Five valid modulus observations; only the large, outlying tau is flagged.
+    for temp in (140, 160, 180, 200, 120):
+        tau = math.exp(2 + 65000/R_GAS*(1/(temp+273.15)-1/433.15))
+        flagged = temp == 120
+        experiment = store.import_experiment(
+            sample, f"{temp}.csv", str(temp).encode(),
+            [{"source_curve_id": str(temp), "temperature_c": temp,
+              "time_s": [0.01, 1, 10, 100, 200, 300, 400, 500],
+              "modulus_mpa": [2, 1.9, 1.8, 1.5, 1.3, 1.1, .9, .8]}])
+        ids.append(store.save_analysis(
+            experiment["curve_ids"][0], "Maxwell", "fit:Maxwell:characteristic", {},
+            {"tau_s": math.exp(8) if flagged else tau, "r2": .99,
+             "flags": ["Human wording changed"] if flagged else [],
+             "flag_codes": ["tau_outside_window"] if flagged else [],
+             "reference_modulus_mpa": 2., "reference_time_s": .01}))
+    return store, ids, sample
+
+
+def test_kinetic_consumers_share_eligibility_and_slope(tmp_path):
+    import matplotlib.pyplot as plt
+    import pytest
+    import numpy as np
+    from vitrifit2.publication_export import _get_pinned_runs, _kinetics, figure_eligibility
+    from vitrifit2.thermodynamic_figures import draw_eyring, draw_van_t_hoff
+
+    store, ids, sample = _fixture(tmp_path)
+    windows = {sample: [120, 200]}
+    comparison = compare_runs(store, ids, "kinetics", windows=windows)
+    assert comparison["excluded_unresolved_run_ids"] == [ids[-1]]
+    assert comparison["samples"][0]["Ea_kj_mol"] == pytest.approx(65, abs=1e-8)
+    assert comparison["samples"][0]["retained_temperature_range_c"] == [140, 200]
+    runs = _get_pinned_runs(store, ids)
+    fig, axes = plt.subplots(1, 3)
+    try:
+        eligibility = _kinetics(axes[0], runs, {}, "Arrhenius", windows)
+        assert eligibility == comparison["eligibility"]
+        assert len(axes[0].collections[0].get_offsets()) == 4
+        x, y = axes[0].lines[0].get_data()
+        expected = 65 / 8.314462
+        assert np.polyfit(x, y, 1)[0] == pytest.approx(expected)
+        eyring = draw_eyring(axes[1], runs, {}, windows)
+        assert eyring[0]["eligibility"] == eligibility
+        assert len(axes[1].collections[0].get_offsets()) == 4
+        # The modulus plot must not use tau eligibility.
+        vh = draw_van_t_hoff(axes[2], runs, {}, windows)
+        assert set(vh[0]["eligibility"]["included_run_ids"]) == set(ids)
+        assert vh[0]["eligibility"]["excluded"] == []
+        assert figure_eligibility(store, ids, {"plot_type": "kinetics", "windows": windows}) == eligibility
+    finally:
+        plt.close(fig)
+
+
+def test_duplicate_curve_rejected_in_both_comparison_modes(tmp_path):
+    import pytest
+
+    store, ids, _ = _fixture(tmp_path)
+    original = store.get_analysis(ids[0])
+    alternate = store.save_analysis(original["curve_id"], "Maxwell",
+                                    "fit:Maxwell:characteristic", {}, original["results"])
+    for mode in ("kinetics", "fixed_temperature"):
+        with pytest.raises(ValueError, match="one analysis run per measured curve"):
+            compare_runs(store, [ids[0], alternate, ids[1]], mode, temperature_c=140)
+
+
+def test_retained_minimum_and_inclusive_window(tmp_path):
+    store, ids, sample = _fixture(tmp_path)
+    windows = {sample: [120, 160]}
+    arr = compare_runs(store, ids, "kinetics", windows=windows)
+    assert arr["samples"][0]["n_distinct_temperatures"] == 2
+    assert arr["samples"][0]["Ea_ci95_kj_mol"] is None
+    assert arr["eligibility"]["included_run_ids"] == ids[:2]
+    assert {e["reason"] for e in arr["eligibility"]["excluded"]} == {
+        "tau_outside_window", "temperature_outside_window"}
+    vft = compare_runs(store, ids, "kinetics", kinetic_model="VFT", windows=windows)
+    assert not vft["samples"][0]["fit_available"]
+
+
+def test_legacy_eligibility_reconstruction_and_boundary():
+    from can_relax.core.kinetic_inputs import kinetic_inputs
+
+    def run(i, tau, result):
+        return {"id": str(i), "curve_id": str(i), "sample_id": "S",
+                "temperature_c": 100, "model": "Maxwell",
+                "results": {"tau_s": tau, **result}}
+
+    runs = [run(1, 1, {"parameters": [1], "fit_time_s": [1, 10]}),
+            run(2, 10, {"parameters": [10], "fit_time_s": [1, 10]}),
+            run(3, 11, {"parameters": [11], "fit_time_s": [1, 10]}),
+            run(4, 2, {})]
+    _, metadata = kinetic_inputs(runs)
+    assert metadata["included_run_ids"] == ["1", "2", "4"]
+    assert [x["run_id"] for x in metadata["excluded"]] == ["3"]
+    assert [x["run_id"] for x in metadata["warnings"]] == ["4"]
+
+
+def test_saved_csv_and_figure_metadata_preserve_exclusion(tmp_path):
+    from fastapi.testclient import TestClient
+    from vitrifit2.api import app, get_store
+    from vitrifit2.comparison_export import comparison_rows
+
+    store, ids, sample = _fixture(tmp_path)
+    windows = {sample: [120, 200]}
+    comparison = store.save_comparison("Parity", "kinetics", ids, {"windows": windows})
+    rows = comparison_rows(store, comparison)
+    assert len(rows) == 5  # provenance, not destructive filtering
+    assert rows[-1]["kinetic_eligibility"] == "excluded"
+    assert rows[-1]["kinetic_reason"] == "tau_outside_window"
+    assert rows[0]["kinetic_eligibility"] == "included"
+    app.dependency_overrides[get_store] = lambda: store
+    try:
+        with TestClient(app) as client:
+            payload = {"run_ids": ids, "composition": {"plot_type": "kinetics", "windows": windows}}
+            response = client.post("/api/figures/eligibility", json=payload)
+            assert response.status_code == 200
+            assert response.json() == compare_runs(store, ids, "kinetics", windows=windows)["eligibility"]
+            saved = client.post("/api/figures", json={"name": "Parity", **payload})
+            assert saved.status_code == 201
+            assert client.get("/api/figures/"+saved.json()["id"]+"/eligibility").json() == response.json()
+    finally:
+        app.dependency_overrides.clear()

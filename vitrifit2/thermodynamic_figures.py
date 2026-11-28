@@ -7,13 +7,13 @@ Van 't Hoff ordinate, steelblue measurements, red dashed fit for one sample.
 """
 from __future__ import annotations
 
-from collections import defaultdict
 import math
 
 import matplotlib.ticker as ticker
 import numpy as np
 
 from can_relax.core.kinetics import KineticsEngine, predict_van_t_hoff
+from can_relax.core.kinetic_inputs import kinetic_inputs
 
 LEGEND_POSITIONS = {
     "Best (Auto)": "best", "Upper Right": "upper right",
@@ -97,42 +97,11 @@ def _limits(ax, style: dict, prefix: str):
 
 def _groups(runs: list[dict], windows: dict | None, property_name: str):
     """Group pinned revisions by sample and apply independent °C windows."""
-    groups = defaultdict(list)
-    for run in runs:
-        sample_id = run["sample_id"]
-        # 1000/T and Eyring logarithms require physical absolute temperatures.
-        # Reject invalid metadata before applying a sample window so malformed
-        # measurements cannot be silently hidden by filtering.
-        temperature_c = float(run["temperature_c"])
-        if not math.isfinite(temperature_c) or temperature_c <= -273.15:
-            raise ValueError("Saved analysis temperature must be finite and above absolute zero")
-        bounds = (windows or {}).get(sample_id)
-        if bounds is not None:
-            if (len(bounds) != 2 or not all(math.isfinite(float(v)) for v in bounds)
-                    or float(bounds[0]) > float(bounds[1])):
-                raise ValueError("Each sample window must be a finite [min °C, max °C] interval")
-            if not float(bounds[0]) <= float(run["temperature_c"]) <= float(bounds[1]):
-                continue
-        if property_name == "tau":
-            value = run["analysis"]["results"].get("tau_s")
-        else:
-            # v1 Publication Fig. 4 uses Raw.G0 measured at the start of the
-            # fitting interval, not the fitted long-time plateau modulus.
-            value = run["analysis"]["results"].get("reference_modulus_mpa")
-            if value is None:
-                # Legacy pinned results may lack the explicit reference value.
-                # Never substitute a fitted plateau or silently accept an
-                # empty/nonphysical measurement array as an observed G0.
-                measured = run.get("modulus_mpa")
-                if measured is None or len(measured) == 0:
-                    raise ValueError("Missing observed reference modulus in saved analysis")
-                value = measured[0]
-        if value is None or not math.isfinite(float(value)) or float(value) <= 0:
-            raise ValueError(f"Invalid {property_name} in saved analysis")
-        groups[sample_id].append((run, float(value)))
+    observable = "tau" if property_name == "tau" else "reference_modulus"
+    groups, eligibility = kinetic_inputs(runs, observable, windows)
     if not groups:
         raise ValueError("No measurements remain within the selected temperature windows")
-    return groups
+    return groups, eligibility
 
 
 def draw_eyring(ax, runs: list[dict], style: dict, windows: dict | None):
@@ -150,7 +119,7 @@ def draw_eyring(ax, runs: list[dict], style: dict, windows: dict | None):
     if len(definitions) != 1:
         raise ValueError("Eyring comparison requires one consistent relaxation-time definition")
     font = _axes(ax, style, "eyr")
-    groups = _groups(runs, windows, "tau")
+    groups, eligibility = _groups(runs, windows, "tau")
     one_sample = len(groups) == 1
     metrics = []
     for i, (_, points) in enumerate(groups.items()):
@@ -182,6 +151,8 @@ def draw_eyring(ax, runs: list[dict], style: dict, windows: dict | None):
     ax.set_ylabel(r"$\ln(\tau \cdot T)$", fontdict=font)
     _limits(ax, style, "eyr")
     _legend(ax, style, "eyr")
+    for metric in metrics:
+        metric["eligibility"] = eligibility
     return metrics
 
 
@@ -197,7 +168,7 @@ def draw_van_t_hoff(ax, runs: list[dict], style: dict, windows: dict | None):
     if len(set(ids)) != len(ids):
         raise ValueError("Van 't Hoff: select only one analysis run per measured curve")
     font = _axes(ax, style, "vh")
-    groups = _groups(runs, windows, "reference modulus")
+    groups, eligibility = _groups(runs, windows, "reference modulus")
     one_sample = len(groups) == 1
     metrics = []
     for i, (_, points) in enumerate(groups.items()):
@@ -237,4 +208,6 @@ def draw_van_t_hoff(ax, runs: list[dict], style: dict, windows: dict | None):
     ax.set_ylabel(r"$G_0$ (MPa)", fontdict=font)
     _limits(ax, style, "vh")
     _legend(ax, style, "vh")
+    for metric in metrics:
+        metric["eligibility"] = eligibility
     return metrics
