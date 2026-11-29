@@ -157,3 +157,13 @@ def test_reject_crowded_legend_instead_of_spilling_into_other_panels(fixture):
         render_composition(store,cfg)
     cfg["panels"][0]["legend"]=False
     assert len(render_composition(store,cfg)[0])>1000
+
+
+def test_reconstruction_distinguishes_same_source_with_different_alpha(fixture):
+    store,runs,_,sessions=fixture
+    new=store.save_advanced_relaxation("Alternate regularization","spectrum",
+         build_spectrum(store,runs[0][1],30,.01))["id"]
+    cfg={"columns":1,"panels":[{"kind":"reconstruction","session_ids":[sessions[0][1],new]}]}
+    svg,_,_,_=render_composition(store,cfg,"svg")
+    assert b"0.001, n=40, tail off" in svg
+    assert b"0.01, n=30, tail off" in svg

@@ -132,6 +132,13 @@ class NewComposition(CompositionDraft):
     name: str = Field(min_length=1, max_length=200)
 
 
+class ImportedFigureTemplate(BaseModel):
+    format: str
+    version: int
+    name: str = Field(min_length=1,max_length=200)
+    design: CompositionDraft
+
+
 class CompareRequest(BaseModel):
     run_ids: list[str]
     mode: str
@@ -367,6 +374,37 @@ def export_comparison_csv(comparison_id: str,
         headers={"Content-Disposition": 'attachment; filename="vitrifit-comparison.csv"',
                  "Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/figure-templates")
+def list_figure_templates(store: VitriFitStore = Depends(get_store)):
+    return store.list_figure_templates()
+
+
+@app.post("/api/figure-templates",status_code=201)
+def save_figure_template(req: NewComposition,store: VitriFitStore = Depends(get_store)):
+    return store.save_figure_template(req.name, req.model_dump())
+
+
+@app.post("/api/figure-templates/import",status_code=201)
+def import_figure_template(req: ImportedFigureTemplate,store: VitriFitStore = Depends(get_store)):
+    if req.format!="vitrifit-layout-template" or req.version!=1:
+        raise ValueError("Unsupported layout template format or version")
+    return store.save_figure_template(req.name,req.design.model_dump())
+
+
+@app.get("/api/figure-templates/{template_id}")
+def load_figure_template(template_id: str,store: VitriFitStore = Depends(get_store)):
+    return store.get_figure_template(template_id)
+
+
+@app.get("/api/figure-templates/{template_id}/export")
+def export_figure_template(template_id: str,store: VitriFitStore = Depends(get_store)):
+    template = store.get_figure_template(template_id)
+    return JSONResponse({"format":"vitrifit-layout-template","version":1,
+                        "name":template["name"],"design":template["design"]},
+                        headers={"Cache-Control":"no-store","Content-Disposition":
+                                 f'attachment; filename="VitriFit_Layout_{template_id[:8]}.json"'})
 
 
 @app.get("/api/figure-compositions/material-sources")

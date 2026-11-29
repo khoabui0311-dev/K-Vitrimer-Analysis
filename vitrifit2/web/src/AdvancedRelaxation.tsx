@@ -155,7 +155,7 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
         <label className="field">Session name<input value={name} maxLength={200} disabled={busy} placeholder="e.g. 120 °C reference" onChange={e=>setName(e.target.value)}/></label></div>
       {!runs.length&&<p className="hint">Save fits in Analysis to select pinned measurements here.</p>}
       {kind==="tts"?<>
-        <p className="hint">Select one fit per measured curve, one sample, ≥2 distinct temperatures, and the same model, component and plateau policy. Replicates are retained. Historical fits use their original masks.</p>
+        <p className="hint">Select one fit per measured curve, one sample, ≥2 distinct temperatures, and the same model, component and plateau policy. Replicates are retained. Historical fits use their original masks. Maximum 100,000 retained points across a new TTS session; no automatic downsampling.</p>
         <div style={{maxHeight:260,overflow:"auto"}}>{available.map(r=><label className="profile-analysis-row" key={r.id} style={{padding:"9px",fontSize:12}}>
           <input type="checkbox" checked={selected.includes(r.id)} disabled={busy||(!selected.includes(r.id)&&selected.length>=40)} onChange={e=>choose(r.id,e.target.checked)}/>{label(r)}</label>)}</div>
         <div className="controls"><label className="field">Reference fit<select value={reference} disabled={busy} onChange={e=>setReference(e.target.value)}>
@@ -169,7 +169,7 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
         <div className="controls"><label className="field">Time bins<input type="number" min={10} max={100} step={1} value={modes} disabled={busy} onChange={e=>setModes(Number(e.target.value))}/></label>
           <label className="field">Ridge regularization α<input type="number" min={1e-6} max={100} step="any" value={alpha} disabled={busy} onChange={e=>setAlpha(Number(e.target.value))}/></label>
           <label className="figure-check"><input type="checkbox" checked={tail} disabled={busy} onChange={e=>setTail(e.target.checked)}/>Estimate tail offset (heuristic)</label></div>
-        <p className="hint">Uses absolute measured modulus at the selected revision, not the nonlinear fit. Create separate saved sessions to inspect sensitivity to α or tail subtraction.</p>
+        <p className="hint">Uses absolute measured modulus at the selected revision, not the nonlinear fit. Create separate saved sessions to inspect sensitivity to α or tail subtraction. Compare α only with comparable sampling density and grid.</p>
       </>}
       <button className="primary" disabled={!ready||busy} onClick={create}>{busy?"Working…":"Compute and save session"}</button>
       {error&&<p className="warning" role="alert">{error}</p>}
