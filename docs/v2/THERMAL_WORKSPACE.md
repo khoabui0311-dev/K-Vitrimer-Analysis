@@ -103,3 +103,29 @@ The web form exposes this opt-in choice, restores it on revision and binds it to
 Verification recomputes the excluded-row metadata and refuses a mismatch. Source changes require a replot.
 Run the synthetic HTTP regression with `python validation/thermal_unit_binding_smoke.py` and the pure
 frontend tests with `node --test vitrifit2/web/src/thermalBinding.test.mjs`. Neither replaces real browser acceptance.
+
+## Declared measurement conditions (CL-13 proposal, not M1)
+
+`create_thermal_workspace_analysis(..., measurement_conditions={...})` (API field
+`measurement_conditions`) records conditions the user explicitly declares. They are pinned in the
+immutable config as `config.measurement_conditions` with `version: thermal_conditions_v1` and
+`source: user_declared`, and they change no computed value.
+
+| Method | Field | Rule |
+|---|---|---|
+| DMA `temperature_ramp` | `heating_rate_c_min` | finite number > 0, stored as float (°C/min) |
+| DMA | `frequency_hz` | finite number > 0, stored as float (Hz) |
+| DMA | `strain_amplitude_percent` | finite number > 0, stored as float (%), no upper bound imposed |
+| DMA | `deformation_mode` | one of `tension`, `compression`, `shear`, `single_cantilever`, `dual_cantilever`, `three_point_bending` (proposed list, owner/Codex to confirm) |
+| DSC `calorimetry` | `heating_cycle` | integer ≥ 1 (1 = first heating); 2 and 3 are distinct values, never pooled |
+
+- **Omitted means unknown.** An undeclared field is absent, never `null`, never a default. Records
+  without a declaration keep their exact historical config shape and still verify.
+- **No inference or inheritance.** Nothing is read from the trace or file name, and a revision does
+  not copy its parent's declaration; it declares again or stays unknown.
+- **Refused:** booleans, strings for numbers, zero/negative/NaN/±inf, unknown fields, fields of the
+  other method (DSC heating rate stays `scan_rate_c_min`), an empty or `null` object. A refusal
+  writes no record.
+- `verify` re-checks the stored declaration (version, source, rules, canonical form) before recomputing.
+- Not in this proposal: UI controls, comparability rules that use these fields, and any M1 registry
+  or adapter wiring.

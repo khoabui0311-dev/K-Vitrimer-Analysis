@@ -158,6 +158,71 @@ def _temperature_unit(unit):
     return unit
 
 
+# Explicitly user-declared measurement conditions (CL-13 proposal). They are
+# metadata pinned in the immutable config: never inferred from the trace,
+# never defaulted, never inherited by a revision, and they do not change any
+# computed value. Omitted fields stay unknown (absent), so records without a
+# declaration keep their exact historical config shape.
+CONDITIONS_VERSION = "thermal_conditions_v1"
+DEFORMATION_MODES = ("tension", "compression", "shear", "single_cantilever",
+                     "dual_cantilever", "three_point_bending")
+_POSITIVE_NUMBER_FIELDS = {
+    "temperature_ramp": ("heating_rate_c_min", "frequency_hz", "strain_amplitude_percent"),
+    "calorimetry": (),
+}
+_CONDITION_FIELDS = {
+    "temperature_ramp": _POSITIVE_NUMBER_FIELDS["temperature_ramp"] + ("deformation_mode",),
+    "calorimetry": ("heating_cycle",),
+}
+_CONDITIONS_UNDECLARED = object()
+
+
+def _measurement_conditions(conditions, method):
+    """Validate a declaration and return its canonical stored form."""
+    if not isinstance(conditions, dict) or not conditions:
+        raise ValueError("measurement_conditions must be a non-empty object of declared fields; "
+                         "omit it entirely when nothing is declared")
+    allowed = _CONDITION_FIELDS[method]
+    unknown = sorted(set(conditions) - set(allowed))
+    if unknown:
+        raise ValueError(f"measurement_conditions field(s) {', '.join(map(str, unknown))} do not apply "
+                         f"to this method; allowed: {', '.join(allowed)}")
+    out = {}
+    for key in allowed:
+        if key not in conditions:
+            continue  # unknown stays absent; never filled in
+        value = conditions[key]
+        if key in _POSITIVE_NUMBER_FIELDS[method]:
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value <= 0):
+                raise ValueError(f"{key} must be a finite positive number (omit it if unknown)")
+            out[key] = float(value)
+        elif key == "deformation_mode":
+            if not isinstance(value, str) or value not in DEFORMATION_MODES:
+                raise ValueError("deformation_mode must be one of " + ", ".join(DEFORMATION_MODES))
+            out[key] = value
+        elif key == "heating_cycle":
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError("heating_cycle must be a positive integer (1 = first heating); "
+                                 "omit it if unknown")
+            out[key] = value
+    return {"version": CONDITIONS_VERSION, "source": "user_declared", **out}
+
+
+def _stored_conditions(config, method):
+    """Re-check a stored declaration on every recompute; absent means unknown."""
+    if "measurement_conditions" not in config:
+        return
+    stored = config["measurement_conditions"]
+    if (not isinstance(stored, dict) or stored.get("version") != CONDITIONS_VERSION
+            or stored.get("source") != "user_declared"):
+        raise ValueError("Stored measurement conditions are not a recognised declaration")
+    fields = {k: v for k, v in stored.items() if k not in ("version", "source")}
+    canonical = _measurement_conditions(fields, method)
+    if json.dumps(canonical, sort_keys=True) != json.dumps(stored, sort_keys=True):  # 1 vs 1.0 too
+        raise ValueError("Stored measurement conditions are not in canonical declared form")
+
+
 TRAILING_EMPTY_MODES = ("refuse", "exclude")
 
 
@@ -283,6 +348,7 @@ def open_thermal_workspace_trace(store, measurement_id, file_id, *, columns,
 
 
 def _compute(raw, method, config):
+    _stored_conditions(config, method)
     if "temperature_unit" in config:
         declared = _temperature_unit(config["temperature_unit"])
         if config.get("temperature_conversion") != TEMPERATURE_UNITS[declared]:
@@ -327,7 +393,8 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
                                       heat_flow_unit="mW", scan_rate_c_min=None,
                                       onset_windows=None, midpoint_windows=None, parent_id=None,
                                       label=None, temperature_unit=_TEMPERATURE_UNDECLARED,
-                                      trailing_empty="refuse"):
+                                      trailing_empty="refuse",
+                                      measurement_conditions=_CONDITIONS_UNDECLARED):
     """Analyse one confirmed window as a NEW immutable record (never an update)."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
@@ -345,6 +412,8 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
         raise ValueError("scan_rate_c_min applies to DSC only")
     declared = None if temperature_unit is _TEMPERATURE_UNDECLARED else _temperature_unit(temperature_unit)
     effective = declared or "C"
+    conditions = (None if measurement_conditions is _CONDITIONS_UNDECLARED
+                  else _measurement_conditions(measurement_conditions, method))
     if parent_id is not None:
         with store._db() as db:
             parent = store._require(db, "v2_thermal_workspace_analyses", parent_id)
@@ -361,6 +430,8 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
               "numpy_version": np.__version__, "segmenter_version": SEGMENTER_VERSION}
     if declared is not None:
         config.update(temperature_unit=declared, temperature_conversion=TEMPERATURE_UNITS[declared])
+    if conditions is not None:  # written only when declared; never copied from a parent
+        config.update(measurement_conditions=conditions)
     if trailing_empty == "exclude":  # written only when chosen, so earlier records recompute identically
         config.update(trailing_empty="exclude", excluded_trailing_rows=_parse_trace(
             _file_for(store, measurement_id, file_id)[1], columns, method, effective,

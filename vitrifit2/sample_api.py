@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -76,6 +76,8 @@ class ThermalWorkspaceInput(ThermalTraceInput):
     midpoint_windows: ThermalMidpointInput | None = None
     parent_id: str | None = None
     label: str | None = Field(default=None, max_length=120)
+    # Strictly validated by the workflow (no coercion here): omitted = unknown.
+    measurement_conditions: dict[str, Any] | None = None
 
 
 class SpecimenInput(BaseModel):
@@ -335,7 +337,9 @@ def thermal_workspace_create(measurement_id: str, body: ThermalWorkspaceInput,
         onset_windows=None if body.onset_windows is None else body.onset_windows.model_dump(),
         midpoint_windows=None if body.midpoint_windows is None else body.midpoint_windows.model_dump(),
         parent_id=body.parent_id, label=body.label, trailing_empty=body.trailing_empty,
-        **({"temperature_unit": body.temperature_unit} if "temperature_unit" in body.model_fields_set else {}))
+        **({"temperature_unit": body.temperature_unit} if "temperature_unit" in body.model_fields_set else {}),
+        **({"measurement_conditions": body.measurement_conditions}
+           if "measurement_conditions" in body.model_fields_set else {}))
 
 
 @router.get("/measurements/{measurement_id}/thermal/workspace/analyses")
