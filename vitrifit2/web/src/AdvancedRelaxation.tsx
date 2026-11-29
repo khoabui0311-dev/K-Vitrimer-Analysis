@@ -19,7 +19,8 @@ type Base = {sources:Source[]; limitations:string[]};
 type TTS = Base & {schema:"v2-tts-1"; settings:{normalization:string; reference_run_id:string; reference_temperature_c:number;
   reference_tau_s:number; shift_method:string; overlap_method:string};
   curves:TTSCurve[]; overlaps:Pair[]};
-type Spectrum = Base & {schema:"v2-spectrum-1"; settings:{alpha:number;modes:number;subtract_tail:boolean};
+type Spectrum = Base & {schema:"v2-spectrum-1"; settings:{alpha:number;modes:number;subtract_tail:boolean;solver?:string};
+  solver_diagnostics?:{solver:string;relative_kkt_violation:number;kkt_tolerance:number;objective_normalized:number};
   tau_s:number[]; modal_weights_mpa:number[]; within_observed_time_window:boolean[];
   time_s:number[]; observed_mpa:number[]; reconstructed_mpa:number[]; residual_mpa:number[];
   retained_row_indices:number[]; estimated_plateau_mpa:number; relative_rmse:number;
@@ -79,6 +80,7 @@ function SpectrumResult({r}:{r:Spectrum}) {
       <div><strong>{fmt(r.weighted_geometric_tau_s)} s</strong><small>Modal-weighted geometric τ</small></div>
       <div><strong>{fmt(r.estimated_plateau_mpa)} MPa</strong><small>Estimated tail offset</small></div></div>
     <p className="hint">α = {r.settings.alpha}; {r.settings.modes} bins; tail subtraction: {r.settings.subtract_tail?"heuristic enabled":"off"}.</p>
+    {r.solver_diagnostics?<p className="hint">Solver: augmented nonnegative least squares · relative numerical optimality violation {fmt(r.solver_diagnostics.relative_kkt_violation)} (limit {fmt(r.solver_diagnostics.kkt_tolerance)}). This checks optimization, not physical model validity.</p>:<p className="hint">Historical saved spectrum (legacy solver; numerical optimality diagnostics were not recorded). Reopen without recalculating, or save a new analysis to compare.</p>}
     <h3>Discrete relaxation spectrum</h3>
     {plot([{x:r.tau_s,y:r.modal_weights_mpa,type:"bar",name:"Modal weights",
       marker:{color:r.within_observed_time_window.map(v=>v?"#285bb1":"#c5cdd9")}}],"Relaxation time τ (s)","Modal weight (MPa)")}

@@ -109,6 +109,8 @@ def test_spectrum_mpa_reconstruction_nonnegative_and_regularization(tmp_path):
     assert min(report["modal_weights_mpa"])>=0
     assert report["estimated_plateau_mpa"]==0
     assert report["relative_rmse"] < .005
+    assert report["settings"]["solver"] == "scipy_nnls_augmented_v1"
+    assert report["solver_diagnostics"]["relative_kkt_violation"] <= report["solver_diagnostics"]["kkt_tolerance"]
     assert report["weighted_geometric_tau_s"]==pytest.approx(100,rel=.12)
     t=np.array(report["time_s"]); tau=np.array(report["tau_s"])
     predicted=np.exp(-t[:,None]/tau[None,:]) @ report["modal_weights_mpa"]

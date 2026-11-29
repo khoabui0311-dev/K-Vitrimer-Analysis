@@ -204,7 +204,7 @@ def _advanced_compatibility(kind, sessions):
                 base=reports[0]
                 if any(r["settings"]!=base["settings"] or not np.array_equal(r["tau_s"],base["tau_s"])
                        for r in reports[1:]):
-                    raise ValueError("Discrete weights require identical tau grid, alpha and tail policy; use separate panels otherwise")
+                    raise ValueError("Discrete weights require identical tau grid, alpha, solver and tail policy; use separate panels otherwise")
     return reports
 
 
@@ -350,7 +350,8 @@ def _draw(ax,panel,sources,style):
                 t=r["time_s"];xs.append(t)
                 _series(ax,t,r["observed_mpa"],label+" (measured)",i,style)
                 cfg=r["settings"]
-                recon_label=f"{label} (α={cfg['alpha']:g}, n={cfg['modes']}, tail {'on' if cfg['subtract_tail'] else 'off'})"
+                solver_note = ", NNLS" if cfg.get("solver") == "scipy_nnls_augmented_v1" else ""
+                recon_label=f"{label} (α={cfg['alpha']:g}, n={cfg['modes']}, tail {'on' if cfg['subtract_tail'] else 'off'}{solver_note})"
                 # A marker-only reconstruction respects retained gaps.
                 ax.plot(t,r["reconstructed_mpa"],"+",color=V1_PALETTE[i%len(V1_PALETTE)],
                         label=recon_label,markersize=_validated_number(style,"pub_rel_ms",3,1,15))
