@@ -6,6 +6,7 @@ import RelaxationImport from "./RelaxationImport";
 import SampleNotes from "./SampleNotes";
 import FitReliability from "./FitReliability";
 import AdvancedRelaxation from "./AdvancedRelaxation";
+import FigureComposer from "./FigureComposer";
 import { api, apiBlob, errorMessage } from "./api";
 
 type Item = { id: string; name: string };
@@ -28,8 +29,8 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
-type Tab = "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "Comparison" | "Figure Studio";
-const tabs: Tab[] = ["Library", "Sample Profile", "Preparation", "Analysis", "Reliability", "Advanced Relaxation", "Comparison", "Figure Studio", "Notes"];
+type Tab = "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "Comparison" | "Figure Studio" | "Multi-panel Studio";
+const tabs: Tab[] = ["Library", "Sample Profile", "Preparation", "Analysis", "Reliability", "Advanced Relaxation", "Comparison", "Figure Studio", "Multi-panel Studio", "Notes"];
 const initialStyle: Record<string, unknown> = {
   pub_preset: "ACS/RSC Single-Column (85 x 75 mm)", pub_w: 8.5, pub_h: 7.5,
   pub_relfont_family: "Arial", pub_rel_lbl_sz: 12, pub_rel_num_sz: 10,
@@ -519,6 +520,7 @@ export default function App() {
           tab==="Analysis"?"Fit individual curves or entire experiments and preserve each analysis revision":
           tab==="Reliability"?"Inspect optimizer evidence, residuals, uncertainty and controlled window sensitivity":
           tab==="Advanced Relaxation"?"Explore TTS master curve candidates and regularized relaxation spectra":
+          tab==="Multi-panel Studio"?"Compose publication-ready panels from pinned fits and advanced relaxation sessions":
           tab==="Comparison"?"Compare samples at matching temperatures and across kinetic windows":
           "Save publication styles without changing the original v1 rendering standards"}</p>
         {error&&<div className="error"><strong>Action failed:</strong> {error}<button onClick={()=>setError("")}>×</button></div>}
@@ -673,6 +675,7 @@ export default function App() {
               <td>{s.warning||"Fit available"}</td></tr>)}</tbody>
           </table>}
         </section>}
+        {tab==="Multi-panel Studio"&&<FigureComposer runs={runs} presets={presets}/>}
         {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>
           <p className="muted">Select saved analyses, preview your settings, and save a figure to export with its source revisions.</p>
           {figureKind==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">

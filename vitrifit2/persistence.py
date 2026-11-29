@@ -136,6 +136,20 @@ class VitriFitStore:
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, settings_json TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS figure_compositions (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, design_json TEXT NOT NULL,
+                provenance_json TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS figure_composition_runs (
+                figure_id TEXT NOT NULL REFERENCES figure_compositions(id),
+                run_id TEXT NOT NULL REFERENCES analysis_runs(id),
+                PRIMARY KEY(figure_id, run_id)
+            );
+            CREATE TABLE IF NOT EXISTS figure_composition_sessions (
+                figure_id TEXT NOT NULL REFERENCES figure_compositions(id),
+                session_id TEXT NOT NULL REFERENCES advanced_relaxation(id),
+                PRIMARY KEY(figure_id, session_id)
+            );
             CREATE TABLE IF NOT EXISTS saved_figures (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL,
                 run_ids_json TEXT NOT NULL, preset_id TEXT REFERENCES figure_presets(id),
@@ -541,6 +555,39 @@ class VitriFitStore:
                     "preset_id": row["preset_id"],
                     "overrides": json.loads(row["overrides_json"]),
                     "composition": composition}
+
+    def save_figure_composition(self, name: str, design: dict, provenance: dict) -> dict:
+        """Freeze a validated composition and retain foreign-key provenance."""
+        if not name.strip():
+            raise ValueError("Figure project name is required")
+        key, timestamp = _id(), _now()
+        with self._db() as db:
+            db.execute("INSERT INTO figure_compositions VALUES (?,?,?,?,?)",
+                       (key, name.strip(), _json(design), _json(provenance), timestamp))
+            for run_id in sorted(set(provenance["run_ids"])):
+                db.execute("INSERT INTO figure_composition_runs VALUES (?,?)", (key, run_id))
+            for session_id in sorted(set(provenance["session_ids"])):
+                db.execute("INSERT INTO figure_composition_sessions VALUES (?,?)", (key, session_id))
+        return self.get_figure_composition(key)
+
+    def get_figure_composition(self, key: str) -> dict:
+        with self._db() as db:
+            row = self._require(db, "figure_compositions", key)
+            stale = [r["run_id"] for r in db.execute("""
+                SELECT src.run_id FROM figure_composition_runs src
+                JOIN analysis_runs a ON a.id=src.run_id
+                JOIN curves c ON c.id=a.curve_id
+                WHERE src.figure_id=? AND a.revision_id!=c.active_revision_id
+                ORDER BY src.run_id""", (key,))]
+            return {"id": key, "name": row["name"], "created_at": row["created_at"],
+                    "design": json.loads(row["design_json"]),
+                    "provenance": json.loads(row["provenance_json"]),
+                    "stale_run_ids": stale}
+
+    def list_figure_compositions(self) -> list[dict]:
+        with self._db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT id,name,created_at FROM figure_compositions ORDER BY created_at DESC,id DESC")]
 
     # Read-only library queries for the browser UI.
     def list_projects(self) -> list[dict]:
