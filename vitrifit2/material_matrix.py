@@ -17,8 +17,11 @@ from .sample_manifest import export_sample_analysis_manifest
 from .persistence import _id, _json, _now
 from .rheology_workflow import _ensure_analysis_schema
 from .sample_profile import get_measurement_file
+from .material_relaxation import (load_relaxation_source, relaxation_rows,
+                                  arrhenius_groups, verify_relaxation_source, RELAXATION_LIMITS)
 
 FORMAT = "vitrifit2-material-matrix-v1"
+MIXED_FORMAT = "vitrifit2-material-matrix-v2"
 SUPPORTED = {
     "DMA": ("temperature_ramp", "thermal_csv_v1"),
     "DSC": ("calorimetry", "thermal_csv_v1"),
@@ -39,10 +42,11 @@ def _finite(value):
             and math.isfinite(value))
 
 
-def _validate_settings(analysis_ids, targets, tolerance):
-    if (not isinstance(analysis_ids, (list, tuple)) or not 1 <= len(analysis_ids) <= 40
-            or any(not isinstance(a, str) or not a.strip() for a in analysis_ids)
-            or len(set(analysis_ids)) != len(analysis_ids)):
+def _validate_settings(analysis_ids, targets, tolerance, run_ids=()):
+    if (not isinstance(analysis_ids, (list, tuple)) or not isinstance(run_ids, (list, tuple))
+            or not 1 <= len(analysis_ids)+len(run_ids) <= 40
+            or any(not isinstance(a, str) or not a.strip() for a in (*analysis_ids, *run_ids))
+            or len(set((*analysis_ids, *run_ids))) != len(analysis_ids)+len(run_ids)):
         raise ValueError("Select 1–40 distinct saved analysis IDs")
     if (not isinstance(targets, (list, tuple)) or not 1 <= len(targets) <= 4
             or any(not _finite(t) or not -273.15 < t <= 2000 for t in targets)
@@ -175,6 +179,11 @@ def _ensure_schema(store):
           analysis_id TEXT NOT NULL REFERENCES v2_measurement_analyses(id),
           PRIMARY KEY(matrix_id, analysis_id)
         );
+        CREATE TABLE IF NOT EXISTS v2_material_matrix_relaxation_sources (
+          matrix_id TEXT NOT NULL REFERENCES v2_material_matrices(id),
+          run_id TEXT NOT NULL REFERENCES analysis_runs(id),
+          PRIMARY KEY(matrix_id, run_id)
+        );
         CREATE TRIGGER IF NOT EXISTS v2_material_matrix_no_update
           BEFORE UPDATE ON v2_material_matrices
           BEGIN SELECT RAISE(ABORT, 'Material matrix snapshots are immutable'); END;
@@ -184,10 +193,13 @@ def _ensure_schema(store):
         """)
 
 
-def create_material_matrix(store, name, analysis_ids, target_temperatures_c, tolerance_c):
+def create_material_matrix(store, name, analysis_ids, target_temperatures_c, tolerance_c, *,
+                           relaxation_run_ids=(), derive_arrhenius=False):
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 200:
         raise ValueError("A matrix name of 1–200 characters is required")
-    _validate_settings(analysis_ids, target_temperatures_c, tolerance_c)
+    _validate_settings(analysis_ids, target_temperatures_c, tolerance_c, relaxation_run_ids)
+    if not isinstance(derive_arrhenius, bool) or (derive_arrhenius and not relaxation_run_ids):
+        raise ValueError("Arrhenius requires an explicit relaxation selection and confirmation")
     targets = [float(t) for t in target_temperatures_c]
     tolerance = float(tolerance_c)
     sources, rows, measurements = [], [], set()
@@ -200,15 +212,35 @@ def create_material_matrix(store, name, analysis_ids, target_temperatures_c, tol
         measurements.add(source["measurement_id"])
         rows.extend(_rows(source, targets, tolerance))
         sources.append({k: v for k, v in source.items() if k != "results"})
+    curves = set()
+    for run_id in relaxation_run_ids:
+        source, run, revision = load_relaxation_source(store, run_id)
+        if source["curve_id"] in curves:
+            raise ValueError("Select one saved fit per measured relaxation curve")
+        curves.add(source["curve_id"])
+        rows.extend(relaxation_rows(source, run, revision))
+        sources.append(source)
     report = {"id": _id(), "name": name.strip(), "created_at": _now(), "format": FORMAT,
               "target_temperatures_c": targets, "tolerance_c": tolerance,
               "sources": sources, "rows": rows, "limitations": LIMITATIONS}
+    if relaxation_run_ids:
+        report.update(format=MIXED_FORMAT, limitations=[LIMITATIONS[0].replace("No replicate pooling", "No automatic property-row replicate pooling"), *LIMITATIONS[1:], *RELAXATION_LIMITS],
+                      derive_arrhenius=derive_arrhenius,
+                      kinetic_groups=arrhenius_groups(sources, rows) if derive_arrhenius else [])
     _ensure_schema(store)
     with store._db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        for source in sources:
+            if source.get("source_kind") == "relaxation":
+                cur = store._require(db, "curves", source["curve_id"])
+                if (cur["active_revision_id"] == source["revision_id"]) != source["is_current_at_save"]:
+                    raise ValueError("A selected relaxation revision changed while saving; review and retry")
         db.execute("INSERT INTO v2_material_matrices VALUES (?,?,?,?)",
                    (report["id"], report["name"], report["created_at"], _json(report)))
         db.executemany("INSERT INTO v2_material_matrix_sources VALUES (?,?)",
                        [(report["id"], a) for a in analysis_ids])
+        db.executemany("INSERT INTO v2_material_matrix_relaxation_sources VALUES (?,?)",
+                       [(report["id"], r) for r in relaxation_run_ids])
     return report
 
 
@@ -224,6 +256,9 @@ def get_material_matrix(store, matrix_id):
     with store._db() as db:
         report = json.loads(store._require(db, "v2_material_matrices", matrix_id)["snapshot_json"])
     for source in report["sources"]:
+        if source.get("source_kind") == "relaxation":
+            verify_relaxation_source(store, source)
+            continue
         content = get_measurement_file(store, source["source_file_id"])
         if hashlib.sha256(content).hexdigest() != source["source_sha256"]:
             raise IOError("Saved material matrix source integrity check failed")
@@ -245,9 +280,13 @@ def material_matrix_csv(report):
                      "source_file_id", "source_filename", "source_sha256", "source_byte_count")
     row_keys = ("analysis_id", "metric", "label", "unit", "value", "status", "target_temperature_c",
                 "actual_temperature_c", "temperature_offset_c", "observation_index", "detail")
+    mixed = report["format"] == MIXED_FORMAT
+    extended = ("source_kind", "revision_id", "run_sha256", "revision_sha256", "tau_definition", "model",
+                "kinetic_eligibility_json", "fit_flags_json", "is_current_at_save", "fit_evidence_summary_json",
+                "kinetic_group_id", "kinetic_group_json") if mixed else ()
     writer = csv.writer(buffer)
     writer.writerow(("matrix_id", "matrix_name", "matrix_created_at", "dma_tolerance_c",
-                     *metadata_keys, "conditions_json", "config_json", "specimen_metadata_json", *row_keys))
+                     *metadata_keys, "conditions_json", "config_json", "specimen_metadata_json", *row_keys, *extended))
     sources = {s["analysis_id"]: s for s in report["sources"]}
     for row in report["rows"]:
         source = sources[row["analysis_id"]]
@@ -255,5 +294,29 @@ def material_matrix_csv(report):
                   *(source[k] for k in metadata_keys), _json(source["measurement_conditions"]),
                   _json(source["config"]), _json(source["specimen_metadata"]),
                   *(row[k] for k in row_keys)]
+        if mixed:
+            fields.extend([source.get("source_kind", "specimen"), source.get("revision_id"), source.get("run_sha256"),
+                           source.get("revision_sha256"), source.get("tau_definition"), source.get("model"),
+                           _json(source.get("kinetic_eligibility")), _json(source.get("fit_flags")), source.get("is_current_at_save"),
+                           _json(source.get("fit_reliability")), None, None])
         writer.writerow([_spreadsheet_text(v) for v in fields])
+    if mixed:
+        for group in report["kinetic_groups"]:
+            for metric, label, unit, value in (
+                ("arrhenius_ea", "Apparent Arrhenius Ea", "kJ/mol", group["ea_kj_mol"]),
+                ("arrhenius_r2_means", "R² (temperature means)", "1", group["r2_regression"]),
+                ("arrhenius_r2_observations", "R² (individual observations)", "1", group["r2_observations"]),
+                ("arrhenius_ci95_lower", "Ea conditional CI95 lower", "kJ/mol", (group["ea_ci95_kj_mol"] or [None,None])[0]),
+                ("arrhenius_ci95_upper", "Ea conditional CI95 upper", "kJ/mol", (group["ea_ci95_kj_mol"] or [None,None])[1]),
+            ):
+                metadata = {**group, "technique": "Stress relaxation", "method": "Arrhenius", "algorithm_version": group["policy"]}
+                metric_row = {"metric": metric, "label": label, "unit": unit, "value": value,
+                              "status": "available" if value is not None else group["status"] if group["status"] != "available" else "not_determined",
+                              "detail": group["warning"]}
+                fields = [report["id"], report["name"], report["created_at"], report["tolerance_c"],
+                          *(metadata.get(k) for k in metadata_keys), _json(group["measurement_conditions"]),
+                          _json(group["config"]), "{}", *(metric_row.get(k) for k in row_keys),
+                          "kinetic_group", None, None, None, group["tau_definition"], group["model"],
+                          None, None, None, None, group["group_id"], _json(group)]
+                writer.writerow([_spreadsheet_text(v) for v in fields])
     return buffer.getvalue().encode("utf-8")

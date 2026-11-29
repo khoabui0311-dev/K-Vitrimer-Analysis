@@ -47,3 +47,43 @@ are not embedded; retain a full workspace backup for reproducibility.
 Endpoints: `POST /api/material-matrices`, `GET /api/material-matrices`,
 `GET /api/material-matrices/{id}`, and `/export.csv` or `/export.json`
 under the saved ID. No rewrite or delete endpoint is provided.
+
+## Stress relaxation and optional apparent Arrhenius kinetics (v2 snapshots)
+
+The Material Matrix source catalog additionally lists saved stress-relaxation
+fits by exact measured temperature, model, relaxation-time definition and
+current/historical revision. These are sample-level curves, not fabricated
+specimen identities. Select one fit per measured curve, up to 40 total mixed
+sources. The original specimen-only v1 snapshot and CSV format are unchanged.
+
+- Fitted τ (model/component/plateau and exact fit configuration define separate
+  property rows), single-KWW β, R² and a saved model plateau when available.
+  A fitted plateau is not validated equilibrium or rubbery modulus. Recorded
+  first/last retained moduli and elapsed observation span are distinct metrics.
+- First-retained-observation-relative 1/e interval: uses the existing crossing
+  calculation, only a unique downward crossing, with linear interpolation of
+  the bracketing retained observations. The original row bracket and any gap
+  from excluded points are disclosed. This is not fitted τ or an extrapolation.
+- Optional Arrhenius regression requires explicit user confirmation that
+  selected experiments are comparable; changing the selection clears that
+  confirmation. Select only the intended temperature window. Separate groups by
+  sample ID, model, τ definition, entire saved fit configuration and exact
+  recorded conditions. Missing condition metadata is explicitly disclosed;
+  a user confirmation is not independent scientific validation.
+- No stale-at-save, unresolved multi-mode, out-of-window, unverified model /
+  time origin / plateau, or observation/revision-mismatched τ enters kinetics.
+  A flagged fitted τ remains visible as a stored result, with an exclusion
+  reason; other quality warnings remain in source details for scientific review.
+- Require >=3 distinct eligible stored temperatures. Use
+  `equal_temperature_mean_ln_tau_v1`: one mean log-time per exact temperature,
+  equal weights, with conditional 95% regression CI (df = distinct temperatures
+  - 2), separate R² on means and individual points, included/excluded runs and
+  the measured temperature range. No extrapolation or inferred mechanism.
+  CI does not propagate individual fit uncertainty. Zero-width CI is not certainty.
+- Freeze the exact run and pinned revision digests in addition to original raw
+  SHA-256, configuration, recorded conditions, fit evidence summary and both
+  eligibility and grouped results. Re-trimming later does not change a saved
+  matrix, but raw/analysis/revision tampering blocks reopening/export.
+- V2 mixed CSV appends source provenance columns and group-result rows
+  (Ea, CI endpoints, R² diagnostics, full group JSON including run IDs).
+  JSON contains the complete new snapshot. No silent retrofit of old matrices.
