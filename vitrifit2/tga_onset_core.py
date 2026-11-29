@@ -25,6 +25,7 @@ a human ``reason``; no number is reported for a refused quantity.
 from __future__ import annotations
 
 import math
+import re
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from numbers import Integral
@@ -32,13 +33,21 @@ from typing import Any, Mapping, Sequence
 
 ONSET_DEFINITION_ID = "tga_onset_tangent_intersection_v1"
 DTG_DEFINITION_ID = "tga_dtg_three_point_v1"
-ALGORITHM_VERSION = "cl14-core-1"
+ALGORITHM_VERSION = "cl14-core-2"
 
 MIN_ONSET_WINDOW_POINTS = 4
 MIN_DTG_WINDOW_POINTS = 5
 KELVIN_OFFSET = Fraction("273.15")
 TEMPERATURE_UNITS = ("C", "K")
 MASS_UNITS = ("mg", "percent")
+
+# Accepted decimal text: ASCII digits, one optional dot, optional exponent. No
+# underscores, thousands separators, comma decimals, non-ASCII digits or words.
+_DECIMAL_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+MAX_NUMBER_TEXT_LENGTH = 64
+# Resource bound, not a scientific limit: |decimal exponent| above this is refused
+# before an exact rational is built (binary64 itself spans roughly 1e-324..1e308).
+MAX_ABS_DECIMAL_EXPONENT = 400
 
 # Validity rule for the two-window onset as frozen in CL-11 v2. CX-15 proposes a
 # stricter interval for the max-DTG onset (after baseline end, before the peak);
@@ -72,8 +81,10 @@ def exact_number(value: Any, what: str = "value") -> Fraction:
     """Convert one observation to an exact rational, refusing anything ambiguous.
 
     Accepted: int, Fraction, finite Decimal, finite float (taken by its shortest
-    decimal repr) and decimal text with a dot decimal separator. Refused: bool,
-    None, NaN/inf, empty or comma-decimal text and any other type.
+    decimal repr) and plain decimal text (ASCII digits, optional dot, optional
+    exponent). Refused: bool, None, NaN/inf, empty text, comma decimals,
+    underscores, thousands separators, non-ASCII digits, any other type, and a
+    decimal exponent beyond +/-MAX_ABS_DECIMAL_EXPONENT (resource bound).
     """
     if isinstance(value, bool) or value is None:
         raise _Refusal("invalid_number", f"{what}: {value!r} is not a number")
@@ -88,17 +99,32 @@ def exact_number(value: Any, what: str = "value") -> Fraction:
     if isinstance(value, Decimal):
         if not value.is_finite():
             raise _Refusal("nonfinite", f"{what}: {value!r} is not finite")
-        return Fraction(value)
+        return _bounded_decimal(value, what)
     if isinstance(value, str):
         text = value.strip()
+        if text.lower().lstrip("+-") in ("nan", "snan", "inf", "infinity"):
+            raise _Refusal("nonfinite", f"{what}: {value!r} is not finite")
+        if len(text) > MAX_NUMBER_TEXT_LENGTH or not _DECIMAL_TEXT.fullmatch(text):
+            raise _Refusal(
+                "invalid_number",
+                f"{what}: {value!r} is not plain dot-decimal text (ASCII digits, optional dot and exponent; "
+                "no underscores, thousands separators or comma decimals)",
+            )
         try:
             dec = Decimal(text)
-        except InvalidOperation:
+        except InvalidOperation:  # pragma: no cover - the grammar above already excludes this
             raise _Refusal("invalid_number", f"{what}: {value!r} is not a dot-decimal number") from None
-        if not dec.is_finite():
-            raise _Refusal("nonfinite", f"{what}: {value!r} is not finite")
-        return Fraction(dec)
+        return _bounded_decimal(dec, what)
     raise _Refusal("invalid_number", f"{what}: unsupported type {type(value).__name__}")
+
+
+def _bounded_decimal(dec: Decimal, what: str) -> Fraction:
+    if dec != 0 and abs(dec.adjusted()) > MAX_ABS_DECIMAL_EXPONENT:
+        raise _Refusal(
+            "number_out_of_range",
+            f"{what}: decimal exponent {dec.adjusted()} outside +/-{MAX_ABS_DECIMAL_EXPONENT}",
+        )
+    return Fraction(dec)
 
 
 def _series(values: Sequence[Any], what: str) -> list[Fraction]:
@@ -126,8 +152,20 @@ def _temperatures_c(temperature: Sequence[Any], unit: Any) -> tuple[list[Fractio
     t = _series(temperature, "temperature")
     if unit == "K":
         t = [v - KELVIN_OFFSET for v in t]
-        return t, {"declared_unit": "K", "conversion": "T_C = T_K - 273.15"}
-    return t, {"declared_unit": "C", "conversion": "none"}
+        info = {"declared_unit": "K", "conversion": "T_C = T_K - 273.15"}
+    else:
+        info = {"declared_unit": "C", "conversion": "none"}
+    # Absolute temperature must be strictly positive: T_C > -273.15 (T_K > 0).
+    # Checked on every row before any window or calculation (CX review 7263040716).
+    for i, v in enumerate(t):
+        if not v > -KELVIN_OFFSET:
+            shown = temperature[i]
+            raise _Refusal(
+                "temperature_not_above_absolute_zero",
+                f"temperature[{i}] = {shown!r} {unit} is at or below absolute zero",
+                row=i,
+            )
+    return t, info
 
 
 def _mass(mass: Sequence[Any], unit: Any, percent_reference_mg: Any) -> tuple[list[Fraction], dict[str, str]]:

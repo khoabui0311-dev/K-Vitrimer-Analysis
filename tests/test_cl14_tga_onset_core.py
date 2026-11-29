@@ -355,4 +355,78 @@ def test_refusal_never_reports_a_number_and_result_is_json_safe():
 def test_module_has_no_app_or_numpy_dependency():
     src = (Path(__file__).resolve().parents[1] / "vitrifit2" / "tga_onset_core.py").read_text()
     imports = [ln.split()[1] for ln in src.splitlines() if ln.startswith(("import ", "from "))]
-    assert set(imports) <= {"__future__", "math", "decimal", "fractions", "numbers", "typing"}, imports
+    assert set(imports) <= {"__future__", "math", "re", "decimal", "fractions", "numbers", "typing"}, imports
+
+
+# ------------------------------------- CX review 7263040716: absolute zero, grammar
+
+def _shift(values, delta):
+    return [str(Decimal(v) + Decimal(delta)) for v in values]
+
+
+@pytest.mark.parametrize("unit,delta", [("C", "-1000"), ("K", "-1000")])
+def test_trace_below_absolute_zero_refused_in_both_methods(unit, delta):
+    t, m, g = main_series()
+    t = _shift(t, delta)  # 100..>=0 C  ->  -900.. C (or K): physically impossible
+    r = tga_onset_two_window(t, m, g, baseline_rows=(0, 11), loss_rows=(13, 16), temperature_unit=unit, mass_unit="mg")
+    assert not r["valid"] and r["code"] == "temperature_not_above_absolute_zero"
+    assert "onset_temperature_c" not in r and "onset_candidate_c" not in r
+    r = tga_dtg_three_point(t, m, g, window_rows=(12, 21), temperature_unit=unit, mass_unit="mg", tie_relative_tolerance=RTOL)
+    assert not r["valid"] and r["code"] == "temperature_not_above_absolute_zero"
+    assert "peak_temperature_c" not in r and "dtg_min" not in r and "derivatives" not in r
+
+
+@pytest.mark.parametrize("unit,value,ok", [
+    ("C", "-273.15", False), ("C", "-273.16", False), ("C", "-273.149", True),
+    ("K", "0", False), ("K", "-0.001", False), ("K", "0.001", True),
+])
+def test_absolute_zero_threshold_on_any_row(unit, value, ok):
+    t, m, g = main_series()
+    if unit == "K":
+        t = _shift(t, "273.15")
+    t = list(t); t[22] = value  # a row outside every window still makes the trace impossible
+    r = tga_onset_two_window(t, m, g, baseline_rows=(0, 11), loss_rows=(13, 16), temperature_unit=unit, mass_unit="mg")
+    if ok:
+        assert r["valid"] and r["onset_temperature_c"] == F(36510, 103)
+    else:
+        assert not r["valid"] and r["code"] == "temperature_not_above_absolute_zero" and r["row"] == 22
+
+
+def test_legitimate_subzero_celsius_trace_stays_valid():
+    t, m, g = main_series()
+    t = _shift(t, "-300")  # -200 C .. : cold but physical
+    r = tga_onset_two_window(t, m, g, baseline_rows=(0, 11), loss_rows=(13, 16), temperature_unit="C", mass_unit="mg")
+    assert r["valid"] and r["onset_temperature_c"] == F(36510, 103) - 300
+    d = tga_dtg_three_point(t, m, g, window_rows=(12, 21), temperature_unit="C", mass_unit="mg", tie_relative_tolerance=RTOL)
+    assert d["valid"] and d["peak_temperature_c"] == F(80) and d["peak_row"] == 14
+
+
+@pytest.mark.parametrize("text", [
+    "1_0", "1_000.5", "1,000.5", "1 000", "9,60", "1.2.3", "0x10", "1e", "e5", ".", "+", "--1",
+    "١٢", "１", "1e5_0", "NaN", "sNaN", "-Infinity", "inf", "", "   ",
+])
+def test_number_text_grammar_is_strict(text):
+    with pytest.raises(Exception) as info:
+        exact_number(text)
+    assert getattr(info.value, "code", None) in ("invalid_number", "nonfinite")
+
+
+@pytest.mark.parametrize("text,value", [
+    ("10", F(10)), ("-2.5", F(-5, 2)), ("+.5", F(1, 2)), ("5.", F(5)), ("1E3", F(1000)), (" 1e-9 ", F(1, 10**9)),
+])
+def test_plain_decimal_text_still_accepted(text, value):
+    assert exact_number(text) == value
+
+
+@pytest.mark.parametrize("bad", ["1e401", "1e-401", Decimal("1e999999"), "9" * 65])
+def test_out_of_range_or_oversized_number_text_refused(bad):
+    with pytest.raises(Exception) as info:
+        exact_number(bad)
+    assert getattr(info.value, "code", None) in ("number_out_of_range", "invalid_number")
+
+
+def test_underscore_number_in_trace_refused_by_public_methods():
+    t, m, g = main_series()
+    m = list(m); m[14] = "9_6"
+    r = tga_onset_two_window(t, m, g, baseline_rows=(0, 11), loss_rows=(13, 16), temperature_unit="C", mass_unit="mg")
+    assert not r["valid"] and r["code"] == "invalid_number"
