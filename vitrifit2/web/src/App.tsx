@@ -11,6 +11,7 @@ import MaterialMatrix from "./MaterialMatrix";
 import NetworkDensity from "./NetworkDensity";
 import Actuation from "./Actuation";
 import KineticPrediction from "./KineticPrediction";
+import KineticWindows from "./KineticWindows";
 import { api, apiBlob, errorMessage } from "./api";
 import { curveDisplayData, curveDisplayFromSettings, type CurveDisplay } from "./comparisonCurveDisplay";
 
@@ -670,6 +671,7 @@ export default function App() {
             <p>Recalculates the saved kinetic selection from pinned relaxation times and settings, not unsaved edits. Includes excluded observations, temperature means (when applicable), model-line coordinates, and fit diagnostics. Stale fits are refused.</p>
           </div>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&<KineticPrediction key={activeComparisonId} comparisonId={activeComparisonId}/>}
+          {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&<KineticWindows key={activeComparisonId} comparisonId={activeComparisonId}/>}
           <div className="run-list">{runs.map(r=><label key={r.id} className={"run-item "+(r.is_current?"":"stale")}>
             <input type="checkbox" checked={selectedRuns.includes(r.id)} onChange={e=>{
               setComparison(null);setSelectedRuns(a=>e.target.checked?[...a,r.id]:a.filter(x=>x!==r.id));}}/>

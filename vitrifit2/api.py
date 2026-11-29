@@ -22,6 +22,7 @@ from .comparison_export import comparison_csv
 from .comparison_points import comparison_points_csv
 from .kinetic_plot_export import kinetic_plot_csv
 from .kinetic_prediction import prediction_catalog, predict_saved_kinetics, prediction_csv
+from .kinetic_windows import compare_saved_windows, windows_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
@@ -451,6 +452,25 @@ def export_kinetic_prediction(comparison_id: str, req: KineticPredictionRequest,
     return Response(prediction_csv(report).encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="vitrifit-kinetic-prediction.csv"',
                              "Cache-Control":"no-store"})
+
+
+class KineticWindowsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sample_id: str
+    windows: list = Field(min_length=2, max_length=6)
+
+
+@app.post("/api/comparisons/{comparison_id}/kinetic-windows")
+def kinetic_windows(comparison_id: str, req: KineticWindowsRequest, store: VitriFitStore = Depends(get_store)):
+    return compare_saved_windows(store, comparison_id, **req.model_dump())
+
+
+@app.post("/api/comparisons/{comparison_id}/kinetic-windows.csv")
+def export_kinetic_windows(comparison_id: str, req: KineticWindowsRequest, store: VitriFitStore = Depends(get_store)):
+    report = compare_saved_windows(store, comparison_id, **req.model_dump())
+    return Response(windows_csv(report).encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="vitrifit-kinetic-windows.csv"',
+                             "Cache-Control": "no-store"})
 
 
 @app.get("/api/figure-templates")
