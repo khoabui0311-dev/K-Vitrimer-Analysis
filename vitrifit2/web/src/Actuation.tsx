@@ -2,6 +2,7 @@ import {useEffect,useState} from "react";
 import Plot from "react-plotly.js";
 import type {Data} from "plotly.js";
 import {api,errorMessage} from "./api";
+import ActuationStability from "./ActuationStability";
 
 const base="/actuation";
 type SourceFile={file_id:string;filename:string;sha256:string};
@@ -381,5 +382,6 @@ export default function Actuation(){
           {f==="csv"?"Download cycles CSV":f==="trace.csv"?"Download normalized trace CSV":"Download full JSON"}</a>)}</div>
       </>}
     </fieldset>
+    <ActuationStability history={history}/>
   </section>;
 }

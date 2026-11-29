@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import math
+import re
 
 import numpy as np
 
@@ -39,6 +40,22 @@ LIMITATIONS = [
 
 def _finite(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+# Mode is free-text instrument/measurement metadata. Detect physics-bearing
+# words rather than exact labels; a record containing both families is not
+# evidence that either adapter's modulus interpretation is safe.
+_SHEAR_WORDS = re.compile(r"\b(?:shear(?:ing|ed)?|torsion(?:al)?|twist(?:ing|ed)?)\b", re.IGNORECASE)
+_EXTENSION_WORDS = re.compile(
+    r"\b(?:tens(?:ion|ile)|compress(?:ion|ive)|bend(?:ing)?|flex(?:ure|ural)|"
+    r"extens(?:ion|ional)|elongat(?:ion|ional))\b", re.IGNORECASE)
+
+
+def _mode_families(mode):
+    if not isinstance(mode,str):
+        return False,False
+    mode=mode.replace("_"," ")
+    return bool(_SHEAR_WORDS.search(mode)),bool(_EXTENSION_WORDS.search(mode))
 
 
 def _sha(obj):
@@ -95,12 +112,11 @@ def _load(store, analysis_id):
     # The legacy adapters label DMA E′ and rheology G′; reject a recorded
     # deformation mode that explicitly contradicts that modulus interpretation.
     mode = source["measurement_conditions"].get("mode")
-    if isinstance(mode, str):
-        mode = mode.strip().lower()
-        if kind == "E" and mode in ("shear", "torsion", "torsional", "shear oscillation"):
-            raise ValueError("Recorded DMA mode is not extensional E′; this adapter cannot apply E′/3")
-        if kind == "G" and mode in ("tension", "tensile", "compression", "bending", "flexure", "extension", "extensional"):
-            raise ValueError("Recorded rheology mode is not shear G′")
+    shear,extension=_mode_families(mode)
+    if kind == "E" and shear:
+        raise ValueError("Recorded DMA mode mentions shear/torsion, not unambiguous extensional E′; this adapter cannot apply E′/3")
+    if kind == "G" and extension:
+        raise ValueError("Recorded rheology mode mentions non-shear deformation, not unambiguous shear G′")
     # Bind the complete immutable source and conditions to preview and snapshot.
     digest = _sha(source)
     provenance = {k:v for k,v in source.items() if k != "results"}
@@ -188,6 +204,8 @@ def build_network_estimate(store, analysis_id, lower, upper, *,
         warnings.append("No measurement-condition metadata recorded; inspect the original experimental protocol.")
     elif not source["measurement_conditions"].get("mode"):
         warnings.append("Deformation mode is not recorded; confirm that the saved modulus type is appropriate.")
+    elif not any(_mode_families(source["measurement_conditions"].get("mode"))):
+        warnings.append("Recorded deformation mode is unrecognized free text; confirm the original protocol and modulus type.")
     if not math.isfinite(span) or not math.isfinite(median_nu) or median_nu <= 0:
         raise ValueError("Numerical range exceeded in window statistics")
     points = [{"analysis_observation_index": int(i), "axis_value": float(x[i]),
