@@ -18,7 +18,7 @@ from .arrhenius_policy import MEAN_POLICY
 from .comparison import compare_runs
 from .comparison_points import _safe_cell
 
-VERSION = "saved-kinetic-prediction-v1"
+VERSION = "saved-kinetic-prediction-v2"
 MAX_TEMPERATURES = 100
 MAX_RUNS = 500
 THRESHOLD_PA_S = 1e12
@@ -27,7 +27,7 @@ LIMITATIONS = [
     "Predictions are model estimates of the selected tau definition, not new measurements or a time to complete relaxation. Extrapolation can fail across glass transition, degradation or mechanism changes.",
     "Arrhenius intervals are conditional 95% confidence intervals for the fitted mean log-time at equal-weight temperature means; they omit individual fit uncertainty, replicate variance and model-selection uncertainty. They are not prediction intervals for new specimens.",
     "VFT and legacy-policy intervals and Tv uncertainty are not implemented. Two-temperature or numerically exact/near-exact Arrhenius lines have no estimated interval; a zero residual is not certainty.",
-    "Maxwell-equivalent Tv solves G*tau = 10^12 Pa s using an explicitly confirmed constant rubbery shear modulus. E/3 is an isotropic incompressible approximation. This proxy is not the integral of a KWW/multimode modulus and does not establish a measured topology transition or chemical mechanism.",
+    "Maxwell-equivalent Tv solves G*tau = 10^12 Pa s using an explicitly confirmed constant rubbery shear modulus. E/3 is an isotropic incompressible approximation. Tv is restricted to the Maxwell characteristic relaxation-time definition; KWW and multi-mode forecasts do not yield this proxy. It does not establish a measured topology transition or chemical mechanism.",
 ]
 
 
@@ -224,7 +224,9 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
         points.append(p)
     if tv_result is not None:
         tv_result["status"]="unavailable"
-        if any(r["plateau_status"] not in ("zero_model","fixed_zero","fitted_zero") for r in source):
+        if report["tau_definition"] != "fit:Maxwell:characteristic" or any(r["model"] != "Maxwell" for r in source):
+            tv_result["reason"]="Maxwell-equivalent Tv requires Maxwell characteristic tau; other time definitions cannot be multiplied by total modulus as Maxwell viscosity"
+        elif any(r["plateau_status"] not in ("zero_model","fixed_zero","fitted_zero") for r in source):
             tv_result["reason"]="Nonzero or unverified equilibrium plateau in included fit; Tv proxy withheld"
         elif (model=="Arrhenius" and slope<=0) or (model=="VFT" and B<=0):
             tv_result["reason"]="No positive relaxation-slowing slope"

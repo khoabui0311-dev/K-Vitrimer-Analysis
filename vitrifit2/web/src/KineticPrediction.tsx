@@ -94,6 +94,7 @@ export default function KineticPrediction({comparisonId}:{comparisonId:string}){
     a.href=url;a.download="VitriFit_Kinetic_Prediction.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   const selected=catalog?.samples.find(s=>s.sample_id===sample);
+  const tvAllowed=catalog?.tau_definition==="fit:Maxwell:characteristic";
   return <div className="matrix-result">
     <h3>Relaxation time prediction &amp; Maxwell-equivalent Tv</h3>
     <p className="hint">Uses the saved comparison, not unsaved changes above. This recalculates its selected fit IDs and regression settings, without refitting stress-relaxation data.</p>
@@ -114,11 +115,12 @@ export default function KineticPrediction({comparisonId}:{comparisonId:string}){
       <div className="controls">
         <label className="field">Tv convention<select value={mode} onChange={e=>{setMode(e.target.value);setConfirm(false);clear();}}>
           <option value="none">No Tv — forecast only</option>
-          <option value="shear">Constant rubbery shear modulus G (MPa)</option>
-          <option value="tensile_incompressible">Rubbery tensile E′ (MPa), approximate G = E′/3</option>
+          <option value="shear" disabled={!tvAllowed}>Constant rubbery shear modulus G (MPa)</option>
+          <option value="tensile_incompressible" disabled={!tvAllowed}>Rubbery tensile E′ (MPa), approximate G = E′/3</option>
         </select></label>
         {mode!=="none"&&<label className="field">Rubbery modulus (MPa)<input type="number" min="0" step="any" value={modulus} onChange={e=>{setModulus(e.target.value);setConfirm(false);clear();}}/></label>}
       </div>
+      {catalog&&!tvAllowed&&<p className="hint">Tv requires Maxwell characteristic tau. KWW, multi-mode and other tau definitions support forecasts only.</p>}
       {mode!=="none"&&<p><label><input type="checkbox" checked={confirm} onChange={e=>{setConfirm(e.target.checked);clear();}}/>
         I confirm an appropriate constant rubbery shear modulus (or isotropic incompressible E′/3 approximation), and no persistent equilibrium plateau. I understand Gτ = 10¹² Pa·s is only a Maxwell-equivalent proxy.</label></p>}
       <button className="primary" disabled={!selected?.fit_available||!temperatures.trim()||(mode!=="none"&&!confirm)} onClick={predict}>Calculate predictions</button>

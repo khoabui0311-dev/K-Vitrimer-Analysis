@@ -42,7 +42,11 @@ The operator may additionally enter a constant rubbery shear modulus G
 in MPa, or a constant rubbery tensile E′ with explicit isotropic
 incompressible G ≈ E′/3 approximation. The operator must confirm the
 modulus is appropriate and no persistent equilibrium plateau is present.
-Included saved fits with known nonzero or unverified plateau policies
+As of the v2 prediction report (CX-25, Claude review F1), only
+`fit:Maxwell:characteristic` with Maxwell source models is supported
+for Tv. Single KWW, dual KWW, Prony component and other tau definitions
+continue to support forecasts but withhold Tv; no observed 1/e opt-in
+is implemented. Included saved fits with known nonzero or unverified plateau policies
 are refused for the Tv proxy; zero-model policy does not establish that
 relaxation is physically complete. A finite dynamic storage modulus is
 not automatically the relaxation modulus. Nothing is inferred from

@@ -23,6 +23,7 @@ from .comparison_points import comparison_points_csv
 from .kinetic_plot_export import kinetic_plot_csv
 from .kinetic_prediction import prediction_catalog, predict_saved_kinetics, prediction_csv
 from .kinetic_windows import compare_saved_windows, windows_csv
+from .parameter_trends import saved_parameter_trends, parameter_trends_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
@@ -470,6 +471,19 @@ def export_kinetic_windows(comparison_id: str, req: KineticWindowsRequest, store
     report = compare_saved_windows(store, comparison_id, **req.model_dump())
     return Response(windows_csv(report).encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="vitrifit-kinetic-windows.csv"',
+                             "Cache-Control": "no-store"})
+
+
+@app.get("/api/comparisons/{comparison_id}/parameter-trends")
+def parameter_trends(comparison_id: str, store: VitriFitStore = Depends(get_store)):
+    return JSONResponse(saved_parameter_trends(store, comparison_id), headers={"Cache-Control":"no-store"})
+
+
+@app.get("/api/comparisons/{comparison_id}/parameter-trends.csv")
+def export_parameter_trends(comparison_id: str, store: VitriFitStore = Depends(get_store)):
+    report = saved_parameter_trends(store, comparison_id)
+    return Response(parameter_trends_csv(report).encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="vitrifit-parameter-trends.csv"',
                              "Cache-Control": "no-store"})
 
 

@@ -137,6 +137,29 @@ def main():
             assert v["predictions"][1]["status"]=="outside_vft_domain"
             assert v["tv"]["status"]=="available"
             assert math.isclose(v["tv"]["tv_c"],parameters["T0_k"]+parameters["B_k"]/(target-parameters["A"])-273.15,abs_tol=1e-10)
+            # Claude review F1: a finite component/characteristic forecast
+            # is not sufficient evidence for total Maxwell viscosity.
+            for fitting_model,definition in [
+                ("Single_KWW","fit:Single_KWW:characteristic"),
+                ("Dual_KWW","fit:Dual_KWW:fast"),("Dual_KWW","fit:Dual_KWW:slow"),
+                ("Two-Maxwell (Prony)","fit:Two-Maxwell (Prony):fast"),
+                ("Two-Maxwell (Prony)","fit:Two-Maxwell (Prony):slow"),
+                ("Maxwell","observed:1e"),("Single_KWW","fit:Maxwell:characteristic")]:
+                ids=[]
+                for rid in aa:
+                    base=before[rid]
+                    ids.append(store.save_analysis(base["curve_id"],fitting_model,definition,
+                        {"plateau_mode":"Zero"},{"tau_s":base["results"]["tau_s"],"flag_codes":[]}))
+                alt=save(ids)
+                withheld=request(id=alt,tv=shear)
+                assert withheld["predictions"][0]["status"]=="available"
+                assert withheld["tv"]["status"]=="unavailable" and withheld["tv"]["tv_c"] is None
+                assert "Maxwell characteristic tau" in withheld["tv"]["reason"]
+                res=client.post("/api/comparisons/"+alt+"/predict.csv",json={
+                    "sample_id":a,"temperatures_c":[82],"allow_extrapolation":True,"tv":shear})
+                assert res.status_code==200
+                last=list(csv.DictReader(io.StringIO(res.content.decode("utf-8-sig"))))[-1]
+                assert last["row_kind"]=="tv_proxy" and last["tv_c"]=="" and "Maxwell characteristic tau" in last["tv_reason"]
             huge=request(temps=[-273.1499],tv={"mode":"none"})
             assert huge["predictions"][0]["status"]=="log_time_only" and huge["predictions"][0]["tau_s"] is None
             refusals=[
@@ -158,7 +181,7 @@ def main():
             request(expected=422)
             assert client.post("/api/comparisons/"+cid+"/predict.csv",json={
                 "sample_id":a,"temperatures_c":[82],"allow_extrapolation":True,"tv":shear}).status_code==422
-            print("PASS: 6 real curve fits, 5 temperature means, independent log-mean covariance, two-point/exact/legacy/VFT interval refusal, VFT singularity, Tv shear/E/3, plateau/slope/extrapolation guards, numeric log-only, 18 invalid HTTP requests, exact CSV and provenance, stale refusal, immutable reopen")
+            print("PASS: 6 real curve fits, 5 temperature means, independent log-mean covariance, two-point/exact/legacy/VFT interval refusal, VFT singularity, Tv shear/E/3, seven non-Maxwell definition/model refusals with forecast retained, plateau/slope/extrapolation guards, numeric log-only, 18 invalid HTTP requests, exact CSV and provenance, stale refusal, immutable reopen")
             print("Synthetic Tv",out["tv"]["tv_c"],"°C; forecast 82 °C",out["predictions"][0]["tau_s"],"s")
 
 
