@@ -21,7 +21,7 @@ type Experiment = { id: string; original_filename: string; metadata?: {
 type CurveSummary = { id: string; temperature_c: number; source_curve_id: string };
 type Curve = { curve_id: string; source_curve_id: string; temperature_c: number; time_s: number[];
   modulus_mpa: number[]; mask: boolean[]; active_revision_id: string; can_undo: boolean; can_redo: boolean };
-type Run = { id: string; curve_id: string; project_name: string; sample_name: string; sample_id: string;
+type Run = { id: string; curve_id: string; revision_id: string; project_name: string; sample_name: string; sample_id: string;
   temperature_c: number; original_filename: string; source_curve_id: string; model: string; tau_definition: string; is_current: boolean;
   results: { tau_s?: number; r2?: number; beta?: number; flags?: string[] } };
 type Eligibility = { included_run_ids: string[]; excluded: {run_id:string;temperature_c:number;reason:string}[];

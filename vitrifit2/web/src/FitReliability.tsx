@@ -1,5 +1,6 @@
 import {useEffect, useState} from "react";
 import Plot from "react-plotly.js";
+import FitModelComparison from "./FitModelComparison";
 import {api, errorMessage} from "./api";
 
 type FitRun = {
@@ -60,6 +61,7 @@ export default function FitReliability({runs, selected, onSelect}:{
     {!run&&<p className="hint">Fit a curve in Analysis first. Every newly saved fit has a frozen reliability record.</p>}
     {run&&!run.is_current&&<p className="warning">Historical fit: this panel uses its pinned revision, not the current trimming selection.</p>}
     {run&&!evidence&&<p className="warning">Optimizer and covariance evidence was not recorded by this historical run. It has not been inferred or recreated. Create an explicit new fit to enable reliability checks.</p>}
+    {run&&<FitModelComparison key={run.id} run={run} runs={runs}/>}
     {run&&evidence&&<>
       <p className="hint">{run.project_name} · {run.sample_name} · {run.original_filename} · {run.temperature_c} °C · {run.model}<br/>
         Engine: {evidence.engine?.policy} · {evidence.engine?.software_version} · SciPy {evidence.engine?.scipy_version} · revision {run.revision_id}</p>

@@ -26,6 +26,7 @@ from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
 from .science import fit_saved_curve, suggest_automatic_trim
 from .fit_reliability import review_saved_fit
+from .model_comparison import compare_saved_models
 from .advanced_relaxation import build_tts, build_spectrum, advanced_csv
 from .figure_composer import render_composition
 from .material_publication import list_material_sources
@@ -160,6 +161,10 @@ class CompareRequest(BaseModel):
     kinetic_model: str = "Arrhenius"
     windows: dict[str, list[float]] = Field(default_factory=dict)
     arrhenius_policy: str = MEAN_POLICY
+
+
+class ModelComparisonRequest(BaseModel):
+    run_ids: list[str] = Field(min_length=2, max_length=12)
 
 
 class SavedComparison(BaseModel):
@@ -324,6 +329,11 @@ def list_reliability_reviews(run_id: str, store: VitriFitStore = Depends(get_sto
 @app.post("/api/analyses/{run_id}/reliability", status_code=201)
 def create_reliability_review(run_id: str, store: VitriFitStore = Depends(get_store)):
     return review_saved_fit(store, run_id)
+
+
+@app.post("/api/analyses/model-comparison")
+def model_comparison(req: ModelComparisonRequest, store: VitriFitStore = Depends(get_store)):
+    return compare_saved_models(store, req.run_ids)
 
 
 @app.get("/api/advanced-relaxation")
