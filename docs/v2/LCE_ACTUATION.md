@@ -22,12 +22,46 @@ results must be verified or export measured values instead). No automatic
 vendor-detection, header guessing, displacement-to-length conversion,
 sorting or repair of time resets. A text file merely named .xls is not a
 genuine workbook; export it as correctly delimited UTF-8 text. Supported
-range: 25 MiB file, 50,000 source rows, 100 columns, 500 defined cycles; .xlsx
+range: 64 MiB file, 50,000 source rows per sheet, 100 columns, 500 defined cycles; .xlsx
 expanded archive size at most 150 MiB. Only completely blank source rows
 inside the selected range are skipped and recorded. Missing mapped cells,
 nonfinite/invalid readings, duplicate or decreasing time are errors. All
 normalized time (s), temperature (°C), and length (mm) plus original row
 number and observation index are retained in acquisition order.
+
+### Multi-sheet instrument workbooks
+
+For workbook exports that split heating, cooling, or hold stages across
+many sheets, choose **Review multiple workbook sheets**, then inspect the
+contiguous range of sheets in their original order. The UI displays each
+selected sheet's first three header/unit rows and last source row. Use a
+shared explicit first data row and shared columns/units; the UI reads through
+each selected sheet's final row. The API also accepts individual inclusive
+row ranges via `sheet_ranges` (top-level first_row/last_row match the first
+range, `sheet` must be null). Noncontiguous, reordered, duplicated or missing
+sheets are rejected. At most 100 workbook sheets and 300,000 selected rows
+are supported; if necessary divide by experimental protocol, not by
+fabricating a continuous timestamp.
+
+For DMA850-style step exports with identical verified headers and unit rows
+across every selected sheet (Temperature °C, global Time s, Length mm in
+columns 4/5/6), an explicit button fills the mapping; otherwise map manually.
+Use **global Time**, not resetting Step time. Every normalized observation
+retains its exact sheet and row, including blank-row audit locations.
+Any non-increasing timestamp, including at a sheet boundary, is rejected.
+The combined overview subsamples for rendering only above 16,000 points;
+selected endpoints, calculations, individual cycle curves and exports
+retain full-resolution observations.
+
+The optional **Propose each adjacent heating/cooling sheet pair** action
+uses the first and last readings of the first sheet (cold start/hot endpoint)
+and last reading of the next sheet (cold end). The operator explicitly
+selects the even sheet range and first original cycle number; both cold
+endpoints must be cooler than hot. This is not an automatic semantic
+classification, maxima/minima search, or dwell inference. Confirm that
+each pair truly corresponds to a complete cycle and adjust endpoints.
+An odd sheet range or incompatible endpoint temperatures blocks pair
+proposals; manual cycle definitions remain available.
 
 ## Define cycles before calculation
 
@@ -95,7 +129,7 @@ stability uses explicitly entered nonnegative, strictly increasing
 cumulative dwell hours **before** each cycle, recorded by the operator
 from the protocol. These are not computed from acquisition time and exclude
 ramps by definition. Both axes are never pooled. This implementation operates
-on one source with uninterrupted, increasing timestamps per report; repeated
+on one source (possibly multiple contiguous workbook sheets) with increasing timestamps per report; repeated
 independent thermal-stability files or instrument time resets must be analyzed
 separately. Cross-file thermal stability aggregation is a future extension.
 
@@ -110,11 +144,11 @@ are required. Frozen SQLite snapshot is protected by update/delete triggers.
 Reopen verifies snapshot checksum and raw bytes; later metadata changes
 do not silently rewrite historical conditions. Raw attachments and frozen
 snapshots enter the normal verified backup. CSV cycle summary and full trace
-CSV have original indices and metadata; full JSON includes all provenance,
+CSV have original indices and source sheet identifiers where applicable. Multi-sheet trace CSV contains the source and preview digest rather than repeating the potentially large full mapping on every row; refer to the matching cycle CSV or full JSON for exact mapping and conditions; full JSON includes all provenance,
 conditions, warnings and confirmations. CSV protects formula-like text;
 use JSON for exact strings. Neither raw data nor analysis is uploaded to
 a cloud service by these local API endpoints.
 
 API: GET /api/actuation/measurements, POST /measurements/{id}/files,
-GET /files/{id}/inspect, POST /trace, /propose, /preview and /reports,
+GET /files/{id}/inspect and /layout, POST /trace, /propose, /propose-sheet-pairs, /preview and /reports,
 GET /reports, /reports/{id}, /reports/{id}/export.{csv,trace.csv,json}.

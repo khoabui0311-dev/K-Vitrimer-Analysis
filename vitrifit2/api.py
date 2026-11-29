@@ -34,7 +34,7 @@ from .network_density import (list_network_sources, network_trace, build_network
                               save_network_estimate, list_network_estimates, get_network_estimate, network_estimate_csv)
 from .actuation import (
     MAX_BYTES as MAX_ACTUATION_BYTES, list_actuation_measurements, attach_actuation_source,
-    inspect_actuation_source, actuation_trace, propose_cycles, build_actuation_report,
+    inspect_actuation_source, actuation_workbook_layout, actuation_trace, propose_cycles, propose_sheet_pairs, build_actuation_report,
     save_actuation_report, list_actuation_reports, get_actuation_report, actuation_csv,
 )
 from .sample_api import router as sample_router
@@ -545,6 +545,13 @@ def export_network_json(estimate_id: str, store: VitriFitStore = Depends(get_sto
                         "Content-Disposition":f'attachment; filename="VitriFit_Network_{estimate_id[:8]}.json"'})
 
 
+class ActuationSheetRange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: str
+    first_row: StrictInt
+    last_row: StrictInt
+
+
 class ActuationMapping(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sheet: str | None
@@ -558,6 +565,7 @@ class ActuationMapping(BaseModel):
     time_unit: str
     temperature_unit: str
     length_unit: str
+    sheet_ranges: list[ActuationSheetRange] | None = Field(default=None,min_length=2,max_length=100)
 
 
 class ActuationTraceRequest(BaseModel):
@@ -570,6 +578,11 @@ class ActuationProposal(ActuationTraceRequest):
     expected_trace_digest: str
     cold_threshold_c: StrictFloat
     hot_threshold_c: StrictFloat
+
+
+class ActuationPairProposal(ActuationTraceRequest):
+    expected_trace_digest: str
+    first_cycle_number: StrictInt = 1
 
 
 class ActuationCycle(BaseModel):
@@ -613,7 +626,7 @@ async def new_actuation_source(measurement_id: str, file: UploadFile = File(...)
                                store: VitriFitStore = Depends(get_store)):
     raw = await file.read(MAX_ACTUATION_BYTES+1)
     if len(raw)>MAX_ACTUATION_BYTES:
-        raise HTTPException(status_code=413,detail="Upload exceeds 25 MiB")
+        raise HTTPException(status_code=413,detail="Upload exceeds 64 MiB")
     return _actuation_call(attach_actuation_source,store,measurement_id,
                           Path(file.filename or "upload.csv").name,raw)
 
@@ -622,6 +635,11 @@ async def new_actuation_source(measurement_id: str, file: UploadFile = File(...)
 def actuation_inspect(file_id: str,sheet: str | None=None,delimiter: str=",",from_row: int=1,
                       store: VitriFitStore = Depends(get_store)):
     return _actuation_call(inspect_actuation_source,store,file_id,sheet,delimiter,from_row)
+
+
+@app.get("/api/actuation/files/{file_id}/layout")
+def actuation_layout(file_id: str,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(actuation_workbook_layout,store,file_id)
 
 
 @app.post("/api/actuation/trace")
@@ -635,6 +653,14 @@ def actuation_propose(req: ActuationProposal,store: VitriFitStore = Depends(get_
     if trace["trace_digest"]!=req.expected_trace_digest:
         raise ValueError("Source or mapping changed since trace review")
     return propose_cycles(trace["points"],req.cold_threshold_c,req.hot_threshold_c)
+
+
+@app.post("/api/actuation/propose-sheet-pairs")
+def actuation_propose_sheet_pairs(req: ActuationPairProposal,store: VitriFitStore = Depends(get_store)):
+    trace=_actuation_call(actuation_trace,store,req.file_id,**req.mapping.model_dump())
+    if trace["trace_digest"]!=req.expected_trace_digest:
+        raise ValueError("Source or mapping changed since trace review")
+    return propose_sheet_pairs(trace,req.first_cycle_number)
 
 
 @app.post("/api/actuation/preview")
