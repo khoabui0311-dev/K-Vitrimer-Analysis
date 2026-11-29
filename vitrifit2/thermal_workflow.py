@@ -145,8 +145,37 @@ def _strict_float(cell):
     return float(cell)
 
 
-def _parse_trace(raw_bytes, columns, method):
-    """Explicitly mapped numeric columns plus the source line of every row."""
+KELVIN_OFFSET = 273.15
+TEMPERATURE_UNITS = {"C": "identity_C", "K": "K_to_C_subtract_273.15"}
+# Omitted is not an explicit declaration. Preserve the historical Celsius
+# interpretation for existing callers/records without fabricating evidence.
+_TEMPERATURE_UNDECLARED = object()
+
+
+def _temperature_unit(unit):
+    if not isinstance(unit, str) or unit not in TEMPERATURE_UNITS:
+        raise ValueError("temperature_unit must be 'C' or 'K'; no other unit is converted")
+    return unit
+
+
+TRAILING_EMPTY_MODES = ("refuse", "exclude")
+
+
+def _trailing_empty_mode(mode):
+    if mode not in TRAILING_EMPTY_MODES:
+        raise ValueError("trailing_empty must be 'refuse' or 'exclude'")
+    return mode
+
+
+def _parse_trace(raw_bytes, columns, method, temperature_unit="C", trailing_empty="refuse"):
+    """Explicitly mapped numeric columns plus the source line of every row.
+
+    The mapped temperature is converted to degrees Celsius only when the user declares Kelvin;
+    the raw bytes are never changed and the conversion is recorded in the analysis config.
+    trailing_empty="exclude" (explicit, recorded) sets aside ONE contiguous block at the END of the file in
+    which a mapped cell is empty and no mapped cell is non-numeric (spreadsheet column-padding); an empty cell
+    anywhere else, or any non-numeric text, still refuses with its CSV line and column."""
+    _trailing_empty_mode(trailing_empty)
     if (not isinstance(columns, dict) or set(columns) != _COLUMNS[method]
             or any(not isinstance(v, str) for v in columns.values())
             or len(set(columns.values())) != len(columns)):
@@ -168,6 +197,20 @@ def _parse_trace(raw_bytes, columns, method):
             rows.append((reader.line_num, row))
     except csv.Error as exc:
         raise ValueError("Malformed CSV rows") from exc
+    excluded = None
+    if trailing_empty == "exclude":
+        def _padding(row):
+            cells = [row.get(c) for c in columns.values()]
+            return (any(x is None or not x.strip() for x in cells)
+                    and all(x is None or not x.strip() or (
+                        _NUMBER.fullmatch(x.strip()) and math.isfinite(float(x))) for x in cells))
+        keep = len(rows)
+        while keep > 0 and None not in rows[keep - 1][1] and _padding(rows[keep - 1][1]):
+            keep -= 1
+        if keep < len(rows):
+            excluded = {"first_csv_line": rows[keep][0], "last_csv_line": rows[-1][0],
+                        "count": len(rows) - keep}
+            rows = rows[:keep]
     for line, row in rows:
         if None in row:
             raise ValueError("CSV row contains more fields than the header")
@@ -183,6 +226,9 @@ def _parse_trace(raw_bytes, columns, method):
     if any(not math.isfinite(v) for vals in data.values() for v in vals):
         raise ValueError("CSV contains NaN or infinite mapped observations")
     data["csv_line"] = lines
+    data["excluded_trailing_rows"] = excluded
+    if _temperature_unit(temperature_unit) == "K":
+        data["temperature_c"] = [v - KELVIN_OFFSET for v in data["temperature_c"]]
     return data
 
 
@@ -212,25 +258,43 @@ def _file_for(store, measurement_id, file_id):
 
 
 def open_thermal_workspace_trace(store, measurement_id, file_id, *, columns,
-                                 reversal_threshold_c):
+                                 reversal_threshold_c, temperature_unit=_TEMPERATURE_UNDECLARED,
+                                 trailing_empty="refuse"):
     """Parse the stored bytes and propose segments; nothing is persisted."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
     rec, raw = _file_for(store, measurement_id, file_id)
-    data = _parse_trace(raw, columns, method)
+    declared = None if temperature_unit is _TEMPERATURE_UNDECLARED else _temperature_unit(temperature_unit)
+    effective = declared or "C"
+    data = _parse_trace(raw, columns, method, effective, trailing_empty)
     segments = propose_segments(data["temperature_c"], reversal_threshold_c=reversal_threshold_c)
     return {"measurement_id": measurement_id, "file_id": file_id, "method": method,
             "source_sha256": rec["sha256"], "n_rows": len(data["csv_line"]),
-            "columns": columns, "row_index": list(range(len(data["csv_line"]))),
+            "columns": columns, "temperature_unit": effective,
+            "input_temperature_unit": declared,
+            "temperature_conversion": TEMPERATURE_UNITS[declared] if declared else None,
+            "trailing_empty": trailing_empty, "excluded_trailing_rows": data["excluded_trailing_rows"],
+            "row_index": list(range(len(data["csv_line"]))),
             "csv_line": data["csv_line"],
-            "trace": {k: v for k, v in data.items() if k != "csv_line"},
+            "trace": {k: v for k, v in data.items() if k not in ("csv_line", "excluded_trailing_rows")},
             "segmenter": {"version": SEGMENTER_VERSION, "reversal_threshold_c": reversal_threshold_c,
                           "note": "Proposal from the temperature column only; confirm or change before analysis."},
             "segments": segments}
 
 
 def _compute(raw, method, config):
-    data = _parse_trace(raw, config["columns"], method)
+    if "temperature_unit" in config:
+        declared = _temperature_unit(config["temperature_unit"])
+        if config.get("temperature_conversion") != TEMPERATURE_UNITS[declared]:
+            raise ValueError("Stored temperature conversion is inconsistent with the declared unit")
+    elif "temperature_conversion" in config:
+        raise ValueError("Temperature conversion without a declared input unit")
+    data = _parse_trace(raw, config["columns"], method, config.get("temperature_unit", "C"),
+                        config.get("trailing_empty", "refuse"))
+    if config.get("trailing_empty") == "exclude" and (
+            "excluded_trailing_rows" not in config
+            or config["excluded_trailing_rows"] != data["excluded_trailing_rows"]):
+        raise ValueError("Stored trailing-row exclusion does not match the raw source")
     w = config["window"]
     if method == "temperature_ramp":
         return analyze_dma_window(
@@ -262,7 +326,8 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
                                       reversal_threshold_c, window, modulus_unit="Pa",
                                       heat_flow_unit="mW", scan_rate_c_min=None,
                                       onset_windows=None, midpoint_windows=None, parent_id=None,
-                                      label=None):
+                                      label=None, temperature_unit=_TEMPERATURE_UNDECLARED,
+                                      trailing_empty="refuse"):
     """Analyse one confirmed window as a NEW immutable record (never an update)."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
@@ -278,14 +343,28 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
         raise ValueError("midpoint_windows applies to DSC only")
     if method == "temperature_ramp" and scan_rate_c_min is not None:
         raise ValueError("scan_rate_c_min applies to DSC only")
+    declared = None if temperature_unit is _TEMPERATURE_UNDECLARED else _temperature_unit(temperature_unit)
+    effective = declared or "C"
     if parent_id is not None:
         with store._db() as db:
             parent = store._require(db, "v2_thermal_workspace_analyses", parent_id)
         if parent["measurement_id"] != measurement_id or parent["file_id"] != file_id:
             raise ValueError("Parent analysis must use the same measurement and raw file")
+        # A child may deliberately correct a unit only through an explicit
+        # declaration. Never silently turn a declared K (or C) parent into
+        # an undeclared historical-C interpretation.
+        if "temperature_unit" in json.loads(parent["config_json"]) and declared is None:
+            raise ValueError("Declare temperature_unit when revising a record with a declared unit")
+    _trailing_empty_mode(trailing_empty)
     config = {"columns": columns, "reversal_threshold_c": reversal_threshold_c,
               "window": {k: window[k] for k in ("row_start", "row_end", "direction")},
               "numpy_version": np.__version__, "segmenter_version": SEGMENTER_VERSION}
+    if declared is not None:
+        config.update(temperature_unit=declared, temperature_conversion=TEMPERATURE_UNITS[declared])
+    if trailing_empty == "exclude":  # written only when chosen, so earlier records recompute identically
+        config.update(trailing_empty="exclude", excluded_trailing_rows=_parse_trace(
+            _file_for(store, measurement_id, file_id)[1], columns, method, effective,
+            "exclude")["excluded_trailing_rows"])
     if method == "temperature_ramp":
         config.update(modulus_unit=modulus_unit, onset_windows=onset_windows,
                       onset_method=ONSET_METHOD if onset_windows else None)

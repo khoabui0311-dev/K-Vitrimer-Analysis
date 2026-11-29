@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import Plot from "react-plotly.js";
 import {api,errorMessage} from "./api";
-import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,reusableUpload,verdictFor,configFromRecord,keepParent,saveBody} from "./thermalBinding";
+import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,reusableUpload,verdictFor,configFromRecord,keepParent,saveBody,traceBody,traceSettingsMatch} from "./thermalBinding";
 
 type Direction="heating"|"cooling";
 type Pick="window"|"glassy"|"transition";
@@ -9,6 +9,8 @@ type Rows={row_start:number;row_end:number};
 type Segment={segment_index:number;direction:string;row_start:number;row_end:number;n_points:number;
   temperature_start_c:number;temperature_end_c:number};
 type Trace={file_id:string;source_sha256:string;n_rows:number;csv_line:number[];trace:Record<string,number[]>;
+  input_temperature_unit:"C"|"K"|null;temperature_conversion:string|null;trailing_empty:"refuse"|"exclude";
+  excluded_trailing_rows:{first_csv_line:number;last_csv_line:number;count:number}|null;
   segments:Segment[];segmenter:{version:string;reversal_threshold_c:number;note:string}};
 type Peak={temperature_c:number|null;value:number|null;row_index:number|null;csv_line:number|null;
   is_interior:boolean;is_unique:boolean};
@@ -31,6 +33,8 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   // Stored-but-not-yet-plotted upload kept apart from the confirmed trace so a retry does not re-upload.
   const [uploaded,setUploaded]=useState<{token:number;file_id:string}|null>(null);
   const [cols,setCols]=useState({temperature_c:"",a:"",b:""});
+  const [temperatureUnit,setTemperatureUnit]=useState<SourceConfig["temperature_unit"]>(null);
+  const [trailingEmpty,setTrailingEmpty]=useState<SourceConfig["trailing_empty"]>("refuse");
   const [modulusUnit,setModulusUnit]=useState("Pa");
   const [heatUnit,setHeatUnit]=useState("mW");
   const [scanRate,setScanRate]=useState("");
@@ -56,7 +60,8 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const columns=():Record<string,string>=>dma?{temperature_c:cols.temperature_c,storage_modulus:cols.a,loss_modulus:cols.b}
     :{temperature_c:cols.temperature_c,heat_flow:cols.a};
   const form=(file_id:string):SourceConfig=>({file_id,columns:columns(),reversal_threshold_c:threshold,
-    modulus_unit:modulusUnit,heat_flow_unit:heatUnit,scan_rate_c_min:!dma&&scanRate!==""?Number(scanRate):null});
+    modulus_unit:modulusUnit,heat_flow_unit:heatUnit,scan_rate_c_min:!dma&&scanRate!==""?Number(scanRate):null,
+    temperature_unit:temperatureUnit,trailing_empty:trailingEmpty});
   const pending=isPendingSource(loadedToken,selToken);
   const stale=pending||isStale(bound,form(bound?.file_id??""));
   async function run(task:()=>Promise<void>){
@@ -76,16 +81,18 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   async function load(cfg:SourceConfig):Promise<boolean>{
     invalidate();
     try{
-      const result=await api<Trace>(base+"/trace","POST",{file_id:cfg.file_id,columns:cfg.columns,reversal_threshold_c:cfg.reversal_threshold_c});
+      const result=await api<Trace>(base+"/trace","POST",traceBody(cfg));
+      if(!traceSettingsMatch(cfg,result))throw Error("The server did not confirm the selected temperature unit and trailing-row policy. No trace is bound.");
       setTrace(result);setBound(cfg);setParent(p=>keepParent(p,cfg));return true;
     }catch(e){setParent(null);throw e;}
   }
   function pickFile(f:File|null){
     setFile(f);setSelToken(f?++selections.current:null);
     setUploaded(null);                                   // a new selection never inherits an earlier upload
+    if(f){setTemperatureUnit(null);setTrailingEmpty("refuse");}
   }
   async function open(){
-    if(!file||selToken===null)return;
+    if(!file||selToken===null||temperatureUnit===null)return;
     const token=selToken;
     await run(async()=>{
       invalidate();setLoadedToken(null);                 // nothing from an earlier source stays selectable
@@ -99,7 +106,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     });
   }
   async function replot(){
-    if(!bound)return;
+    if(!bound||temperatureUnit===null)return;
     await run(async()=>{await load(form(bound.file_id));});
   }
   function onSelected(event:any){
@@ -121,7 +128,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       setWindow({row_start:s.row_start,row_end:s.row_end,direction:s.direction});
   }
   async function analyze(){
-    if(!window_||!bound||stale)return;
+    if(!window_||!bound||stale||bound.temperature_unit===null)return;
     await run(async()=>{
       const onset=useOnset&&glassy&&transition?{glassy,transition}:null;
       const saved=await api<Saved>(base+"/analyses","POST",saveBody(bound,dma,window_,onset,parent,label));
@@ -138,11 +145,12 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   }
   /** Restore the exact stored source first; the revision is enabled only after that trace loads. */
   async function reanalyzeFrom(record:Saved){
-    const cfg=configFromRecord(record),c=record.config;
     await run(async()=>{
+      const cfg=configFromRecord(record),c=record.config;
       setCols(dma?{temperature_c:cfg.columns.temperature_c,a:cfg.columns.storage_modulus,b:cfg.columns.loss_modulus}
         :{temperature_c:cfg.columns.temperature_c,a:cfg.columns.heat_flow,b:""});
       setModulusUnit(cfg.modulus_unit);setHeatUnit(cfg.heat_flow_unit);
+      setTemperatureUnit(cfg.temperature_unit);setTrailingEmpty(cfg.trailing_empty);
       setScanRate(cfg.scan_rate_c_min==null?"":String(cfg.scan_rate_c_min));setThreshold(cfg.reversal_threshold_c);
       pickFile(null);setInputKey(k=>k+1);setLoadedToken(null);
       if(!await load(cfg))return;
@@ -171,6 +179,14 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     <div className="controls">
       <label className="field">CSV file<input key={inputKey} type="file" accept=".csv,text/csv" onChange={e=>pickFile(e.target.files?.[0]||null)}/></label>
       <label className="field">Temperature column<input value={cols.temperature_c} onChange={e=>setCols({...cols,temperature_c:e.target.value})}/></label>
+      <label className="field">Input temperature unit<select value={temperatureUnit??""}
+        disabled={busy} onChange={e=>setTemperatureUnit(e.target.value==="C"||e.target.value==="K"?e.target.value:null)}>
+        <option value="">Select unit / legacy unknown</option><option value="C">°C (Celsius)</option><option value="K">K (Kelvin)</option>
+      </select></label>
+      <label className="field">Incomplete trailing rows<select value={trailingEmpty} disabled={busy}
+        onChange={e=>setTrailingEmpty(e.target.value==="exclude"?"exclude":"refuse")}>
+        <option value="refuse">Refuse incomplete data</option><option value="exclude">Exclude final incomplete block only</option>
+      </select></label>
       <label className="field">{dma?"E′ column":"Heat-flow column"}<input value={cols.a} onChange={e=>setCols({...cols,a:e.target.value})}/></label>
       {dma&&<label className="field">E″ column<input value={cols.b} onChange={e=>setCols({...cols,b:e.target.value})}/></label>}
       {dma?<label className="field">Modulus unit<select value={modulusUnit} onChange={e=>setModulusUnit(e.target.value)}>
@@ -179,8 +195,8 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
           {["mW","W","W/g","mW/mg"].map(u=><option key={u}>{u}</option>)}</select></label>
           <label className="field">Scan rate (°C/min, optional)<input type="number" min=".001" step=".5" value={scanRate} onChange={e=>setScanRate(e.target.value)}/></label></>}
       <label className="field">Reversal threshold (°C)<input type="number" min=".01" step=".5" value={threshold} onChange={e=>setThreshold(Number(e.target.value))}/></label>
-      <button className="primary" disabled={busy||!file||!cols.temperature_c||!cols.a||(dma&&!cols.b)||!(threshold>0)} onClick={open}>Store file and plot</button>
-      {bound&&!pending&&<button className={stale?"primary":"subtle"} disabled={busy||!(threshold>0)||!cols.temperature_c||!cols.a||(dma&&!cols.b)} onClick={replot}>
+      <button className="primary" disabled={busy||!file||temperatureUnit===null||!cols.temperature_c||!cols.a||(dma&&!cols.b)||!(threshold>0)} onClick={open}>Store file and plot</button>
+      {bound&&!pending&&<button className={stale?"primary":"subtle"} disabled={busy||temperatureUnit===null||!(threshold>0)||!cols.temperature_c||!cols.a||(dma&&!cols.b)} onClick={replot}>
         {stale?"Replot with these settings (required before saving)":"Re-propose segments"}</button>}
     </div>
     {busy&&<p className="loading">Working…</p>}
@@ -188,9 +204,13 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     {trace&&<>
       <p className="hint">Original file SHA-256 <code>{trace.source_sha256}</code> · {trace.n_rows} rows ·
         segments proposed by <code>{trace.segmenter.version}</code> from the temperature column only (threshold {trace.segmenter.reversal_threshold_c} °C).</p>
+      {trace.input_temperature_unit===null?<p className="warning" role="status">Historical Celsius interpretation; the original unit was not declared.
+        To save a revision, explicitly choose the input unit and replot.</p>:<p className="hint">Declared input: {trace.input_temperature_unit==="K"?"Kelvin (converted to °C)":"Celsius (identity conversion)"}. Plot temperature is in °C.</p>}
+      {trace.excluded_trailing_rows&&<p className="warning" role="status">
+        Excluded {trace.excluded_trailing_rows.count} incomplete trailing rows (CSV lines {trace.excluded_trailing_rows.first_csv_line}–{trace.excluded_trailing_rows.last_csv_line}). Raw file unchanged; this choice is pinned in the saved analysis.</p>}
       {pending&&<p className="warning" role="status">A different CSV file is selected but not stored or plotted. The plot below still shows the previous source;
         saving is disabled until you click “Store file and plot” and re-confirm the window.</p>}
-      {stale&&!pending&&<p className="warning" role="status">Source settings (column mapping, units, scan rate or threshold) differ from the plot above.
+      {stale&&!pending&&<p className="warning" role="status">Source settings (column mapping, units, incomplete-row policy, scan rate or threshold) differ from the plot above.
         Saving is disabled until you replot with the current settings and re-confirm the window.</p>}
       <p className="hint">This plot and any record you save use: {bound?Object.entries(bound.columns).map(([k,v])=>`${k}=“${v}”`).join(", "):""}
         {dma?` · modulus unit ${bound?.modulus_unit}`:` · heat-flow unit ${bound?.heat_flow_unit}${bound?.scan_rate_c_min==null?" · scan rate not supplied":` · scan rate ${bound.scan_rate_c_min} °C/min`}`}.</p>
@@ -216,19 +236,22 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         yaxis:{title:{text:dma?"Raw column values (unit chosen above)":"Heat flow ("+(bound?.heat_flow_unit??heatUnit)+")"},type:dma?"log":"linear"}} as any}
         onSelected={onSelected} onDeselect={()=>setSelection(null)}
         useResizeHandler style={{width:"100%",height:380}} config={{responsive:true,displaylogo:false}}/>
-      <p className="hint">Blue = analysis window{dma?", green = glassy baseline, orange = transition tangent":", green = pre-transition baseline, orange = post-transition baseline"}. Raw columns are plotted exactly as stored; unit conversion happens only in the saved analysis.</p>
+      <p className="hint">Blue = analysis window{dma?", green = glassy baseline, orange = transition tangent":", green = pre-transition baseline, orange = post-transition baseline"}. The temperature axis uses °C under the pinned input interpretation; modulus and heat-flow columns are shown in their raw units.</p>
       <label className="figure-check"><input type="checkbox" checked={useOnset} onChange={e=>setUseOnset(e.target.checked)}/>
         {dma?"Also compute the E′ onset from my two windows (glassy rows":"Also compute the Tg midpoint from my two baselines (pre rows"} {glassy?`${glassy.row_start}–${glassy.row_end}`:"–"}, {dma?"transition rows":"post rows"} {transition?`${transition.row_start}–${transition.row_end}`:"–"})</label>
       {!dma&&<p className="warning">DSC: Tg is the half-step-height midpoint between two baselines you select (no onset, no enthalpy). Without both baselines only the maximum heat-flow slope is reported.</p>}
       <div className="controls">
         <label className="field">Label (optional)<input maxLength={120} value={label} onChange={e=>setLabel(e.target.value)}/></label>
-        <button className="primary" disabled={busy||stale||!window_||(useOnset&&(!glassy||!transition))} onClick={analyze}>
+        <button className="primary" disabled={busy||stale||!window_||bound?.temperature_unit==null||(useOnset&&(!glassy||!transition))} onClick={analyze}>
           {parent?"Save as new revision of the selected record":"Save analysis (new immutable record)"}</button>
       </div>
     </>}
     {active&&r&&<div className="profile-analysis">
       <h3>{active.label||"Analysis"} · {r.window.direction} rows {r.window.row_start}–{r.window.row_end} ({r.window.n_points} points, CSV lines {r.window.csv_line_first}–{r.window.csv_line_last})</h3>
       <p className="hint">Record <code>{active.analysis_id}</code>{active.parent_id&&<> · revises <code>{active.parent_id}</code></>} · file SHA-256 <code>{active.source_sha256}</code></p>
+      {active.config.temperature_unit==null?<p className="warning">Input temperature unit was not declared (historical Celsius interpretation).</p>:
+        <p className="hint">Declared input unit: {active.config.temperature_unit}; conversion: {active.config.temperature_conversion}.</p>}
+      {active.config.excluded_trailing_rows&&<p className="warning">Pinned incomplete trailing block: {active.config.excluded_trailing_rows.count} rows excluded, original CSV retained.</p>}
       {dma?<>
         <p className="muted">T<sub>α</sub> (observed tan δ peak; not Tg): {r.tan_delta_peak.temperature_c==null?"not captured (no unique interior maximum)":
           `${num(r.tan_delta_peak.temperature_c)} °C, tan δ ${num(r.tan_delta_peak.value,3)} at row ${r.tan_delta_peak.row_index} (CSV line ${r.tan_delta_peak.csv_line})`}</p>
