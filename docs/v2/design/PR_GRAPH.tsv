@@ -17,3 +17,4 @@ PR	Head SHA	Base SHA	Head branch	Base branch	Draft
 20	37140f7e846253363ec64c0a1044ad8f8d8bc2b1	9e495e9027bc56532d84b01d521c76e4707e38cc	codex/v2-lce-actuation	codex/v2-network-density	true
 21	12c07f72ea3d21def914ca5d4909c1e174ff9061	37140f7e846253363ec64c0a1044ad8f8d8bc2b1	codex/v2-actuation-workbooks	codex/v2-lce-actuation	true
 23	3af2376c4bf30b0c9a2fff9d9bff52530ea43bf1	12c07f72ea3d21def914ca5d4909c1e174ff9061	codex/v2-stability-series	codex/v2-actuation-workbooks	true
+24	eddaba903dcc87e7ad09dd3aa7a02272ed05e6f8	3af2376c4bf30b0c9a2fff9d9bff52530ea43bf1	codex/v2-stability-sheet-order	codex/v2-stability-series	true
