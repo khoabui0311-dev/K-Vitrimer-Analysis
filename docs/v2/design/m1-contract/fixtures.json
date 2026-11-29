@@ -2,7 +2,7 @@
   "note": "Synthetic records, artificial digest placeholders; no runtime records or real data",
   "records": {
     "dsc_a": {
-      "schema_version": "m1_scalar_quantity_proposal_v1",
+      "schema_version": "m1_scalar_quantity_proposal_v2",
       "quantity_id": "dsc-a",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_a",
@@ -22,19 +22,36 @@
           "status": "recorded",
           "value": 10,
           "unit": "degC/min",
-          "provenance": "pinned_analysis_config"
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
         },
         "scan_direction": {
           "status": "recorded",
           "value": "heating",
           "unit": "enum",
-          "provenance": "pinned_analysis_config"
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
         },
         "heating_cycle": {
           "status": "recorded",
           "value": 2,
           "unit": "index",
-          "provenance": "operator_confirmed"
+          "provenance": "operator_confirmed",
+          "evidence_ref": "synthetic-condition-dsc_a-heating_cycle"
+        },
+        "input_temperature_unit": {
+          "status": "recorded",
+          "value": "C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
+        },
+        "temperature_conversion": {
+          "status": "recorded",
+          "value": "identity_C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
         }
       },
       "sources": [
@@ -54,13 +71,20 @@
             "row_start": 10,
             "row_end": 11,
             "csv_line_first": 12,
-            "csv_line_last": 13
-          }
+            "csv_line_last": 13,
+            "csv_lines": [
+              12,
+              13
+            ]
+          },
+          "parent_record_id": null,
+          "config_sha256": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
         }
-      ]
+      ],
+      "review_evidence_id": "synthetic-review-dsc_a"
     },
     "dsc_b": {
-      "schema_version": "m1_scalar_quantity_proposal_v1",
+      "schema_version": "m1_scalar_quantity_proposal_v2",
       "quantity_id": "dsc-b",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_b",
@@ -80,19 +104,36 @@
           "status": "recorded",
           "value": 10,
           "unit": "degC/min",
-          "provenance": "pinned_analysis_config"
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "b489961930980cb1b23e78f51d525767703ce5004814f23c7d1448f0419fabd0"
         },
         "scan_direction": {
           "status": "recorded",
           "value": "heating",
           "unit": "enum",
-          "provenance": "pinned_analysis_config"
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "b489961930980cb1b23e78f51d525767703ce5004814f23c7d1448f0419fabd0"
         },
         "heating_cycle": {
           "status": "recorded",
           "value": 2,
           "unit": "index",
-          "provenance": "operator_confirmed"
+          "provenance": "operator_confirmed",
+          "evidence_ref": "synthetic-condition-dsc_b-heating_cycle"
+        },
+        "input_temperature_unit": {
+          "status": "recorded",
+          "value": "C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "b489961930980cb1b23e78f51d525767703ce5004814f23c7d1448f0419fabd0"
+        },
+        "temperature_conversion": {
+          "status": "recorded",
+          "value": "identity_C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "b489961930980cb1b23e78f51d525767703ce5004814f23c7d1448f0419fabd0"
         }
       },
       "sources": [
@@ -112,13 +153,21 @@
             "row_start": 9,
             "row_end": 11,
             "csv_line_first": 11,
-            "csv_line_last": 13
-          }
+            "csv_line_last": 13,
+            "csv_lines": [
+              11,
+              12,
+              13
+            ]
+          },
+          "parent_record_id": null,
+          "config_sha256": "b489961930980cb1b23e78f51d525767703ce5004814f23c7d1448f0419fabd0"
         }
-      ]
+      ],
+      "review_evidence_id": "synthetic-review-dsc_b"
     },
     "dma_a": {
-      "schema_version": "m1_scalar_quantity_proposal_v1",
+      "schema_version": "m1_scalar_quantity_proposal_v2",
       "quantity_id": "dma-a",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_a",
@@ -138,31 +187,50 @@
           "status": "recorded",
           "value": 3,
           "unit": "degC/min",
-          "provenance": "pinned_analysis_config"
+          "provenance": "acquisition_record",
+          "evidence_ref": "synthetic-condition-dma_a-heating_rate"
         },
         "frequency": {
           "status": "recorded",
           "value": 1,
           "unit": "Hz",
-          "provenance": "pinned_analysis_config"
+          "provenance": "acquisition_record",
+          "evidence_ref": "synthetic-condition-dma_a-frequency"
         },
         "scan_direction": {
           "status": "recorded",
           "value": "heating",
           "unit": "enum",
-          "provenance": "pinned_analysis_config"
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "327d0695147576d6081fc21c8eaee0530654ce3c2c4ec00493d153a2b8d79cd5"
         },
         "deformation_mode": {
           "status": "recorded",
           "value": "tension",
           "unit": "enum",
-          "provenance": "acquisition_record"
+          "provenance": "acquisition_record",
+          "evidence_ref": "synthetic-condition-dma_a-deformation_mode"
         },
         "strain_amplitude": {
           "status": "recorded",
           "value": 0.1,
           "unit": "%",
-          "provenance": "acquisition_record"
+          "provenance": "acquisition_record",
+          "evidence_ref": "synthetic-condition-dma_a-strain_amplitude"
+        },
+        "input_temperature_unit": {
+          "status": "recorded",
+          "value": "C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "327d0695147576d6081fc21c8eaee0530654ce3c2c4ec00493d153a2b8d79cd5"
+        },
+        "temperature_conversion": {
+          "status": "recorded",
+          "value": "identity_C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "327d0695147576d6081fc21c8eaee0530654ce3c2c4ec00493d153a2b8d79cd5"
         }
       },
       "sources": [
@@ -182,13 +250,19 @@
             "row_start": 6,
             "row_end": 6,
             "csv_line_first": 9,
-            "csv_line_last": 9
-          }
+            "csv_line_last": 9,
+            "csv_lines": [
+              9
+            ]
+          },
+          "parent_record_id": null,
+          "config_sha256": "327d0695147576d6081fc21c8eaee0530654ce3c2c4ec00493d153a2b8d79cd5"
         }
-      ]
+      ],
+      "review_evidence_id": "synthetic-review-dma_a"
     },
     "dma_b": {
-      "schema_version": "m1_scalar_quantity_proposal_v1",
+      "schema_version": "m1_scalar_quantity_proposal_v2",
       "quantity_id": "dma-b",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_b",
@@ -208,31 +282,50 @@
           "status": "recorded",
           "value": 3,
           "unit": "degC/min",
-          "provenance": "pinned_analysis_config"
+          "provenance": "acquisition_record",
+          "evidence_ref": "synthetic-condition-dma_b-heating_rate"
         },
         "frequency": {
           "status": "recorded",
           "value": 1,
           "unit": "Hz",
-          "provenance": "pinned_analysis_config"
+          "provenance": "acquisition_record",
+          "evidence_ref": "synthetic-condition-dma_b-frequency"
         },
         "scan_direction": {
           "status": "recorded",
           "value": "heating",
           "unit": "enum",
-          "provenance": "pinned_analysis_config"
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "760b8bc2082cb33ff290a33ae7d558c7fea76a1b2446604ce645628152dab082"
         },
         "deformation_mode": {
           "status": "recorded",
           "value": "tension",
           "unit": "enum",
-          "provenance": "acquisition_record"
+          "provenance": "acquisition_record",
+          "evidence_ref": "synthetic-condition-dma_b-deformation_mode"
         },
         "strain_amplitude": {
           "status": "recorded",
           "value": 0.1,
           "unit": "%",
-          "provenance": "acquisition_record"
+          "provenance": "acquisition_record",
+          "evidence_ref": "synthetic-condition-dma_b-strain_amplitude"
+        },
+        "input_temperature_unit": {
+          "status": "recorded",
+          "value": "C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "760b8bc2082cb33ff290a33ae7d558c7fea76a1b2446604ce645628152dab082"
+        },
+        "temperature_conversion": {
+          "status": "recorded",
+          "value": "identity_C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "760b8bc2082cb33ff290a33ae7d558c7fea76a1b2446604ce645628152dab082"
         }
       },
       "sources": [
@@ -252,13 +345,19 @@
             "row_start": 6,
             "row_end": 6,
             "csv_line_first": 8,
-            "csv_line_last": 8
-          }
+            "csv_line_last": 8,
+            "csv_lines": [
+              8
+            ]
+          },
+          "parent_record_id": null,
+          "config_sha256": "760b8bc2082cb33ff290a33ae7d558c7fea76a1b2446604ce645628152dab082"
         }
-      ]
+      ],
+      "review_evidence_id": "synthetic-review-dma_b"
     },
     "dsc_invalid": {
-      "schema_version": "m1_scalar_quantity_proposal_v1",
+      "schema_version": "m1_scalar_quantity_proposal_v2",
       "quantity_id": "dsc-invalid",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_b",
@@ -278,19 +377,36 @@
           "status": "recorded",
           "value": 10,
           "unit": "degC/min",
-          "provenance": "pinned_analysis_config"
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
         },
         "scan_direction": {
           "status": "recorded",
           "value": "heating",
           "unit": "enum",
-          "provenance": "pinned_analysis_config"
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
         },
         "heating_cycle": {
           "status": "recorded",
           "value": 2,
           "unit": "index",
-          "provenance": "operator_confirmed"
+          "provenance": "operator_confirmed",
+          "evidence_ref": "synthetic-condition-dsc_invalid-heating_cycle"
+        },
+        "input_temperature_unit": {
+          "status": "recorded",
+          "value": "C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
+        },
+        "temperature_conversion": {
+          "status": "recorded",
+          "value": "identity_C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
         }
       },
       "sources": [
@@ -310,13 +426,21 @@
             "row_start": 9,
             "row_end": 11,
             "csv_line_first": 11,
-            "csv_line_last": 13
-          }
+            "csv_line_last": 13,
+            "csv_lines": [
+              11,
+              12,
+              13
+            ]
+          },
+          "parent_record_id": null,
+          "config_sha256": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
         }
-      ]
+      ],
+      "review_evidence_id": "synthetic-review-dsc_invalid"
     },
     "legacy": {
-      "schema_version": "m1_scalar_quantity_proposal_v1",
+      "schema_version": "m1_scalar_quantity_proposal_v2",
       "quantity_id": "legacy-dsc",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_b",
@@ -349,10 +473,97 @@
             "row_start": null,
             "row_end": null,
             "csv_line_first": null,
-            "csv_line_last": null
-          }
+            "csv_line_last": null,
+            "csv_lines": null
+          },
+          "parent_record_id": null,
+          "config_sha256": null
         }
-      ]
+      ],
+      "review_evidence_id": "synthetic-review-legacy"
+    },
+    "dsc_c": {
+      "schema_version": "m1_scalar_quantity_proposal_v2",
+      "quantity_id": "dsc-c",
+      "sample_id": "synthetic_sample",
+      "specimen_id": "film_c",
+      "scope": "specimen",
+      "technique_id": "dsc",
+      "method_id": "calorimetry",
+      "definition_id": "dsc_midpoint_half_step_height_v1",
+      "algorithm_version": "thermal_workspace_v1",
+      "value": 71.0,
+      "unit": "degC",
+      "availability": "available",
+      "reason_code": null,
+      "review_state": "reviewed",
+      "integrity_status": "verified",
+      "conditions": {
+        "scan_rate": {
+          "status": "recorded",
+          "value": 10,
+          "unit": "degC/min",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "95401cf76b3907ecb3980296cd75545c024a86913abacc60d9ab2f2906e47e3b"
+        },
+        "scan_direction": {
+          "status": "recorded",
+          "value": "heating",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "95401cf76b3907ecb3980296cd75545c024a86913abacc60d9ab2f2906e47e3b"
+        },
+        "heating_cycle": {
+          "status": "recorded",
+          "value": 2,
+          "unit": "index",
+          "provenance": "operator_confirmed",
+          "evidence_ref": "synthetic-condition-dsc_c-heating_cycle"
+        },
+        "input_temperature_unit": {
+          "status": "recorded",
+          "value": "C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "95401cf76b3907ecb3980296cd75545c024a86913abacc60d9ab2f2906e47e3b"
+        },
+        "temperature_conversion": {
+          "status": "recorded",
+          "value": "identity_C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "95401cf76b3907ecb3980296cd75545c024a86913abacc60d9ab2f2906e47e3b"
+        }
+      },
+      "sources": [
+        {
+          "record_kind": "thermal_workspace_analysis",
+          "record_id": "dsc_c",
+          "revision_id": null,
+          "snapshot_sha256": null,
+          "sample_id": "synthetic_sample",
+          "specimen_id": "film_c",
+          "measurement_id": "measurement_dsc_c",
+          "file_id": "file_dsc_c",
+          "raw_sha256": "ed4ba8c57b8cb3bdf616487f692a1566d5029e62cdd0cdee9879a239e50af143",
+          "locator": {
+            "kind": "csv_data_rows",
+            "sheet": null,
+            "row_start": 9,
+            "row_end": 11,
+            "csv_line_first": 11,
+            "csv_line_last": 13,
+            "csv_lines": [
+              11,
+              12,
+              13
+            ]
+          },
+          "parent_record_id": null,
+          "config_sha256": "95401cf76b3907ecb3980296cd75545c024a86913abacc60d9ab2f2906e47e3b"
+        }
+      ],
+      "review_evidence_id": "synthetic-review-dsc_c"
     }
   },
   "pairs": [
@@ -441,7 +652,8 @@
           "status": "unknown",
           "value": null,
           "unit": null,
-          "provenance": "unknown"
+          "provenance": "unknown",
+          "evidence_ref": null
         }
       },
       "expected": "METADATA_UNKNOWN",
@@ -519,7 +731,8 @@
       "a": "dsc_a",
       "b": "dsc_b",
       "b_updates": {
-        "review_state": "unreviewed"
+        "review_state": "unreviewed",
+        "review_evidence_id": null
       },
       "expected": "UNREVIEWED_RESULT",
       "explicit_group": true
@@ -590,6 +803,120 @@
       },
       "explicit_group": true,
       "expected": "CONDITION_INVALID"
+    },
+    {
+      "id": "unknown-input-temperature",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "value": 343.81666666666666,
+        "conditions.input_temperature_unit": {
+          "status": "unknown",
+          "value": null,
+          "unit": null,
+          "provenance": "unknown",
+          "evidence_ref": null
+        },
+        "conditions.temperature_conversion": {
+          "status": "unknown",
+          "value": null,
+          "unit": null,
+          "provenance": "unknown",
+          "evidence_ref": null
+        }
+      },
+      "expected": "METADATA_UNKNOWN"
+    },
+    {
+      "id": "unknown-dma-input-temperature",
+      "a": "dma_a",
+      "b": "dma_b",
+      "b_updates": {
+        "conditions.input_temperature_unit": {
+          "status": "unknown",
+          "value": null,
+          "unit": null,
+          "provenance": "unknown",
+          "evidence_ref": null
+        }
+      },
+      "expected": "METADATA_UNKNOWN"
+    },
+    {
+      "id": "unknown-conversion",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "conditions.temperature_conversion": {
+          "status": "unknown",
+          "value": null,
+          "unit": null,
+          "provenance": "unknown",
+          "evidence_ref": null
+        }
+      },
+      "expected": "METADATA_UNKNOWN"
+    },
+    {
+      "id": "wrong-conversion",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "conditions.input_temperature_unit.value": "K"
+      },
+      "expected": "CONDITION_INVALID"
+    },
+    {
+      "id": "unsupported-input-unit",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "conditions.input_temperature_unit.value": "F"
+      },
+      "expected": "CONDITION_INVALID"
+    },
+    {
+      "id": "cross-input-unit-conservative",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "conditions.input_temperature_unit.value": "K",
+        "conditions.temperature_conversion.value": "K_to_C_subtract_273.15"
+      },
+      "expected": "CONDITION_MISMATCH:input_temperature_unit"
+    },
+    {
+      "id": "cross-sample",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "sample_id": "synthetic_other_sample",
+        "sources.0.sample_id": "synthetic_other_sample"
+      },
+      "expected": "CROSS_SAMPLE_NOT_REPLICATES"
+    },
+    {
+      "id": "measurement-specimen-conflict",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "sources.0.measurement_id": "measurement_dsc_a"
+      },
+      "expected": "MEASUREMENT_SPECIMEN_CONFLICT"
+    },
+    {
+      "id": "blank-csv-lines-preserved",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "sources.0.locator.csv_lines": [
+          11,
+          15,
+          20
+        ],
+        "sources.0.locator.csv_line_last": 20
+      },
+      "expected": "ELIGIBLE_FOR_EXPLICIT_GROUP_REVIEW"
     }
   ],
   "invalid_records": [
@@ -699,6 +1026,318 @@
       "updates": {
         "sources.0.measurement_id": null
       }
+    },
+    {
+      "id": "contradictory-availability-review",
+      "record": "dsc_a",
+      "updates": {
+        "availability": "not_reviewed",
+        "value": null,
+        "reason_code": "not_reviewed"
+      }
+    },
+    {
+      "id": "reviewed-without-evidence",
+      "record": "dsc_a",
+      "updates": {
+        "review_evidence_id": null
+      }
+    },
+    {
+      "id": "unreviewed-with-evidence",
+      "record": "dsc_a",
+      "updates": {
+        "review_state": "unreviewed"
+      }
+    },
+    {
+      "id": "thermal-unknown-locator",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.locator": {
+          "kind": "legacy_unknown",
+          "sheet": null,
+          "row_start": null,
+          "row_end": null,
+          "csv_line_first": null,
+          "csv_line_last": null,
+          "csv_lines": null
+        }
+      }
+    },
+    {
+      "id": "unmatched-row-line-span",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.locator.csv_line_last": 40
+      }
+    },
+    {
+      "id": "wrong-row-line-map-length",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.locator.csv_lines": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "non-increasing-line-map",
+      "record": "dsc_b",
+      "updates": {
+        "sources.0.locator.csv_lines": [
+          11,
+          11,
+          13
+        ]
+      }
+    },
+    {
+      "id": "missing-config-digest",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.config_sha256": null
+      }
+    },
+    {
+      "id": "same-parent-id",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.parent_record_id": "dsc_a"
+      }
+    },
+    {
+      "id": "wrong-config-evidence",
+      "record": "dsc_a",
+      "updates": {
+        "conditions.input_temperature_unit.evidence_ref": "8e6fddff7a7c924398de475d42520266d138dd9306bea5723785946ff71fded0"
+      }
+    },
+    {
+      "id": "fabricated-cycle-config",
+      "record": "dsc_a",
+      "updates": {
+        "conditions.heating_cycle.provenance": "pinned_analysis_config",
+        "conditions.heating_cycle.evidence_ref": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
+      }
+    },
+    {
+      "id": "fabricated-frequency-config",
+      "record": "dma_a",
+      "updates": {
+        "conditions.frequency.provenance": "pinned_analysis_config",
+        "conditions.frequency.evidence_ref": "327d0695147576d6081fc21c8eaee0530654ce3c2c4ec00493d153a2b8d79cd5"
+      }
+    },
+    {
+      "id": "operator-unit-not-pinned",
+      "record": "dsc_a",
+      "updates": {
+        "conditions.input_temperature_unit.provenance": "operator_confirmed"
+      }
+    },
+    {
+      "id": "missing-condition-evidence",
+      "record": "dsc_a",
+      "updates": {
+        "conditions.heating_cycle.evidence_ref": null
+      }
+    },
+    {
+      "id": "wrong-source-kind",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.record_kind": "measurement_analysis"
+      }
+    },
+    {
+      "id": "boolean-heating-cycle",
+      "record": "dsc_a",
+      "updates": {
+        "conditions.heating_cycle.value": true
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": "three-eligible-specimens",
+      "members": [
+        {
+          "record": "dsc_a"
+        },
+        {
+          "record": "dsc_b"
+        },
+        {
+          "record": "dsc_c"
+        }
+      ],
+      "expected": "ELIGIBLE_FOR_EXPLICIT_GROUP_REVIEW",
+      "explicit_group": true
+    },
+    {
+      "id": "three-one-cross-sample",
+      "members": [
+        {
+          "record": "dsc_a"
+        },
+        {
+          "record": "dsc_b"
+        },
+        {
+          "record": "dsc_c",
+          "updates": {
+            "sample_id": "other",
+            "sources.0.sample_id": "other"
+          }
+        }
+      ],
+      "expected": "CROSS_SAMPLE_NOT_REPLICATES",
+      "explicit_group": true
+    },
+    {
+      "id": "three-one-unknown-cycle",
+      "members": [
+        {
+          "record": "dsc_a"
+        },
+        {
+          "record": "dsc_b"
+        },
+        {
+          "record": "dsc_c",
+          "updates": {
+            "conditions.heating_cycle": {
+              "status": "unknown",
+              "value": null,
+              "unit": null,
+              "provenance": "unknown",
+              "evidence_ref": null
+            }
+          }
+        }
+      ],
+      "expected": "METADATA_UNKNOWN",
+      "explicit_group": true
+    },
+    {
+      "id": "three-one-duplicate",
+      "members": [
+        {
+          "record": "dsc_a"
+        },
+        {
+          "record": "dsc_b"
+        },
+        {
+          "record": "dsc_a"
+        }
+      ],
+      "expected": "DUPLICATE_SOURCE",
+      "explicit_group": true
+    },
+    {
+      "id": "one-only",
+      "members": [
+        {
+          "record": "dsc_a"
+        }
+      ],
+      "expected": "GROUP_REQUIRES_TWO_SPECIMENS",
+      "explicit_group": true
+    },
+    {
+      "id": "empty",
+      "members": [],
+      "expected": "GROUP_REQUIRES_TWO_SPECIMENS",
+      "explicit_group": true
+    },
+    {
+      "id": "three-unconfirmed",
+      "members": [
+        {
+          "record": "dsc_a"
+        },
+        {
+          "record": "dsc_b"
+        },
+        {
+          "record": "dsc_c"
+        }
+      ],
+      "expected": "GROUP_NOT_CONFIRMED",
+      "explicit_group": false
+    }
+  ],
+  "identity_cases": [
+    {
+      "id": "not-derived-from-value",
+      "record": "dsc_a",
+      "updates": {
+        "value": 71
+      },
+      "same": true
+    },
+    {
+      "id": "not-derived-from-display-id",
+      "record": "dsc_a",
+      "updates": {
+        "quantity_id": "other-display-label"
+      },
+      "same": true
+    },
+    {
+      "id": "config-change-distinct",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.config_sha256": "f00f98c463c0a38fe1635a75b294cbdde45e74617fcc24b38be1874d0161577a"
+      },
+      "same": false
+    },
+    {
+      "id": "parent-binding-distinct",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.parent_record_id": "old-record"
+      },
+      "same": false
+    },
+    {
+      "id": "locator-distinct",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.locator.csv_lines": [
+          12,
+          14
+        ],
+        "sources.0.locator.csv_line_last": 14
+      },
+      "same": false
+    },
+    {
+      "id": "raw-distinct",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.raw_sha256": "85531eb3c2dec71c359eff539f98c696c07a89340eeaef6411502d1c36f9044b"
+      },
+      "same": false
+    },
+    {
+      "id": "condition-revision-distinct",
+      "record": "dsc_a",
+      "updates": {
+        "conditions.heating_cycle.evidence_ref": "synthetic-new-cycle-declaration"
+      },
+      "same": false
+    },
+    {
+      "id": "review-independent-of-quantity-identity",
+      "record": "dsc_a",
+      "updates": {
+        "review_state": "unreviewed",
+        "review_evidence_id": null
+      },
+      "same": true
     }
   ]
 }

@@ -1,22 +1,25 @@
 {
   "status": "proposal_only",
-  "schema_version": "m1_definition_catalog_proposal_v1",
+  "schema_version": "m1_definition_catalog_proposal_v2",
   "definitions": {
     "dsc_midpoint_half_step_height_v1": {
       "technique_id": "dsc", "method_id": "calorimetry", "algorithm_version": "thermal_workspace_v1",
       "display_name": "DSC Tg (midpoint)", "canonical_unit": "degC",
-      "required_compare_conditions": {"scan_rate": "degC/min", "scan_direction": "enum", "heating_cycle": "index"},
+      "record_kind": "thermal_workspace_analysis",
+      "required_compare_conditions": {"input_temperature_unit": "enum", "temperature_conversion": "enum", "scan_rate": "degC/min", "scan_direction": "enum", "heating_cycle": "index"},
       "aggregation_policy": "same_definition_distinct_specimens_explicit_group"
     },
     "dma_tan_delta_peak_v1": {
       "technique_id": "dma", "method_id": "temperature_ramp", "algorithm_version": "thermal_workspace_v1",
       "display_name": "DMA T alpha (tan delta peak)", "canonical_unit": "degC",
-      "required_compare_conditions": {"heating_rate": "degC/min", "frequency": "Hz", "scan_direction": "enum", "deformation_mode": "enum", "strain_amplitude": "%"},
+      "record_kind": "thermal_workspace_analysis",
+      "required_compare_conditions": {"input_temperature_unit": "enum", "temperature_conversion": "enum", "heating_rate": "degC/min", "frequency": "Hz", "scan_direction": "enum", "deformation_mode": "enum", "strain_amplitude": "%"},
       "aggregation_policy": "same_definition_distinct_specimens_explicit_group"
     },
     "dsc_max_abs_heat_flow_slope_temperature_legacy_v1": {
       "technique_id": "dsc", "method_id": "calorimetry", "algorithm_version": "thermal_csv_v1",
       "display_name": "Legacy DSC maximum absolute slope temperature (not Tg)", "canonical_unit": "degC",
+      "record_kind": "measurement_analysis",
       "required_compare_conditions": {},
       "aggregation_policy": "display_only"
     }
