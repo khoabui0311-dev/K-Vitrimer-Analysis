@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import math
+from contextlib import contextmanager
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -13,7 +14,9 @@ from .persistence import _id, _json, _now
 from .sample_profile import ensure_sample_profile_schema, attach_measurement_file, get_measurement_file
 
 FORMAT = "vitrifit2-lce-actuation-v1"
-MAX_BYTES = 25 * 1024**2
+MAX_BYTES = 64 * 1024**2
+MAX_WORKBOOK_ROWS = 300_000
+MAX_WORKBOOK_SHEETS = 100
 MAX_ROWS = 50_000
 MAX_COLUMNS = 100
 MAX_CYCLES = 500
@@ -35,7 +38,10 @@ def _integer(value):
 
 
 def _finite(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _kind(filename):
@@ -45,28 +51,67 @@ def _kind(filename):
     return suffix
 
 
-def _sheet_names(raw, kind):
-    if not raw or len(raw) > MAX_BYTES:
-        raise ValueError("File must be nonempty and at most 25 MiB")
+@contextmanager
+def _open_workbook(raw, kind):
     if kind == ".xls":
         import xlrd
         book = xlrd.open_workbook(file_contents=raw, on_demand=True)
         try:
-            return book.sheet_names()
+            yield book, book.sheet_names()
         finally:
             book.release_resources()
-    if kind == ".xlsx":
+    elif kind == ".xlsx":
         from openpyxl import load_workbook
         with ZipFile(io.BytesIO(raw)) as z:
             if sum(e.file_size for e in z.infolist()) > 150 * 1024**2:
                 raise ValueError("Expanded workbook exceeds 150 MiB")
         book = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
         try:
-            return book.sheetnames
+            yield book, book.sheetnames
         finally:
             book.close()
+    else:
+        raise ValueError("Multiple sheet ranges require a workbook")
+
+
+def _sheet_names(raw, kind):
+    if not raw or len(raw) > MAX_BYTES:
+        raise ValueError("File must be nonempty and at most 64 MiB")
+    if kind in (".xls", ".xlsx"):
+        with _open_workbook(raw, kind) as (_, sheets):
+            if not 1 <= len(sheets) <= MAX_WORKBOOK_SHEETS:
+                raise ValueError("Workbook must have 1–100 sheets")
+            return sheets
     raw.decode("utf-8-sig")  # explicitly UTF-8; no silent encoding guesses
     return []
+
+
+def _excel_table(book, kind, sheet):
+    """One sheet at a time; never combine or sort physical source rows here."""
+    if kind == ".xls":
+        import xlrd
+        ws = book.sheet_by_name(sheet)
+        try:
+            if ws.nrows > MAX_ROWS or ws.ncols > MAX_COLUMNS:
+                raise ValueError("Workbook sheet exceeds row or column limit")
+            for i in range(ws.nrows):
+                values = [c.value if c.ctype in (xlrd.XL_CELL_NUMBER, xlrd.XL_CELL_TEXT)
+                          else None if c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK)
+                          else f"<unsupported Excel cell type {c.ctype}>" for c in ws.row(i)]
+                yield i+1, values
+        finally:
+            book.unload_sheet(sheet)
+    else:
+        ws = book[sheet]
+        if (ws.max_row or 0) > MAX_ROWS or (ws.max_column or 0) > MAX_COLUMNS:
+            raise ValueError("Workbook sheet exceeds row or column limit")
+        # Read actual cells rather than relying on the sometimes incorrect
+        # declared dimension in a producer's workbook.
+        ws.reset_dimensions()
+        for i, values in enumerate(ws.iter_rows(values_only=True), 1):
+            if i > MAX_ROWS or len(values) > MAX_COLUMNS:
+                raise ValueError("Workbook sheet exceeds row or column limit")
+            yield i, list(values)
 
 
 def _sheets(raw, kind):
@@ -92,31 +137,10 @@ def _table(raw, kind, sheet, delimiter):
             raise ValueError(f"Source exceeds {MAX_ROWS} rows or {MAX_COLUMNS} columns")
         rows.append((number, list(values)))
     try:
-        if kind == ".xls":
-            import xlrd
-            book = xlrd.open_workbook(file_contents=raw, on_demand=True)
-            try:
-                ws = book.sheet_by_name(sheet)
-                if ws.nrows > MAX_ROWS or ws.ncols > MAX_COLUMNS:
-                    raise ValueError("Workbook sheet exceeds row or column limit")
-                for i in range(ws.nrows):
-                    values = [c.value if c.ctype in (xlrd.XL_CELL_NUMBER, xlrd.XL_CELL_TEXT)
-                              else None if c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK)
-                              else f"<unsupported Excel cell type {c.ctype}>" for c in ws.row(i)]
-                    add(i+1, values)
-            finally:
-                book.release_resources()
-        elif kind == ".xlsx":
-            from openpyxl import load_workbook
-            book = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-            try:
-                ws = book[sheet]
-                if (ws.max_row or 0) > MAX_ROWS or (ws.max_column or 0) > MAX_COLUMNS:
-                    raise ValueError("Workbook sheet exceeds row or column limit")
-                for i, values in enumerate(ws.iter_rows(values_only=True), 1):
-                    add(i, values)
-            finally:
-                book.close()
+        if kind in (".xls", ".xlsx"):
+            with _open_workbook(raw, kind) as (book, _):
+                for n, values in _excel_table(book, kind, sheet):
+                    add(n, values)
         else:
             reader = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), delimiter=delimiter, strict=True)
             while True:
@@ -209,6 +233,31 @@ def inspect_actuation_source(store, file_id, sheet=None, delimiter=",", from_row
                     for n,r in table if n >= from_row][:12]}
 
 
+def actuation_workbook_layout(store, file_id):
+    """Sheet order, actual row count and preview of leading rows for mapping review."""
+    source, raw, kind = _source(store, file_id)
+    _sheets(raw, kind)
+    if kind not in (".xls", ".xlsx"):
+        raise ValueError("Workbook layout is only available for Excel sources")
+    layout = []
+    try:
+        with _open_workbook(raw, kind) as (book, sheets):
+            for sheet in sheets:
+                count = 0
+                leading = []
+                # Count real rows; cap per sheet in _excel_table.
+                for n, values in _excel_table(book, kind, sheet):
+                    count = n
+                    if n <= 4:
+                        leading.append(["" if v is None else str(v)[:100] for v in values])
+                layout.append({"sheet":sheet,"last_row":count,"leading_rows":leading})
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Cannot inspect workbook layout") from exc
+    return {"source":source,"sheets":layout}
+
+
 def _number(cell, row, decimal):
     if isinstance(cell, str):
         cell = cell.strip()
@@ -226,10 +275,11 @@ def _number(cell, row, decimal):
 
 
 def actuation_trace(store, file_id, *, sheet, delimiter, decimal, first_row, last_row,
-                    time_column, temperature_column, length_column, time_unit, temperature_unit, length_unit):
+                    time_column, temperature_column, length_column, time_unit, temperature_unit, length_unit,
+                    sheet_ranges=None):
     source, raw, kind = _source(store, file_id)
-    if decimal not in (".", ","):
-        raise ValueError("Select decimal point or comma")
+    if decimal not in (".", ",") or delimiter not in (",",";","\t"):
+        raise ValueError("Select decimal point or comma and a supported delimiter")
     if not _integer(first_row) or not _integer(last_row) or not 1 <= first_row <= last_row <= MAX_ROWS:
         raise ValueError("Select inclusive first/last source rows")
     cols = [time_column, temperature_column, length_column]
@@ -237,35 +287,115 @@ def actuation_trace(store, file_id, *, sheet, delimiter, decimal, first_row, las
         raise ValueError("Map three distinct source columns (1-based)")
     if time_unit not in ("s","min","h") or temperature_unit not in ("C","K") or length_unit not in ("mm","cm","um"):
         raise ValueError("Select explicit time, temperature and absolute length units")
-    table = _table(raw, kind, sheet, delimiter)
-    selected = [(n,r) for n,r in table if first_row <= n <= last_row]
-    if not selected or selected[0][0] != first_row or selected[-1][0] != last_row:
-        raise ValueError("Selected row range is outside recorded source rows")
     points = []
     skipped = []
-    for n,r in selected:
-        if all(v is None or (isinstance(v,str) and not v.strip()) for v in r):
-            skipped.append(n)
-            continue
-        if len(r) < max(cols):
-            raise ValueError(f"Row {n}: mapped column missing")
-        t,T,L = (_number(r[c-1],n,decimal) for c in cols)
-        t *= {"s":1,"min":60,"h":3600}[time_unit]
-        T -= 273.15 if temperature_unit=="K" else 0
-        L *= {"mm":1,"cm":10,"um":.001}[length_unit]
-        if not (0 <= t <= 1e15 and -273.15 < T <= 2000 and 1e-9 <= L <= 1e6):
-            raise ValueError(f"Row {n}: nonphysical or unsupported time/temperature/absolute length")
-        if points and t <= points[-1]["time_s"]:
-            raise ValueError(f"Row {n}: time must be strictly increasing; no sorting or reset repair")
-        points.append({"index":len(points)+1,"source_row":n,"time_s":t,"temperature_c":T,"length_mm":L})
+    skipped_locations = []
+    segments = []
+    def consume(table, name, first, last):
+        first_found = last_found = False
+        begin = len(points)+1
+        for n,r in table:
+            if n < first or n > last:
+                continue
+            first_found |= n == first
+            last_found |= n == last
+            location = f"{name}, row {n}" if name is not None else n
+            if all(v is None or (isinstance(v,str) and not v.strip()) for v in r):
+                if sheet_ranges is None:
+                    skipped.append(n)
+                else:
+                    skipped_locations.append({"sheet":name,"row":n})
+                continue
+            if len(r) < max(cols):
+                raise ValueError(f"Row {location}: mapped column missing")
+            t,T,L = (_number(r[c-1],location,decimal) for c in cols)
+            t *= {"s":1,"min":60,"h":3600}[time_unit]
+            T -= 273.15 if temperature_unit=="K" else 0
+            L *= {"mm":1,"cm":10,"um":.001}[length_unit]
+            if not (0 <= t <= 1e15 and -273.15 < T <= 2000 and 1e-9 <= L <= 1e6):
+                raise ValueError(f"Row {location}: nonphysical or unsupported time/temperature/absolute length")
+            if points and t <= points[-1]["time_s"]:
+                raise ValueError(f"Row {location}: time must be strictly increasing across all selected rows; choose global time, no sorting or reset repair")
+            point={"index":len(points)+1,"source_row":n,"time_s":t,"temperature_c":T,"length_mm":L}
+            if sheet_ranges is not None:
+                point["source_sheet"]=name
+            points.append(point)
+        if not first_found or not last_found:
+            raise ValueError(f"Selected row range is outside recorded source rows: {name or 'text file'}")
+        if sheet_ranges is not None:
+            if len(points)<begin:
+                raise ValueError(f"No nonblank observations in {name}")
+            segments.append({"sheet":name,"first_index":begin,"last_index":len(points),"first_row":first,"last_row":last})
+    if sheet_ranges is None:
+        consume(_table(raw, kind, sheet, delimiter),None,first_row,last_row)
+    else:
+        if sheet is not None or kind not in (".xls",".xlsx"):
+            raise ValueError("Multi-sheet mode requires an Excel workbook and no single sheet selection")
+        if len(raw)>MAX_BYTES:
+            raise ValueError("Workbook exceeds 64 MiB")
+        if not isinstance(sheet_ranges,list) or not 2<=len(sheet_ranges)<=MAX_WORKBOOK_SHEETS:
+            raise ValueError("Select 2–100 named sheet ranges")
+        normalized=[]
+        for r in sheet_ranges:
+            if not isinstance(r,dict) or set(r)!={"sheet","first_row","last_row"}:
+                raise ValueError("Each range requires sheet and inclusive first/last row")
+            n,a,b=r["sheet"],r["first_row"],r["last_row"]
+            if not isinstance(n,str) or not _integer(a) or not _integer(b) or not 1<=a<=b<=MAX_ROWS:
+                raise ValueError("Invalid sheet range")
+            normalized.append({"sheet":n,"first_row":a,"last_row":b})
+        if (first_row,last_row)!=(normalized[0]["first_row"],normalized[0]["last_row"]):
+            raise ValueError("Top-level row range must match the first selected sheet range")
+        if sum(r["last_row"]-r["first_row"]+1 for r in normalized)>MAX_WORKBOOK_ROWS:
+            raise ValueError("Selected workbook ranges exceed 300,000 rows; divide into separate protocol series")
+        try:
+            with _open_workbook(raw,kind) as (book,sheets):
+                if not 1<=len(sheets)<=MAX_WORKBOOK_SHEETS:
+                    raise ValueError("Workbook must have 1–100 sheets")
+                names=[r["sheet"] for r in normalized]
+                if any(n not in sheets for n in names) or len(set(names))!=len(names):
+                    raise ValueError("Select unique, existing sheet names")
+                indices=[sheets.index(n) for n in names]
+                if any(b!=a+1 for a,b in zip(indices,indices[1:])):
+                    raise ValueError("Select a contiguous sequence of sheets in original workbook order")
+                for r in normalized:
+                    consume(_excel_table(book,kind,r["sheet"]),r["sheet"],r["first_row"],r["last_row"])
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("Cannot read selected workbook ranges") from exc
     if len(points) < 3:
         raise ValueError("At least three complete observations required")
     mapping = {"sheet":sheet,"delimiter":delimiter,"decimal":decimal,"first_row":first_row,"last_row":last_row,
                "time_column":time_column,"temperature_column":temperature_column,"length_column":length_column,
                "time_unit":time_unit,"temperature_unit":temperature_unit,"length_unit":length_unit}
     trace={"source":source,"mapping":mapping,"points":points,"skipped_blank_rows":skipped}
+    if sheet_ranges is not None:
+        mapping["sheet_ranges"]=normalized
+        trace.update(sheet_segments=segments,skipped_blank_locations=skipped_locations)
     trace["trace_digest"]=_digest(trace)
     return trace
+
+
+def propose_sheet_pairs(trace, first_cycle_number=1):
+    """Operator-selected adjacent heating/cooling sheet pairs, never inferred from labels."""
+    segments=trace.get("sheet_segments",[])
+    if not _integer(first_cycle_number) or not 1<=first_cycle_number<=999_900:
+        raise ValueError("Enter the original first cycle number")
+    if len(segments)<2 or len(segments)%2:
+        raise ValueError("Sheet-pair proposals require an even number of selected sheets")
+    cycles=[]
+    points=trace["points"]
+    for i in range(0,len(segments),2):
+        a,b=segments[i:i+2]
+        start,hot,end=a["first_index"],a["last_index"],b["last_index"]
+        if not start<hot<end:
+            raise ValueError("Each proposed heating sheet needs at least two observations")
+        if not (points[start-1]["temperature_c"] < points[hot-1]["temperature_c"] and
+                points[end-1]["temperature_c"] < points[hot-1]["temperature_c"]):
+            raise ValueError(f"Pair {a['sheet']} / {b['sheet']} has incompatible endpoint temperatures; define endpoints manually")
+        cycles.append({"number":first_cycle_number+i//2,"start":start,"hot":hot,"end":end,
+                       "included":True,"reason":"","cumulative_hold_h":None})
+    return {"cycles":cycles,"note":"Each adjacent pair: first and last observation of heating sheet; final observation of cooling sheet. Review endpoints/actual temperatures; no extrema or dwell inference."}
 
 
 def propose_cycles(points, cold_threshold_c, hot_threshold_c):
@@ -429,7 +559,14 @@ def actuation_csv(report, *, points=False):
     def safe(v):
         return "'"+v if isinstance(v,str) and v and (v.lstrip().startswith(("=","+","-","@")) or v[0] in "\t\r\n") else v
     if points:
-        keys=("index","source_row","time_s","temperature_c","length_mm")
+        multi="sheet_segments" in trace
+        keys=("index",*(("source_sheet",) if multi else ()),"source_row","time_s","temperature_c","length_mm")
+        # Large multisheet traces must not repeat a lengthy range list (or
+        # conditions JSON) hundreds of thousands of times. The frozen full
+        # JSON and cycle CSV retain that exact metadata, keyed by digest.
+        if multi:
+            metadata=metadata[:8]+("preview_digest",)
+            prefix=prefix[:8]+(report["preview_digest"],)
         writer.writerow((*metadata,*keys))
         for p in trace["points"]:
             writer.writerow([safe(v) for v in (*prefix,*(p[k] for k in keys))])
@@ -437,7 +574,7 @@ def actuation_csv(report, *, points=False):
         keys=("number","included","reason","cumulative_hold_h","start","hot","end","cold_reference_contraction_pct",
               "hot_reference_amplitude_pct","cold_end_drift_pct","retention_pct","duration_s")
         endpoints=("cold_start","hot_endpoint","cold_end")
-        measures=("source_row","time_s","temperature_c","length_mm")
+        measures=(*(("source_sheet",) if "sheet_segments" in trace else ()),"source_row","time_s","temperature_c","length_mm")
         writer.writerow((*metadata,*keys,*(f"{e}_{m}" for e in endpoints for m in measures)))
         for c in report["cycles"]:
             writer.writerow([safe(v) for v in (*prefix,*(c[k] for k in keys),*(c[e][m] for e in endpoints for m in measures))])

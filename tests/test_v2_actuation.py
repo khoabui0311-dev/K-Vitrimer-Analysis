@@ -344,3 +344,132 @@ def test_api_end_to_end(lab):
             assert c.get(path+"/export.csv").status_code==409
     finally:
         app.dependency_overrides.clear()
+
+
+def workbook_bytes(ext="xls", *, reset=False, wrong_temp=False, blank=False):
+    """Synthetic workbook mirroring the *structure* of a DMA step export.
+    No user experimental values, sample labels, or protocol files."""
+    header=["Step time","Stress","Strain","Temperature","Time","Length","Position","Displacement","Force"]
+    units=["s","MPa","%","°C","s","mm","mm","mm","N"]
+    out=io.BytesIO()
+    if ext=="xls":
+        import xlwt
+        book=xlwt.Workbook()
+        def add(name, rows):
+            ws=book.add_sheet(name)
+            for i,row in enumerate(rows):
+                for j,v in enumerate(row):
+                    if v is not None: ws.write(i,j,v)
+    else:
+        from openpyxl import Workbook
+        book=Workbook()
+        book.remove(book.active)
+        def add(name, rows):
+            ws=book.create_sheet(name)
+            for row in rows: ws.append(row)
+    add("Details",[["Metadata","synthetic"]])
+    pairs=[[(0,25,20),(1,100 if not wrong_temp else 20,16)],
+           [(2,100,16),(3,25,20)],
+           [(4,25,20),(5,100,17)],
+           [(6,100,17),(7,25,20.2)]]
+    for i,rows in enumerate(pairs,1):
+        body=[[j,0,0,t,j if reset else time,length,length,0,.01] for j,(time,t,length) in enumerate(rows)]
+        if blank and i==1:
+            body.insert(1,[None]*9)
+        add(f"Stage {i}",[[f"Stage {i}"],header,units,*body])
+    book.save(out)
+    return out.getvalue()
+
+
+def workbook_draft(lab,ext="xls",**kwargs):
+    from vitrifit2.actuation import actuation_workbook_layout,propose_sheet_pairs
+    store,_,_=lab
+    fid=attach(lab,workbook_bytes(ext,**kwargs),"steps."+ext)
+    layout=actuation_workbook_layout(store,fid)["sheets"]
+    assert len(layout)==5 and layout[1]["leading_rows"][1][3:6]==["Temperature","Time","Length"]
+    m=mapping(first_row=4,last_row=layout[1]["last_row"],time_column=5,temperature_column=4,length_column=6,
+        sheet_ranges=[{"sheet":s["sheet"],"first_row":4,"last_row":s["last_row"]} for s in layout[1:]])
+    trace=actuation_trace(store,fid,**m)
+    proposal=propose_sheet_pairs(trace,19)
+    return fid,m,trace,proposal
+
+
+@pytest.mark.parametrize("ext",["xls","xlsx"])
+def test_multisheet_actual_format_preserves_sheet_row_and_pair_number(lab,ext):
+    fid,m,t,p=workbook_draft(lab,ext,blank=True)
+    store,_,_=lab
+    assert [r["source_sheet"] for r in t["points"]]==[f"Stage {i}" for i in range(1,5) for _ in range(2)]
+    assert [r["source_row"] for r in t["points"]]==[4,6,4,5,4,5,4,5]
+    assert t["skipped_blank_locations"]==[{"sheet":"Stage 1","row":5}]
+    assert [r["time_s"] for r in t["points"]]==list(range(8))
+    assert [(c["number"],c["start"],c["hot"],c["end"]) for c in p["cycles"]]==[(19,1,2,4),(20,5,6,8)]
+    d=dict(file_id=fid,mapping=m,expected_trace_digest=t["trace_digest"],series_kind="continuous_cycles",cycles=p["cycles"])
+    saved=save(store,d)
+    assert [c["cold_reference_contraction_pct"] for c in saved["cycles"]]==[20,15]
+    assert saved["cycles"][1]["retention_pct"]==75
+    cycles=list(csv.DictReader(io.StringIO(actuation_csv(saved).decode())))
+    assert cycles[0]["cold_start_source_sheet"]=="Stage 1" and cycles[0]["hot_endpoint_source_row"]=="6"
+    trace=list(csv.DictReader(io.StringIO(actuation_csv(saved,points=True).decode())))
+    assert trace[-1]["source_sheet"]=="Stage 4" and "mapping_json" not in trace[-1]
+    assert trace[-1]["preview_digest"]==saved["preview_digest"]
+    assert get_actuation_report(store,saved["id"])==saved
+
+
+def test_step_time_reset_rejected_across_sheets(lab):
+    store,_,_=lab
+    fid,m,t,p=workbook_draft(lab)
+    with pytest.raises(ValueError,match="globally|global time"):
+        actuation_trace(store,fid,**{**m,"time_column":1})
+
+
+@pytest.mark.parametrize("alter",[
+    lambda r:[r[1],r[0],*r[2:]],
+    lambda r:[r[0],r[0]],
+    lambda r:[r[0],r[2]],
+    lambda r:[r[0],{**r[1],"sheet":"Missing"}],
+    lambda r:[r[0],{**r[1],"last_row":999}],
+])
+def test_invalid_sheet_range_selection_rejected(lab,alter):
+    store,_,_=lab
+    fid,m,_,_=workbook_draft(lab)
+    with pytest.raises(ValueError):
+        actuation_trace(store,fid,**{**m,"sheet_ranges":alter(m["sheet_ranges"])})
+
+
+def test_pair_validation_and_digest_reject_odd_or_changed_trace(lab):
+    from vitrifit2.actuation import propose_sheet_pairs
+    store,_,_=lab
+    fid,m,t,p=workbook_draft(lab)
+    shorter={**m,"sheet_ranges":m["sheet_ranges"][:3]}
+    t2=actuation_trace(store,fid,**shorter)
+    with pytest.raises(ValueError,match="even"):
+        propose_sheet_pairs(t2)
+    with pytest.raises(ValueError,match="mapping changed"):
+        build_actuation_report(store,fid,shorter,t["trace_digest"],"continuous_cycles",p["cycles"])
+    with pytest.raises(ValueError,match="incompatible endpoint"):
+        workbook_draft(lab,wrong_temp=True)
+
+
+def test_multisheet_api_bind_and_reopen(lab):
+    store,_,_=lab
+    fid,m,t,_=workbook_draft(lab)
+    app.dependency_overrides[get_store]=lambda:store
+    try:
+        with TestClient(app) as c:
+            base="/api/actuation"
+            layout=c.get(base+"/files/"+fid+"/layout")
+            assert layout.status_code==200 and len(layout.json()["sheets"])==5
+            body={"file_id":fid,"mapping":m}
+            r=c.post(base+"/trace",json=body)
+            assert r.status_code==200,r.text
+            assert r.json()==t
+            pair={**body,"expected_trace_digest":t["trace_digest"],"first_cycle_number":19}
+            r=c.post(base+"/propose-sheet-pairs",json=pair)
+            assert r.status_code==200,r.text
+            assert r.json()["cycles"][0]["number"]==19
+            assert c.post(base+"/propose-sheet-pairs",json={**pair,"expected_trace_digest":"wrong"}).status_code==422
+            p=c.post(base+"/preview",json={**body,"expected_trace_digest":t["trace_digest"],
+                     "series_kind":"continuous_cycles","cycles":r.json()["cycles"]})
+            assert p.status_code==200,p.text
+    finally:
+        app.dependency_overrides.clear()

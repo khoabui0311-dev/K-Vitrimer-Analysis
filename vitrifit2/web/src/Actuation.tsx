@@ -8,10 +8,12 @@ type SourceFile={file_id:string;filename:string;sha256:string};
 type Measurement={measurement_id:string;project_name:string;sample_name:string;specimen_label:string;
   conditions:Record<string,unknown>;files:SourceFile[]};
 type Source=SourceFile&{project_name:string;sample_name:string;specimen_label:string;measurement_id:string;conditions:Record<string,unknown>};
-type Mapping={sheet:string|null;delimiter:string;decimal:string;first_row:number;last_row:number;
+type SheetRange={sheet:string;first_row:number;last_row:number};
+type SheetLayout={sheet:string;last_row:number;leading_rows:string[][]};
+type Mapping={sheet_ranges?:SheetRange[]|null;sheet:string|null;delimiter:string;decimal:string;first_row:number;last_row:number;
   time_column:number;temperature_column:number;length_column:number;time_unit:string;temperature_unit:string;length_unit:string};
-type Point={index:number;source_row:number;time_s:number;temperature_c:number;length_mm:number};
-type Trace={source:Source;mapping:Mapping;points:Point[];skipped_blank_rows:number[];trace_digest:string};
+type Point={index:number;source_sheet?:string;source_row:number;time_s:number;temperature_c:number;length_mm:number};
+type Trace={source:Source;mapping:Mapping;points:Point[];skipped_blank_rows:number[];skipped_blank_locations?:{sheet:string;row:number}[];sheet_segments?:{sheet:string;first_index:number;last_index:number;first_row:number;last_row:number}[];trace_digest:string};
 type Inspection={source:Source;sheets:string[];sheet:string|null;last_row:number;rows:{row:number;cells:string[]}[]};
 type Cycle={number:number;start:number;hot:number;end:number;included:boolean;reason:string;cumulative_hold_h:number|null};
 type CycleResult=Cycle&{cold_start:Point;hot_endpoint:Point;cold_end:Point;cold_reference_contraction_pct:number;
@@ -28,20 +30,23 @@ const defaults:Mapping={sheet:null,delimiter:",",decimal:".",first_row:2,last_ro
 const fmt=(n:number|null|undefined)=>typeof n==="number"&&Number.isFinite(n)?Number(n.toPrecision(6)).toString():"—";
 const label=(m:Measurement)=>[m.project_name,m.sample_name,m.specimen_label,m.measurement_id.slice(0,8)].join(" · ");
 const config={displaylogo:false,responsive:true};
+const location=(p:Point)=>"Observation "+p.index+" · "+(p.source_sheet?p.source_sheet+" · ":"")+"row "+p.source_row;
 const blankCycle=(n:number,start:number):Cycle=>({number:n,start,hot:start+1,end:start+2,included:true,reason:"",cumulative_hold_h:null});
 
 function TracePlot({trace,cycles}:{trace:Trace;cycles:Cycle[]}){
-  const points=trace.points;
-  const endpts=cycles.flatMap(c=>[c.start,c.hot,c.end]).map(i=>points[i-1]).filter(Boolean);
+  const full=trace.points;
+  const stride=Math.max(1,Math.ceil(full.length/16000));
+  const points=stride===1?full:full.filter((_,i)=>i%stride===0||i===full.length-1);
+  const endpts=cycles.flatMap(c=>[c.start,c.hot,c.end]).map(i=>full[i-1]).filter(Boolean);
   const data:Data[]=[
     {x:points.map(p=>p.time_s),y:points.map(p=>p.length_mm),type:"scattergl",mode:"lines+markers",
-      marker:{size:3},name:"Absolute length",customdata:points.map(p=>[p.index,p.source_row,p.temperature_c]),
-      hovertemplate:"Observation %{customdata[0]} · source row %{customdata[1]}<br>%{x} s · %{y} mm<br>%{customdata[2]} °C<extra></extra>"},
+      marker:{size:3},name:"Absolute length",text:points.map(location),customdata:points.map(p=>p.temperature_c),
+      hovertemplate:"%{text}<br>%{x} s · %{y} mm<br>%{customdata} °C<extra></extra>"},
     {x:points.map(p=>p.time_s),y:points.map(p=>p.temperature_c),type:"scattergl",mode:"lines",name:"Temperature",yaxis:"y2",
-      line:{color:"#d48234"},customdata:points.map(p=>[p.index,p.source_row]),
-      hovertemplate:"Observation %{customdata[0]} · source row %{customdata[1]}<br>%{x} s · %{y} °C<extra></extra>"},
+      line:{color:"#d48234"},text:points.map(location),
+      hovertemplate:"%{text}<br>%{x} s · %{y} °C<extra></extra>"},
     {x:endpts.map(p=>p.time_s),y:endpts.map(p=>p.length_mm),type:"scatter",mode:"markers",name:"Selected cycle endpoints",
-      marker:{size:9,color:"#278565",symbol:"diamond"},text:endpts.map(p=>"Observation "+p.index+" · row "+p.source_row)}
+      marker:{size:9,color:"#278565",symbol:"diamond"},text:endpts.map(location)}
   ];
   return <Plot data={data} layout={{autosize:true,height:380,margin:{l:64,r:64,t:35,b:55},
     xaxis:{title:{text:"Measured time (s)"}},yaxis:{title:{text:"Absolute length (mm)"}},
@@ -58,7 +63,7 @@ function CycleResultPanel({report}:{report:Report}){
   const included=report.cycles.filter(c=>c.included),excluded=report.cycles.filter(c=>!c.included);
   const x=(c:CycleResult)=>report.series_kind==="thermal_stability"?c.cumulative_hold_h:c.number;
   const renderLeg=(p:Point[],name:string,color:string):Data=>({x:p.map(v=>v.temperature_c),y:p.map(contraction),
-    type:"scattergl",mode:"lines+markers",marker:{size:4},line:{color},name,text:p.map(v=>"Observation "+v.index+" · row "+v.source_row)});
+    type:"scattergl",mode:"lines+markers",marker:{size:4},line:{color},name,text:p.map(location)});
   return <div className="matrix-result">
     <h3>{report.series_kind==="thermal_stability"?"Thermal stability — operator-recorded cumulative hold":"Continuous thermal cycling"}</h3>
     <p className="muted">{report.trace.source.project_name} · {report.trace.source.sample_name} · {report.trace.source.specimen_label} · {report.trace.source.filename}</p>
@@ -88,7 +93,7 @@ function CycleResultPanel({report}:{report:Report}){
       <th>Cold ref. (%)</th><th>Hot ref. (%)</th><th>Cold drift (%)</th><th>Retention (%)</th><th>Duration (s)</th>
     </tr></thead><tbody>{report.cycles.map(c=><tr key={c.number}>
       <td>{c.number}</td><td>{c.included?"Included":"Excluded"}{c.reason&&" · "+c.reason}</td><td>{fmt(c.cumulative_hold_h)}</td>
-      {[c.cold_start,c.hot_endpoint,c.cold_end].map(p=><td key={p.index} title={"Observation "+p.index+" · source row "+p.source_row}>{fmt(p.length_mm)} / {fmt(p.temperature_c)}</td>)}
+      {[c.cold_start,c.hot_endpoint,c.cold_end].map(p=><td key={p.index} title={location(p)}>{fmt(p.length_mm)} / {fmt(p.temperature_c)}</td>)}
       <td>{fmt(c.cold_reference_contraction_pct)}</td><td>{fmt(c.hot_reference_amplitude_pct)}</td><td>{fmt(c.cold_end_drift_pct)}</td>
       <td>{fmt(c.retention_pct)}</td><td>{fmt(c.duration_s)}</td>
     </tr>)}</tbody></table></div>
@@ -96,7 +101,7 @@ function CycleResultPanel({report}:{report:Report}){
     {report.warnings.map(w=><p className="warning" key={w}>{w}</p>)}
     <details><summary>Source, mapping and method limitations</summary>
       <p>SHA-256: {report.trace.source.sha256}</p><p>Trace digest: {report.trace.trace_digest}</p>
-      <pre>{JSON.stringify({mapping:report.trace.mapping,conditions:report.trace.source.conditions,blank_rows:report.trace.skipped_blank_rows},null,2)}</pre>
+      <pre>{JSON.stringify({mapping:report.trace.mapping,conditions:report.trace.source.conditions,blank_rows:report.trace.skipped_blank_rows,blank_locations:report.trace.skipped_blank_locations,sheet_segments:report.trace.sheet_segments},null,2)}</pre>
       <ul>{report.limitations.map(l=><li key={l}>{l}</li>)}</ul>
     </details>
   </div>;
@@ -112,6 +117,11 @@ export default function Actuation(){
   const [inspection,setInspection]=useState<Inspection|null>(null);
   const [sheets,setSheets]=useState<string[]>([]);
   const [previewRow,setPreviewRow]=useState(1);
+  const [workbookLayout,setWorkbookLayout]=useState<SheetLayout[]>([]);
+  const [multi,setMulti]=useState(false);
+  const [startSheet,setStartSheet]=useState("");
+  const [endSheet,setEndSheet]=useState("");
+  const [firstCycleNumber,setFirstCycleNumber]=useState(1);
   const [mapping,setMapping]=useState<Mapping>(defaults);
   const [trace,setTrace]=useState<Trace|null>(null);
   const [kind,setKind]=useState<Kind>("continuous_cycles");
@@ -125,6 +135,16 @@ export default function Actuation(){
   const [opened,setOpened]=useState<Saved|null>(null);
   const [busy,setBusy]=useState(true);const [error,setError]=useState("");
   const measurement=measurements.find(m=>m.measurement_id===measurementId);
+  const firstSheetIndex=workbookLayout.findIndex(s=>s.sheet===startSheet);
+  const lastSheetIndex=workbookLayout.findIndex(s=>s.sheet===endSheet);
+  const selectedSheets=firstSheetIndex>=0&&lastSheetIndex>=firstSheetIndex?workbookLayout.slice(firstSheetIndex,lastSheetIndex+1):[];
+  // Only offer the explicit mapping when every selected sheet verifies the
+  // same unique labels and units in the instrument's header/unit rows.
+  const dmaHeaderOk=selectedSheets.length>=2&&selectedSheets.every(s=>{
+    const h=s.leading_rows[1]??[],u=s.leading_rows[2]??[];
+    return h[4]==="Time"&&h[3]==="Temperature"&&h[5]==="Length"&&u[4]==="s"&&u[3]==="°C"&&u[5]==="mm"&&
+      ["Time","Temperature","Length"].every(k=>h.filter(v=>v===k).length===1);
+  });
   useEffect(()=>{
     let live=true;
     Promise.all([api<Measurement[]>(base+"/measurements"),api<History[]>(base+"/reports")])
@@ -138,7 +158,7 @@ export default function Actuation(){
   }
   function clearReport(){setReport(null);setBound(null);setConfirmed(false);setAck(false);}
   function clearTrace(){setTrace(null);setCycles([]);setProposalNote("");clearReport();}
-  function clearSource(){setFileId("");setSheets([]);setInspection(null);setMapping({...defaults});setPreviewRow(1);clearTrace();}
+  function clearSource(){setFileId("");setSheets([]);setInspection(null);setMapping({...defaults});setPreviewRow(1);setWorkbookLayout([]);setMulti(false);setStartSheet("");setEndSheet("");setFirstCycleNumber(1);clearTrace();}
   function changeMeasurement(id:string){setMeasurementId(id);setUpload(null);setUploadKey(k=>k+1);clearSource();}
   async function inspectFile(id:string,sheet:string|null,delimiter:string,fromRow:number,resetRange:boolean){
     const params=new URLSearchParams({delimiter,from_row:String(fromRow)});
@@ -172,10 +192,21 @@ export default function Actuation(){
     if(!fileId)return;setInspection(null);clearTrace();
     void run(()=>inspectFile(fileId,mapping.sheet,mapping.delimiter,previewRow,true));
   }
+  function loadLayout(){
+    clearTrace();setWorkbookLayout([]);setStartSheet("");setEndSheet("");setMulti(true);
+    void run(async()=>{
+      const r=await api<{sheets:SheetLayout[]}>(base+"/files/"+encodeURIComponent(fileId)+"/layout");
+      setWorkbookLayout(r.sheets);
+    });
+  }
   function loadTrace(){
     clearTrace();
     void run(async()=>{
-      const r=await api<Trace>(base+"/trace","POST",{file_id:fileId,mapping});
+      if(multi&&selectedSheets.length<2)throw new Error("Select a contiguous range of at least two workbook sheets.");
+      if(multi&&selectedSheets.some(s=>s.last_row<mapping.first_row))throw new Error("First data row is outside at least one selected sheet.");
+      const effective:Mapping=multi?{...mapping,sheet:null,last_row:selectedSheets[0].last_row,
+        sheet_ranges:selectedSheets.map(s=>({sheet:s.sheet,first_row:mapping.first_row,last_row:s.last_row}))}:{...mapping,sheet_ranges:undefined};
+      const r=await api<Trace>(base+"/trace","POST",{file_id:fileId,mapping:effective});
       setTrace(r);
     });
   }
@@ -189,6 +220,15 @@ export default function Actuation(){
         cold_threshold_c:Number(cold),hot_threshold_c:Number(hot)});
       setCycles(r.cycles);setProposalNote(r.note+(r.unfinished_excursion?" Last hot excursion has no cold return and was not proposed.":"")+
         (!r.cycles.length?" No complete candidate found.":""));
+    });
+  }
+  function proposePairs(){
+    if(!trace?.sheet_segments)return;
+    clearReport();setProposalNote("");
+    void run(async()=>{
+      const r=await api<{cycles:Cycle[];note:string}>(base+"/propose-sheet-pairs","POST",{
+        file_id:trace.source.file_id,mapping:trace.mapping,expected_trace_digest:trace.trace_digest,first_cycle_number:firstCycleNumber});
+      setCycles(r.cycles);setProposalNote(r.note);
     });
   }
   function edit(i:number,patch:Partial<Cycle>){setCycles(c=>c.map((v,j)=>j===i?{...v,...patch}:v));clearReport();}
@@ -235,7 +275,30 @@ export default function Actuation(){
           onChange={e=>{clearSource();setUpload(e.target.files?.[0]??null);}}/></label>
           <button disabled={!upload} onClick={uploadFile}>Attach raw file</button></div>
         {fileId&&<>
-          <div className="controls">
+          {sheets.length>1&&<div className="controls">
+            {!multi?<button onClick={loadLayout}>Review multiple workbook sheets</button>:<button onClick={()=>{setMulti(false);clearTrace();}}>Return to single sheet</button>}
+          </div>}
+          {multi&&<>
+            <p className="hint">Choose contiguous sheets in their original order. This only combines explicitly selected rows; all timestamps must be globally increasing. Do not map Step time (resets at each sheet).</p>
+            {!workbookLayout.length&&<button onClick={loadLayout}>Inspect workbook layout</button>}
+            {workbookLayout.length>0&&<>
+              <div className="controls">
+                <label className="field">First workbook sheet<select value={startSheet} onChange={e=>{setStartSheet(e.target.value);clearTrace();}}>
+                  <option value="">Choose sheet</option>{workbookLayout.map(s=><option key={s.sheet}>{s.sheet}</option>)}</select></label>
+                <label className="field">Last workbook sheet<select value={endSheet} onChange={e=>{setEndSheet(e.target.value);clearTrace();}}>
+                  <option value="">Choose sheet</option>{workbookLayout.map(s=><option key={s.sheet}>{s.sheet}</option>)}</select></label>
+              </div>
+              <p className="hint">{selectedSheets.length} selected sheets · {selectedSheets.reduce((n,s)=>n+Math.max(0,s.last_row-mapping.first_row+1),0)} selected rows (before blank skips). 300,000 row limit.</p>
+              {dmaHeaderOk&&<button onClick={()=>{setMapping(m=>({...m,first_row:4,time_column:5,temperature_column:4,length_column:6,time_unit:"s",temperature_unit:"C",length_unit:"mm"}));clearTrace();}}>
+                Use verified DMA header mapping (Time / Temperature / Length)</button>}
+              <details open><summary>Review selected sheet headers, units and last data rows</summary>
+                <div className="matrix-scroll" style={{maxHeight:260}}><table className="results"><thead><tr><th>Sheet</th><th>Leading rows (verify columns)</th><th>Last source row</th></tr></thead>
+                  <tbody>{selectedSheets.map(s=><tr key={s.sheet}><td>{s.sheet}</td><td>{s.leading_rows.slice(0,3).map((r,i)=><div key={i}>{r.join(" | ")}</div>)}</td><td>{s.last_row}</td></tr>)}</tbody></table></div>
+              </details>
+              <p className="hint">All sheets use the shared first data row and mapping below, through each recorded last row. For footers or differing mappings, review each sheet separately (or use explicit per-sheet ranges through the API).</p>
+            </>}
+          </>}
+          {!multi&&<><div className="controls">
             {sheets.length>0&&<label className="field">Sheet<select value={mapping.sheet??""} onChange={e=>changeMapping("sheet",e.target.value)}>
               {sheets.map(s=><option key={s}>{s}</option>)}</select></label>}
             <label className="field">Text delimiter<select value={mapping.delimiter} onChange={e=>changeMapping("delimiter",e.target.value)}>
@@ -249,9 +312,9 @@ export default function Actuation(){
             <div className="matrix-scroll" style={{maxHeight:260}}><table className="results"><thead><tr><th>Row</th>
               {Array.from({length:Math.max(0,...inspection.rows.map(r=>r.cells.length))},(_,i)=><th key={i}>{i+1}</th>)}</tr></thead>
               <tbody>{inspection.rows.map(r=><tr key={r.row}><td>{r.row}</td>{r.cells.map((v,i)=><td key={i}>{v}</td>)}</tr>)}</tbody></table></div>
-          </>}
+          </>}</>}
           <div className="controls">
-            {(["first_row","last_row","time_column","temperature_column","length_column"] as const).map((k,i)=><label key={k} className="field">
+            {(["first_row","last_row","time_column","temperature_column","length_column"] as const).map((k,i)=>multi&&k==="last_row"?null:<label key={k} className="field">
               {["First data row (inclusive)","Last data row (inclusive)","Time column","Temperature column","Absolute gauge length column"][i]}
               <input type="number" min="1" step="1" value={mapping[k]||""} onChange={e=>changeMapping(k,Number(e.target.value))}/></label>)}
           </div>
@@ -260,14 +323,14 @@ export default function Actuation(){
               {key:"length_unit",label:"Length unit",options:["mm","cm","um"]},{key:"decimal",label:"Decimal mark (text cells)",options:[".",","]}] as const)
               .map(({key,label,options})=><label key={key} className="field">{label}<select value={mapping[key]} onChange={e=>changeMapping(key,e.target.value)}>
                 {options.map(o=><option key={o}>{o}</option>)}</select></label>)}
-            <button className="primary" onClick={loadTrace} disabled={!inspection}>Review normalized trace</button>
+            <button className="primary" onClick={loadTrace} disabled={multi?selectedSheets.length<2:!inspection}>Review normalized trace</button>
           </div>
         </>}
       </>}
     </fieldset>
     {trace&&<fieldset className="matrix-fieldset" disabled={busy}>
       <legend>2 · Review measured trace and define cycles</legend>
-      <p className="hint">{trace.points.length} observations; {trace.skipped_blank_rows.length} completely blank rows skipped. Hover to see observation index and original source row.
+      <p className="hint">{trace.points.length} observations; {trace.skipped_blank_rows.length+(trace.skipped_blank_locations?.length??0)} completely blank rows skipped. Hover to see observation index and original source row. {trace.points.length>16000&&"Overview plotted with display-only subsampling; full-resolution data and calculations are preserved. Selected endpoints are plotted exactly."}
         Indices below refer to the normalized observations, not the file row numbers.</p>
       <TracePlot trace={trace} cycles={cycles}/>
       <label className="field">Series type<select value={kind} onChange={e=>{const k=e.target.value as Kind;setKind(k);
@@ -275,6 +338,11 @@ export default function Actuation(){
         <option value="continuous_cycles">Continuous heating/cooling cycles</option><option value="thermal_stability">Thermal stability — accumulated hold before each cycle</option>
       </select></label>
       {kind==="thermal_stability"&&<p className="hint">Enter cumulative actual dwell hours from your protocol; never total elapsed acquisition time. This report uses one continuous-time source, not multiple independent instrument files.</p>}
+      {trace.sheet_segments&&<div className="controls">
+        <label className="field">Original first cycle number<input type="number" min="1" step="1" value={firstCycleNumber||""} onChange={e=>setFirstCycleNumber(Number(e.target.value))}/></label>
+        <button onClick={proposePairs} disabled={trace.sheet_segments.length%2!==0}>Propose each adjacent heating/cooling sheet pair</button>
+        <small>Confirm each pair is one complete protocol cycle; inspect endpoints and measured temperatures.</small>
+      </div>}
       <div className="controls"><label className="field">Cold threshold (°C)<input type="number" step="any" value={cold} onChange={e=>setCold(e.target.value)}/></label>
         <label className="field">Hot threshold (°C)<input type="number" step="any" value={hot} onChange={e=>setHot(e.target.value)}/></label>
         <button onClick={propose}>Replace with threshold proposals</button><button onClick={add} disabled={cycles.length>=500}>Add manual cycle</button>
@@ -286,7 +354,7 @@ export default function Actuation(){
         {cycles.map((c,i)=><tr key={i}>{(["number","start","hot","end"] as const).map(k=><td key={k}>
           <input aria-label={"Cycle "+(i+1)+" "+k} style={{width:100}} type="number" min="1" step="1" value={c[k]||""}
             onChange={e=>edit(i,{[k]:Number(e.target.value)})}/>
-          {k!=="number"&&trace.points[c[k]-1]&&<small>row {trace.points[c[k]-1].source_row}: {fmt(trace.points[c[k]-1].temperature_c)} °C, {fmt(trace.points[c[k]-1].length_mm)} mm</small>}
+          {k!=="number"&&trace.points[c[k]-1]&&<small>{trace.points[c[k]-1].source_sheet&&trace.points[c[k]-1].source_sheet+" · "}row {trace.points[c[k]-1].source_row}: {fmt(trace.points[c[k]-1].temperature_c)} °C, {fmt(trace.points[c[k]-1].length_mm)} mm</small>}
         </td>)}{kind==="thermal_stability"&&<td><input aria-label={"Cycle "+(i+1)+" cumulative hold hours"} type="number" min="0" step="any"
             value={c.cumulative_hold_h??""} onChange={e=>edit(i,{cumulative_hold_h:e.target.value===""?null:Number(e.target.value)})}/></td>}
           <td><input type="checkbox" aria-label={"Include cycle "+(i+1)} checked={c.included} onChange={e=>edit(i,{included:e.target.checked})}/></td>
