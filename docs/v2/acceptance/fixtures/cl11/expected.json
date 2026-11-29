@@ -1,14 +1,16 @@
 {
- "spec": "CL-11 v2 TGA onset (extrapolated) and DTG golden fixtures (proposal, not implemented)",
+ "spec": "CL-11 v3 TGA onset (extrapolated, two definitions) and DTG golden fixtures (proposal, not implemented)",
  "tolerance_temperature_c": 1e-09,
  "dtg_tie_relative_tolerance": 1e-09,
  "definitions": {
   "onset": "tga_onset_tangent_intersection_v1 (placeholder id)",
-  "dtg": "tga_dtg_three_point_v1 (placeholder id; reduces to the central difference on a uniform grid)"
+  "dtg": "tga_dtg_three_point_v1 (placeholder id; reduces to the central difference on a uniform grid)",
+  "onset_at_max_dtg": "tga_onset_tangent_at_max_dtg_v1 (placeholder id; separate from tga_onset_tangent_intersection_v1; no standards claim)"
  },
  "min_points": {
   "onset_window_each": 4,
-  "dtg_window": 5
+  "dtg_window": 5,
+  "onset_at_max_dtg_baseline": 4
  },
  "fixtures": {
   "tga_onset_dtg_main.csv": {
@@ -169,6 +171,18 @@
      "reason": "tangents intersect at -100/3 C, outside [100, 320] C"
     }
    }
+  },
+  "tga_onset_maxdtg_gentle.csv": {
+   "sha256": "d1de5a27379646a867679d7c067ce8deb798f71f12033a0342ae7e7d81edd767",
+   "note": "v3 refusal fixture for tga_onset_tangent_at_max_dtg_v1 (synthetic)"
+  },
+  "tga_onset_maxdtg_outside_low.csv": {
+   "sha256": "a0a428fe7649ff50c9c9cac3f26b819444c4398e978710645730d0818bb83c4e",
+   "note": "v3 refusal fixture for tga_onset_tangent_at_max_dtg_v1 (synthetic)"
+  },
+  "tga_onset_maxdtg_after_peak.csv": {
+   "sha256": "079eb059c04df525f6e4fa8e215b5a776d517c6183f749176423591dda877403",
+   "note": "v3 refusal fixture for tga_onset_tangent_at_max_dtg_v1 (synthetic)"
   }
  },
  "irregular_grid_example": {
@@ -185,5 +199,63 @@
    "three_point_formula": "-1/25",
    "exact_derivative": "-1/25"
   }
+ },
+ "onset_at_max_dtg_rules": [
+  "baseline window strictly before the DTG window; baseline >= 4 points, DTG window >= 5 points; strictly increasing T; one gas across both windows",
+  "DTG at the unique, interior, negative minimum (all tga_dtg_three_point_v1 refusals propagate)",
+  "tangent: slope = three-point DTG at that row, through the OBSERVED mass of that row; baseline: OLS line",
+  "tangent slope strictly more negative than baseline slope",
+  "intersection T must satisfy lowest baseline T <= T < peak T, otherwise refused"
+ ],
+ "onset_at_max_dtg": {
+  "tga_onset_dtg_main.csv": {
+   "inputs": {
+    "baseline_rows": [
+     0,
+     11
+    ],
+    "dtg_window_rows": [
+     12,
+     21
+    ]
+   },
+   "expected": {
+    "valid": true,
+    "temperature_c_exact": "75700/213",
+    "temperature_c": 355.39906103286387,
+    "tangent_slope_mg_per_c": "-43/800",
+    "peak_row": 14,
+    "peak_csv_line": 16,
+    "peak_temperature_c": 380
+   }
+  },
+  "tga_onset_dtg_percent_kelvin.csv": {
+   "inputs": {
+    "baseline_rows": [
+     0,
+     11
+    ],
+    "dtg_window_rows": [
+     12,
+     21
+    ],
+    "temperature_unit": "K"
+   },
+   "expected": {
+    "valid": true,
+    "temperature_k_exact": "2677619/4260",
+    "temperature_c_after_declared_conversion": 355.39906103286387,
+    "peak_row": 14
+   }
+  },
+  "refusals": {
+   "main_short_baseline_rows_9_11": "baseline: needs at least 4 points",
+   "main_baseline_overlaps_dtg_window_rows_0_12_vs_12_21": "baseline window must end before the DTG window starts",
+   "tga_dtg_tied.csv baseline 0-3 window 4-9": "DTG refused: tied minima",
+   "tga_onset_maxdtg_gentle.csv baseline 0-5 window 6-12": "tangent at the DTG minimum not steeper than baseline (-11/2000 vs -1/100)",
+   "tga_onset_maxdtg_outside_low.csv baseline 0-5 window 6-12": "intersection outside [100, 260) (T = -2180/3 C)",
+   "tga_onset_maxdtg_after_peak.csv baseline 0-5 window 6-12": "intersection outside [100, 260) (T = 3820/3 C, after the peak)"
+  },
+  "propagation_note": "tga_dtg_edge.csv and tga_dtg_no_loss.csv are too short for 4 baseline + 5 window rows; their refusals reach this onset through the shared DTG rule and an implementation must test them with longer inputs"
  }
 }
