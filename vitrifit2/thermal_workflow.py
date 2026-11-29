@@ -145,8 +145,21 @@ def _strict_float(cell):
     return float(cell)
 
 
-def _parse_trace(raw_bytes, columns, method):
-    """Explicitly mapped numeric columns plus the source line of every row."""
+KELVIN_OFFSET = 273.15
+TEMPERATURE_UNITS = {"C": None, "K": "K_to_C_subtract_273.15"}
+
+
+def _temperature_unit(unit):
+    if unit not in TEMPERATURE_UNITS:
+        raise ValueError("temperature_unit must be 'C' or 'K'; no other unit is converted")
+    return unit
+
+
+def _parse_trace(raw_bytes, columns, method, temperature_unit="C"):
+    """Explicitly mapped numeric columns plus the source line of every row.
+
+    The mapped temperature is converted to degrees Celsius only when the user declares Kelvin;
+    the raw bytes are never changed and the conversion is recorded in the analysis config."""
     if (not isinstance(columns, dict) or set(columns) != _COLUMNS[method]
             or any(not isinstance(v, str) for v in columns.values())
             or len(set(columns.values())) != len(columns)):
@@ -183,6 +196,8 @@ def _parse_trace(raw_bytes, columns, method):
     if any(not math.isfinite(v) for vals in data.values() for v in vals):
         raise ValueError("CSV contains NaN or infinite mapped observations")
     data["csv_line"] = lines
+    if _temperature_unit(temperature_unit) == "K":
+        data["temperature_c"] = [v - KELVIN_OFFSET for v in data["temperature_c"]]
     return data
 
 
@@ -212,16 +227,17 @@ def _file_for(store, measurement_id, file_id):
 
 
 def open_thermal_workspace_trace(store, measurement_id, file_id, *, columns,
-                                 reversal_threshold_c):
+                                 reversal_threshold_c, temperature_unit="C"):
     """Parse the stored bytes and propose segments; nothing is persisted."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
     rec, raw = _file_for(store, measurement_id, file_id)
-    data = _parse_trace(raw, columns, method)
+    data = _parse_trace(raw, columns, method, temperature_unit)
     segments = propose_segments(data["temperature_c"], reversal_threshold_c=reversal_threshold_c)
     return {"measurement_id": measurement_id, "file_id": file_id, "method": method,
             "source_sha256": rec["sha256"], "n_rows": len(data["csv_line"]),
-            "columns": columns, "row_index": list(range(len(data["csv_line"]))),
+            "columns": columns, "temperature_unit": temperature_unit,
+            "row_index": list(range(len(data["csv_line"]))),
             "csv_line": data["csv_line"],
             "trace": {k: v for k, v in data.items() if k != "csv_line"},
             "segmenter": {"version": SEGMENTER_VERSION, "reversal_threshold_c": reversal_threshold_c,
@@ -230,7 +246,7 @@ def open_thermal_workspace_trace(store, measurement_id, file_id, *, columns,
 
 
 def _compute(raw, method, config):
-    data = _parse_trace(raw, config["columns"], method)
+    data = _parse_trace(raw, config["columns"], method, config.get("temperature_unit", "C"))
     w = config["window"]
     if method == "temperature_ramp":
         return analyze_dma_window(
@@ -262,7 +278,7 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
                                       reversal_threshold_c, window, modulus_unit="Pa",
                                       heat_flow_unit="mW", scan_rate_c_min=None,
                                       onset_windows=None, midpoint_windows=None, parent_id=None,
-                                      label=None):
+                                      label=None, temperature_unit="C"):
     """Analyse one confirmed window as a NEW immutable record (never an update)."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
@@ -283,9 +299,12 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
             parent = store._require(db, "v2_thermal_workspace_analyses", parent_id)
         if parent["measurement_id"] != measurement_id or parent["file_id"] != file_id:
             raise ValueError("Parent analysis must use the same measurement and raw file")
+    _temperature_unit(temperature_unit)
     config = {"columns": columns, "reversal_threshold_c": reversal_threshold_c,
               "window": {k: window[k] for k in ("row_start", "row_end", "direction")},
               "numpy_version": np.__version__, "segmenter_version": SEGMENTER_VERSION}
+    if temperature_unit == "K":  # absent for the default so earlier records recompute identically
+        config.update(temperature_unit="K", temperature_conversion=TEMPERATURE_UNITS["K"])
     if method == "temperature_ramp":
         config.update(modulus_unit=modulus_unit, onset_windows=onset_windows,
                       onset_method=ONSET_METHOD if onset_windows else None)

@@ -553,3 +553,69 @@ def test_workspace_parser_checks_the_temperature_column_and_tolerates_bom_crlf_a
     tr = open_thermal_workspace_trace(store, dsc, g["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
                                       reversal_threshold_c=1)
     assert tr["n_rows"] == 6
+
+
+# ------------------------------------------------ declared temperature unit (C default, K converted and recorded)
+def _dsc_csv(t, q):
+    return ("T,q\n" + "\n".join(f"{float(a)!r},{float(b)!r}" for a, b in zip(t, q)) + "\n").encode()
+
+
+def test_kelvin_declaration_gives_the_celsius_result_and_is_recorded_while_default_records_are_unchanged(lab):
+    store, dma, dsc, tmp = lab
+    t = np.arange(20.0, 140.0, 1.0)
+    q = dsc_step(t, 78.3)
+    cols = {"temperature_c": "T", "heat_flow": "q"}
+    kw = dict(columns=cols, reversal_threshold_c=5, heat_flow_unit="mW", scan_rate_c_min=10,
+              window={"row_start": 0, "row_end": len(t) - 1, "direction": "heating"}, midpoint_windows=MID)
+    fc = attach_thermal_workspace_file(store, dsc, "c.csv", _dsc_csv(t, q))
+    fk = attach_thermal_workspace_file(store, dsc, "k.csv", _dsc_csv(t + 273.15, q))
+    c = create_thermal_workspace_analysis(store, dsc, fc["file_id"], **kw)
+    k = create_thermal_workspace_analysis(store, dsc, fk["file_id"], temperature_unit="K", **kw)
+    assert "temperature_unit" not in c["config"] and "temperature_conversion" not in c["config"]   # default: record shape unchanged
+    assert k["config"]["temperature_unit"] == "K" and k["config"]["temperature_conversion"] == "K_to_C_subtract_273.15"
+    assert k["results"]["dsc_midpoint"]["midpoint_temperature_c"] == pytest.approx(
+        c["results"]["dsc_midpoint"]["midpoint_temperature_c"], abs=1e-9)
+    assert k["results"]["temperature_c"] == pytest.approx(c["results"]["temperature_c"], abs=1e-9)
+    assert verify_thermal_workspace_analysis(store, k["analysis_id"])["reproduced"] is True
+    # declaring nothing for a Kelvin file is exactly the old behaviour: the numbers are read as Celsius
+    wrong = create_thermal_workspace_analysis(store, dsc, fk["file_id"], **kw)
+    assert wrong["results"]["dsc_midpoint"]["midpoint_temperature_c"] == pytest.approx(
+        c["results"]["dsc_midpoint"]["midpoint_temperature_c"] + 273.15, abs=1e-6)
+    tr = open_thermal_workspace_trace(store, dsc, fk["file_id"], columns=cols, reversal_threshold_c=5,
+                                      temperature_unit="K")
+    assert tr["temperature_unit"] == "K" and tr["trace"]["temperature_c"][0] == pytest.approx(20.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("unit", ["F", "c", "k", "", None, "kelvin", 1])
+def test_unknown_temperature_unit_is_refused_and_leaves_no_record(lab, unit):
+    store, dma, dsc, tmp = lab
+    t = np.arange(20.0, 140.0, 1.0)
+    f = attach_thermal_workspace_file(store, dsc, "c.csv", _dsc_csv(t, dsc_step(t, 78.3)))
+    before = len(list_thermal_workspace_analyses(store, dsc))
+    with pytest.raises(ValueError, match="temperature_unit"):
+        create_thermal_workspace_analysis(
+            store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "q"}, reversal_threshold_c=5,
+            heat_flow_unit="mW", window={"row_start": 0, "row_end": len(t) - 1, "direction": "heating"},
+            temperature_unit=unit)
+    assert len(list_thermal_workspace_analyses(store, dsc)) == before
+    with pytest.raises(ValueError, match="temperature_unit"):
+        open_thermal_workspace_trace(store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
+                                     reversal_threshold_c=5, temperature_unit=unit)
+
+
+def test_kelvin_declaration_also_converts_a_dma_trace_and_keeps_the_peak_row(lab):
+    store, dma, dsc, tmp = lab
+    t = np.arange(60.0, 125.0, 5.0)
+    e1 = np.array([2000, 1900, 1700, 1300, 700, 250, 80, 30, 15, 10, 8, 7, 6.5])
+    e2 = np.array([40, 50, 80, 150, 200, 120, 40, 12, 4, 2, 1.2, 0.9, 0.8])
+    raw = lambda tt: ("T,E1,E2\n" + "\n".join(f"{float(a)!r},{float(b)!r},{float(c)!r}" for a, b, c in zip(tt, e1, e2)) + "\n").encode()
+    cols = {"temperature_c": "T", "storage_modulus": "E1", "loss_modulus": "E2"}
+    kw = dict(columns=cols, reversal_threshold_c=1, modulus_unit="MPa",
+              window={"row_start": 0, "row_end": 12, "direction": "heating"})
+    fc = attach_thermal_workspace_file(store, dma, "c.csv", raw(t))
+    fk = attach_thermal_workspace_file(store, dma, "k.csv", raw(t + 273.15))
+    c = create_thermal_workspace_analysis(store, dma, fc["file_id"], **kw)
+    k = create_thermal_workspace_analysis(store, dma, fk["file_id"], temperature_unit="K", **kw)
+    assert k["results"]["tan_delta_peak"]["temperature_c"] == pytest.approx(90.0, abs=1e-9)
+    assert k["results"]["tan_delta_peak"]["row_index"] == c["results"]["tan_delta_peak"]["row_index"] == 6
+    assert verify_thermal_workspace_analysis(store, k["analysis_id"])["reproduced"] is True

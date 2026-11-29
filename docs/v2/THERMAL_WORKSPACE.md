@@ -73,3 +73,12 @@ and plotted counts as a different, unconfirmed source (saving disabled); identit
 name/size/mtime (two different files can share all three), and a stored upload is reused only for the selection that made it; a failed upload/plot clears the previous trace; a
 verification answer is attached to the record it was requested for and history switching is disabled while a request is in flight. Pure-logic tests:
 `node --test vitrifit2/web/src/thermalBinding.test.mjs` (not wired into CI by this PR).
+
+## Temperature unit
+
+The mapped temperature column is read as degrees Celsius unless the request declares `temperature_unit: "K"`. With `"K"`
+the workspace subtracts 273.15 from every mapped temperature before analysis, records `temperature_unit` and
+`temperature_conversion` (`K_to_C_subtract_273.15`) in the analysis config, and leaves the stored raw bytes untouched. Any other
+unit is refused; nothing is guessed from a header or a value range. Records made without the field keep their exact shape and
+recompute identically (the keys are written only for Kelvin). The web form does not expose the field yet, so a Kelvin file still
+needs the API. Declaring the unit does not correct thermal lag, rate or calibration.
