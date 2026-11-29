@@ -1,13 +1,18 @@
 {
- "spec": "CL-11 TGA onset (extrapolated) and DTG golden fixtures (proposal, not implemented)",
+ "spec": "CL-11 v2 TGA onset (extrapolated) and DTG golden fixtures (proposal, not implemented)",
  "tolerance_temperature_c": 1e-09,
+ "dtg_tie_relative_tolerance": 1e-09,
  "definitions": {
   "onset": "tga_onset_tangent_intersection_v1 (placeholder id)",
-  "dtg": "tga_dtg_central_difference_v1 (placeholder id)"
+  "dtg": "tga_dtg_three_point_v1 (placeholder id; reduces to the central difference on a uniform grid)"
+ },
+ "min_points": {
+  "onset_window_each": 4,
+  "dtg_window": 5
  },
  "fixtures": {
   "tga_onset_dtg_main.csv": {
-   "sha256": "e6c1fc38ad2972635792a064d166cd533339372687856049d6cbcd7e1c662a32",
+   "sha256": "05f8da100ebb69d2fc1af575c8eb22acd9027182f11c83a6f68ed50c4c1d8754",
    "inputs": {
     "mass_unit": "mg",
     "temperature_unit": "C",
@@ -18,7 +23,7 @@
     ],
     "loss_rows": [
      13,
-     15
+     16
     ],
     "dtg_window_rows": [
      12,
@@ -28,24 +33,27 @@
    "expected": {
     "onset": {
      "valid": true,
-     "temperature_c_exact": "116300/327",
-     "temperature_c": 355.65749235474004,
+     "temperature_c_exact": "36510/103",
+     "temperature_c": 354.4660194174757,
      "baseline_slope_mg_per_c": "-1/2000",
-     "loss_slope_mg_per_c": "-11/200"
+     "loss_slope_mg_per_c": "-13/250"
     },
     "dtg": {
-     "min_mg_per_c_exact": "-11/200",
-     "min_percent_per_c_on_10mg_basis": -0.55,
+     "min_mg_per_c_exact": "-43/800",
+     "min_percent_per_c_on_10mg_basis": -0.5375,
      "temperature_c": 380.0,
      "row_index": 14,
      "csv_line": 16,
      "unique": true,
      "interior": true
+    },
+    "same_file_loss_window_rows_13_15": {
+     "onset": "refused: loss window needs at least 4 points"
     }
    }
   },
   "tga_onset_dtg_percent_kelvin.csv": {
-   "sha256": "ef0caddf6ede5d91a2f6e5feb62304048fc83e71f60049a0adbe22712e6199c4",
+   "sha256": "1b35b6ab15e8bac27af721886dcac092c5c9a2ba6ae98ceae2b9dd44d737a95a",
    "inputs": {
     "mass_unit": "percent (100 % = first point)",
     "temperature_unit": "K (declared; converted by -273.15 and recorded)",
@@ -55,7 +63,7 @@
     ],
     "loss_rows": [
      13,
-     15
+     16
     ],
     "dtg_window_rows": [
      12,
@@ -65,12 +73,11 @@
    "expected": {
     "onset": {
      "valid": true,
-     "temperature_k_exact": "4112401/6540",
-     "temperature_c": 355.65749235474,
-     "note": "same physical onset as the mg/C file: it does not depend on the mass basis"
+     "temperature_k_exact": "1292889/2060",
+     "temperature_c": 354.4660194174757
     },
     "dtg": {
-     "min_percent_per_c_exact": "-11/20",
+     "min_percent_per_c_exact": "-43/80",
      "temperature_c": 380.0,
      "row_index": 14,
      "csv_line": 16
@@ -104,7 +111,23 @@
    "expected": {
     "dtg": {
      "valid": false,
-     "reason": "minimum (-13/400) is at the last interior row 6; loss still accelerating at the window edge",
+     "reason": "minimum (-13/400) at the last interior row 6",
+     "outcome": "EXCLUDED_INVALID_RESULT"
+    }
+   }
+  },
+  "tga_dtg_no_loss.csv": {
+   "sha256": "15178976ab9d55001b4df6bc1942e8a723531bcdc5eb5d83e7052f8d5cf9fc68",
+   "inputs": {
+    "dtg_window_rows": [
+     0,
+     6
+    ]
+   },
+   "expected": {
+    "dtg": {
+     "valid": false,
+     "reason": "no mass loss: the minimum derivative is +1/2000 mg per C, not negative",
      "outcome": "EXCLUDED_INVALID_RESULT"
     }
    }
@@ -143,9 +166,24 @@
    "expected": {
     "onset": {
      "valid": false,
-     "reason": "tangents intersect at -100/3 C, outside the windows' range [100, 320] C"
+     "reason": "tangents intersect at -100/3 C, outside [100, 320] C"
     }
    }
+  }
+ },
+ "irregular_grid_example": {
+  "t": [
+   0,
+   1,
+   2,
+   4,
+   7
+  ],
+  "mass": "10 - t^2/100",
+  "at_t2": {
+   "secant_across_unequal_neighbours": "-1/20",
+   "three_point_formula": "-1/25",
+   "exact_derivative": "-1/25"
   }
  }
 }
