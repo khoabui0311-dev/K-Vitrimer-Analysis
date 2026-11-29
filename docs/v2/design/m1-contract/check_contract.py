@@ -1,0 +1,150 @@
+"""Offline DESIGN oracle, not an app dependency, API or scientific calculator.
+
+Run with python (jsonschema already installed in the design environment).
+This verifies example shapes and conservative aggregation eligibility only.
+"""
+import copy
+import json
+import math
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError
+
+HERE = Path(__file__).resolve().parent
+
+
+def strict_json(name):
+    def bad(value):
+        raise ValueError("Non-finite JSON token: " + value)
+    return json.loads((HERE / name).read_text(), parse_constant=bad)
+
+
+SCHEMA = strict_json("read-model.schema.json")
+Draft202012Validator.check_schema(SCHEMA)
+VALIDATOR = Draft202012Validator(SCHEMA)
+CATALOG = strict_json("definition-catalog.json")["definitions"]
+
+
+def validate(record):
+    VALIDATOR.validate(record)
+    for source in record["sources"]:
+        if source["sample_id"] != record["sample_id"]:
+            raise ValueError("Sample source mismatch")
+        if source["specimen_id"] != record["specimen_id"]:
+            raise ValueError("Specimen source mismatch")
+        if source["record_kind"] in ("measurement_analysis", "thermal_workspace_analysis", "actuation_report"):
+            if not source["specimen_id"] or not source["measurement_id"] or not source["file_id"]:
+                raise ValueError("Measurement source requires explicit specimen, measurement and file")
+        if source["record_kind"] == "relaxation_run":
+            if not source["revision_id"] or source["specimen_id"] is not None or source["measurement_id"] is not None:
+                raise ValueError("Legacy relaxation run must remain sample-unbound with a pinned revision")
+        loc = source["locator"]
+        for low, high in (("row_start", "row_end"), ("csv_line_first", "csv_line_last")):
+            if loc[low] is not None and loc[low] > loc[high]:
+                raise ValueError("Reversed source locator")
+    d = CATALOG.get(record["definition_id"])
+    if d is None:
+        raise ValueError("Unknown quantity definition")
+    if (record["technique_id"], record["method_id"]) != (d["technique_id"], d["method_id"]):
+        raise ValueError("Definition/technique mismatch")
+    if record["value"] is not None and not math.isfinite(record["value"]):
+        raise ValueError("Non-finite quantity")
+    for entry in record["conditions"].values():
+        value = entry["value"]
+        if isinstance(value, (float, int)) and not math.isfinite(value):
+            raise ValueError("Non-finite condition")
+
+
+def eligibility(a, b, *, explicit_group):
+    """Only a design oracle: never emits means, SDs or new scientific quantities."""
+    for x in (a, b):
+        validate(x)
+    if a["integrity_status"] != "verified" or b["integrity_status"] != "verified":
+        return "SOURCE_INTEGRITY_UNVERIFIED"
+    if a["availability"] != "available" or b["availability"] != "available":
+        return "UNAVAILABLE_RESULT"
+    if a["definition_id"] != b["definition_id"]:
+        return "DEFINITION_MISMATCH"
+    d = CATALOG[a["definition_id"]]
+    if any(x["algorithm_version"] != d["algorithm_version"] for x in (a, b)):
+        return "ALGORITHM_VERSION_MISMATCH"
+    if any(x["unit"] != d["canonical_unit"] for x in (a, b)):
+        return "UNIT_MISMATCH"
+    if d["aggregation_policy"] == "display_only":
+        return "DISPLAY_ONLY_DEFINITION"
+    if not explicit_group:
+        return "GROUP_NOT_CONFIRMED"
+    if any(x["review_state"] != "reviewed" for x in (a, b)):
+        return "UNREVIEWED_RESULT"
+    if any(x["scope"] != "specimen" for x in (a, b)):
+        return "SPECIMEN_UNBOUND"
+    a_records = {(s["record_kind"], s["record_id"], s["revision_id"]) for s in a["sources"]}
+    b_records = {(s["record_kind"], s["record_id"], s["revision_id"]) for s in b["sources"]}
+    if a["quantity_id"] == b["quantity_id"] or a_records & b_records:
+        return "DUPLICATE_SOURCE"
+    if {s["raw_sha256"] for s in a["sources"]} & {s["raw_sha256"] for s in b["sources"]}:
+        return "SHARED_RAW_NOT_INDEPENDENT"
+    if a["specimen_id"] == b["specimen_id"]:
+        return "SAME_SPECIMEN_NOT_INDEPENDENT"
+    for key, unit in d["required_compare_conditions"].items():
+        x, y = a["conditions"].get(key), b["conditions"].get(key)
+        if not x or not y or x["status"] != "recorded" or y["status"] != "recorded":
+            return "METADATA_UNKNOWN"
+        if x["unit"] != unit or y["unit"] != unit:
+            return "CONDITION_UNIT_MISMATCH"
+        if type(x["value"]) not in (str, int, float) or type(y["value"]) not in (str, int, float):
+            return "CONDITION_INVALID"
+        if unit in ("degC/min", "Hz", "%") and (not isinstance(x["value"], (int,float)) or not isinstance(y["value"], (int,float)) or x["value"] <= 0 or y["value"] <= 0):
+            return "CONDITION_INVALID"
+        if unit == "index" and (type(x["value"]) is not int or type(y["value"]) is not int or x["value"] < 1 or y["value"] < 1):
+            return "CONDITION_INVALID"
+        if unit == "enum" and (not isinstance(x["value"],str) or not isinstance(y["value"],str) or not x["value"] or not y["value"]):
+            return "CONDITION_INVALID"
+        allowed_enums = {"scan_direction": {"heating", "cooling"},
+                         "deformation_mode": {"tension", "compression", "shear", "bending"}}
+        if key in allowed_enums and (x["value"] not in allowed_enums[key] or y["value"] not in allowed_enums[key]):
+            return "CONDITION_INVALID"
+        if x["value"] != y["value"]:
+            return "CONDITION_MISMATCH:" + key
+    return "ELIGIBLE_FOR_EXPLICIT_GROUP_REVIEW"
+
+
+def changed(base, updates):
+    record = copy.deepcopy(base)
+    for key, value in updates.items():
+        target = record
+        path = key.split(".")
+        for part in path[:-1]:
+            target = target[int(part)] if isinstance(target, list) else target[part]
+        last = int(path[-1]) if isinstance(target, list) else path[-1]
+        target[last] = value
+    return record
+
+
+def main():
+    fixtures = strict_json("fixtures.json")
+    records = fixtures["records"]
+    for record in records.values():
+        validate(record)
+    count = len(records)
+    for case in fixtures["pairs"]:
+        a = changed(records[case["a"]], case.get("a_updates", {}))
+        b = changed(records[case["b"]], case.get("b_updates", {}))
+        outcome = eligibility(a, b, explicit_group=case.get("explicit_group", True))
+        assert outcome == case["expected"], (case["id"], outcome, case["expected"])
+        count += 1
+    for case in fixtures["invalid_records"]:
+        try:
+            validate(changed(records[case["record"]], case["updates"]))
+        except (ValueError, ValidationError):
+            pass
+        else:
+            raise AssertionError("Invalid record accepted: " + case["id"])
+        count += 1
+    print(f"PASS: {count} design-contract examples ({len(records)} envelopes, "
+          f"{len(fixtures['pairs'])} eligibility cases, {len(fixtures['invalid_records'])} invalid shapes)")
+
+
+if __name__ == "__main__":
+    main()

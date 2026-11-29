@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VitriFit M1 read-model proposal — one scalar quantity",
+  "description": "Design-only schema. No production implementation or scientific validation is implied.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "quantity_id", "sample_id", "specimen_id", "scope", "technique_id", "method_id", "definition_id", "algorithm_version", "value", "unit", "availability", "reason_code", "review_state", "integrity_status", "conditions", "sources"],
+  "properties": {
+    "schema_version": {"const": "m1_scalar_quantity_proposal_v1"},
+    "quantity_id": {"type": "string", "minLength": 1},
+    "sample_id": {"type": "string", "minLength": 1},
+    "specimen_id": {"type": ["string", "null"], "minLength": 1},
+    "scope": {"enum": ["specimen", "sample_unbound"]},
+    "technique_id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "method_id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "definition_id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "algorithm_version": {"type": "string", "minLength": 1},
+    "value": {"type": ["number", "null"]},
+    "unit": {"type": "string", "minLength": 1},
+    "availability": {"enum": ["available", "not_acquired", "not_applicable", "invalid", "not_reviewed", "unavailable"]},
+    "reason_code": {"type": ["string", "null"], "minLength": 1},
+    "review_state": {"enum": ["unreviewed", "reviewed", "not_applicable"]},
+    "integrity_status": {"enum": ["verified", "unverified", "failed", "not_applicable"]},
+    "conditions": {"type": "object", "additionalProperties": {"$ref": "#/$defs/condition"}},
+    "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}}
+  },
+  "allOf": [
+    {"if": {"properties": {"scope": {"const": "specimen"}}},
+     "then": {"properties": {"specimen_id": {"type": "string", "minLength": 1}}},
+     "else": {"properties": {"specimen_id": {"type": "null"}}}},
+    {"if": {"properties": {"availability": {"const": "available"}}},
+     "then": {"properties": {"value": {"type": "number"}, "reason_code": {"type": "null"}, "integrity_status": {"const": "verified"}, "sources": {"minItems": 1}}},
+     "else": {"properties": {"value": {"type": "null"}, "reason_code": {"type": "string", "minLength": 1}}}},
+    {"if": {"properties": {"integrity_status": {"const": "failed"}}},
+     "then": {"properties": {"availability": {"const": "invalid"}, "value": {"type": "null"}}}}
+  ],
+  "$defs": {
+    "condition": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "value", "unit", "provenance"],
+      "properties": {
+        "status": {"enum": ["recorded", "unknown", "not_applicable"]},
+        "value": {"type": ["number", "string", "null"]},
+        "unit": {"type": ["string", "null"]},
+        "provenance": {"enum": ["pinned_analysis_config", "acquisition_record", "operator_confirmed", "unknown"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "recorded"}}},
+         "then": {"properties": {"value": {"type": ["number", "string"]}, "unit": {"type": "string", "minLength": 1}, "provenance": {"enum": ["pinned_analysis_config", "acquisition_record", "operator_confirmed"]}}},
+         "else": {"properties": {"value": {"type": "null"}, "unit": {"type": "null"}, "provenance": {"const": "unknown"}}}}
+      ]
+    },
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_kind", "record_id", "revision_id", "snapshot_sha256", "sample_id", "specimen_id", "measurement_id", "file_id", "raw_sha256", "locator"],
+      "properties": {
+        "record_kind": {"enum": ["measurement_analysis", "thermal_workspace_analysis", "relaxation_run", "actuation_report", "actuation_stability_series", "network_density_estimate"]},
+        "record_id": {"type": "string", "minLength": 1},
+        "revision_id": {"type": ["string", "null"], "minLength": 1},
+        "snapshot_sha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},
+        "sample_id": {"type": "string", "minLength": 1},
+        "specimen_id": {"type": ["string", "null"], "minLength": 1},
+        "measurement_id": {"type": ["string", "null"], "minLength": 1},
+        "file_id": {"type": ["string", "null"], "minLength": 1},
+        "raw_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "locator": {"$ref": "#/$defs/locator"}
+      }
+    },
+    "locator": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "sheet", "row_start", "row_end", "csv_line_first", "csv_line_last"],
+      "properties": {
+        "kind": {"enum": ["csv_data_rows", "workbook_rows", "legacy_unknown"]},
+        "sheet": {"type": ["string", "null"]},
+        "row_start": {"type": ["integer", "null"], "minimum": 0},
+        "row_end": {"type": ["integer", "null"], "minimum": 0},
+        "csv_line_first": {"type": ["integer", "null"], "minimum": 1},
+        "csv_line_last": {"type": ["integer", "null"], "minimum": 1}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "csv_data_rows"}}},
+         "then": {"properties": {"sheet": {"type": "null"}, "row_start": {"type": "integer"}, "row_end": {"type": "integer"}, "csv_line_first": {"type": "integer"}, "csv_line_last": {"type": "integer"}}}},
+        {"if": {"properties": {"kind": {"const": "workbook_rows"}}},
+         "then": {"properties": {"sheet": {"type": "string", "minLength": 1}, "row_start": {"type": "integer", "minimum": 1}, "row_end": {"type": "integer", "minimum": 1}, "csv_line_first": {"type": "null"}, "csv_line_last": {"type": "null"}}}},
+        {"if": {"properties": {"kind": {"const": "legacy_unknown"}}},
+         "then": {"properties": {"sheet": {"type": "null"}, "row_start": {"type": "null"}, "row_end": {"type": "null"}, "csv_line_first": {"type": "null"}, "csv_line_last": {"type": "null"}}}}
+      ]
+    }
+  }
+}
