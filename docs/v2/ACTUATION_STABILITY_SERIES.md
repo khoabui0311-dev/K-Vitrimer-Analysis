@@ -75,6 +75,17 @@ metrics; full JSON contains all frozen metadata including mappings. Source
 raw blobs and saved reports remain in regular verified backups.
 No automatic lifetime fits, cross-specimen pooling, or guessed dwell times.
 
+The preview and saved-series viewer show an advisory **consecutive transition
+evidence** panel. It distinguishes source-supported forward row/sheet ranges
+from transitions requiring manual protocol chronology (independent raw
+digests, disjoint sheet mappings or missing legacy evidence), and flags
+apparent reversed/overlapping consecutive ranges. Byte-identical sources
+share evidence only through explicit pinned sheet mappings; excluded entries
+are included in the display. This diagnostic does not verify actual hot
+dwell, certify chronology across independent acquisitions, replace the
+server-side all-entry guard, change the saved snapshot, or revalidate older
+reports. The operator must still confirm the actual protocol order.
+
 API: GET /api/actuation/stability/sources/{report_id},
 POST /preview, POST /series, GET /series, /series/{id},
 /series/{id}/export.{csv,json}.

@@ -2,6 +2,7 @@ import {useEffect,useState} from "react";
 import Plot from "react-plotly.js";
 import type {Data} from "plotly.js";
 import {api,errorMessage} from "./api";
+import {stabilityOrderEvidence,type OrderEntry} from "./stabilityOrderEvidence";
 
 const base="/actuation/stability";
 type History={id:string;name:string;created_at:string;file_id:string};
@@ -12,7 +13,7 @@ type Entry={report_id:string;cycle_number:number;hold_value:number;included:bool
 type DraftRow={report_id:string;report_name:string;specimen_id:string;source_cycle_number:number;source_included:boolean;
   source_reason:string;hold:string;included:boolean;reason:string};
 type Point={source_sheet?:string;source_row:number;time_s:number;temperature_c:number;length_mm:number};
-type ResultRow={position:number;report_id:string;report_name:string;source:Source;source_cycle_number:number;
+type ResultRow=OrderEntry&{position:number;report_id:string;report_name:string;source:Source;source_cycle_number:number;
   source_included:boolean;source_cumulative_hold_h:number|null;hold_value:number;cumulative_hold_value:number;cumulative_hold_h:number;
   included:boolean;reason:string;cold_start:Point;hot_endpoint:Point;cold_end:Point;
   cold_reference_contraction_pct:number;hot_reference_amplitude_pct:number;cold_end_drift_pct:number;
@@ -30,6 +31,10 @@ const config={displaylogo:false,responsive:true};
 
 function StabilityResult({report}:{report:Report}){
   const selected=report.entries.filter(e=>e.included),excluded=report.entries.filter(e=>!e.included);
+  const order=stabilityOrderEvidence(report.entries);
+  const supported=order.filter(p=>p.status==="supported").length;
+  const operator=order.filter(p=>p.status==="operator").length;
+  const conflicts=order.filter(p=>p.status==="conflict").length;
   const x="Cumulative protocol hot dwell ("+report.exposure_unit+")";
   const trace=(rows:ResultRow[],key:"cold_reference_contraction_pct"|"retention_pct"|"cold_start_length_change_pct",name:string,excluded=false):Data=>({
     x:rows.map(r=>r.cumulative_hold_value),y:rows.map(r=>r[key]),type:"scatter",mode:excluded?"markers":"lines+markers",name,
@@ -45,6 +50,18 @@ function StabilityResult({report}:{report:Report}){
       <div><strong>{fmt(report.summary.last_included_retention_pct)}%</strong><small>Last included contraction retention</small></div>
     </div>
     <p className="hint">Zero-exposure baseline is cycle {report.summary.baseline_cycle_number} of the first pinned report. Dwell is {report.exposure_kind}; no acquisition times are stitched.</p>
+    <section aria-label="Protocol order evidence">
+      <h4>Protocol order evidence · consecutive entries</h4>
+      <p className="hint">{supported} source-supported · {operator} manual chronology required · {conflicts} apparent conflict. Includes excluded entries. This display-only check is not a re-validation of historical snapshots and never establishes hot dwell or chronology between independent acquisitions.</p>
+      {operator>0&&<p className="warning" role="status">Some transitions lack common pinned acquisition-order evidence. Check the actual experimental sequence, including excluded cycles, before confirming the series.</p>}
+      {conflicts>0&&<p className="warning" role="alert">A displayed transition appears reversed or overlapping in the pinned source evidence. Inspect the selected reports before using this series; saved data have not been changed.</p>}
+      <details><summary>Inspect consecutive transition evidence</summary>
+        <div className="matrix-scroll"><table className="results"><thead><tr><th>Entries</th><th>Evidence</th><th>Explanation</th></tr></thead>
+          <tbody>{order.map(p=><tr key={p.to}><td>{p.from} → {p.to}</td>
+            <td>{p.status==="supported"?"Source-supported":p.status==="conflict"?"Apparent conflict":"Manual chronology required"}</td><td>{p.reason}</td></tr>)}</tbody>
+        </table></div>
+      </details>
+    </section>
     <Plot data={[trace(selected,"cold_reference_contraction_pct","Cold-reference contraction"),trace(excluded,"cold_reference_contraction_pct","Excluded",true)]}
       layout={layout("Contraction (%)",x)} config={config} style={{width:"100%"}} useResizeHandler/>
     <Plot data={[trace(selected,"retention_pct","Contraction retention"),trace(selected,"cold_start_length_change_pct","Cold-start length change")]}
@@ -161,7 +178,7 @@ export default function ActuationStability({history}:{history:History[]}){
           <option value="s">Seconds</option><option value="min">Minutes</option><option value="h">Hours</option>
         </select></label>
       </div>
-      <p className="hint">Arrange in chronological protocol order; first entry must be included and have zero dwell. Exclusions retain the entered exposure in the cumulative axis. Do not use acquisition time or ramp duration.</p>
+      <p className="hint">Arrange in chronological protocol order; first entry must be included and have zero dwell. Exclusions retain the entered exposure in the cumulative axis. Do not use acquisition time or ramp duration. The preview identifies consecutive transitions that have source-order evidence; independent files or disjoint sheet mappings may require manual protocol confirmation.</p>
       <div className="matrix-scroll"><table className="results"><thead><tr><th>Order</th><th>Source report / cycle</th><th>{kind} dwell ({unit})</th>
         <th>Include</th><th>Reason</th><th>Order / remove</th></tr></thead>
         <tbody>{rows.map((r,i)=><tr key={r.report_id+":"+r.source_cycle_number}>
