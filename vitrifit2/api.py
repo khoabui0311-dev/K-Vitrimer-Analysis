@@ -40,6 +40,7 @@ from .actuation import (
     inspect_actuation_source, actuation_workbook_layout, actuation_trace, propose_cycles, propose_sheet_pairs, build_actuation_report,
     save_actuation_report, list_actuation_reports, get_actuation_report, actuation_csv,
 )
+from .actuation_comparison import cycle_catalog, compare_cycles, comparison_csv as actuation_comparison_csv
 from .actuation_stability import (stability_source, build_stability_series, save_stability_series,
                                   list_stability_series, get_stability_series, stability_series_csv)
 from .sample_api import router as sample_router
@@ -731,6 +732,28 @@ def actuation_export(report_id: str,fmt: str,store: VitriFitStore = Depends(get_
     if fmt=="json":
         return JSONResponse(report,headers=headers)
     return Response(actuation_csv(report,points=fmt=="trace.csv"),media_type="text/csv",headers=headers)
+
+
+class ActuationComparisonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entries: list[dict] = Field(min_length=2, max_length=10)
+
+
+@app.get("/api/actuation/reports/{report_id}/cycle-catalog")
+def actuation_cycle_catalog(report_id: str, store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(cycle_catalog, store, report_id)
+
+
+@app.post("/api/actuation/compare-cycles")
+def actuation_compare_cycles(req: ActuationComparisonRequest, store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(compare_cycles, store, req.entries)
+
+
+@app.post("/api/actuation/compare-cycles.csv")
+def actuation_compare_cycles_export(req: ActuationComparisonRequest, store: VitriFitStore = Depends(get_store)):
+    result = _actuation_call(compare_cycles, store, req.entries)
+    return Response(actuation_comparison_csv(result), media_type="text/csv", headers={
+        "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="VitriFit_Actuation_Comparison.csv"'})
 
 
 class StabilityEntry(BaseModel):

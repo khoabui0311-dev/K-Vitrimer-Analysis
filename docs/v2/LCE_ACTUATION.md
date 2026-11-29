@@ -152,3 +152,49 @@ a cloud service by these local API endpoints.
 API: GET /api/actuation/measurements, POST /measurements/{id}/files,
 GET /files/{id}/inspect and /layout, POST /trace, /propose, /propose-sheet-pairs, /preview and /reports,
 GET /reports, /reports/{id}, /reports/{id}/export.{csv,trace.csv,json}.
+
+## Cross-report cycle comparison and signed mechanical work
+
+In **Cross-report cycle comparison & constant-load work**, choose 2–10
+included cycles from saved reports, independently of original cycle
+number, sample, specimen or protocol. The comparison is read-only, verifies
+each frozen snapshot and raw source before calculation/export, and
+preserves acquisition order and all plotted rows (maximum 100,000 leg
+observations, counting the hot endpoint twice). Plot cold-reference signed
+contraction or absolute gauge length against measured temperature. Solid
+and dashed lines indicate the operator's cold→hot and hot→cold intervals,
+not automatically classified ramps; dwell and reversals are retained.
+Each cycle has its own cold-start reference. Mixed protocols and overlapping
+source observations are flagged; no pooled replicate statistics are inferred.
+
+Load is **never** inferred from measurement metadata. For each cycle, choose
+curves only, explicitly confirmed constant tensile force F (N) plus measured
+cold-start area A (mm²), or explicitly confirmed constant nominal tensile
+stress sigma (MPa) referenced to that same cycle's cold-start area. The
+operator must confirm the load was constant throughout both legs. Under
+these assumptions:
+
+- Heating work = F (Lc − Lh) mJ; cooling work = F (Lh − Le) mJ;
+  net work = F (Lc − Le) mJ.
+- Sigma = F/A MPa; cold-reference volume = A Lc mm³.
+- Heating work density = 1000 sigma (Lc − Lh)/Lc kJ/m³;
+  cooling = 1000 sigma (Lh − Le)/Lc; net = 1000 sigma (Lc − Le)/Lc.
+- Stress-only mode reports density, but not total work or force, because
+  the cold volume is unknown. Curves-only mode leaves work and density blank.
+
+Positive values correspond to shortening against the tensile load, negative
+to extension. Net is signed delivered mechanical work under this loading
+assumption, not harvested energy, blocking force, or efficiency. It is not
+the integral of variable force or instantaneous true stress; those analyses
+would need independently measured load and geometry trajectories. Inspect
+endpoint temperatures, protocol warnings and specimen conditions before
+interpreting net values. The exact-point CSV contains both legs, shared hot
+endpoint, snapshot/trace/raw identifiers, observation index/sheet/row,
+measured temperature/time/length, contraction, reference length, mode,
+load inputs and signed work quantities. Missing quantities are blank.
+
+Synthetic checks: `python -m validation.actuation_cycle_comparison_smoke`.
+An optional module-specific Chromium harness
+(`python -m validation.actuation_cycle_comparison_browser`, after web
+build, existing Playwright and a working Chromium via
+`CHROMIUM_EXECUTABLE`) is separate from full integration acceptance.
