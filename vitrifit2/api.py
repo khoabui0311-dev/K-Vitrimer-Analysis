@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StrictFloat
+from pydantic import BaseModel, Field, StrictFloat, StrictBool
 
 from .comparison import compare_runs
 from .arrhenius_policy import MEAN_POLICY
@@ -29,6 +29,7 @@ from .figure_composer import render_composition
 from .material_publication import list_material_sources
 from .material_matrix import (create_material_matrix, list_material_matrices,
                               get_material_matrix, material_matrix_csv)
+from .material_relaxation import relaxation_catalog
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -410,7 +411,9 @@ def export_figure_template(template_id: str,store: VitriFitStore = Depends(get_s
 
 
 class MaterialMatrixRequest(Named):
-    analysis_ids: list[str] = Field(min_length=1, max_length=40)
+    analysis_ids: list[str] = Field(default_factory=list, max_length=40)
+    relaxation_run_ids: list[str] = Field(default_factory=list, max_length=40)
+    derive_arrhenius: StrictBool = False
     target_temperatures_c: list[StrictFloat] = Field(min_length=1, max_length=4)
     tolerance_c: StrictFloat = Field(ge=0, le=5)
 
@@ -419,9 +422,15 @@ class MaterialMatrixRequest(Named):
 def save_material_matrix(req: MaterialMatrixRequest, store: VitriFitStore = Depends(get_store)):
     try:
         return create_material_matrix(store, req.name, req.analysis_ids,
-                                      req.target_temperatures_c, req.tolerance_c)
+                                      req.target_temperatures_c, req.tolerance_c,
+                                      relaxation_run_ids=req.relaxation_run_ids, derive_arrhenius=req.derive_arrhenius)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/material-matrices/sources")
+def matrix_sources(store: VitriFitStore = Depends(get_store)):
+    return [{**s, "source_kind": "specimen"} for s in list_material_sources(store)] + relaxation_catalog(store)
 
 
 @app.get("/api/material-matrices")
