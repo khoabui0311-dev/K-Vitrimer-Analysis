@@ -24,6 +24,7 @@ from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
 from .science import fit_saved_curve, suggest_automatic_trim
 from .fit_reliability import review_saved_fit
+from .advanced_relaxation import build_tts, build_spectrum, advanced_csv
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -89,6 +90,19 @@ class FitRequest(BaseModel):
     plateau_mode: str = "Zero"
     fixed_plateau_mpa: float = 0.0
     component: str = "characteristic"
+
+
+class TTSRequest(Named):
+    run_ids: list[str] = Field(min_length=2, max_length=40)
+    reference_run_id: str
+    normalization: str = "observed"
+
+
+class SpectrumRequest(Named):
+    run_id: str
+    modes: int = Field(default=50, ge=10, le=100)
+    alpha: float = Field(default=0.1, ge=1e-6, le=100)
+    subtract_tail: bool = False
 
 
 class CompareRequest(BaseModel):
@@ -262,6 +276,36 @@ def list_reliability_reviews(run_id: str, store: VitriFitStore = Depends(get_sto
 @app.post("/api/analyses/{run_id}/reliability", status_code=201)
 def create_reliability_review(run_id: str, store: VitriFitStore = Depends(get_store)):
     return review_saved_fit(store, run_id)
+
+
+@app.get("/api/advanced-relaxation")
+def list_advanced_relaxation(store: VitriFitStore = Depends(get_store)):
+    return store.list_advanced_relaxation()
+
+
+@app.post("/api/advanced-relaxation/tts", status_code=201)
+def create_tts(req: TTSRequest, store: VitriFitStore = Depends(get_store)):
+    report = build_tts(store, req.run_ids, req.reference_run_id, req.normalization)
+    return store.save_advanced_relaxation(req.name, "tts", report)
+
+
+@app.post("/api/advanced-relaxation/spectrum", status_code=201)
+def create_spectrum(req: SpectrumRequest, store: VitriFitStore = Depends(get_store)):
+    report = build_spectrum(store, req.run_id, req.modes, req.alpha, req.subtract_tail)
+    return store.save_advanced_relaxation(req.name, "spectrum", report)
+
+
+@app.get("/api/advanced-relaxation/{session_id}")
+def get_advanced_relaxation(session_id: str, store: VitriFitStore = Depends(get_store)):
+    return store.get_advanced_relaxation(session_id)
+
+
+@app.get("/api/advanced-relaxation/{session_id}/csv")
+def export_advanced_relaxation(session_id: str, section: str = "points",
+                               store: VitriFitStore = Depends(get_store)):
+    session = store.get_advanced_relaxation(session_id)
+    return Response(advanced_csv(session, section), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="vitrifit-{session["id"]}-{section}.csv"'})
 
 
 @app.post("/api/compare")

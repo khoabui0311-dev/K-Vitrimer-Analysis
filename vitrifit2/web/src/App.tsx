@@ -5,6 +5,7 @@ import SampleProfile from "./SampleProfile";
 import RelaxationImport from "./RelaxationImport";
 import SampleNotes from "./SampleNotes";
 import FitReliability from "./FitReliability";
+import AdvancedRelaxation from "./AdvancedRelaxation";
 import { api, apiBlob, errorMessage } from "./api";
 
 type Item = { id: string; name: string };
@@ -27,8 +28,8 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
-type Tab = "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Comparison" | "Figure Studio";
-const tabs: Tab[] = ["Library", "Sample Profile", "Preparation", "Analysis", "Reliability", "Comparison", "Figure Studio", "Notes"];
+type Tab = "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "Comparison" | "Figure Studio";
+const tabs: Tab[] = ["Library", "Sample Profile", "Preparation", "Analysis", "Reliability", "Advanced Relaxation", "Comparison", "Figure Studio", "Notes"];
 const initialStyle: Record<string, unknown> = {
   pub_preset: "ACS/RSC Single-Column (85 x 75 mm)", pub_w: 8.5, pub_h: 7.5,
   pub_relfont_family: "Arial", pub_rel_lbl_sz: 12, pub_rel_num_sz: 10,
@@ -517,6 +518,7 @@ export default function App() {
           tab==="Preparation"?"Edit individual relaxation curves without deleting raw measurements":
           tab==="Analysis"?"Fit individual curves or entire experiments and preserve each analysis revision":
           tab==="Reliability"?"Inspect optimizer evidence, residuals, uncertainty and controlled window sensitivity":
+          tab==="Advanced Relaxation"?"Explore TTS master curve candidates and regularized relaxation spectra":
           tab==="Comparison"?"Compare samples at matching temperatures and across kinetic windows":
           "Save publication styles without changing the original v1 rendering standards"}</p>
         {error&&<div className="error"><strong>Action failed:</strong> {error}<button onClick={()=>setError("")}>×</button></div>}
@@ -613,6 +615,7 @@ export default function App() {
           </>}
         </section>}
         {tab==="Reliability"&&<FitReliability runs={runs} selected={reliabilityRun} onSelect={setReliabilityRun}/>}
+        {tab==="Advanced Relaxation"&&<AdvancedRelaxation runs={runs}/>}
         {tab==="Comparison"&&<section className="card"><h2>Cross-sample analysis</h2>
           <p className="muted">Select analyses from different experiments. Definitions of τ must agree. Stale fits are blocked.</p>
           <label className="field" style={{maxWidth:360}}>Reopen saved comparison
