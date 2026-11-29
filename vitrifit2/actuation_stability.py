@@ -65,6 +65,38 @@ def _project_report(store, report_id):
             "cycles":[{**c,"raw_ranges":_cycle_ranges(r,c)} for c in r["cycles"]]}
 
 
+
+def _validate_workbook_order(order_edges, selected_sheet_sets):
+    """Reject reversals only where a reviewed global-time mapping proves order.
+
+    A single-sheet mapping establishes no relationship to other sheets; sheet
+    labels and independent acquisitions are not timestamps. Adjacent sheets
+    from the same pinned multi-sheet mapping establish order, including when
+    overlapping mappings jointly cover a longer sequence of one raw workbook.
+    """
+    for sha, selections in selected_sheet_sets.items():
+        edges = order_edges.get(sha, {})
+        if not edges:
+            continue
+        # The source parser already verifies original workbook order and
+        # strictly increasing global time over every multi-sheet selection.
+        successors = {}
+        for sheet in edges:
+            reachable = set()
+            stack = list(edges[sheet])
+            while stack:
+                nxt = stack.pop()
+                if nxt not in reachable:
+                    reachable.add(nxt)
+                    stack.extend(edges.get(nxt, ()))
+            successors[sheet] = reachable
+        seen = set()
+        for sheets in selections:
+            if any(seen.intersection(successors.get(sheet, ())) for sheet in sheets):
+                raise ValueError("Same-workbook cycles are not in acquisition order")
+            seen.update(sheets)
+
+
 def build_stability_series(store, *, entries, exposure_kind, exposure_unit):
     if exposure_kind not in ("incremental","cumulative") or exposure_unit not in UNITS:
         raise ValueError("Choose incremental or cumulative exposure and explicit s, min or h units")
@@ -74,6 +106,8 @@ def build_stability_series(store, *, entries, exposure_kind, exposure_unit):
     cache={}
     seen_cycles=set()
     used_ranges={}
+    order_edges={}
+    selected_sheet_sets={}
     result=[]
     warnings=[]
     specimen_id=None
@@ -119,6 +153,15 @@ def build_stability_series(store, *, entries, exposure_kind, exposure_unit):
         # or duplicate raw attachment. One shared boundary is allowed only
         # if it is the prior interval's last and the new interval's first.
         ranges=cycle["raw_ranges"]
+        sha=source["sha256"]
+        # Use only sheet sequence evidence that was explicitly mapped and
+        # validated in the pinned source report; do not infer from tab names.
+        if report["mapping"].get("sheet_ranges"):
+            edges=order_edges.setdefault(sha,{})
+            sheets=[r["sheet"] for r in report["mapping"]["sheet_ranges"]]
+            for first,second in zip(sheets,sheets[1:]):
+                edges.setdefault(first,set()).add(second)
+        selected_sheet_sets.setdefault(sha,[]).append(set(ranges))
         for sheet,(start,end) in ranges.items():
             key=(source["sha256"],sheet)
             previous=used_ranges.setdefault(key,[])
@@ -166,6 +209,7 @@ def build_stability_series(store, *, entries, exposure_kind, exposure_unit):
         if row["retention_pct"] is not None and not math.isfinite(row["retention_pct"]):
             raise ValueError("Contraction retention exceeds numerical range")
         result.append(row)
+    _validate_workbook_order(order_edges,selected_sheet_sets)
     selected=[r for r in result if r["included"]]
     if len(selected)<2:
         raise ValueError("Include the baseline and at least one post-exposure cycle")
