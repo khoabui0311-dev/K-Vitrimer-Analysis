@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StrictFloat, StrictBool
+from pydantic import BaseModel, Field, StrictFloat, StrictBool, StrictInt, ConfigDict
 
 from .comparison import compare_runs
 from .arrhenius_policy import MEAN_POLICY
@@ -32,6 +32,11 @@ from .material_matrix import (create_material_matrix, list_material_matrices,
 from .material_relaxation import relaxation_catalog
 from .network_density import (list_network_sources, network_trace, build_network_estimate,
                               save_network_estimate, list_network_estimates, get_network_estimate, network_estimate_csv)
+from .actuation import (
+    MAX_BYTES as MAX_ACTUATION_BYTES, list_actuation_measurements, attach_actuation_source,
+    inspect_actuation_source, actuation_trace, propose_cycles, build_actuation_report,
+    save_actuation_report, list_actuation_reports, get_actuation_report, actuation_csv,
+)
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -538,6 +543,129 @@ def export_network_csv(estimate_id: str, store: VitriFitStore = Depends(get_stor
 def export_network_json(estimate_id: str, store: VitriFitStore = Depends(get_store)):
     return JSONResponse(_verified_network(store, estimate_id), headers={"Cache-Control":"no-store",
                         "Content-Disposition":f'attachment; filename="VitriFit_Network_{estimate_id[:8]}.json"'})
+
+
+class ActuationMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: str | None
+    delimiter: str
+    decimal: str
+    first_row: StrictInt
+    last_row: StrictInt
+    time_column: StrictInt
+    temperature_column: StrictInt
+    length_column: StrictInt
+    time_unit: str
+    temperature_unit: str
+    length_unit: str
+
+
+class ActuationTraceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file_id: str
+    mapping: ActuationMapping
+
+
+class ActuationProposal(ActuationTraceRequest):
+    expected_trace_digest: str
+    cold_threshold_c: StrictFloat
+    hot_threshold_c: StrictFloat
+
+
+class ActuationCycle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    number: StrictInt
+    start: StrictInt
+    hot: StrictInt
+    end: StrictInt
+    included: StrictBool
+    reason: str = Field(max_length=500)
+    cumulative_hold_h: StrictFloat | None
+
+
+class ActuationDraft(ActuationTraceRequest):
+    expected_trace_digest: str
+    series_kind: str
+    cycles: list[ActuationCycle] = Field(min_length=1,max_length=500)
+
+
+class ActuationSave(ActuationDraft):
+    name: str = Field(min_length=1,max_length=200)
+    expected_preview_digest: str
+    confirmed: StrictBool
+    warnings_acknowledged: StrictBool
+
+
+def _actuation_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except IOError as exc:
+        raise HTTPException(status_code=409,detail=str(exc)) from exc
+
+
+@app.get("/api/actuation/measurements")
+def actuation_measurements(store: VitriFitStore = Depends(get_store)):
+    return list_actuation_measurements(store)
+
+
+@app.post("/api/actuation/measurements/{measurement_id}/files",status_code=201)
+async def new_actuation_source(measurement_id: str, file: UploadFile = File(...),
+                               store: VitriFitStore = Depends(get_store)):
+    raw = await file.read(MAX_ACTUATION_BYTES+1)
+    if len(raw)>MAX_ACTUATION_BYTES:
+        raise HTTPException(status_code=413,detail="Upload exceeds 25 MiB")
+    return _actuation_call(attach_actuation_source,store,measurement_id,
+                          Path(file.filename or "upload.csv").name,raw)
+
+
+@app.get("/api/actuation/files/{file_id}/inspect")
+def actuation_inspect(file_id: str,sheet: str | None=None,delimiter: str=",",from_row: int=1,
+                      store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(inspect_actuation_source,store,file_id,sheet,delimiter,from_row)
+
+
+@app.post("/api/actuation/trace")
+def actuation_load_trace(req: ActuationTraceRequest,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(actuation_trace,store,req.file_id,**req.mapping.model_dump())
+
+
+@app.post("/api/actuation/propose")
+def actuation_propose(req: ActuationProposal,store: VitriFitStore = Depends(get_store)):
+    trace=_actuation_call(actuation_trace,store,req.file_id,**req.mapping.model_dump())
+    if trace["trace_digest"]!=req.expected_trace_digest:
+        raise ValueError("Source or mapping changed since trace review")
+    return propose_cycles(trace["points"],req.cold_threshold_c,req.hot_threshold_c)
+
+
+@app.post("/api/actuation/preview")
+def actuation_preview(req: ActuationDraft,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(build_actuation_report,store,**req.model_dump())
+
+
+@app.post("/api/actuation/reports",status_code=201)
+def actuation_save(req: ActuationSave,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(save_actuation_report,store,**req.model_dump())
+
+
+@app.get("/api/actuation/reports")
+def actuation_reports(store: VitriFitStore = Depends(get_store)):
+    return list_actuation_reports(store)
+
+
+@app.get("/api/actuation/reports/{report_id}")
+def actuation_report(report_id: str,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(get_actuation_report,store,report_id)
+
+
+@app.get("/api/actuation/reports/{report_id}/export.{fmt}")
+def actuation_export(report_id: str,fmt: str,store: VitriFitStore = Depends(get_store)):
+    if fmt not in ("csv","trace.csv","json"):
+        raise ValueError("Choose csv, trace.csv or json export")
+    report=_actuation_call(get_actuation_report,store,report_id)
+    headers={"Cache-Control":"no-store","Content-Disposition":f'attachment; filename="VitriFit_Actuation_{report_id[:8]}.{fmt}"'}
+    if fmt=="json":
+        return JSONResponse(report,headers=headers)
+    return Response(actuation_csv(report,points=fmt=="trace.csv"),media_type="text/csv",headers=headers)
 
 
 @app.get("/api/figure-compositions/material-sources")
