@@ -34,12 +34,14 @@ export function saveBody(bound:SourceConfig,dma:boolean,window:Window,onset:{gla
 }
 
 // --- pending file selection and verification verdicts -----------------------------------------
-export type FileLike={name:string;size:number;lastModified:number};
-export const fileKey=(f:FileLike|null):string|null=>f?JSON.stringify([f.name,f.size,f.lastModified]):null;
+// A selection token is a counter bumped on EVERY picker change. File name/size/mtime are not an identity
+// for the bytes (two different files can share all three), so they are never used to decide reuse.
+export const isPendingSource=(loadedToken:number|null,selectedToken:number|null):boolean=>
+  selectedToken!==null&&selectedToken!==loadedToken;
 
-/** A file chosen in the picker but not yet stored and plotted is a different, unconfirmed source. */
-export const isPendingSource=(loadedKey:string|null,selected:FileLike|null):boolean=>
-  selected!==null&&fileKey(selected)!==loadedKey;
+/** A stored upload may be reused only for the very selection that produced it. */
+export const reusableUpload=(uploaded:{token:number;file_id:string}|null,token:number|null):string=>
+  uploaded!==null&&token!==null&&uploaded.token===token?uploaded.file_id:"";
 
 export type Verdict={analysis_id:string;text:string};
 /** A verification answer belongs to the record it was requested for, never to whatever is open now. */

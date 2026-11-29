@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {isStale,configFromRecord,keepParent,saveBody,sourceKey,fileKey,isPendingSource,verdictFor} from "./thermalBinding.ts";
+import {isStale,configFromRecord,keepParent,saveBody,sourceKey,isPendingSource,reusableUpload,verdictFor} from "./thermalBinding.ts";
 
 const dma={file_id:"f1",columns:{temperature_c:"T",storage_modulus:"Ep",loss_modulus:"Epp"},
   reversal_threshold_c:5,modulus_unit:"Pa",heat_flow_unit:"mW",scan_rate_c_min:null};
@@ -47,14 +47,22 @@ test("parent revision is dropped when a different file is loaded",()=>{
   assert.equal(keepParent(null,dma),null);
 });
 
-const A={name:"a.csv",size:10,lastModified:1},B={name:"b.csv",size:10,lastModified:1};
 test("a freshly picked file is pending until it has been plotted",()=>{
-  assert.equal(isPendingSource(null,null),false);
-  assert.equal(isPendingSource(null,A),true);                      // first selection, nothing loaded
-  assert.equal(isPendingSource(fileKey(A),A),false);               // the plotted file
-  assert.equal(isPendingSource(fileKey(A),B),true);                // different file picked after plotting A
-  assert.equal(isPendingSource(fileKey(A),{...A,lastModified:2}),true);   // same name, modified file
-  assert.equal(isPendingSource(null,null),false);                  // restored revision: no local file, not pending
+  assert.equal(isPendingSource(null,null),false);                  // nothing picked (e.g. restored revision)
+  assert.equal(isPendingSource(null,1),true);                      // first selection, nothing loaded
+  assert.equal(isPendingSource(1,1),false);                        // the plotted selection
+  assert.equal(isPendingSource(1,2),true);                         // another pick after plotting
+});
+test("two different files with identical name/size/mtime are distinct selections (Codex regression)",()=>{
+  const a=new File(["T,E\n1,2"],"a.csv",{lastModified:1}),b=new File(["T,E\n1,3"],"a.csv",{lastModified:1});
+  assert.deepEqual([a.name,a.size,a.lastModified],[b.name,b.size,b.lastModified]);   // the old metadata key collided
+  let counter=0;const pick=()=>++counter;
+  const tokenA=pick(),tokenB=pick();                               // each picker change gets its own token
+  const uploadedA={token:tokenA,file_id:"file-of-A"};
+  assert.equal(isPendingSource(tokenA,tokenB),true);               // B is not the plotted source
+  assert.equal(reusableUpload(uploadedA,tokenB),"");               // and must not reuse A's stored upload
+  assert.equal(reusableUpload(uploadedA,tokenA),"file-of-A");      // retry of the same selection may reuse it
+  assert.equal(reusableUpload(null,tokenA),"");assert.equal(reusableUpload(uploadedA,null),"");
 });
 test("a verification answer is shown only for the record it was requested for",()=>{
   const v={analysis_id:"A",text:"identical"};

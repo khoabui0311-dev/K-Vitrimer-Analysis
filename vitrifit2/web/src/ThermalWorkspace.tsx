@@ -1,7 +1,7 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import Plot from "react-plotly.js";
 import {api,errorMessage} from "./api";
-import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,fileKey,verdictFor,configFromRecord,keepParent,saveBody} from "./thermalBinding";
+import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,reusableUpload,verdictFor,configFromRecord,keepParent,saveBody} from "./thermalBinding";
 
 type Direction="heating"|"cooling";
 type Pick="window"|"glassy"|"transition";
@@ -23,10 +23,13 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const dma=technique==="DMA";
   const [file,setFile]=useState<File|null>(null);
   const [inputKey,setInputKey]=useState(0);
-  // Identity of the picked file that produced the confirmed trace (null when restored from a stored record).
-  const [loadedFileKey,setLoadedFileKey]=useState<string|null>(null);
+  // Every picker change gets a fresh token; metadata (name/size/mtime) never identifies file bytes.
+  const selections=useRef(0);
+  const [selToken,setSelToken]=useState<number|null>(null);
+  // Token of the selection that produced the confirmed trace (null when restored from a stored record).
+  const [loadedToken,setLoadedToken]=useState<number|null>(null);
   // Stored-but-not-yet-plotted upload kept apart from the confirmed trace so a retry does not re-upload.
-  const [uploaded,setUploaded]=useState<{key:string|null;file_id:string}|null>(null);
+  const [uploaded,setUploaded]=useState<{token:number;file_id:string}|null>(null);
   const [cols,setCols]=useState({temperature_c:"",a:"",b:""});
   const [modulusUnit,setModulusUnit]=useState("Pa");
   const [heatUnit,setHeatUnit]=useState("mW");
@@ -54,7 +57,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     :{temperature_c:cols.temperature_c,heat_flow:cols.a};
   const form=(file_id:string):SourceConfig=>({file_id,columns:columns(),reversal_threshold_c:threshold,
     modulus_unit:modulusUnit,heat_flow_unit:heatUnit,scan_rate_c_min:!dma&&scanRate!==""?Number(scanRate):null});
-  const pending=isPendingSource(loadedFileKey,file);
+  const pending=isPendingSource(loadedToken,selToken);
   const stale=pending||isStale(bound,form(bound?.file_id??""));
   async function run(task:()=>Promise<void>){
     setBusy(true);setError("");
@@ -77,18 +80,22 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       setTrace(result);setBound(cfg);setParent(p=>keepParent(p,cfg));return true;
     }catch(e){setParent(null);throw e;}
   }
+  function pickFile(f:File|null){
+    setFile(f);setSelToken(f?++selections.current:null);
+    setUploaded(null);                                   // a new selection never inherits an earlier upload
+  }
   async function open(){
-    if(!file)return;
+    if(!file||selToken===null)return;
+    const token=selToken;
     await run(async()=>{
-      invalidate();setLoadedFileKey(null);                 // nothing from an earlier source stays selectable
-      const key=fileKey(file);
-      let id=uploaded&&uploaded.key===key?uploaded.file_id:"";
+      invalidate();setLoadedToken(null);                 // nothing from an earlier source stays selectable
+      let id=reusableUpload(uploaded,token);
       if(!id){
         const form_=new FormData();form_.append("file",file);
         id=(await api<{file_id:string}>(base+"/files","POST",form_)).file_id;
-        setUploaded({key,file_id:id});
+        setUploaded({token,file_id:id});
       }
-      await load(form(id));setLoadedFileKey(key);await refresh();
+      await load(form(id));setLoadedToken(token);await refresh();
     });
   }
   async function replot(){
@@ -137,7 +144,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         :{temperature_c:cfg.columns.temperature_c,a:cfg.columns.heat_flow,b:""});
       setModulusUnit(cfg.modulus_unit);setHeatUnit(cfg.heat_flow_unit);
       setScanRate(cfg.scan_rate_c_min==null?"":String(cfg.scan_rate_c_min));setThreshold(cfg.reversal_threshold_c);
-      setFile(null);setInputKey(k=>k+1);setLoadedFileKey(null);
+      pickFile(null);setInputKey(k=>k+1);setLoadedToken(null);
       if(!await load(cfg))return;
       setWindow(c.window);setGlassy(c.onset_windows?.glassy||null);setTransition(c.onset_windows?.transition||null);
       setUseOnset(!!c.onset_windows);setParent({id:record.analysis_id,file_id:record.file_id});showRecord(record);
@@ -161,7 +168,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     <p className="muted">Pick the file, say which CSV columns mean what, confirm a heating or cooling window, and save it.
       Every save is a new immutable record linked to the original file’s SHA-256; nothing is assigned automatically.</p>
     <div className="controls">
-      <label className="field">CSV file<input key={inputKey} type="file" accept=".csv,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>
+      <label className="field">CSV file<input key={inputKey} type="file" accept=".csv,text/csv" onChange={e=>pickFile(e.target.files?.[0]||null)}/></label>
       <label className="field">Temperature column<input value={cols.temperature_c} onChange={e=>setCols({...cols,temperature_c:e.target.value})}/></label>
       <label className="field">{dma?"E′ column":"Heat-flow column"}<input value={cols.a} onChange={e=>setCols({...cols,a:e.target.value})}/></label>
       {dma&&<label className="field">E″ column<input value={cols.b} onChange={e=>setCols({...cols,b:e.target.value})}/></label>}
