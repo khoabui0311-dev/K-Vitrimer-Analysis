@@ -167,3 +167,21 @@ def test_reconstruction_distinguishes_same_source_with_different_alpha(fixture):
     svg,_,_,_=render_composition(store,cfg,"svg")
     assert b"0.001, n=40, tail off" in svg
     assert b"0.01, n=30, tail off" in svg
+
+
+def test_legacy_spectrum_is_not_recomputed_or_silently_overlaid(fixture):
+    store,runs,_,sessions=fixture
+    new=store.get_advanced_relaxation(sessions[0][1])
+    legacy=dict(new["report"])
+    legacy["settings"]={k:v for k,v in legacy["settings"].items() if k!="solver"}
+    legacy.pop("solver_diagnostics")
+    # Model the previous saved-record shape, not a re-analysis of the old record.
+    old=store.save_advanced_relaxation("Historical spectrum","spectrum",legacy)
+    assert store.get_advanced_relaxation(old["id"])["report"]==legacy
+    def render(kind,ids):
+        return render_composition(store,{"columns":1,"panels":[{"kind":kind,"session_ids":ids}]},"svg")
+    assert b"NNLS" not in render("reconstruction",[old["id"]])[0]
+    assert b"NNLS" in render("reconstruction",[new["id"]])[0]
+    with pytest.raises(ValueError,match="solver"):
+        render("spectrum",[old["id"],new["id"]])
+    assert store.get_advanced_relaxation(old["id"])["report"]==legacy
