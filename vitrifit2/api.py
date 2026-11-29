@@ -25,6 +25,7 @@ from .publication_export import export_publication_figure, figure_eligibility
 from .science import fit_saved_curve, suggest_automatic_trim
 from .fit_reliability import review_saved_fit
 from .advanced_relaxation import build_tts, build_spectrum, advanced_csv
+from .figure_composer import render_composition
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -103,6 +104,29 @@ class SpectrumRequest(Named):
     modes: int = Field(default=50, ge=10, le=100)
     alpha: float = Field(default=0.1, ge=1e-6, le=100)
     subtract_tail: bool = False
+
+
+class CompositionPanel(BaseModel):
+    kind: str
+    run_ids: list[str] = Field(default_factory=list, max_length=40)
+    session_ids: list[str] = Field(default_factory=list, max_length=6)
+    xscale: str = "auto"
+    modulus: str = "observed"
+    legend: bool = True
+    legend_position: str = "best"
+    kinetic_model: str = "Arrhenius"
+    arrhenius_policy: str = MEAN_POLICY
+    windows: dict[str, list[float]] = Field(default_factory=dict)
+
+
+class CompositionDraft(BaseModel):
+    columns: int = Field(ge=1, le=3)
+    panels: list[CompositionPanel] = Field(min_length=1, max_length=6)
+    style: dict = Field(default_factory=dict)
+
+
+class NewComposition(CompositionDraft):
+    name: str = Field(min_length=1, max_length=200)
 
 
 class CompareRequest(BaseModel):
@@ -340,6 +364,42 @@ def export_comparison_csv(comparison_id: str,
         headers={"Content-Disposition": 'attachment; filename="vitrifit-comparison.csv"',
                  "Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/figure-compositions")
+def list_figure_compositions(store: VitriFitStore = Depends(get_store)):
+    return store.list_figure_compositions()
+
+
+@app.post("/api/figure-compositions/preview")
+def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+    content, mime, _, _ = render_composition(store, req.model_dump(), "png", 300, preview=True)
+    return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/figure-compositions", status_code=201)
+def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
+    # Validate the full render before storing anything; save frozen design and provenance.
+    _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
+    return store.save_figure_composition(req.name, design, manifest)
+
+
+@app.get("/api/figure-compositions/{figure_id}")
+def load_composition(figure_id: str, store: VitriFitStore = Depends(get_store)):
+    return store.get_figure_composition(figure_id)
+
+
+@app.get("/api/figure-compositions/{figure_id}/export")
+def export_composition(figure_id: str, fmt: str = "tiff", dpi: int = 300, inline: bool = False,
+                       store: VitriFitStore = Depends(get_store)):
+    saved = store.get_figure_composition(figure_id)
+    if inline and fmt != "png":
+        raise ValueError("Inline preview requires PNG")
+    content, mime, _, _ = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+    disposition = "inline" if inline else "attachment"
+    return Response(content, media_type=mime,
+                    headers={"Cache-Control": "no-store", "Content-Disposition":
+                             f'{disposition}; filename="VitriFit_Composition_{figure_id[:8]}.{fmt}"'})
 
 
 @app.get("/api/figures/presets")

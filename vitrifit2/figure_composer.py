@@ -1,0 +1,388 @@
+"""Additive publication composition for frozen analysis and advanced sessions.
+
+Keep the old single-figure exporter untouched. Reuse its journal dimensions,
+Matplotlib conventions, kinetic renderer and shared file serializer. The new
+composer uses measured markers (no hidden interpolation across excluded rows).
+"""
+from __future__ import annotations
+
+import math
+from collections import Counter
+from threading import RLock
+
+import matplotlib as mpl
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+import matplotlib.ticker as ticker
+import numpy as np
+
+from can_relax.gui.exporting import MIME_TYPES, figure_bytes
+from can_relax.version import VERSION
+from can_relax.io.analysis_report import plain
+from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
+from .publication_export import (_physical_size, _style_axes, _kinetics,
+                                 _validated_number, V1_PALETTE, DOUBLE_COLUMN)
+
+KINDS = ("relaxation", "kinetics", "tts", "shift_factors", "spectrum", "reconstruction")
+FIT_KINDS = ("relaxation", "kinetics")
+MAX_POINTS = 100_000
+_RENDER_LOCK = RLock()
+
+
+def normalize_design(design):
+    """Validate structure and freeze explicit rendering defaults."""
+    panels = design.get("panels", [])
+    columns = design.get("columns", 2)
+    if (not isinstance(panels, list) or not 1 <= len(panels) <= 6
+            or type(columns) is not int or not 1 <= columns <= min(3, len(panels))):
+        raise ValueError("Choose 1–6 panels and 1–3 columns (no more columns than panels)")
+    rows = math.ceil(len(panels)/columns)
+    allowed_style = {"pub_preset","pub_w","pub_h","pub_relfont_family",
+                     "pub_rel_lbl_sz","pub_rel_num_sz","pub_rel_ms","pub_rel_lw",
+                     "pub_rellegfont","pub_colorspace","pub_rel_mirror"}
+    style = {
+        "pub_preset": DOUBLE_COLUMN, "pub_w":17., "pub_h":14., "pub_relfont_family": "DejaVu Sans",
+        "pub_rel_lbl_sz": 9, "pub_rel_num_sz": 8, "pub_rel_ms": 3,
+        "pub_rel_lw": 1.2, "pub_rellegfont": 7, "pub_colorspace": "RGB",
+        **{k:v for k,v in design.get("style", {}).items() if k in allowed_style},
+    }
+    if not isinstance(style["pub_relfont_family"], str) or not style["pub_relfont_family"].strip():
+        raise ValueError("Choose a valid font family")
+    for key, default, low, high in (
+        ("pub_rel_lbl_sz",9,4,30), ("pub_rel_num_sz",8,4,30),
+        ("pub_rel_ms",3,1,15), ("pub_rel_lw",1.2,.5,6), ("pub_rellegfont",7,4,16)):
+        try:
+            style[key] = _validated_number(style,key,default,low,high)
+        except (TypeError, OverflowError) as exc:
+            raise ValueError(f"Invalid publication setting {key}") from exc
+    if style["pub_colorspace"] not in ("RGB", "CMYK (for Print/Publication)", "CMYK"):
+        raise ValueError("Choose RGB or CMYK output")
+    try:
+        width, height = _physical_size(style)
+    except (TypeError, OverflowError) as exc:
+        raise ValueError("Invalid publication dimensions") from exc
+    if width/columns < 5 or height/rows < 4.5:
+        raise ValueError("Each panel needs at least 50 × 45 mm; enlarge the figure or reduce panels/columns")
+    normalized = []
+    for panel in panels:
+        kind = panel.get("kind")
+        run_ids, session_ids = panel.get("run_ids", []), panel.get("session_ids", [])
+        if kind not in KINDS:
+            raise ValueError("Unknown panel kind")
+        ids = run_ids if kind in FIT_KINDS else session_ids
+        unused = session_ids if kind in FIT_KINDS else run_ids
+        limit = 40 if kind in FIT_KINDS else 6
+        if (unused or not isinstance(ids, list) or not 1 <= len(ids) <= limit
+                or any(not isinstance(i, str) or not i for i in ids)
+                or len(ids) != len(set(ids))):
+            raise ValueError(f"{kind}: choose 1–{limit} distinct sources of the correct kind")
+        scale = panel.get("xscale", "auto")
+        if scale not in ("auto", "linear", "log"):
+            raise ValueError("Unknown time-axis scale")
+        if kind in ("kinetics", "shift_factors") and scale != "auto":
+            raise ValueError("Kinetics and shift-factor panels use their own linear axes")
+        if kind == "spectrum" and scale not in ("auto", "log"):
+            raise ValueError("Spectrum panels require log relaxation time")
+        modulus = panel.get("modulus", "observed")
+        if modulus not in ("observed", "absolute"):
+            raise ValueError("Choose observed-reference or absolute modulus")
+        policy = panel.get("arrhenius_policy", MEAN_POLICY)
+        model = panel.get("kinetic_model", "Arrhenius")
+        if model not in ("Arrhenius", "VFT") or policy not in (MEAN_POLICY, LEGACY_POLICY):
+            raise ValueError("Unknown kinetic model or Arrhenius policy")
+        position = panel.get("legend_position","best")
+        if position not in ("best","upper left","upper right","lower left","lower right","below"):
+            raise ValueError("Unknown legend position")
+        normalized.append({"kind": kind, "run_ids": run_ids, "session_ids": session_ids,
+                           "xscale": scale, "modulus": modulus,
+                           "legend": bool(panel.get("legend", True)), "legend_position":position,
+                           "kinetic_model": model, "arrhenius_policy": policy,
+                           "windows": panel.get("windows", {})})
+    return {"schema": "v2-publication-composition-1", "columns": columns, "panels": normalized,
+            "style": style}
+
+
+def _pinned(store, run_id):
+    r = store.get_analysis_context(run_id)
+    rev = store.get_curve_revision(r["curve_id"],r["revision_id"])
+    t = np.asarray(rev["time_s"], dtype=float)[rev["mask"]]
+    g = np.asarray(rev["modulus_mpa"], dtype=float)[rev["mask"]]
+    if (len(t) < 2 or np.any(np.diff(t) <= 0) or not np.all(np.isfinite(t))
+            or not np.all(np.isfinite(g)) or np.any(g <= 0)):
+        raise ValueError("Publication source requires positive modulus and increasing retained time")
+    return {**r, "analysis": r, "time_s": t, "modulus_mpa": g}
+
+
+def _sample_labels(sources):
+    """Keep identically named materials from different projects distinguishable."""
+    identities = {}
+    for src in sources:
+        identities.setdefault(src["sample_name"],set()).add(src["sample_id"])
+    return [s["sample_name"] if len(identities[s["sample_name"]])==1 else
+            f"{s['sample_name']} ({s['sample_id'][:6]})" for s in sources]
+
+
+def _labels(sources, *, temperatures=True):
+    """Disambiguate same-temperature replicates without pooling."""
+    names = _sample_labels(sources)
+    if temperatures:
+        names = [f"{n} · {s['temperature_c']:g} °C" for n,s in zip(names,sources)]
+    counts = Counter(names)
+    seen = Counter()
+    result = []
+    for n in names:
+        seen[n] += 1
+        result.append(n if counts[n] == 1 else f"{n} (#{seen[n]})")
+    return result
+
+
+def _series(ax, x, y, label, idx, style, *, line=False):
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    if x.ndim != 1 or x.shape != y.shape or not len(x) or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
+        raise ValueError("Panel contains invalid measured or model observations")
+    color = V1_PALETTE[idx % len(V1_PALETTE)]
+    marker = ("o", "s", "^", "D", "v", "P", "X")[idx % 7]
+    ax.plot(x,y, "-" if line else marker, color=color, label=label,
+            markersize=_validated_number(style,"pub_rel_ms",3,1,15),
+            linewidth=_validated_number(style,"pub_rel_lw",1.2,.5,6),
+            alpha=.9)
+
+
+def _time_axis(ax, xs, requested):
+    has_zero = any(np.any(np.asarray(x) <= 0) for x in xs)
+    if requested == "log" and has_zero:
+        raise ValueError("Log time would hide zero-time measurements. Choose Auto or Linear.")
+    scale = "linear" if requested == "linear" or has_zero else "log"
+    ax.set_xscale(scale)
+    ax.xaxis.set_minor_locator(ticker.LogLocator(base=10,subs=(2,3,4,5,6,7,8,9))
+                               if scale=="log" else ticker.AutoMinorLocator())
+
+
+def _advanced_compatibility(kind, sessions):
+    reports = [s["report"] for s in sessions]
+    if kind in ("tts","shift_factors"):
+        if any(s["kind"]!="tts" for s in sessions):
+            raise ValueError("TTS and shift factors require saved TTS sessions")
+        if any(r.get("schema")!="v2-tts-1" for r in reports):
+            raise ValueError("Unsupported saved TTS schema")
+        signatures = {(r["settings"]["reference_temperature_c"],r["sources"][0]["tau_definition"],
+                       r["sources"][0]["plateau_mode"],r["settings"]["normalization"])
+                      for r in reports}
+        if len(signatures)!=1:
+            raise ValueError("Overlay TTS sessions only with identical reference temperature, tau definition, plateau policy and normalization; use separate panels otherwise")
+    else:
+        if any(s["kind"]!="spectrum" for s in sessions):
+            raise ValueError("Spectrum panels require saved spectrum sessions")
+        if any(r.get("schema")!="v2-spectrum-1" for r in reports):
+            raise ValueError("Unsupported saved spectrum schema")
+        if len(reports)>1:
+            if len({r["sources"][0]["temperature_c"] for r in reports})!=1:
+                raise ValueError("Overlay spectra at the same measured temperature; use separate panels otherwise")
+            if kind=="spectrum":
+                base=reports[0]
+                if any(r["settings"]!=base["settings"] or not np.array_equal(r["tau_s"],base["tau_s"])
+                       for r in reports[1:]):
+                    raise ValueError("Discrete weights require identical tau grid, alpha and tail policy; use separate panels otherwise")
+    return reports
+
+
+def _prepare(store, design):
+    """Resolve only selected sources once, bound artist count before rendering."""
+    run_cache, session_cache = {}, {}
+    prepared, provenance = [], []
+    points = 0
+    for i,panel in enumerate(design["panels"]):
+        kind=panel["kind"]
+        if kind in FIT_KINDS:
+            runs=[]
+            for rid in panel["run_ids"]:
+                if rid not in run_cache:
+                    run_cache[rid]=_pinned(store,rid)
+                runs.append(run_cache[rid])
+            if len({r["curve_id"] for r in runs})!=len(runs):
+                raise ValueError("Select one saved fit per measured curve in a panel")
+            points+=sum(len(r["time_s"]) if kind=="relaxation" else 1 for r in runs)
+            sources=[{k:r[k] for k in ("id","curve_id","revision_id","sample_id","sample_name","project_name",
+                      "temperature_c","source_curve_id","original_filename","model","tau_definition")} for r in runs]
+            provenance.append({"panel":chr(97+i),"kind":kind,"sources":sources,
+                               "run_ids":panel["run_ids"],"session_ids":[]})
+            prepared.append(runs)
+        else:
+            sessions=[]
+            for sid in panel["session_ids"]:
+                if sid not in session_cache:
+                    session_cache[sid]=store.get_advanced_relaxation(sid)
+                sessions.append(session_cache[sid])
+            reports=_advanced_compatibility(kind,sessions)
+            for r in reports:
+                if kind=="tts":
+                    points+=sum(len(c["time_s"]) for c in r["curves"])
+                elif kind=="shift_factors":
+                    points+=len(r["curves"])
+                elif kind=="spectrum":
+                    points+=len(r["tau_s"])
+                else:
+                    points+=2*len(r["time_s"])
+            sources=[s for r in reports for s in r["sources"]]
+            provenance.append({"panel":chr(97+i),"kind":kind,"sources":sources,
+                               "run_ids":[s["run_id"] for s in sources],"session_ids":panel["session_ids"],
+                               "limitations":list(dict.fromkeys(v for r in reports for v in r["limitations"]))})
+            prepared.append(sessions)
+        if points>MAX_POINTS:
+            raise ValueError(f"Composition exceeds {MAX_POINTS:,} plotted observations; use fewer sources/panels")
+    return prepared, provenance
+
+
+def _draw(ax,panel,sources,style):
+    kind=panel["kind"]
+    if kind=="kinetics":
+        # Use the same authoritative renderer and exact policy. No new fit method.
+        display_sources = [{**s,"sample_name":name} for s,name in zip(sources,_sample_labels(sources))]
+        result = _kinetics(ax,display_sources,style,panel["kinetic_model"],panel["windows"],panel["arrhenius_policy"])
+        label = panel["kinetic_model"]
+        if label=="Arrhenius":
+            label += " · mean ln(τ) per T" if panel["arrhenius_policy"]==MEAN_POLICY else " · all observations"
+        ax.set_title(label,fontsize=_validated_number(style,"pub_rel_num_sz",8,4,30),loc="right")
+        return result
+    if kind=="relaxation":
+        xs=[]
+        for i,(r,label) in enumerate(zip(sources,_labels(sources))):
+            t,g=r["time_s"],r["modulus_mpa"]
+            y=g/g[0] if panel["modulus"]=="observed" else g
+            xs.append(t)
+            _series(ax,t,y,label,i,style)
+        _time_axis(ax,xs,panel["xscale"])
+        ax.set_xlabel("Elapsed time (s)")
+        ax.set_ylabel(r"$G(t)/G_{\mathrm{ref}}$" if panel["modulus"]=="observed" else "Modulus (MPa)")
+    elif kind in ("tts","shift_factors"):
+        reports=[s["report"] for s in sources]
+        xs=[]
+        i=0
+        names=_labels([item for r in reports for item in r["sources"]])
+        group_names=_labels([r["sources"][0] for r in reports],temperatures=False)
+        for s,r,group_name in zip(sources,reports,group_names):
+            if kind=="tts":
+                for c in r["curves"]:
+                    x=c["shifted_time_s"]; xs.append(x)
+                    _series(ax,x,c["modulus"],names[i],i,style)
+                    i+=1
+            else:
+                _series(ax,[c["temperature_c"] for c in r["curves"]],
+                        [c["log10_shift_factor"] for c in r["curves"]],
+                        group_name,i,style)
+                i+=1
+        ref=reports[0]["settings"]["reference_temperature_c"]
+        if kind=="tts":
+            _time_axis(ax,xs,panel["xscale"])
+            ax.set_xlabel(r"Reduced time, $t/a_T$ (s)")
+            ax.set_ylabel(r"$G(t)/G_{\mathrm{ref}}$" if reports[0]["settings"]["normalization"]=="observed" else "Modulus (MPa)")
+        else:
+            ax.set_xlabel("Temperature (°C)")
+            ax.set_ylabel(r"$\log_{10}(a_T)$")
+        # Explicit reference and candidate qualifier survive exports without a legend.
+        ax.set_title(f"{'TTS candidate' if kind=='tts' else 'Fit-derived shifts'} · {ref:g} °C ref.",
+                     fontsize=_validated_number(style,"pub_rel_num_sz",8,4,30),loc="right")
+    else:
+        xs=[]
+        names=_labels([s["report"]["sources"][0] for s in sources])
+        outside=False
+        for i,(s,label) in enumerate(zip(sources,names)):
+            r=s["report"]
+            if kind=="spectrum":
+                t=np.asarray(r["tau_s"]); w=np.asarray(r["modal_weights_mpa"])
+                inside=np.asarray(r["within_observed_time_window"],dtype=bool)
+                if np.any(inside):
+                    _series(ax,t[inside],w[inside],label,i,style)
+                if np.any(~inside):
+                    ax.plot(t[~inside],w[~inside],"x",color=V1_PALETTE[i%len(V1_PALETTE)],
+                            markersize=_validated_number(style,"pub_rel_ms",3,1,15),
+                            label="_nolegend_")
+                    outside=True
+                xs.append(t)
+                ax.set_xlabel(r"Relaxation time, $\tau$ (s)")
+                ax.set_ylabel("Discrete modal weight (MPa)")
+            else:
+                t=r["time_s"];xs.append(t)
+                _series(ax,t,r["observed_mpa"],label+" (measured)",i,style)
+                # A marker-only reconstruction respects retained gaps.
+                ax.plot(t,r["reconstructed_mpa"],"+",color=V1_PALETTE[i%len(V1_PALETTE)],
+                        label=label+" (reconstructed)",markersize=_validated_number(style,"pub_rel_ms",3,1,15))
+                ax.set_xlabel("Elapsed time (s)")
+                ax.set_ylabel("Modulus (MPa)")
+        _time_axis(ax,xs,panel["xscale"])
+        if kind=="spectrum":
+            if outside:
+                ax.plot([],[],"x",color="#777777",label="Outside time window",
+                        markersize=_validated_number(style,"pub_rel_ms",3,1,15))
+            settings=sources[0]["report"]["settings"]
+            ax.set_title(f"α={settings['alpha']:g} · {settings['modes']} bins",
+                         fontsize=_validated_number(style,"pub_rel_num_sz",8,4,30),loc="right")
+    return None
+
+
+def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
+    """Return serialized artwork plus manifest; no saved data are mutated."""
+    design=normalize_design(design)
+    if fmt not in MIME_TYPES or type(dpi) is not int or dpi not in (300,600,1200):
+        raise ValueError("Choose a supported figure format and 300, 600 or 1200 DPI")
+    panels, provenance=_prepare(store,design)
+    style=design["style"]
+    width,height=_physical_size(style)
+    if (preview or style["pub_colorspace"].startswith("CMYK") or fmt not in ("pdf","svg")) and width/2.54*height/2.54*dpi*dpi>40_000_000:
+        raise ValueError("Export exceeds 40 megapixels. Reduce figure dimensions or DPI.")
+    columns=design["columns"]; rows=math.ceil(len(panels)/columns)
+    with _RENDER_LOCK, mpl.rc_context({"font.family":style["pub_relfont_family"],
+            "svg.fonttype":"none","pdf.fonttype":42,"text.usetex":False,"axes.unicode_minus":False}):
+        fig=Figure(figsize=(width/2.54,height/2.54),facecolor="white",layout="constrained")
+        FigureCanvasAgg(fig)
+        axes=fig.subplots(rows,columns,squeeze=False).ravel()
+        for i,(panel,src,ax) in enumerate(zip(design["panels"],panels,axes)):
+            ps={**style,"pub_relleg":panel["legend"],"pub_kinleg":False,
+                "pub_kinfont_family":style["pub_relfont_family"],
+                "pub_kin_lbl_sz":style["pub_rel_lbl_sz"],"pub_kin_num_sz":style["pub_rel_num_sz"],
+                "pub_kin_ms":style["pub_rel_ms"],"pub_kin_lw":style["pub_rel_lw"],
+                "pub_kinlegfont":style["pub_rellegfont"],"pl_1":"","pl_2":""}
+            # Clear inherited v1 custom axis limits for new independent panels.
+            ps["pub_kin_cust_lims"]=False
+            labels=_style_axes(ax,ps,"kinetics" if panel["kind"]=="kinetics" else "relaxation")
+            eligibility=_draw(ax,panel,src,ps)
+            if eligibility is not None:
+                provenance[i]["eligibility"]=eligibility
+            if panel["legend"]:
+                handles, names = ax.get_legend_handles_labels()
+                if panel["kind"]=="kinetics":
+                    names=[n.replace("\nMean ln(τ) per T","").replace("\nAll observations (legacy)","") for n in names]
+                position=panel["legend_position"]
+                options={"loc":"upper center","bbox_to_anchor":(.5,-.24)} if position=="below" else {"loc":position}
+                ax.legend(handles,names,fontsize=style["pub_rellegfont"],frameon=False,
+                          handletextpad=.4,columnspacing=.6,**options)
+            ax.set_title(f"({chr(97+i)})",loc="left",fontweight="bold",
+                         fontsize=_validated_number(style,"pub_rel_lbl_sz",9,4,30))
+            ax.xaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
+            ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
+        for ax in axes[len(panels):]:
+            ax.set_visible(False)
+        fig.canvas.draw()
+        # Reject collapsed or clipped layout instead of exporting unreadable art.
+        renderer=fig.canvas.get_renderer()
+        for ax,panel in zip(axes[:len(panels)],design["panels"]):
+            box=ax.get_window_extent(renderer)
+            tight=ax.get_tightbbox(renderer)
+            legend=ax.get_legend()
+            if legend is not None:
+                legend_box=legend.get_window_extent(renderer)
+                if (legend_box.width>box.width+1
+                        or (panel["legend_position"]!="below" and legend_box.height>box.height)
+                        or (panel["legend_position"]=="below" and legend_box.overlaps(ax.xaxis.label.get_window_extent(renderer)))):
+                    raise ValueError("Panel legend does not fit. Reduce legend font, enlarge figure, reposition/hide legend or split sources into separate panels.")
+            if (box.width<fig.dpi*.65 or box.height<fig.dpi*.55 or tight.x0 < -1
+                    or tight.y0 < -1 or tight.x1 > fig.bbox.width+1 or tight.y1 > fig.bbox.height+1):
+                raise ValueError("Panel layout is too crowded. Enlarge figure, reduce font/legend or use fewer panels.")
+        fig.set_layout_engine(None)
+        content=figure_bytes(fig,fmt,dpi=dpi,colorspace="RGB" if preview else style["pub_colorspace"])
+        fig.clear()
+    manifest=plain({"schema":"v2-publication-composition-provenance-1",
+                    "software_version":VERSION,"matplotlib_version":mpl.__version__,
+                    "panels":provenance,"run_ids":sorted({r for p in provenance for r in p["run_ids"]}),
+                    "session_ids":sorted({s for p in provenance for s in p["session_ids"]})})
+    return content,MIME_TYPES[fmt],design,manifest
