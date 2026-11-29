@@ -20,6 +20,7 @@ from .comparison import compare_runs
 from .arrhenius_policy import MEAN_POLICY
 from .comparison_export import comparison_csv
 from .comparison_points import comparison_points_csv
+from .kinetic_plot_export import kinetic_plot_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
@@ -398,6 +399,18 @@ def export_comparison_points_csv(comparison_id: str,
         content=payload.encode("utf-8-sig"),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="vitrifit-comparison-points.csv"',
+                 "Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/comparisons/{comparison_id}/kinetics.csv")
+def export_kinetic_plot_csv(comparison_id: str, store: VitriFitStore = Depends(get_store)):
+    """Download saved kinetic plot coordinates with explicit row provenance."""
+    payload = kinetic_plot_csv(store, comparison_id)
+    return Response(
+        content=payload.encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="vitrifit-kinetics-plot.csv"',
                  "Cache-Control": "no-store"},
     )
 

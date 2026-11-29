@@ -305,14 +305,14 @@ export default function App() {
       setActiveComparisonId(saved.id);
       await refreshComparisons();});
   }
-  async function downloadComparisonPoints(id: string) {
+  async function downloadComparisonPlot(id: string, kind: "points" | "kinetics") {
     await run(async () => {
-      const blob = await apiBlob("/comparisons/" + encodeURIComponent(id) + "/points.csv");
+      const blob = await apiBlob("/comparisons/" + encodeURIComponent(id) + "/" + kind + ".csv");
       const url = URL.createObjectURL(blob);
       try {
         const link = document.createElement("a");
         link.href = url;
-        link.download = "vitrifit-comparison-points.csv";
+        link.download = kind==="points" ? "vitrifit-comparison-points.csv" : "vitrifit-kinetics-plot.csv";
         document.body.appendChild(link);
         try { link.click(); } finally { link.remove(); }
       } finally {
@@ -658,8 +658,12 @@ export default function App() {
           </label>
           {activeComparisonId && <p><a href={"/api/comparisons/" + encodeURIComponent(activeComparisonId) + "/export.csv"} download="vitrifit-comparison.csv">Download saved comparison CSV (includes revision provenance)</a></p>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="curves" && <div className="hint">
-            <button disabled={busy} onClick={()=>downloadComparisonPoints(activeComparisonId)}>Download saved curve points CSV</button>
+            <button disabled={busy} onClick={()=>downloadComparisonPlot(activeComparisonId,"points")}>Download saved curve points CSV</button>
             <p>Exports the saved session (not unsaved selection edits), with every measured point in s/MPa, normalized values, trim mask, and verified fit predictions. Historical revisions remain pinned.</p>
+          </div>}
+          {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics" && <div className="hint">
+            <button disabled={busy} onClick={()=>downloadComparisonPlot(activeComparisonId,"kinetics")}>Download saved kinetics plot CSV</button>
+            <p>Recalculates the saved kinetic selection from pinned relaxation times and settings, not unsaved edits. Includes excluded observations, temperature means (when applicable), model-line coordinates, and fit diagnostics. Stale fits are refused.</p>
           </div>}
           <div className="run-list">{runs.map(r=><label key={r.id} className={"run-item "+(r.is_current?"":"stale")}>
             <input type="checkbox" checked={selectedRuns.includes(r.id)} onChange={e=>{
