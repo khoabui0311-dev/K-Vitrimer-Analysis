@@ -1,0 +1,309 @@
+"""CL-15: isolated FTIR text import probe (proposal, not integrated runtime).
+
+Parses a two-column FTIR spectrum text file (axis, signal) under settings
+that the caller must declare explicitly. Nothing is guessed:
+
+* delimiter (``,`` ``;`` or tab) and decimal mark (``.`` or ``,``) are
+  required; a comma delimiter with a decimal comma is refused as ambiguous;
+* the axis unit (``cm-1`` wavenumber or ``um`` wavelength) and the signal
+  type (``absorbance``, ``transmittance_fraction``, ``transmittance_percent``)
+  are required and recorded verbatim; no conversion between them is made;
+* the number of header lines is required; header text is preserved but never
+  interpreted (no unit or signal inference from header words);
+* every data cell must be a plain decimal number in the declared locale;
+  the other decimal mark, thousands separators, empty cells, ``nan``/``inf``
+  and values that overflow to a nonfinite float are refused with the
+  1-based physical line number;
+* the axis must be strictly ascending or strictly descending and positive;
+  its orientation is recorded and the rows are NOT reordered;
+* signal values are never clipped, smoothed, rescaled or baseline-corrected.
+  Transmittance outside its nominal range only produces a warning count.
+
+The raw bytes are hashed (SHA-256) and every parsed point keeps its physical
+line number and its raw cell text, so the result can be re-verified against
+the original bytes with :func:`verify_ftir_probe`.
+
+No peak detection, band assignment or chemical interpretation happens here.
+No ISO/ASTM or instrument-format conformity is claimed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+import hashlib
+import math
+import re
+
+METHOD = "ftir_import_probe_v1"
+
+DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab"}
+DECIMAL_MARKS = {".": "dot", ",": "comma"}
+AXIS_UNITS = ("cm-1", "um")
+SIGNAL_TYPES = ("absorbance", "transmittance_fraction", "transmittance_percent")
+ENCODINGS = ("utf-8", "utf-8-sig", "ascii")
+MIN_POINTS = 2
+
+_NOMINAL_RANGE = {
+    "transmittance_fraction": (Decimal(0), Decimal(1)),
+    "transmittance_percent": (Decimal(0), Decimal(100)),
+}
+
+
+class FtirImportError(ValueError):
+    """Refusal with an explicit reason (and physical line number if any)."""
+
+
+@dataclass(frozen=True)
+class FtirPoint:
+    line_number: int          # 1-based physical line in the decoded text
+    axis_raw: str             # cell text exactly as found (whitespace-stripped)
+    signal_raw: str
+    axis_decimal: str         # canonical dot-decimal text of the exact value
+    signal_decimal: str
+    axis: float
+    signal: float
+
+
+@dataclass(frozen=True)
+class FtirProbeResult:
+    method: str
+    raw_sha256: str
+    raw_byte_length: int
+    settings: dict
+    header_lines: tuple
+    points: tuple
+    axis_orientation: str     # "ascending" | "descending" (file order kept)
+    trailing_blank_lines: int
+    warnings: tuple = field(default_factory=tuple)
+
+    @property
+    def axis_values(self) -> tuple:
+        return tuple(p.axis for p in self.points)
+
+    @property
+    def signal_values(self) -> tuple:
+        return tuple(p.signal for p in self.points)
+
+    def as_dict(self) -> dict:
+        return {
+            "method": self.method,
+            "raw_sha256": self.raw_sha256,
+            "raw_byte_length": self.raw_byte_length,
+            "settings": dict(self.settings),
+            "header_lines": list(self.header_lines),
+            "axis_orientation": self.axis_orientation,
+            "n_points": len(self.points),
+            "trailing_blank_lines": self.trailing_blank_lines,
+            "warnings": list(self.warnings),
+            "points": [
+                {
+                    "line_number": p.line_number,
+                    "axis_raw": p.axis_raw,
+                    "signal_raw": p.signal_raw,
+                    "axis_decimal": p.axis_decimal,
+                    "signal_decimal": p.signal_decimal,
+                }
+                for p in self.points
+            ],
+        }
+
+
+def _number_pattern(decimal_mark: str) -> re.Pattern:
+    dm = re.escape(decimal_mark)
+    return re.compile(
+        rf"^[+-]?(?:\d+(?:{dm}\d*)?|{dm}\d+)(?:[eE][+-]?\d+)?$")
+
+
+_NONFINITE_WORDS = {"nan", "+nan", "-nan", "inf", "+inf", "-inf",
+                    "infinity", "+infinity", "-infinity"}
+
+
+def _parse_cell(text: str, *, decimal_mark: str, pattern: re.Pattern,
+                line_number: int, column: str) -> tuple[Decimal, float]:
+    where = f"line {line_number}, {column} column"
+    if text == "":
+        raise FtirImportError(f"{where}: empty cell")
+    if text.lower() in _NONFINITE_WORDS:
+        raise FtirImportError(f"{where}: nonfinite value {text!r}")
+    other = "." if decimal_mark == "," else ","
+    if other in text:
+        raise FtirImportError(
+            f"{where}: {text!r} contains {other!r} but the declared decimal "
+            f"mark is {decimal_mark!r} (ambiguous locale or thousands "
+            "separator; refused)")
+    if not pattern.match(text):
+        raise FtirImportError(f"{where}: {text!r} is not a plain decimal number")
+    canonical = text.replace(decimal_mark, ".") if decimal_mark == "," else text
+    try:
+        value = Decimal(canonical)
+    except InvalidOperation as exc:  # pragma: no cover - guarded by regex
+        raise FtirImportError(f"{where}: {text!r} is not a number") from exc
+    as_float = float(value)
+    if not math.isfinite(as_float):
+        raise FtirImportError(f"{where}: {text!r} is not finite as a float")
+    return value, as_float
+
+
+def _require_choice(name: str, value, allowed) -> None:
+    if isinstance(value, bool) or not isinstance(value, str) or value not in allowed:
+        raise FtirImportError(
+            f"{name} must be declared explicitly as one of {sorted(allowed)!r}; "
+            f"got {value!r}")
+
+
+def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
+                    decimal_mark: str, header_rows: int, axis_unit: str,
+                    signal_type: str) -> FtirProbeResult:
+    """Parse FTIR text bytes under fully explicit settings (no defaults)."""
+    if not isinstance(raw, (bytes, bytearray)):
+        raise FtirImportError("raw input must be bytes")
+    raw = bytes(raw)
+    if not raw:
+        raise FtirImportError("input is empty")
+    _require_choice("encoding", encoding, ENCODINGS)
+    _require_choice("delimiter", delimiter, DELIMITERS)
+    _require_choice("decimal_mark", decimal_mark, DECIMAL_MARKS)
+    _require_choice("axis_unit", axis_unit, AXIS_UNITS)
+    _require_choice("signal_type", signal_type, SIGNAL_TYPES)
+    if isinstance(header_rows, bool) or not isinstance(header_rows, int) \
+            or header_rows < 0:
+        raise FtirImportError(
+            f"header_rows must be a non-negative integer; got {header_rows!r}")
+    if delimiter == decimal_mark:
+        raise FtirImportError(
+            "delimiter and decimal mark are both ',': ambiguous locale, refused")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw:
+        raise FtirImportError("UTF-16/NUL bytes found; not a declared encoding")
+    if raw.startswith(b"\xef\xbb\xbf") and encoding != "utf-8-sig":
+        raise FtirImportError(
+            "file starts with a UTF-8 BOM; declare encoding='utf-8-sig'")
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        raise FtirImportError(f"cannot decode as {encoding}: {exc}") from exc
+
+    if "\r" in text.replace("\r\n", ""):
+        raise FtirImportError("bare carriage-return line endings are refused")
+    lines = text.replace("\r\n", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines = lines[:-1]  # final newline terminator, not a blank line
+    if len(lines) < header_rows:
+        raise FtirImportError(
+            f"header_rows={header_rows} exceeds the {len(lines)} lines present")
+    header_lines = tuple(lines[:header_rows])
+
+    body = lines[header_rows:]
+    trailing_blank = 0
+    while body and body[-1].strip() == "":
+        body.pop()
+        trailing_blank += 1
+
+    pattern = _number_pattern(decimal_mark)
+    points: list[FtirPoint] = []
+    axis_decimals: list[Decimal] = []
+    signal_decimals: list[Decimal] = []
+    for offset, line in enumerate(body):
+        line_number = header_rows + offset + 1
+        if line.strip() == "":
+            raise FtirImportError(f"line {line_number}: blank line inside data")
+        cells = line.split(delimiter)
+        if len(cells) != 2:
+            raise FtirImportError(
+                f"line {line_number}: expected exactly 2 cells separated by "
+                f"{DELIMITERS[delimiter]}, found {len(cells)}")
+        axis_raw, signal_raw = (c.strip(" ") for c in cells)
+        if delimiter != "\t":
+            axis_raw, signal_raw = axis_raw.strip("\t"), signal_raw.strip("\t")
+        a_dec, a_val = _parse_cell(axis_raw, decimal_mark=decimal_mark,
+                                   pattern=pattern, line_number=line_number,
+                                   column="axis")
+        s_dec, s_val = _parse_cell(signal_raw, decimal_mark=decimal_mark,
+                                   pattern=pattern, line_number=line_number,
+                                   column="signal")
+        if a_dec <= 0:
+            raise FtirImportError(
+                f"line {line_number}: axis value {axis_raw!r} must be positive "
+                f"for {axis_unit}")
+        axis_decimals.append(a_dec)
+        signal_decimals.append(s_dec)
+        points.append(FtirPoint(line_number, axis_raw, signal_raw,
+                                str(a_dec), str(s_dec), a_val, s_val))
+
+    if len(points) < MIN_POINTS:
+        raise FtirImportError(
+            f"need at least {MIN_POINTS} data rows, found {len(points)}")
+
+    orientation = None
+    for i in range(1, len(axis_decimals)):
+        prev, cur = axis_decimals[i - 1], axis_decimals[i]
+        if cur == prev:
+            raise FtirImportError(
+                f"line {points[i].line_number}: repeated axis value "
+                f"{points[i].axis_raw!r}; duplicates are refused")
+        step = "ascending" if cur > prev else "descending"
+        if orientation is None:
+            orientation = step
+        elif step != orientation:
+            raise FtirImportError(
+                f"line {points[i].line_number}: axis is not monotonic "
+                f"(file starts {orientation}, then turns {step})")
+        # exact float order must agree with exact decimal order
+        if (points[i].axis > points[i - 1].axis) != (cur > prev) or \
+                points[i].axis == points[i - 1].axis:
+            raise FtirImportError(
+                f"line {points[i].line_number}: axis values are distinct as "
+                "decimals but collide as floats; refused")
+
+    warnings: list[str] = []
+    if signal_type in _NOMINAL_RANGE:
+        lo, hi = _NOMINAL_RANGE[signal_type]
+        outside = [p.line_number for p, s in zip(points, signal_decimals)
+                   if s < lo or s > hi]
+        if outside:
+            warnings.append(
+                f"{len(outside)} {signal_type} value(s) outside [{lo}, {hi}] "
+                f"(first at line {outside[0]}); kept unchanged, not clipped")
+
+    settings = {
+        "encoding": encoding,
+        "delimiter": DELIMITERS[delimiter],
+        "decimal_mark": DECIMAL_MARKS[decimal_mark],
+        "header_rows": header_rows,
+        "axis_unit": axis_unit,
+        "signal_type": signal_type,
+    }
+    return FtirProbeResult(
+        method=METHOD,
+        raw_sha256=hashlib.sha256(raw).hexdigest(),
+        raw_byte_length=len(raw),
+        settings=settings,
+        header_lines=header_lines,
+        points=tuple(points),
+        axis_orientation=orientation,
+        trailing_blank_lines=trailing_blank,
+        warnings=tuple(warnings),
+    )
+
+
+_SETTING_KEYS = {
+    "delimiter": {v: k for k, v in DELIMITERS.items()},
+    "decimal_mark": {v: k for k, v in DECIMAL_MARKS.items()},
+}
+
+
+def verify_ftir_probe(raw: bytes, result: FtirProbeResult) -> bool:
+    """Re-parse ``raw`` with the recorded settings and compare exactly.
+
+    Returns True only if the bytes hash to the recorded digest and the
+    re-parsed points (line numbers, raw cells, exact decimals) are identical.
+    """
+    if hashlib.sha256(bytes(raw)).hexdigest() != result.raw_sha256:
+        return False
+    s = result.settings
+    again = parse_ftir_text(
+        bytes(raw), encoding=s["encoding"],
+        delimiter=_SETTING_KEYS["delimiter"][s["delimiter"]],
+        decimal_mark=_SETTING_KEYS["decimal_mark"][s["decimal_mark"]],
+        header_rows=s["header_rows"], axis_unit=s["axis_unit"],
+        signal_type=s["signal_type"])
+    return again.as_dict() == result.as_dict()
