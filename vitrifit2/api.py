@@ -37,6 +37,8 @@ from .actuation import (
     inspect_actuation_source, actuation_workbook_layout, actuation_trace, propose_cycles, propose_sheet_pairs, build_actuation_report,
     save_actuation_report, list_actuation_reports, get_actuation_report, actuation_csv,
 )
+from .actuation_stability import (stability_source, build_stability_series, save_stability_series,
+                                  list_stability_series, get_stability_series, stability_series_csv)
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -692,6 +694,65 @@ def actuation_export(report_id: str,fmt: str,store: VitriFitStore = Depends(get_
     if fmt=="json":
         return JSONResponse(report,headers=headers)
     return Response(actuation_csv(report,points=fmt=="trace.csv"),media_type="text/csv",headers=headers)
+
+
+class StabilityEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    report_id: str
+    cycle_number: StrictInt
+    hold_value: StrictFloat
+    included: StrictBool
+    reason: str = Field(max_length=500)
+
+
+class StabilityDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    exposure_kind: str
+    exposure_unit: str
+    entries: list[StabilityEntry] = Field(min_length=2,max_length=100)
+
+
+class StabilitySave(StabilityDraft):
+    name: str = Field(min_length=1,max_length=200)
+    expected_preview_digest: str
+    confirmed: StrictBool
+    warnings_acknowledged: StrictBool
+
+
+@app.get("/api/actuation/stability/sources/{report_id}")
+def stability_cycle_source(report_id: str,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(stability_source,store,report_id)
+
+
+@app.post("/api/actuation/stability/preview")
+def stability_preview(req: StabilityDraft,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(build_stability_series,store,**req.model_dump())
+
+
+@app.post("/api/actuation/stability/series",status_code=201)
+def stability_save(req: StabilitySave,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(save_stability_series,store,**req.model_dump())
+
+
+@app.get("/api/actuation/stability/series")
+def stability_list(store: VitriFitStore = Depends(get_store)):
+    return list_stability_series(store)
+
+
+@app.get("/api/actuation/stability/series/{series_id}")
+def stability_get(series_id: str,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(get_stability_series,store,series_id)
+
+
+@app.get("/api/actuation/stability/series/{series_id}/export.{fmt}")
+def stability_export(series_id: str,fmt: str,store: VitriFitStore = Depends(get_store)):
+    if fmt not in ("csv","json"):
+        raise ValueError("Choose CSV or JSON")
+    report=_actuation_call(get_stability_series,store,series_id)
+    headers={"Cache-Control":"no-store","Content-Disposition":f'attachment; filename="VitriFit_Stability_{series_id[:8]}.{fmt}"'}
+    if fmt=="json":
+        return JSONResponse(report,headers=headers)
+    return Response(stability_series_csv(report),media_type="text/csv",headers=headers)
 
 
 @app.get("/api/figure-compositions/material-sources")

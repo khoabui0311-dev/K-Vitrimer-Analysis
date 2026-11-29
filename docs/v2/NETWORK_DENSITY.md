@@ -5,8 +5,7 @@ saved `thermal_csv_v1` DMA temperature ramps (extensional E′) and
 `rheology_csv_v2` isothermal frequency sweeps (shear G′). Select one
 experiment, visually inspect storage and loss moduli, then box-select or enter
 a measured coordinate window. No transition is located automatically.
-Recorded contradictory deformation modes are rejected; legacy records with no
-mode require operator review.
+Recorded contradictory deformation modes are rejected using case-insensitive physics-bearing words (e.g. DMA shear sandwich, torsion rectangular, uniaxial tension), not exact free-text labels. Mixed labels containing an incompatible deformation family are conservatively rejected. Unrecognized or missing mode metadata requires operator review; this is not an automatic instrument-geometry classifier. Previously saved estimates with incompatible modes cannot reopen as verified results.
 
 ## Equations and units
 

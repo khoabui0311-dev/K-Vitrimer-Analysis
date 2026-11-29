@@ -223,3 +223,31 @@ def test_preview_at_observed_peak_requires_acknowledgement(lab):
     assert any("tan δ peak" in w for w in preview["screen"]["warnings"])
     with pytest.raises(ValueError,match="acknowledge"):
         save_network_estimate(store,"test",aid,80,150,expected_preview_digest=preview["preview_digest"],physically_confirmed=True)
+
+
+@pytest.mark.parametrize("mode",["DMA shear sandwich","DMA_shear_sandwich","torsion rectangular","TORSIONAL oscillation",
+                                 "clamp: shear, tension","twisting mode"])
+def test_review_composite_dma_shear_modes_block_affine_E(lab,mode):
+    store,_=lab
+    aid=dma(lab,conditions={"mode":mode})
+    with pytest.raises(ValueError,match="extensional"):
+        network_trace(store,aid)
+
+
+@pytest.mark.parametrize("mode",["uniaxial tension test","3-point bending fixture","compressive oscillation",
+                                 "shear and extensional","TENSILE mode","flexural fixture"])
+def test_review_composite_rheology_nonshear_modes_block_G(lab,mode):
+    store,_=lab
+    aid=rheology(lab,conditions={"mode":mode,"temperature_c":120})
+    with pytest.raises(ValueError,match="shear"):
+        network_trace(store,aid)
+
+
+@pytest.mark.parametrize("mode",["custom clamp",["shear"],"unknown"])
+def test_unrecognized_mode_requires_review(lab,mode):
+    store,_=lab
+    aid=dma(lab,conditions={"mode":mode})
+    p=build_network_estimate(store,aid,80,150)
+    assert any("unrecognized" in w for w in p["screen"]["warnings"])
+    with pytest.raises(ValueError,match="acknowledge"):
+        save_network_estimate(store,"review",aid,80,150,expected_preview_digest=p["preview_digest"],physically_confirmed=True)
