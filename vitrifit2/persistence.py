@@ -118,6 +118,15 @@ class VitriFitStore:
                 report_json TEXT NOT NULL, created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_fit_reviews_run ON fit_reliability_reviews(run_id);
+            CREATE TABLE IF NOT EXISTS advanced_relaxation (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+                report_json TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS advanced_relaxation_sources (
+                session_id TEXT NOT NULL REFERENCES advanced_relaxation(id),
+                run_id TEXT NOT NULL REFERENCES analysis_runs(id),
+                PRIMARY KEY(session_id, run_id)
+            );
             CREATE TABLE IF NOT EXISTS comparison_sessions (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, mode TEXT NOT NULL,
                 run_ids_json TEXT NOT NULL, settings_json TEXT NOT NULL,
@@ -418,6 +427,56 @@ class VitriFitStore:
                     for row in db.execute(
                         "SELECT * FROM fit_reliability_reviews WHERE run_id=? ORDER BY created_at DESC, id DESC",
                         (run_id,))]
+
+    def get_analysis_context(self, run_id: str) -> dict:
+        """Load a single source analysis with specimen identity."""
+        run = self.get_analysis(run_id)
+        with self._db() as db:
+            row = db.execute("""SELECT s.id AS sample_id, s.name AS sample_name,
+                                p.name AS project_name, c.temperature_c,
+                                c.source_curve_id, e.original_filename
+                         FROM analysis_runs a
+                         JOIN curves c ON c.id=a.curve_id
+                         JOIN experiments e ON e.id=c.experiment_id
+                         JOIN samples s ON s.id=e.sample_id
+                         JOIN projects p ON p.id=s.project_id
+                         WHERE a.id=?""", (run_id,)).fetchone()
+        return {**run, **dict(row)}
+
+    def save_advanced_relaxation(self, name: str, kind: str, report: dict) -> dict:
+        """Append frozen results and foreign-key source references."""
+        if not name.strip() or kind not in ("tts", "spectrum"):
+            raise ValueError("Choose a name and supported analysis kind")
+        key, timestamp = _id(), _now()
+        with self._db() as db:
+            db.execute("INSERT INTO advanced_relaxation VALUES (?,?,?,?,?)",
+                       (key, name.strip(), kind, _json(report), timestamp))
+            for source in report["sources"]:
+                run = self._require(db, "analysis_runs", source["run_id"])
+                if (run["revision_id"] != source["revision_id"]
+                        or run["curve_id"] != source["curve_id"]):
+                    raise ValueError("Analysis source does not match its pinned revision")
+                db.execute("INSERT INTO advanced_relaxation_sources VALUES (?,?)",
+                           (key, run["id"]))
+        return self.get_advanced_relaxation(key)
+
+    def get_advanced_relaxation(self, session_id: str) -> dict:
+        with self._db() as db:
+            row = self._require(db, "advanced_relaxation", session_id)
+            stale = [r["run_id"] for r in db.execute("""
+                SELECT src.run_id FROM advanced_relaxation_sources src
+                JOIN analysis_runs a ON a.id=src.run_id
+                JOIN curves c ON c.id=a.curve_id
+                WHERE src.session_id=? AND a.revision_id!=c.active_revision_id
+                ORDER BY src.run_id""", (session_id,))]
+            return {"id": row["id"], "name": row["name"], "kind": row["kind"],
+                    "created_at": row["created_at"], "stale_run_ids": stale,
+                    "report": json.loads(row["report_json"])}
+
+    def list_advanced_relaxation(self) -> list[dict]:
+        with self._db() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,name,kind,created_at FROM advanced_relaxation ORDER BY created_at DESC,id DESC")]
 
     def save_comparison(self, name: str, mode: str, run_ids: list[str],
                         settings: dict | None = None) -> str:
