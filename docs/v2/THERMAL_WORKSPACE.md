@@ -49,6 +49,9 @@ so older records recompute identically. Onset and enthalpy are still **not** imp
 (requests that send onset windows for DSC are refused; `midpoint_windows` for DMA is refused).
 
 ## Not done / limitations
+- Numeric cells must be plain decimal or scientific notation (`12`, `-3.5`, `1e-3`). Text that Python's `float()` would silently
+  accept, such as `1_0`, full-width digits, `nan` or `inf`, is refused with the CSV line and column. The legacy `thermal_csv_v1`
+  path is unchanged.
 - No time column, frequency or heating-rate metadata is read; unknown metadata stays unknown.
 - No thermal-lag, frequency or rate correction; no Tg is chosen automatically (DSC midpoint needs your two baselines; DMA T<sub>α</sub> is only the observed tan δ peak).
 - Strictly one pass per window. DSC windows additionally need temperature *strictly* advancing in the stated direction

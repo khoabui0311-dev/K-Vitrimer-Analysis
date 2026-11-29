@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 from io import StringIO
 from uuid import uuid4
 
@@ -133,6 +134,17 @@ def _thermal_measurement(store, measurement_id):
     return row
 
 
+# Plain decimal or scientific notation only. Python's float() also accepts "1_0" (10.0), full-width
+# digits and "nan"/"inf"; none of those may be silently read as a measurement.
+_NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+
+
+def _strict_float(cell):
+    if not isinstance(cell, str) or not _NUMBER.fullmatch(cell.strip()):
+        raise ValueError("Non-numeric or missing mapped CSV values")
+    return float(cell)
+
+
 def _parse_trace(raw_bytes, columns, method):
     """Explicitly mapped numeric columns plus the source line of every row."""
     if (not isinstance(columns, dict) or set(columns) != _COLUMNS[method]
@@ -159,11 +171,12 @@ def _parse_trace(raw_bytes, columns, method):
     for line, row in rows:
         if None in row:
             raise ValueError("CSV row contains more fields than the header")
-        try:
-            for k, c in columns.items():
-                data[k].append(float(row[c]))
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Non-numeric or missing mapped CSV values") from exc
+        for k, c in columns.items():
+            try:
+                data[k].append(_strict_float(row[c]))
+            except ValueError as exc:
+                raise ValueError(f"Non-numeric or missing mapped CSV values "
+                                 f"(CSV line {line}, column '{c}')") from exc
         lines.append(line)
     if not lines:
         raise ValueError("CSV contains no observations")

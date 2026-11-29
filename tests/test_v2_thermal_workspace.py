@@ -480,3 +480,25 @@ def test_dsc_midpoint_workflow_is_immutable_verifiable_and_scoped_to_dsc(lab):
     with sqlite3.connect(store.root / "vitrifit.sqlite3") as db:
         with pytest.raises(sqlite3.DatabaseError, match="immutable"):
             db.execute("UPDATE v2_thermal_workspace_analyses SET results_json='{}'")
+
+
+# ------------------------------------------------ strict numeric parsing (no silent misreads)
+@pytest.mark.parametrize("cell", ["1_0", "１２", "nan", "inf", "-inf", "0x10", "--1", "1e", "", " ", "1 2"])
+def test_workspace_parser_refuses_text_that_python_float_would_silently_accept(lab, cell):
+    store, dma, dsc, tmp = lab
+    rows = ["T,q"] + [f"{20 + i}.0,{1 + i / 10}" for i in range(6)]
+    rows[3] = f"{22}.0,{cell}"
+    f = attach_thermal_workspace_file(store, dsc, "dsc.csv", ("\n".join(rows) + "\n").encode())
+    with pytest.raises(ValueError, match=r"Non-numeric or missing mapped CSV values \(CSV line 4, column 'q'\)"):
+        open_thermal_workspace_trace(store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
+                                     reversal_threshold_c=1)
+
+
+def test_workspace_parser_still_accepts_ordinary_decimal_and_scientific_notation(lab):
+    store, dma, dsc, tmp = lab
+    cells = ["1e3", " 7 ", "+.5", "-3.", "2E-2", "0.25", "1e+2", "12"]
+    rows = ["T,q"] + [f"{20 + i}.0,{c}" for i, c in enumerate(cells)]
+    f = attach_thermal_workspace_file(store, dsc, "dsc.csv", ("\n".join(rows) + "\n").encode())
+    tr = open_thermal_workspace_trace(store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
+                                      reversal_threshold_c=1)
+    assert tr["n_rows"] == len(cells)
