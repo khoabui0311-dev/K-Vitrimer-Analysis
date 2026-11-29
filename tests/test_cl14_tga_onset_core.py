@@ -50,7 +50,10 @@ def dtg_mg(name, win, **kw):
 def test_fixture_hashes_match_cl11_v2_expected():
     expected = json.loads((FIXTURES / "expected.json").read_text())["fixtures"]
     for name, spec in expected.items():
-        assert hashlib.sha256((FIXTURES / name).read_bytes()).hexdigest() == spec["sha256"], name
+        # Fixtures are committed with LF; a Windows checkout with core.autocrlf turns
+        # them into CRLF. Hash the committed (LF) form so the check is checkout-independent.
+        raw = (FIXTURES / name).read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(raw).hexdigest() == spec["sha256"], name
 
 
 # ------------------------------------------------------- 11 canonical CL-11 cases
