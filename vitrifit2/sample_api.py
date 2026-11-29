@@ -64,6 +64,7 @@ class ThermalTraceInput(BaseModel):
     columns: dict[str, str]
     reversal_threshold_c: float
     temperature_unit: Literal["C", "K"] = "C"
+    trailing_empty: Literal["refuse", "exclude"] = "refuse"
 
 
 class ThermalWorkspaceInput(ThermalTraceInput):
@@ -319,7 +320,8 @@ def thermal_workspace_trace(measurement_id: str, body: ThermalTraceInput,
                             store: VitriFitStore = Depends(store_dependency)):
     return open_thermal_workspace_trace(
         store, measurement_id, body.file_id, columns=body.columns,
-        reversal_threshold_c=body.reversal_threshold_c, temperature_unit=body.temperature_unit)
+        reversal_threshold_c=body.reversal_threshold_c, temperature_unit=body.temperature_unit,
+        trailing_empty=body.trailing_empty)
 
 
 @router.post("/measurements/{measurement_id}/thermal/workspace/analyses", status_code=201)
@@ -332,7 +334,8 @@ def thermal_workspace_create(measurement_id: str, body: ThermalWorkspaceInput,
         scan_rate_c_min=body.scan_rate_c_min,
         onset_windows=None if body.onset_windows is None else body.onset_windows.model_dump(),
         midpoint_windows=None if body.midpoint_windows is None else body.midpoint_windows.model_dump(),
-        parent_id=body.parent_id, label=body.label, temperature_unit=body.temperature_unit)
+        parent_id=body.parent_id, label=body.label, temperature_unit=body.temperature_unit,
+        trailing_empty=body.trailing_empty)
 
 
 @router.get("/measurements/{measurement_id}/thermal/workspace/analyses")

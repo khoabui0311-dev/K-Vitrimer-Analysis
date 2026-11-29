@@ -82,3 +82,13 @@ the workspace subtracts 273.15 from every mapped temperature before analysis, re
 unit is refused; nothing is guessed from a header or a value range. Records made without the field keep their exact shape and
 recompute identically (the keys are written only for Kelvin). The web form does not expose the field yet, so a Kelvin file still
 needs the API. Declaring the unit does not correct thermal lag, rate or calibration.
+
+## Spreadsheet padding and actionable refusals
+
+An export taken from a compiled spreadsheet can end with a block of rows whose mapped cell is empty (column padding). By default
+the whole file is still refused, with the first offending CSV line and column. A request may declare `trailing_empty: "exclude"`:
+then ONE contiguous block at the end of the file, in which a mapped cell is empty and no mapped cell is non-numeric text, is set aside.
+The excluded CSV line range and count are returned by the trace preview and recorded in the analysis config (only when the option is
+used, so earlier records recompute identically). An empty cell anywhere else, any non-numeric text, or a file that is all padding still
+refuses. Raw bytes are never changed. A DMA window refused for a non-positive storage modulus or negative loss modulus now names the first
+offending row and CSV line and the number of offending rows; no row is dropped or repaired.

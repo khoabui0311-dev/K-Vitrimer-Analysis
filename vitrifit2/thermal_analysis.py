@@ -279,8 +279,12 @@ def analyze_dma_window(temperature_c, storage_modulus, loss_modulus, *, modulus_
     a, stop = _window_slice(t, row_start, row_end, direction, thr)
     sc = _MODULUS_SCALES[modulus_unit]
     tw, epw, eppw = t[a:stop], ep[a:stop] * sc, epp[a:stop] * sc
-    if np.any(epw <= 0) or np.any(eppw < 0) or not np.all(np.isfinite(epw + eppw)):
-        raise ValueError("DMA moduli must be finite with E'>0 and E''>=0 inside the window")
+    bad = (epw <= 0) | (eppw < 0) | ~np.isfinite(epw + eppw)
+    if np.any(bad):
+        k = int(np.argmax(bad))
+        raise ValueError("DMA moduli must be finite with E'>0 and E''>=0 inside the window; "
+                         f"first violation at row {a + k} (CSV line {int(lines_all[a + k])}), "
+                         f"{int(bad.sum())} row(s) in the window. Narrow the window (no row is dropped or repaired)")
     tan = eppw / epw
     if not np.all(np.isfinite(tan)):
         raise ValueError("DMA tan delta overflow; inspect modulus magnitudes")

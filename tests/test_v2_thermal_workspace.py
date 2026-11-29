@@ -619,3 +619,83 @@ def test_kelvin_declaration_also_converts_a_dma_trace_and_keeps_the_peak_row(lab
     assert k["results"]["tan_delta_peak"]["temperature_c"] == pytest.approx(90.0, abs=1e-9)
     assert k["results"]["tan_delta_peak"]["row_index"] == c["results"]["tan_delta_peak"]["row_index"] == 6
     assert verify_thermal_workspace_analysis(store, k["analysis_id"])["reproduced"] is True
+
+
+# ------------------------------------------------ spreadsheet column padding and actionable refusals
+def _padded_csv(n_good=120, n_pad=7, pad_cell="", middle_gap=None, tail_text=None):
+    t = np.arange(20.0, 20.0 + n_good, 1.0)
+    q = dsc_step(t, 78.3)
+    lines = ["T,q"] + [f"{float(a)!r},{float(b)!r}" for a, b in zip(t, q)]
+    if middle_gap is not None:
+        lines[middle_gap] = f"{float(t[middle_gap - 1])!r},{pad_cell}"
+    lines += [f"{140.0 + i},{pad_cell}" for i in range(n_pad)]
+    if tail_text is not None:
+        lines[-1] = f"{140.0 + n_pad - 1},{tail_text}"
+    return ("\n".join(lines) + "\n").encode(), n_good, n_pad
+
+
+def test_trailing_padding_refuses_by_default_and_is_set_aside_only_when_declared(lab):
+    store, dma, dsc, tmp = lab
+    raw, n, pad = _padded_csv()
+    f = attach_thermal_workspace_file(store, dsc, "padded.csv", raw)
+    cols = {"temperature_c": "T", "heat_flow": "q"}
+    with pytest.raises(ValueError, match=rf"CSV line {n + 2}, column 'q'"):
+        open_thermal_workspace_trace(store, dsc, f["file_id"], columns=cols, reversal_threshold_c=5)
+    tr = open_thermal_workspace_trace(store, dsc, f["file_id"], columns=cols, reversal_threshold_c=5,
+                                      trailing_empty="exclude")
+    assert tr["n_rows"] == n and tr["excluded_trailing_rows"] == {
+        "first_csv_line": n + 2, "last_csv_line": n + 1 + pad, "count": pad}
+    kw = dict(columns=cols, reversal_threshold_c=5, heat_flow_unit="mW", scan_rate_c_min=10,
+              window={"row_start": 0, "row_end": n - 1, "direction": "heating"}, midpoint_windows=MID)
+    a = create_thermal_workspace_analysis(store, dsc, f["file_id"], trailing_empty="exclude", **kw)
+    assert a["config"]["trailing_empty"] == "exclude"
+    assert a["config"]["excluded_trailing_rows"]["count"] == pad
+    assert a["results"]["dsc_midpoint"]["valid"] is True
+    assert verify_thermal_workspace_analysis(store, a["analysis_id"])["reproduced"] is True
+    with pytest.raises(ValueError, match="CSV line"):                       # not declared -> still refused
+        create_thermal_workspace_analysis(store, dsc, f["file_id"], **kw)
+    clean = attach_thermal_workspace_file(store, dsc, "clean.csv", _padded_csv(n_pad=0)[0])
+    c = create_thermal_workspace_analysis(store, dsc, clean["file_id"], **kw)
+    assert "trailing_empty" not in c["config"] and "excluded_trailing_rows" not in c["config"]   # default shape unchanged
+
+
+@pytest.mark.parametrize("variant", ["middle_gap", "tail_text", "all_padding"])
+def test_exclusion_never_hides_a_gap_inside_the_data_or_non_numeric_text(lab, variant):
+    store, dma, dsc, tmp = lab
+    cols = {"temperature_c": "T", "heat_flow": "q"}
+    if variant == "middle_gap":
+        raw = _padded_csv(middle_gap=50)[0]
+        match = r"CSV line 51, column 'q'"
+    elif variant == "tail_text":
+        raw = _padded_csv(tail_text="n/a")[0]
+        match = r"column 'q'"
+    else:
+        raw = b"T,q\n1.0,\n2.0,\n"
+        match = "no observations"
+    f = attach_thermal_workspace_file(store, dsc, "x.csv", raw)
+    with pytest.raises(ValueError, match=match):
+        open_thermal_workspace_trace(store, dsc, f["file_id"], columns=cols, reversal_threshold_c=5,
+                                     trailing_empty="exclude")
+
+
+@pytest.mark.parametrize("mode", ["drop", "", None, True])
+def test_unknown_trailing_empty_mode_is_refused(lab, mode):
+    store, dma, dsc, tmp = lab
+    raw, n, pad = _padded_csv(n_pad=0)
+    f = attach_thermal_workspace_file(store, dsc, "x.csv", raw)
+    with pytest.raises(ValueError, match="trailing_empty"):
+        open_thermal_workspace_trace(store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
+                                     reversal_threshold_c=5, trailing_empty=mode)
+
+
+def test_dma_nonpositive_modulus_refusal_names_the_first_row_and_csv_line_and_the_count(lab):
+    store, dma, dsc, tmp = lab
+    t = np.arange(60.0, 125.0, 5.0)
+    e1 = np.array([2000, 1900, 1700, 1300, 700, 250, 80, 30, 15, 10, 8, 7, 6.5])
+    e2 = np.array([40, 50, 80, 150, 200, -1, 40, 12, 4, 2, -2, 0.9, 0.8])
+    raw = ("T,E1,E2\n" + "\n".join(f"{float(a)!r},{float(b)!r},{float(c)!r}" for a, b, c in zip(t, e1, e2)) + "\n").encode()
+    f = attach_thermal_workspace_file(store, dma, "neg.csv", raw)
+    with pytest.raises(ValueError, match=r"first violation at row 5 \(CSV line 7\), 2 row\(s\) in the window"):
+        create_thermal_workspace_analysis(
+            store, dma, f["file_id"], columns={"temperature_c": "T", "storage_modulus": "E1", "loss_modulus": "E2"},
+            reversal_threshold_c=1, modulus_unit="MPa", window={"row_start": 0, "row_end": 12, "direction": "heating"})
