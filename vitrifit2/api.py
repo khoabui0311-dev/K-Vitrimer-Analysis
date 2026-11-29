@@ -26,6 +26,7 @@ from .science import fit_saved_curve, suggest_automatic_trim
 from .fit_reliability import review_saved_fit
 from .advanced_relaxation import build_tts, build_spectrum, advanced_csv
 from .figure_composer import render_composition
+from .material_publication import list_material_sources
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -110,6 +111,8 @@ class CompositionPanel(BaseModel):
     kind: str
     run_ids: list[str] = Field(default_factory=list, max_length=40)
     session_ids: list[str] = Field(default_factory=list, max_length=6)
+    measurement_analysis_ids: list[str] = Field(default_factory=list, max_length=20)
+    material_yscale: str = "auto"
     xscale: str = "auto"
     modulus: str = "observed"
     legend: bool = True
@@ -364,6 +367,11 @@ def export_comparison_csv(comparison_id: str,
         headers={"Content-Disposition": 'attachment; filename="vitrifit-comparison.csv"',
                  "Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/figure-compositions/material-sources")
+def list_composition_material_sources(store: VitriFitStore = Depends(get_store)):
+    return list_material_sources(store)
 
 
 @app.get("/api/figure-compositions")

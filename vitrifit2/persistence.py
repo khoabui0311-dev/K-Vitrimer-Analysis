@@ -150,6 +150,11 @@ class VitriFitStore:
                 session_id TEXT NOT NULL REFERENCES advanced_relaxation(id),
                 PRIMARY KEY(figure_id, session_id)
             );
+            CREATE TABLE IF NOT EXISTS figure_composition_measurements (
+                figure_id TEXT NOT NULL REFERENCES figure_compositions(id),
+                analysis_id TEXT NOT NULL REFERENCES v2_measurement_analyses(id),
+                PRIMARY KEY(figure_id, analysis_id)
+            );
             CREATE TABLE IF NOT EXISTS saved_figures (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL,
                 run_ids_json TEXT NOT NULL, preset_id TEXT REFERENCES figure_presets(id),
@@ -568,6 +573,8 @@ class VitriFitStore:
                 db.execute("INSERT INTO figure_composition_runs VALUES (?,?)", (key, run_id))
             for session_id in sorted(set(provenance["session_ids"])):
                 db.execute("INSERT INTO figure_composition_sessions VALUES (?,?)", (key, session_id))
+            for analysis_id in sorted(set(provenance.get("measurement_analysis_ids", []))):
+                db.execute("INSERT INTO figure_composition_measurements VALUES (?,?)", (key, analysis_id))
         return self.get_figure_composition(key)
 
     def get_figure_composition(self, key: str) -> dict:
