@@ -28,7 +28,7 @@ DMA_FULL = {"heating_rate_c_min": 3, "frequency_hz": 1.0, "strain_amplitude_perc
 @pytest.fixture
 def lab(tmp_path):
     store = VitriFitStore(tmp_path / "data")
-    sample = store.create_sample(store.create_project("P"), "VUGT")
+    sample = store.create_sample(store.create_project("P"), "SYN-A")
     specimen = create_specimen(store, sample, "film")
     dma = create_measurement(store, specimen, "DMA", "temperature_ramp")
     dsc = create_measurement(store, specimen, "DSC", "calorimetry")
@@ -120,7 +120,8 @@ def test_every_listed_deformation_mode_is_accepted(lab, mode):
 
 
 # ------------------------------------------------------------------ refusals leave no record
-BAD_NUMBERS = [0, -1, -0.5, True, False, None, "1", float("nan"), float("inf"), float("-inf"), [1], {"v": 1}]
+BAD_NUMBERS = [0, -1, -0.5, True, False, None, "1", float("nan"), float("inf"), float("-inf"), [1], {"v": 1},
+               10 ** 400, -(10 ** 400)]  # finite JSON integers that overflow float (review 7263122317)
 
 
 @pytest.mark.parametrize("field", ["heating_rate_c_min", "frequency_hz", "strain_amplitude_percent"])
@@ -229,3 +230,34 @@ def test_api_model_passes_conditions_through_without_coercion():
     assert "measurement_conditions" not in omitted.model_fields_set
     given = ThermalWorkspaceInput.model_validate({**base, "measurement_conditions": {"heating_cycle": "2"}})
     assert given.measurement_conditions == {"heating_cycle": "2"}      # string kept; the workflow refuses it
+
+
+@pytest.mark.parametrize("field", ["heating_rate_c_min", "frequency_hz", "strain_amplitude_percent"])
+def test_overflowing_integer_is_a_validation_error_not_an_overflow(lab, field):
+    """Review 7263122317: 10**400 raised OverflowError (HTTP 500); it must be a ValueError (422)."""
+    store, dma, dsc, fd, _, _ = lab
+    with pytest.raises(ValueError, match=field) as info:
+        dma_create(store, dma, fd, measurement_conditions={field: 10 ** 400})
+    assert not isinstance(info.value, OverflowError)
+    assert n_records(store, dma, dsc) == 0
+    ok = dma_create(store, dma, fd, measurement_conditions={field: 10 ** 300})   # large but representable
+    assert ok["config"]["measurement_conditions"][field] == 1e300
+
+
+def test_api_refuses_overflowing_condition_with_422_and_writes_nothing(lab):
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import vitrifit2.sample_api as sample_api
+    store, dma, dsc, fd, _, _ = lab
+    app = FastAPI()
+    app.include_router(sample_api.router)
+    app.dependency_overrides[sample_api.store_dependency] = lambda: store
+    body = ('{"file_id": "%s", "columns": %s, "reversal_threshold_c": 5, "window": %s, "modulus_unit": "Pa", '
+            '"measurement_conditions": {"frequency_hz": 1%s}}' % (fd, json.dumps(DMA_COLS), json.dumps(DMA_WINDOW), "0" * 400))
+    url = f"/api/v2/measurements/{dma}/thermal/workspace/analyses"
+    resp = TestClient(app, raise_server_exceptions=False).post(url, content=body,
+                                                               headers={"content-type": "application/json"})
+    assert resp.status_code == 422, resp.text
+    assert n_records(store, dma, dsc) == 0

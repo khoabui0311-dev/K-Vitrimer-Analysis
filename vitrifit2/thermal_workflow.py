@@ -193,10 +193,16 @@ def _measurement_conditions(conditions, method):
             continue  # unknown stays absent; never filled in
         value = conditions[key]
         if key in _POSITIVE_NUMBER_FIELDS[method]:
-            if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(value) or value <= 0):
-                raise ValueError(f"{key} must be a finite positive number (omit it if unknown)")
-            out[key] = float(value)
+            message = f"{key} must be a finite positive number (omit it if unknown)"
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(message)
+            try:  # a huge JSON integer (e.g. 10**400) cannot become a float: refuse, never 500
+                number = float(value)
+            except OverflowError:
+                raise ValueError(message) from None
+            if not math.isfinite(number) or number <= 0:
+                raise ValueError(message)
+            out[key] = number
         elif key == "deformation_mode":
             if not isinstance(value, str) or value not in DEFORMATION_MODES:
                 raise ValueError("deformation_mode must be one of " + ", ".join(DEFORMATION_MODES))
