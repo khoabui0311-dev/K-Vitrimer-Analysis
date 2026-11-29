@@ -32,3 +32,16 @@ export function saveBody(bound:SourceConfig,dma:boolean,window:Window,onset:{gla
     scan_rate_c_min:dma?null:bound.scan_rate_c_min,
     onset_windows:dma?onset:null,parent_id:parent?parent.id:null,label:label.trim()||null};
 }
+
+// --- pending file selection and verification verdicts -----------------------------------------
+export type FileLike={name:string;size:number;lastModified:number};
+export const fileKey=(f:FileLike|null):string|null=>f?JSON.stringify([f.name,f.size,f.lastModified]):null;
+
+/** A file chosen in the picker but not yet stored and plotted is a different, unconfirmed source. */
+export const isPendingSource=(loadedKey:string|null,selected:FileLike|null):boolean=>
+  selected!==null&&fileKey(selected)!==loadedKey;
+
+export type Verdict={analysis_id:string;text:string};
+/** A verification answer belongs to the record it was requested for, never to whatever is open now. */
+export const verdictFor=(verdict:Verdict|null,activeId:string|null):string=>
+  verdict&&activeId!==null&&verdict.analysis_id===activeId?verdict.text:"";

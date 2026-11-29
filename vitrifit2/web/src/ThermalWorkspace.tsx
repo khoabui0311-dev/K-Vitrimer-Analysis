@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import Plot from "react-plotly.js";
 import {api,errorMessage} from "./api";
-import {SourceConfig,Window,Parent,isStale,configFromRecord,keepParent,saveBody} from "./thermalBinding";
+import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,fileKey,verdictFor,configFromRecord,keepParent,saveBody} from "./thermalBinding";
 
 type Direction="heating"|"cooling";
 type Pick="window"|"glassy"|"transition";
@@ -22,6 +22,11 @@ const num=(v:number|null|undefined,digits=2)=>v==null?"not captured":v.toFixed(d
 export default function ThermalWorkspace({measurementId,technique}:{measurementId:string;technique:"DMA"|"DSC"}) {
   const dma=technique==="DMA";
   const [file,setFile]=useState<File|null>(null);
+  const [inputKey,setInputKey]=useState(0);
+  // Identity of the picked file that produced the confirmed trace (null when restored from a stored record).
+  const [loadedFileKey,setLoadedFileKey]=useState<string|null>(null);
+  // Stored-but-not-yet-plotted upload kept apart from the confirmed trace so a retry does not re-upload.
+  const [uploaded,setUploaded]=useState<{key:string|null;file_id:string}|null>(null);
   const [cols,setCols]=useState({temperature_c:"",a:"",b:""});
   const [modulusUnit,setModulusUnit]=useState("Pa");
   const [heatUnit,setHeatUnit]=useState("mW");
@@ -41,7 +46,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const [label,setLabel]=useState("");
   const [history,setHistory]=useState<Saved[]>([]);
   const [active,setActive]=useState<Saved|null>(null);
-  const [verdict,setVerdict]=useState("");
+  const [verdict,setVerdict]=useState<Verdict|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const base="/measurements/"+measurementId+"/thermal/workspace";
@@ -49,7 +54,8 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     :{temperature_c:cols.temperature_c,heat_flow:cols.a};
   const form=(file_id:string):SourceConfig=>({file_id,columns:columns(),reversal_threshold_c:threshold,
     modulus_unit:modulusUnit,heat_flow_unit:heatUnit,scan_rate_c_min:!dma&&scanRate!==""?Number(scanRate):null});
-  const stale=isStale(bound,form(bound?.file_id??""));
+  const pending=isPendingSource(loadedFileKey,file);
+  const stale=pending||isStale(bound,form(bound?.file_id??""));
   async function run(task:()=>Promise<void>){
     setBusy(true);setError("");
     try{await task();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
@@ -58,7 +64,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   useEffect(()=>{let live=true;
     api<Saved[]>(base+"/analyses").then(h=>{if(live)setHistory(h);}).catch(e=>{if(live)setError(errorMessage(e));});
     return()=>{live=false;};},[measurementId]);
-  function showRecord(record:Saved|null){setActive(record);setVerdict("");}
+  function showRecord(record:Saved|null){setActive(record);setVerdict(null);}
   function invalidate(){
     setTrace(null);setBound(null);setSelection(null);setWindow(null);setGlassy(null);setTransition(null);
     setUseOnset(false);showRecord(null);
@@ -74,9 +80,15 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   async function open(){
     if(!file)return;
     await run(async()=>{
-      const form_=new FormData();form_.append("file",file);
-      const stored=await api<{file_id:string}>(base+"/files","POST",form_);
-      await load(form(stored.file_id));await refresh();
+      invalidate();setLoadedFileKey(null);                 // nothing from an earlier source stays selectable
+      const key=fileKey(file);
+      let id=uploaded&&uploaded.key===key?uploaded.file_id:"";
+      if(!id){
+        const form_=new FormData();form_.append("file",file);
+        id=(await api<{file_id:string}>(base+"/files","POST",form_)).file_id;
+        setUploaded({key,file_id:id});
+      }
+      await load(form(id));setLoadedFileKey(key);await refresh();
     });
   }
   async function replot(){
@@ -111,9 +123,10 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   }
   async function verify(){
     if(!active)return;
+    const requested=active.analysis_id;
     await run(async()=>{
-      const v=await api<{reproduced:boolean}>("/thermal/workspace/analyses/"+active.analysis_id+"/verify");
-      setVerdict(v.reproduced?"Recomputed from the original file: identical.":"Recomputation differs from the stored record.");
+      const v=await api<{reproduced:boolean}>("/thermal/workspace/analyses/"+requested+"/verify");
+      setVerdict({analysis_id:requested,text:v.reproduced?"Recomputed from the original file: identical.":"Recomputation differs from the stored record."});
     });
   }
   /** Restore the exact stored source first; the revision is enabled only after that trace loads. */
@@ -124,6 +137,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         :{temperature_c:cfg.columns.temperature_c,a:cfg.columns.heat_flow,b:""});
       setModulusUnit(cfg.modulus_unit);setHeatUnit(cfg.heat_flow_unit);
       setScanRate(cfg.scan_rate_c_min==null?"":String(cfg.scan_rate_c_min));setThreshold(cfg.reversal_threshold_c);
+      setFile(null);setInputKey(k=>k+1);setLoadedFileKey(null);
       if(!await load(cfg))return;
       setWindow(c.window);setGlassy(c.onset_windows?.glassy||null);setTransition(c.onset_windows?.transition||null);
       setUseOnset(!!c.onset_windows);setParent({id:record.analysis_id,file_id:record.file_id});showRecord(record);
@@ -147,7 +161,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     <p className="muted">Pick the file, say which CSV columns mean what, confirm a heating or cooling window, and save it.
       Every save is a new immutable record linked to the original file’s SHA-256; nothing is assigned automatically.</p>
     <div className="controls">
-      <label className="field">CSV file<input type="file" accept=".csv,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>
+      <label className="field">CSV file<input key={inputKey} type="file" accept=".csv,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>
       <label className="field">Temperature column<input value={cols.temperature_c} onChange={e=>setCols({...cols,temperature_c:e.target.value})}/></label>
       <label className="field">{dma?"E′ column":"Heat-flow column"}<input value={cols.a} onChange={e=>setCols({...cols,a:e.target.value})}/></label>
       {dma&&<label className="field">E″ column<input value={cols.b} onChange={e=>setCols({...cols,b:e.target.value})}/></label>}
@@ -158,7 +172,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
           <label className="field">Scan rate (°C/min, optional)<input type="number" min=".001" step=".5" value={scanRate} onChange={e=>setScanRate(e.target.value)}/></label></>}
       <label className="field">Reversal threshold (°C)<input type="number" min=".01" step=".5" value={threshold} onChange={e=>setThreshold(Number(e.target.value))}/></label>
       <button className="primary" disabled={busy||!file||!cols.temperature_c||!cols.a||(dma&&!cols.b)||!(threshold>0)} onClick={open}>Store file and plot</button>
-      {bound&&<button className={stale?"primary":"subtle"} disabled={busy||!(threshold>0)||!cols.temperature_c||!cols.a||(dma&&!cols.b)} onClick={replot}>
+      {bound&&!pending&&<button className={stale?"primary":"subtle"} disabled={busy||!(threshold>0)||!cols.temperature_c||!cols.a||(dma&&!cols.b)} onClick={replot}>
         {stale?"Replot with these settings (required before saving)":"Re-propose segments"}</button>}
     </div>
     {busy&&<p className="loading">Working…</p>}
@@ -166,7 +180,9 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     {trace&&<>
       <p className="hint">Original file SHA-256 <code>{trace.source_sha256}</code> · {trace.n_rows} rows ·
         segments proposed by <code>{trace.segmenter.version}</code> from the temperature column only (threshold {trace.segmenter.reversal_threshold_c} °C).</p>
-      {stale&&<p className="warning" role="status">Source settings (file, column mapping, units, scan rate or threshold) differ from the plot above.
+      {pending&&<p className="warning" role="status">A different CSV file is selected but not stored or plotted. The plot below still shows the previous source;
+        saving is disabled until you click “Store file and plot” and re-confirm the window.</p>}
+      {stale&&!pending&&<p className="warning" role="status">Source settings (column mapping, units, scan rate or threshold) differ from the plot above.
         Saving is disabled until you replot with the current settings and re-confirm the window.</p>}
       <p className="hint">This plot and any record you save use: {bound?Object.entries(bound.columns).map(([k,v])=>`${k}=“${v}”`).join(", "):""}
         {dma?` · modulus unit ${bound?.modulus_unit}`:` · heat-flow unit ${bound?.heat_flow_unit}${bound?.scan_rate_c_min==null?" · scan rate not supplied":` · scan rate ${bound.scan_rate_c_min} °C/min`}`}.</p>
@@ -231,10 +247,10 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       <p className="warning">{String(r.warning)}</p>
       <div className="controls"><button className="subtle" disabled={busy} onClick={verify}>Verify against original file</button>
         <button className="subtle" disabled={busy||technique!==(active.method==="temperature_ramp"?"DMA":"DSC")} onClick={()=>reanalyzeFrom(active)}>Start a revision from this record</button></div>
-      {verdict&&<p className="hint">{verdict}</p>}
+      {verdictFor(verdict,active.analysis_id)&&<p className="hint">{verdictFor(verdict,active.analysis_id)}</p>}
     </div>}
     {history.length>0&&<details><summary>{history.length} saved workspace record{history.length===1?"":"s"}</summary>
       {history.map(h=><div key={h.analysis_id} className="controls">
-        <button className="subtle" onClick={()=>showRecord(h)}>{h.label||h.analysis_id.slice(0,8)} · {h.config.window.direction} {h.config.window.row_start}–{h.config.window.row_end}{h.parent_id?" · revision":""}</button></div>)}</details>}
+        <button className="subtle" disabled={busy} onClick={()=>showRecord(h)}>{h.label||h.analysis_id.slice(0,8)} · {h.config.window.direction} {h.config.window.row_start}–{h.config.window.row_end}{h.parent_id?" · revision":""}</button></div>)}</details>}
   </section>;
 }

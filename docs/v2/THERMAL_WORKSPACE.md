@@ -49,5 +49,7 @@ The plot, the column mapping, units, scan rate and threshold are bound together 
 (`thermalBinding.ts`). A failed load clears the old trace/window; changing any setting after plotting marks the plot
 stale and disables saving until the user replots and re-confirms the window. The save payload is always built from the
 bound source, never from live form fields. "Start a revision" first restores the stored file, mapping, units, rate and
-threshold and loads that trace; the parent link survives only for the same raw file. Pure-logic tests:
+threshold and loads that trace; the parent link survives only for the same raw file. A file picked but not yet stored
+and plotted counts as a different, unconfirmed source (saving disabled); a failed upload/plot clears the previous trace; a
+verification answer is attached to the record it was requested for and history switching is disabled while a request is in flight. Pure-logic tests:
 `node --test vitrifit2/web/src/thermalBinding.test.mjs` (not wired into CI by this PR).

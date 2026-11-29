@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {isStale,configFromRecord,keepParent,saveBody,sourceKey} from "./thermalBinding.ts";
+import {isStale,configFromRecord,keepParent,saveBody,sourceKey,fileKey,isPendingSource,verdictFor} from "./thermalBinding.ts";
 
 const dma={file_id:"f1",columns:{temperature_c:"T",storage_modulus:"Ep",loss_modulus:"Epp"},
   reversal_threshold_c:5,modulus_unit:"Pa",heat_flow_unit:"mW",scan_rate_c_min:null};
@@ -45,4 +45,21 @@ test("parent revision is dropped when a different file is loaded",()=>{
   assert.deepEqual(keepParent(parent,dma),parent);
   assert.equal(keepParent(parent,{...dma,file_id:"f2"}),null);
   assert.equal(keepParent(null,dma),null);
+});
+
+const A={name:"a.csv",size:10,lastModified:1},B={name:"b.csv",size:10,lastModified:1};
+test("a freshly picked file is pending until it has been plotted",()=>{
+  assert.equal(isPendingSource(null,null),false);
+  assert.equal(isPendingSource(null,A),true);                      // first selection, nothing loaded
+  assert.equal(isPendingSource(fileKey(A),A),false);               // the plotted file
+  assert.equal(isPendingSource(fileKey(A),B),true);                // different file picked after plotting A
+  assert.equal(isPendingSource(fileKey(A),{...A,lastModified:2}),true);   // same name, modified file
+  assert.equal(isPendingSource(null,null),false);                  // restored revision: no local file, not pending
+});
+test("a verification answer is shown only for the record it was requested for",()=>{
+  const v={analysis_id:"A",text:"identical"};
+  assert.equal(verdictFor(v,"A"),"identical");
+  assert.equal(verdictFor(v,"B"),"");                              // response for A must not label B
+  assert.equal(verdictFor(v,null),"");
+  assert.equal(verdictFor(null,"A"),"");
 });
