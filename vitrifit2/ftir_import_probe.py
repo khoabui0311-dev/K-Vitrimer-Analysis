@@ -14,6 +14,10 @@ that the caller must declare explicitly. Nothing is guessed:
   the other decimal mark, thousands separators, empty cells, ``nan``/``inf``
   and values that overflow to a nonfinite float are refused with the
   1-based physical line number;
+* a nonzero decimal that underflows to float zero is refused (either column),
+  so no value is silently quantized to 0; the axis must be positive both as
+  an exact decimal and as a float;
+* the raw size, header rows, data rows and cell length are bounded;
 * the axis must be strictly ascending or strictly descending and positive;
   its orientation is recorded and the rows are NOT reordered;
 * signal values are never clipped, smoothed, rescaled or baseline-corrected.
@@ -42,6 +46,13 @@ AXIS_UNITS = ("cm-1", "um")
 SIGNAL_TYPES = ("absorbance", "transmittance_fraction", "transmittance_percent")
 ENCODINGS = ("utf-8", "utf-8-sig", "ascii")
 MIN_POINTS = 2
+
+# Input-size bounds (resource guards checked before decoding/parsing; they are
+# not scientific limits and can be revised by the owner).
+MAX_RAW_BYTES = 16 * 1024 * 1024
+MAX_HEADER_ROWS = 1000
+MAX_DATA_ROWS = 200_000
+MAX_CELL_CHARS = 64
 
 _NOMINAL_RANGE = {
     "transmittance_fraction": (Decimal(0), Decimal(1)),
@@ -85,6 +96,9 @@ class FtirProbeResult:
         return tuple(p.signal for p in self.points)
 
     def as_dict(self) -> dict:
+        """JSON-safe record: exact decimal text AND the float values used for
+        computation (as ``float.hex`` strings, so -0.0/0.0 and every bit are
+        kept)."""
         return {
             "method": self.method,
             "raw_sha256": self.raw_sha256,
@@ -102,16 +116,25 @@ class FtirProbeResult:
                     "signal_raw": p.signal_raw,
                     "axis_decimal": p.axis_decimal,
                     "signal_decimal": p.signal_decimal,
+                    "axis_float_hex": _float_hex(p.axis),
+                    "signal_float_hex": _float_hex(p.signal),
                 }
                 for p in self.points
             ],
         }
 
 
+def _float_hex(value) -> str:
+    if type(value) is not float:
+        raise TypeError(f"point value must be a float, got {type(value).__name__}")
+    return value.hex()
+
+
 def _number_pattern(decimal_mark: str) -> re.Pattern:
     dm = re.escape(decimal_mark)
+    # [0-9], not \d: \d also matches non-ASCII digits that Decimal accepts.
     return re.compile(
-        rf"^[+-]?(?:\d+(?:{dm}\d*)?|{dm}\d+)(?:[eE][+-]?\d+)?$")
+        rf"[+-]?(?:[0-9]+(?:{dm}[0-9]*)?|{dm}[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 _NONFINITE_WORDS = {"nan", "+nan", "-nan", "inf", "+inf", "-inf",
@@ -123,6 +146,8 @@ def _parse_cell(text: str, *, decimal_mark: str, pattern: re.Pattern,
     where = f"line {line_number}, {column} column"
     if text == "":
         raise FtirImportError(f"{where}: empty cell")
+    if len(text) > MAX_CELL_CHARS:
+        raise FtirImportError(f"{where}: cell longer than {MAX_CELL_CHARS} characters")
     if text.lower() in _NONFINITE_WORDS:
         raise FtirImportError(f"{where}: nonfinite value {text!r}")
     other = "." if decimal_mark == "," else ","
@@ -131,7 +156,7 @@ def _parse_cell(text: str, *, decimal_mark: str, pattern: re.Pattern,
             f"{where}: {text!r} contains {other!r} but the declared decimal "
             f"mark is {decimal_mark!r} (ambiguous locale or thousands "
             "separator; refused)")
-    if not pattern.match(text):
+    if not pattern.fullmatch(text):
         raise FtirImportError(f"{where}: {text!r} is not a plain decimal number")
     canonical = text.replace(decimal_mark, ".") if decimal_mark == "," else text
     try:
@@ -141,6 +166,10 @@ def _parse_cell(text: str, *, decimal_mark: str, pattern: re.Pattern,
     as_float = float(value)
     if not math.isfinite(as_float):
         raise FtirImportError(f"{where}: {text!r} is not finite as a float")
+    if as_float == 0 and value != 0:
+        raise FtirImportError(
+            f"{where}: nonzero value {text!r} underflows to float zero; refused "
+            "(no silent quantization to 0)")
     return value, as_float
 
 
@@ -160,6 +189,8 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
     raw = bytes(raw)
     if not raw:
         raise FtirImportError("input is empty")
+    if len(raw) > MAX_RAW_BYTES:
+        raise FtirImportError(f"input is larger than {MAX_RAW_BYTES} bytes")
     _require_choice("encoding", encoding, ENCODINGS)
     _require_choice("delimiter", delimiter, DELIMITERS)
     _require_choice("decimal_mark", decimal_mark, DECIMAL_MARKS)
@@ -169,6 +200,8 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
             or header_rows < 0:
         raise FtirImportError(
             f"header_rows must be a non-negative integer; got {header_rows!r}")
+    if header_rows > MAX_HEADER_ROWS:
+        raise FtirImportError(f"header_rows must be at most {MAX_HEADER_ROWS}")
     if delimiter == decimal_mark:
         raise FtirImportError(
             "delimiter and decimal mark are both ',': ambiguous locale, refused")
@@ -198,6 +231,8 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         body.pop()
         trailing_blank += 1
 
+    if len(body) > MAX_DATA_ROWS:
+        raise FtirImportError(f"more than {MAX_DATA_ROWS} data rows")
     pattern = _number_pattern(decimal_mark)
     points: list[FtirPoint] = []
     axis_decimals: list[Decimal] = []
@@ -220,7 +255,7 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         s_dec, s_val = _parse_cell(signal_raw, decimal_mark=decimal_mark,
                                    pattern=pattern, line_number=line_number,
                                    column="signal")
-        if a_dec <= 0:
+        if a_dec <= 0 or not a_val > 0:
             raise FtirImportError(
                 f"line {line_number}: axis value {axis_raw!r} must be positive "
                 f"for {axis_unit}")
@@ -295,15 +330,26 @@ def verify_ftir_probe(raw: bytes, result: FtirProbeResult) -> bool:
     """Re-parse ``raw`` with the recorded settings and compare exactly.
 
     Returns True only if the bytes hash to the recorded digest and the
-    re-parsed points (line numbers, raw cells, exact decimals) are identical.
+    re-parsed result is identical: line numbers, raw cells, exact decimals AND
+    the float axis/signal values (bit-exact via ``float.hex``), settings,
+    header, orientation and warnings. A forged float with unchanged decimal
+    text, a non-float value or a malformed result returns False.
     """
+    if not isinstance(result, FtirProbeResult):
+        return False
     if hashlib.sha256(bytes(raw)).hexdigest() != result.raw_sha256:
         return False
     s = result.settings
-    again = parse_ftir_text(
-        bytes(raw), encoding=s["encoding"],
-        delimiter=_SETTING_KEYS["delimiter"][s["delimiter"]],
-        decimal_mark=_SETTING_KEYS["decimal_mark"][s["decimal_mark"]],
-        header_rows=s["header_rows"], axis_unit=s["axis_unit"],
-        signal_type=s["signal_type"])
-    return again.as_dict() == result.as_dict()
+    try:
+        again = parse_ftir_text(
+            bytes(raw), encoding=s["encoding"],
+            delimiter=_SETTING_KEYS["delimiter"][s["delimiter"]],
+            decimal_mark=_SETTING_KEYS["decimal_mark"][s["decimal_mark"]],
+            header_rows=s["header_rows"], axis_unit=s["axis_unit"],
+            signal_type=s["signal_type"])
+        recorded = result.as_dict()
+    except (FtirImportError, KeyError, TypeError, AttributeError):
+        return False
+    if not all(isinstance(p, FtirPoint) for p in result.points):
+        return False
+    return again.as_dict() == recorded

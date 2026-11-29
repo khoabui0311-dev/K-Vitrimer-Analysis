@@ -38,7 +38,14 @@ text; ragged rows or a trailing delimiter; a blank line inside the data; an
 undeclared header line; repeated axis values (also when spelled differently,
 e.g. `1100` and `1100.00`); non-monotonic axis; axis values that are
 distinct as decimals but identical as floats; zero or negative axis values;
-fewer than 2 data rows; bare `\r` line endings; undecodable bytes.
+fewer than 2 data rows; bare `\r` line endings; undecodable bytes;
+non-ASCII digits (e.g. Arabic-Indic or full-width); a nonzero value that
+underflows to float zero in either column (e.g. `1e-999`; an exact zero and a
+representable subnormal are kept); an axis that is not positive as a float.
+
+Size bounds (resource guards, not scientific limits, checked before parsing):
+raw input ≤ 16 MiB, `header_rows` ≤ 1000, data rows ≤ 200 000, cell text ≤
+64 characters.
 
 ## What is never done
 
@@ -55,7 +62,11 @@ The result records the SHA-256 and byte length of the raw input, the
 declared settings, the header lines, and for every point: line number, raw
 cell text, exact decimal text and the float value. `verify_ftir_probe(raw,
 result)` re-parses the bytes with the recorded settings and returns True only
-if the digest and every point match exactly.
+if the digest and the whole re-parsed result match exactly, including the
+float values bit-for-bit. `as_dict()` records each point's exact decimal text
+and its floats as `axis_float_hex` / `signal_float_hex` (`float.hex`), so a
+forged float with unchanged decimal text, a non-float value or a truncated
+point list fails verification (Codex review 7263225249).
 
 ## Open points for review (not decided here)
 

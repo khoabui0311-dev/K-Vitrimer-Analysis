@@ -326,3 +326,77 @@ def test_result_is_immutable_and_input_bytes_untouched():
         r.method = "x"  # frozen dataclass
     with pytest.raises(Exception):
         r.points[0].axis = 1.0
+
+
+# ---------------- Codex review 7263225249: tamper, underflow, size bounds
+
+import dataclasses  # noqa: E402
+
+from vitrifit2 import ftir_import_probe as probe  # noqa: E402
+
+
+def _forge(result, index, **changes):
+    pts = list(result.points)
+    pts[index] = dataclasses.replace(pts[index], **changes)
+    return dataclasses.replace(result, points=tuple(pts))
+
+
+@pytest.mark.parametrize("field_name", ["axis", "signal"])
+def test_forged_float_with_unchanged_decimal_text_fails_verification(field_name):
+    raw = _fixture_b()
+    r = parse_ftir_text(raw, **B_SETTINGS)
+    assert verify_ftir_probe(raw, r)
+    old = getattr(r.points[3], field_name)
+    forged = _forge(r, 3, **{field_name: old + 1.0})
+    assert getattr(forged.points[3], f"{field_name}_decimal") == getattr(r.points[3], f"{field_name}_decimal")
+    assert not verify_ftir_probe(raw, forged)
+    # one-ulp forgery is caught too
+    assert not verify_ftir_probe(raw, _forge(r, 3, **{field_name: __import__("math").nextafter(old, 1e9)}))
+
+
+def test_non_float_or_malformed_points_fail_verification():
+    raw = _fixture_b()
+    r = parse_ftir_text(raw, **B_SETTINGS)
+    assert not verify_ftir_probe(raw, _forge(r, 0, signal=Decimal(r.points[0].signal_decimal)))
+    assert not verify_ftir_probe(raw, _forge(r, 0, axis=int(r.points[0].axis) if r.points[0].axis.is_integer() else "600.5"))
+    assert not verify_ftir_probe(raw, dataclasses.replace(r, points=r.points[:-1]))
+    assert not verify_ftir_probe(raw, r.as_dict())
+
+
+def test_as_dict_records_bit_exact_floats():
+    r = parse_ftir_text(_fixture_b(), **B_SETTINGS)
+    d = r.as_dict()["points"][0]
+    assert float.fromhex(d["axis_float_hex"]) == r.points[0].axis == 600.5
+    assert float.fromhex(d["signal_float_hex"]) == r.points[0].signal == 98.5
+
+
+@pytest.mark.parametrize("row,column", [("1e-999,1.0", "axis"), ("1000,1e-999", "signal"),
+                                        ("1000,-1e-999", "signal"), ("1e-400,0.5", "axis")])
+def test_nonzero_values_underflowing_to_float_zero_are_refused(row, column):
+    raw = f"{row}\n2000,0.5\n".encode()
+    with pytest.raises(FtirImportError, match=rf"line 1, {column} column: .*underflows to float zero"):
+        parse_ftir_text(raw, **DOT)
+
+
+def test_exact_zero_signal_and_tiny_subnormal_are_kept():
+    r = parse_ftir_text(b"1000,0\n2000,0.000\n3000,5e-324\n", **DOT)
+    assert r.signal_values == (0.0, 0.0, 5e-324)
+
+
+@pytest.mark.parametrize("cell", ["١٠٠٠", "１０００", "1٠"])
+def test_non_ascii_digits_refused(cell):
+    with pytest.raises(FtirImportError, match="not a plain decimal number"):
+        parse_ftir_text(f"{cell},0.5\n2000,0.5\n".encode(), **DOT)
+
+
+def test_input_size_bounds(monkeypatch):
+    with pytest.raises(FtirImportError, match="cell longer than"):
+        parse_ftir_text(("1" * 65 + ",0.5\n2000,0.5\n").encode(), **DOT)
+    with pytest.raises(FtirImportError, match="header_rows must be at most"):
+        parse_ftir_text(b"1000,0.5\n2000,0.5\n", **{**DOT, "header_rows": probe.MAX_HEADER_ROWS + 1})
+    monkeypatch.setattr(probe, "MAX_DATA_ROWS", 3)
+    with pytest.raises(FtirImportError, match="more than 3 data rows"):
+        parse_ftir_text(b"1,0\n2,0\n3,0\n4,0\n", **DOT)
+    monkeypatch.setattr(probe, "MAX_RAW_BYTES", 10)
+    with pytest.raises(FtirImportError, match="larger than 10 bytes"):
+        parse_ftir_text(b"1000,0.5\n2000,0.5\n", **DOT)
