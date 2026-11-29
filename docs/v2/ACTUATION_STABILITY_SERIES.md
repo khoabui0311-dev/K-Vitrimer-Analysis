@@ -33,7 +33,14 @@ acquisitions or assume that an endpoint represents a stable plateau. Confirm
 the actual protocol order. Duplicate report/number selections are blocked.
 The same raw SHA + source sheet and row ranges cannot overlap across
 different reports/revisions (a shared non-singleton cold boundary is allowed
-in the forward acquisition order). No raw data concatenation is performed.
+in the forward acquisition order). Across different sheets of the same
+raw workbook, the aggregate rejects reversed cycles when a pinned reviewed
+multi-sheet mapping (or overlapping mappings) establishes their order via
+strictly increasing global time. Separate single-sheet mappings with no
+evidence of a common ordered trace still require operator-confirmed
+chronology; sheet labels alone are not chronological evidence. Excluded
+entries also obey the proven acquisition order. No raw data concatenation is
+performed. Existing immutable snapshots are not rewritten.
 
 ## Scientific definitions and guardrails
 
