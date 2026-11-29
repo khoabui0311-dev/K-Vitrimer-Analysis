@@ -20,10 +20,11 @@ from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
+from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
 from .publication_export import (_physical_size, _style_axes, _kinetics,
                                  _validated_number, V1_PALETTE, DOUBLE_COLUMN)
 
-KINDS = ("relaxation", "kinetics", "tts", "shift_factors", "spectrum", "reconstruction")
+KINDS = ("relaxation", "kinetics", "tts", "shift_factors", "spectrum", "reconstruction") + MATERIAL_KINDS
 FIT_KINDS = ("relaxation", "kinetics")
 MAX_POINTS = 100_000
 _RENDER_LOCK = RLock()
@@ -67,11 +68,13 @@ def normalize_design(design):
     for panel in panels:
         kind = panel.get("kind")
         run_ids, session_ids = panel.get("run_ids", []), panel.get("session_ids", [])
+        measurement_ids = panel.get("measurement_analysis_ids", [])
         if kind not in KINDS:
             raise ValueError("Unknown panel kind")
-        ids = run_ids if kind in FIT_KINDS else session_ids
-        unused = session_ids if kind in FIT_KINDS else run_ids
-        limit = 40 if kind in FIT_KINDS else 6
+        ids = run_ids if kind in FIT_KINDS else measurement_ids if kind in MATERIAL_KINDS else session_ids
+        unused = (bool(session_ids or measurement_ids) if kind in FIT_KINDS else
+                  bool(run_ids or session_ids) if kind in MATERIAL_KINDS else bool(run_ids or measurement_ids))
+        limit = 40 if kind in FIT_KINDS else 20 if kind in MATERIAL_KINDS else 6
         if (unused or not isinstance(ids, list) or not 1 <= len(ids) <= limit
                 or any(not isinstance(i, str) or not i for i in ids)
                 or len(ids) != len(set(ids))):
@@ -79,6 +82,8 @@ def normalize_design(design):
         scale = panel.get("xscale", "auto")
         if scale not in ("auto", "linear", "log"):
             raise ValueError("Unknown time-axis scale")
+        if kind in MATERIAL_KINDS and scale not in ("auto","linear"):
+            raise ValueError("Material panels use measured temperature or strain on a linear X axis")
         if kind in ("kinetics", "shift_factors") and scale != "auto":
             raise ValueError("Kinetics and shift-factor panels use their own linear axes")
         if kind == "spectrum" and scale not in ("auto", "log"):
@@ -93,7 +98,11 @@ def normalize_design(design):
         position = panel.get("legend_position","best")
         if position not in ("best","upper left","upper right","lower left","lower right","below"):
             raise ValueError("Unknown legend position")
+        yscale = panel.get("material_yscale","auto")
+        if yscale not in ("auto","linear","log"):
+            raise ValueError("Unknown material Y axis scale")
         normalized.append({"kind": kind, "run_ids": run_ids, "session_ids": session_ids,
+                           "measurement_analysis_ids":measurement_ids,"material_yscale":yscale,
                            "xscale": scale, "modulus": modulus,
                            "legend": bool(panel.get("legend", True)), "legend_position":position,
                            "kinetic_model": model, "arrhenius_policy": policy,
@@ -188,7 +197,7 @@ def _advanced_compatibility(kind, sessions):
 
 def _prepare(store, design):
     """Resolve only selected sources once, bound artist count before rendering."""
-    run_cache, session_cache = {}, {}
+    run_cache, session_cache, measurement_cache = {}, {}, {}
     prepared, provenance = [], []
     points = 0
     for i,panel in enumerate(design["panels"]):
@@ -207,6 +216,19 @@ def _prepare(store, design):
             provenance.append({"panel":chr(97+i),"kind":kind,"sources":sources,
                                "run_ids":panel["run_ids"],"session_ids":[]})
             prepared.append(runs)
+        elif kind in MATERIAL_KINDS:
+            selected=[]
+            for aid in panel["measurement_analysis_ids"]:
+                if aid not in measurement_cache:
+                    measurement_cache[aid]=load_material_source(store,aid)
+                selected.append(measurement_cache[aid])
+            data=material_panel(kind,selected,panel["material_yscale"])
+            points+=sum(len(x) for x in data["xs"])
+            provenance.append({"panel":chr(97+i),"kind":kind,
+                "sources":[{k:v for k,v in src.items() if k!="results"} for src in selected],
+                "run_ids":[],"session_ids":[],"measurement_analysis_ids":panel["measurement_analysis_ids"],
+                "conversions":data["conversions"],"limitations":data["limitations"]})
+            prepared.append((selected,data))
         else:
             sessions=[]
             for sid in panel["session_ids"]:
@@ -235,6 +257,16 @@ def _prepare(store, design):
 
 def _draw(ax,panel,sources,style):
     kind=panel["kind"]
+    if kind in MATERIAL_KINDS:
+        selected,data=sources
+        names=_labels(selected,temperatures=False)
+        for i,(x,y,label) in enumerate(zip(data["xs"],data["ys"],names)):
+            _series(ax,x,y,label,i,style)
+        ax.set_xlabel(data["xlabel"]); ax.set_ylabel(data["ylabel"])
+        ax.set_yscale(data["yscale"])
+        ax.yaxis.set_minor_locator(ticker.LogLocator(base=10,subs=(2,3,4,5,6,7,8,9))
+                                   if data["yscale"]=="log" else ticker.AutoMinorLocator())
+        return None
     if kind=="kinetics":
         # Use the same authoritative renderer and exact policy. No new fit method.
         display_sources = [{**s,"sample_name":name} for s,name in zip(sources,_sample_labels(sources))]
@@ -384,5 +416,6 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
     manifest=plain({"schema":"v2-publication-composition-provenance-1",
                     "software_version":VERSION,"matplotlib_version":mpl.__version__,
                     "panels":provenance,"run_ids":sorted({r for p in provenance for r in p["run_ids"]}),
-                    "session_ids":sorted({s for p in provenance for s in p["session_ids"]})})
+                    "session_ids":sorted({s for p in provenance for s in p["session_ids"]}),
+                    "measurement_analysis_ids":sorted({a for p in provenance for a in p.get("measurement_analysis_ids",[])})})
     return content,MIME_TYPES[fmt],design,manifest

@@ -5,21 +5,29 @@ type Run = {id:string;curve_id:string;sample_id:string;sample_name:string;projec
   model:string;tau_definition:string;original_filename:string;source_curve_id:string;is_current:boolean};
 type Preset = {id:string;name:string;settings:Record<string,unknown>};
 type Source = {id:string;name:string;kind:"tts"|"spectrum";created_at:string};
-type Kind = "relaxation"|"kinetics"|"tts"|"shift_factors"|"spectrum"|"reconstruction";
-type Panel = {kind:Kind;run_ids:string[];session_ids:string[];xscale:"auto"|"linear"|"log";
+type MaterialSource={analysis_id:string;measurement_id:string;technique:"DMA"|"DSC"|"Tensile";
+  sample_id:string;sample_name:string;project_name:string;specimen_label:string;source_filename:string;algorithm_version:string};
+type Kind = "relaxation"|"kinetics"|"tts"|"shift_factors"|"spectrum"|"reconstruction"|
+  "dma_storage"|"dma_loss"|"dma_tan_delta"|"dsc_heat_flow"|"tensile_engineering"|"tensile_true";
+type Panel = {kind:Kind;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
   modulus:"observed"|"absolute";legend:boolean;legend_position:string;kinetic_model:"Arrhenius"|"VFT";arrhenius_policy:string;
   windows:Record<string,number[]>};
 type Design = {columns:number;panels:Panel[];style:Record<string,unknown>};
 type Project = {id:string;name:string;created_at:string};
 type Saved = Project & {design:Design;stale_run_ids:string[];provenance:{panels:{panel:string;kind:Kind;run_ids:string[];
-  session_ids:string[];limitations?:string[];eligibility?:{excluded:{run_id:string;reason:string;temperature_c:number}[];
+  session_ids:string[];measurement_analysis_ids?:string[];limitations?:string[];eligibility?:{excluded:{run_id:string;reason:string;temperature_c:number}[];
   warnings:{run_id:string;reason:string;temperature_c:number}[]}}[]}};
 const single="ACS/RSC Single-Column (85 x 75 mm)", double="ACS/RSC Double-Column (170 x 140 mm)";
 const kinds:Record<Kind,string>={relaxation:"Relaxation observations",kinetics:"Arrhenius / VFT kinetics",
   tts:"TTS master curve candidate",shift_factors:"TTS shift factors",spectrum:"Relaxation spectrum",
-  reconstruction:"Spectrum reconstruction"};
+  reconstruction:"Spectrum reconstruction",dma_storage:"DMA storage modulus E′",
+  dma_loss:"DMA loss modulus E″",dma_tan_delta:"DMA tan δ",dsc_heat_flow:"DSC heat flow",
+  tensile_engineering:"Engineering stress–strain",tensile_true:"Estimated true stress–strain"};
 const isFit=(kind:Kind)=>kind==="relaxation"||kind==="kinetics";
-const fresh=(kind:Kind="relaxation"):Panel=>({kind,run_ids:[],session_ids:[],xscale:"auto",modulus:"observed",
+const isMaterial=(kind:Kind)=>kind.startsWith("dma_")||kind.startsWith("dsc_")||kind.startsWith("tensile_");
+const materialTechnique=(kind:Kind)=>kind.startsWith("dma_")?"DMA":kind.startsWith("dsc_")?"DSC":"Tensile";
+const sourceIds=(p:Panel)=>isFit(p.kind)?p.run_ids:isMaterial(p.kind)?p.measurement_analysis_ids||[]:p.session_ids;
+const fresh=(kind:Kind="relaxation"):Panel=>({kind,run_ids:[],session_ids:[],measurement_analysis_ids:[],material_yscale:"auto",xscale:"auto",modulus:"observed",
   legend:true,legend_position:"best",kinetic_model:"Arrhenius",arrhenius_policy:"equal_temperature_mean_ln_tau_v1",windows:{}});
 const initial:Design={columns:2,panels:[fresh(),fresh("kinetics")],style:{
   pub_preset:double,pub_w:17,pub_h:14,pub_relfont_family:"DejaVu Sans",
@@ -27,17 +35,19 @@ const initial:Design={columns:2,panels:[fresh(),fresh("kinetics")],style:{
 const styleKeys=Object.keys(initial.style).concat("pub_rel_mirror");
 const label=(r:Run)=>r.project_name+" / "+r.sample_name+" · "+r.temperature_c+" °C · "+r.source_curve_id+" · "+r.model+" · "+r.id.slice(0,6)+(r.is_current?"":" (historical)");
 
-function PanelEditor({panel,index,count,runs,sessions,update,move,remove}:{panel:Panel;index:number;count:number;
-  runs:Run[];sessions:Source[];update:(p:Partial<Panel>)=>void;move:(offset:number)=>void;remove:()=>void}) {
+function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remove}:{panel:Panel;index:number;count:number;
+  runs:Run[];sessions:Source[];materials:MaterialSource[];update:(p:Partial<Panel>)=>void;move:(offset:number)=>void;remove:()=>void}) {
   const [filter,setFilter]=useState("");
-  const kind=panel.kind,fit=isFit(kind),sessionKind=kind==="tts"||kind==="shift_factors"?"tts":"spectrum";
-  const sampleOptions=Array.from(new Map(runs.map(r=>[r.sample_id,r])).values());
+  const kind=panel.kind,fit=isFit(kind),material=isMaterial(kind),sessionKind=kind==="tts"||kind==="shift_factors"?"tts":"spectrum";
+  const matchingMaterials=materials.filter(m=>m.technique===materialTechnique(kind));
+  const sampleOptions=Array.from(new Map((material?matchingMaterials:runs).map(r=>[r.sample_id,r])).values());
   const shown=runs.filter(r=>!filter||r.sample_id===filter);
   function toggle(id:string,checked:boolean){
-    const key=fit?"run_ids":"session_ids";
-    update({[key]:checked?[...panel[key],id]:panel[key].filter(v=>v!==id)});
+    const key=fit?"run_ids":material?"measurement_analysis_ids":"session_ids";
+    const ids=sourceIds(panel);
+    update({[key]:checked?[...ids,id]:ids.filter(v=>v!==id)});
   }
-  const selected=fit?panel.run_ids:panel.session_ids;
+  const selected=sourceIds(panel);
   const selectedSamples=Array.from(new Map(runs.filter(r=>panel.run_ids.includes(r.id)).map(r=>[r.sample_id,r])).values());
   return <div className="composer-panel">
     <div className="card-head"><h3>({String.fromCharCode(97+index)}) {kinds[kind]}</h3>
@@ -47,25 +57,31 @@ function PanelEditor({panel,index,count,runs,sessions,update,move,remove}:{panel
         <button className="subtle" disabled={count===1} onClick={remove}>Remove</button></div></div>
     <div className="controls"><label className="field">Panel content<select value={kind} onChange={e=>{update(fresh(e.target.value as Kind));setFilter("");}}>
       {Object.entries(kinds).map(([v,k])=><option value={v} key={v}>{k}</option>)}</select></label>
-      {fit&&<label className="field">Filter samples<select value={filter} onChange={e=>setFilter(e.target.value)}>
+      {(fit||material)&&<label className="field">Filter samples<select value={filter} onChange={e=>setFilter(e.target.value)}>
         <option value="">All samples</option>{sampleOptions.map(r=><option value={r.sample_id} key={r.sample_id}>{r.project_name} · {r.sample_name}</option>)}</select></label>}
       {["relaxation","tts","reconstruction"].includes(kind)&&<label className="field">Time scale<select value={panel.xscale} onChange={e=>update({xscale:e.target.value as Panel["xscale"]})}>
         <option value="auto">Auto (preserve zero)</option><option value="log">Log</option><option value="linear">Linear</option></select></label>}
       {kind==="relaxation"&&<label className="field">Modulus<select value={panel.modulus} onChange={e=>update({modulus:e.target.value as Panel["modulus"]})}>
         <option value="observed">G / first retained G</option><option value="absolute">Absolute (MPa)</option></select></label>}
+      {material&&<label className="field">Y scale<select value={panel.material_yscale||"auto"} onChange={e=>update({material_yscale:e.target.value})}>
+        <option value="auto">Auto (preserve zero)</option><option value="linear">Linear</option><option value="log">Log (positive values only)</option></select></label>}
       {kind==="kinetics"&&<label className="field">Kinetic fit<select value={panel.kinetic_model} onChange={e=>update({kinetic_model:e.target.value as Panel["kinetic_model"]})}><option>Arrhenius</option><option>VFT</option></select></label>}
       <label className="figure-check"><input type="checkbox" checked={panel.legend} onChange={e=>update({legend:e.target.checked})}/>Legend</label>
       {panel.legend&&<label className="field">Legend position<select value={panel.legend_position||"best"} onChange={e=>update({legend_position:e.target.value})}>
         {["best","upper left","upper right","lower left","lower right","below"].map(v=><option key={v}>{v}</option>)}</select></label>}
     </div>
-    <p className="hint">{selected.length} selected. {fit?"Select saved fit revisions. Filter does not discard hidden selections.":"Choose saved Advanced Relaxation sessions. Incompatible overlays will be rejected; use separate panels instead."}</p>
+    <p className="hint">{selected.length} selected. {fit?"Select saved fit revisions. Filter does not discard hidden selections.":material?"Select saved specimen analyses (supported thermal_csv_v1/tensile_csv_v1 schema). Filter does not discard hidden selections.":"Choose saved Advanced Relaxation sessions. Incompatible overlays will be rejected; use separate panels instead."}</p>
     <div className="composer-source">
       {fit?shown.map(r=><label className="profile-analysis-row" key={r.id}><input type="checkbox" checked={selected.includes(r.id)}
-        disabled={!selected.includes(r.id)&&selected.length>=40} onChange={e=>toggle(r.id,e.target.checked)}/>{label(r)}</label>):
+        disabled={!selected.includes(r.id)&&selected.length>=40} onChange={e=>toggle(r.id,e.target.checked)}/>{label(r)}</label>):material?
+        matchingMaterials.filter(m=>!filter||m.sample_id===filter).map(m=><label className="profile-analysis-row" key={m.analysis_id}>
+          <input type="checkbox" checked={selected.includes(m.analysis_id)} disabled={!selected.includes(m.analysis_id)&&selected.length>=20}
+            onChange={e=>toggle(m.analysis_id,e.target.checked)}/>{m.project_name} / {m.sample_name} · {m.specimen_label} · {m.source_filename} · {m.analysis_id.slice(0,6)}</label>):
         sessions.filter(s=>s.kind===sessionKind).map(s=><label className="profile-analysis-row" key={s.id}><input type="checkbox" checked={selected.includes(s.id)}
           disabled={!selected.includes(s.id)&&selected.length>=6} onChange={e=>toggle(s.id,e.target.checked)}/>{s.name} · {new Date(s.created_at).toLocaleString()} · {s.id.slice(0,6)}</label>)}
       {fit&&!shown.length&&<p className="hint">No saved fits in this selection.</p>}
-      {!fit&&!sessions.some(s=>s.kind===sessionKind)&&<p className="hint">Create a {sessionKind} session in Advanced Relaxation first.</p>}
+      {material&&!matchingMaterials.length&&<p className="hint">Import and analyze a {materialTechnique(kind)} measurement in Sample Profile first.</p>}
+      {!fit&&!material&&!sessions.some(s=>s.kind===sessionKind)&&<p className="hint">Create a {sessionKind} session in Advanced Relaxation first.</p>}
     </div>
     {kind==="kinetics"&&<>
       <p className="hint">{panel.arrhenius_policy==="equal_temperature_mean_ln_tau_v1"?"Equal-weight mean ln(τ) at each distinct temperature; individual replicates remain visible.":"Historical all-observation policy."}</p>
@@ -87,6 +103,7 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
   const [design,setDesign]=useState<Design>(initial);
   const [name,setName]=useState("");
   const [sessions,setSessions]=useState<Source[]>([]);
+  const [materials,setMaterials]=useState<MaterialSource[]>([]);
   const [projects,setProjects]=useState<Project[]>([]);
   const [saved,setSaved]=useState<Saved|null>(null);
   const [preview,setPreview]=useState<{key:string;url:string}|null>(null);
@@ -95,15 +112,16 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
   const [fmt,setFmt]=useState("tiff");
   const [dpi,setDpi]=useState(600);
   const fingerprint=JSON.stringify(design);
-  useEffect(()=>{let live=true;Promise.all([api<Source[]>("/advanced-relaxation"),api<Project[]>("/figure-compositions")])
-    .then(([sessions,projects])=>{if(live){setSessions(sessions);setProjects(projects);}})
+  useEffect(()=>{let live=true;Promise.all([api<Source[]>("/advanced-relaxation"),api<Project[]>("/figure-compositions"),
+        api<MaterialSource[]>("/figure-compositions/material-sources")])
+    .then(([sessions,projects,materials])=>{if(live){setSessions(sessions);setProjects(projects);setMaterials(materials);}})
     .catch(e=>{if(live)setError(errorMessage(e));});return()=>{live=false;};},[]);
   useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
   function style(key:string,value:unknown){setDesign(d=>({...d,style:{...d.style,[key]:value}}));}
   function update(index:number,p:Partial<Panel>){setDesign(d=>({...d,panels:d.panels.map((old,i)=>i===index?{...old,...p}:old)}));}
   function remove(index:number){setDesign(d=>({...d,columns:Math.min(d.columns,d.panels.length-1),panels:d.panels.filter((_,i)=>i!==index)}));}
   function move(index:number,offset:number){setDesign(d=>{const panels=[...d.panels];[panels[index],panels[index+offset]]=[panels[index+offset],panels[index]];return {...d,panels};});}
-  const ready=design.panels.every(p=>isFit(p.kind)?p.run_ids.length>0:p.session_ids.length>0);
+  const ready=design.panels.every(p=>sourceIds(p).length>0);
   async function action(task:()=>Promise<void>){setBusy(true);setError("");try{await task();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
   async function render(){await action(async()=>{
     setPreview(null);const blob=await apiBlob("/figure-compositions/preview","POST",design);
@@ -137,7 +155,7 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
   const cmyk=String(saved?.design.style.pub_colorspace||"RGB").startsWith("CMYK");
   return <div className="profile-stack">
     <section className="card"><div className="card-head"><h2>Multi-panel publication studio</h2><span className="tag">ACS/RSC dimensions</span></div>
-      <p className="muted">Compose up to six independent panels from saved measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Existing Figure Studio projects stay unchanged.</p>
+      <p className="muted">Compose up to six independent panels from saved DMA, DSC, tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Existing Figure Studio projects stay unchanged.</p>
       <fieldset disabled={busy} className="composer-fields">
         <div className="controls"><label className="field">Figure project name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder="Figure 4 — relaxation mechanisms"/></label>
           <label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>reopen(e.target.value)}>
@@ -162,9 +180,9 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
               <option>RGB</option><option>CMYK (for Print/Publication)</option>{design.style.pub_colorspace==="CMYK"&&<option>CMYK</option>}</select></label></div>
         </div>
         <div className="composer-order" style={{gridTemplateColumns:"repeat("+design.columns+", minmax(0,1fr))"}}>
-          {design.panels.map((p,i)=><div key={i}><strong>({String.fromCharCode(97+i)})</strong><span>{kinds[p.kind]}</span><small>{(isFit(p.kind)?p.run_ids:p.session_ids).length} sources</small></div>)}
+          {design.panels.map((p,i)=><div key={i}><strong>({String.fromCharCode(97+i)})</strong><span>{kinds[p.kind]}</span><small>{sourceIds(p).length} sources</small></div>)}
         </div>
-        {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions}
+        {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions} materials={materials}
           update={v=>update(i,v)} move={offset=>move(i,offset)} remove={()=>remove(i)}/>)}
         <div className="controls"><button className="subtle" disabled={design.panels.length>=6}
           onClick={()=>setDesign(d=>({...d,panels:[...d.panels,fresh()]}))}>+ Add panel</button>
@@ -181,7 +199,7 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
       {saved.stale_run_ids.length>0&&<p className="warning">{saved.stale_run_ids.length} historical source revisions. Original observations remain pinned.</p>}
       <div className="saved-figure-preview"><img alt="Saved multi-panel figure" src={"/api/figure-compositions/"+saved.id+"/export?fmt=png&dpi=300&inline=true"}/></div>
       <details><summary>Scientific provenance and limitations</summary>{saved.provenance.panels.map(p=><div key={p.panel}>
-        <h4>({p.panel}) {kinds[p.kind]}</h4><p className="hint">{p.run_ids.length} source fits · {p.session_ids.length} advanced sessions</p>
+        <h4>({p.panel}) {kinds[p.kind]}</h4><p className="hint">{p.run_ids.length} source fits · {p.session_ids.length} advanced sessions · {p.measurement_analysis_ids?.length||0} specimen analyses</p>
         {p.limitations?.map(v=><p key={v} className="hint">{v}</p>)}
         {p.eligibility?.excluded.map(v=><p className="warning" key={v.run_id+v.reason}>Excluded: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
         {p.eligibility?.warnings.map(v=><p className="warning" key={v.run_id+v.reason}>Review: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
