@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictFloat
 
 from .comparison import compare_runs
 from .arrhenius_policy import MEAN_POLICY
@@ -27,6 +27,8 @@ from .fit_reliability import review_saved_fit
 from .advanced_relaxation import build_tts, build_spectrum, advanced_csv
 from .figure_composer import render_composition
 from .material_publication import list_material_sources
+from .material_matrix import (create_material_matrix, list_material_matrices,
+                              get_material_matrix, material_matrix_csv)
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -405,6 +407,53 @@ def export_figure_template(template_id: str,store: VitriFitStore = Depends(get_s
                         "name":template["name"],"design":template["design"]},
                         headers={"Cache-Control":"no-store","Content-Disposition":
                                  f'attachment; filename="VitriFit_Layout_{template_id[:8]}.json"'})
+
+
+class MaterialMatrixRequest(Named):
+    analysis_ids: list[str] = Field(min_length=1, max_length=40)
+    target_temperatures_c: list[StrictFloat] = Field(min_length=1, max_length=4)
+    tolerance_c: StrictFloat = Field(ge=0, le=5)
+
+
+@app.post("/api/material-matrices", status_code=201)
+def save_material_matrix(req: MaterialMatrixRequest, store: VitriFitStore = Depends(get_store)):
+    try:
+        return create_material_matrix(store, req.name, req.analysis_ids,
+                                      req.target_temperatures_c, req.tolerance_c)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/material-matrices")
+def material_matrices(store: VitriFitStore = Depends(get_store)):
+    return list_material_matrices(store)
+
+
+def _verified_material_matrix(store, matrix_id):
+    try:
+        return get_material_matrix(store, matrix_id)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/material-matrices/{matrix_id}")
+def load_material_matrix(matrix_id: str, store: VitriFitStore = Depends(get_store)):
+    return _verified_material_matrix(store, matrix_id)
+
+
+@app.get("/api/material-matrices/{matrix_id}/export.csv")
+def export_material_csv(matrix_id: str, store: VitriFitStore = Depends(get_store)):
+    report = _verified_material_matrix(store, matrix_id)
+    return Response(material_matrix_csv(report), media_type="text/csv",
+                    headers={"Cache-Control": "no-store", "Content-Disposition":
+                             f'attachment; filename="VitriFit_Matrix_{matrix_id[:8]}.csv"'})
+
+
+@app.get("/api/material-matrices/{matrix_id}/export.json")
+def export_material_json(matrix_id: str, store: VitriFitStore = Depends(get_store)):
+    report = _verified_material_matrix(store, matrix_id)
+    return JSONResponse(report, headers={"Cache-Control": "no-store", "Content-Disposition":
+                                        f'attachment; filename="VitriFit_Matrix_{matrix_id[:8]}.json"'})
 
 
 @app.get("/api/figure-compositions/material-sources")
