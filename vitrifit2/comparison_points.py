@@ -73,12 +73,12 @@ def comparison_points_csv(store: VitriFitStore, comparison_id: str) -> str:
         normalized = [g / g0 for g in moduli]
         if not all(math.isfinite(g) for g in normalized):
             raise ValueError("Saved curve normalization is nonfinite")
-        fit_absolute, status = _absolute_fit(record, retained)
+        fit_absolute, status, fit_indices = _absolute_fit(record, retained)
         if status == "available":
             fit_normalized = record["results"]["fit_normalized_prediction"]
-            fits = iter(zip(fit_normalized, fit_absolute))
+            fits = dict(zip(fit_indices, zip(fit_normalized, fit_absolute)))
         else:
-            fits = iter(())
+            fits = {}
         exp = curve["experiment_id"]
         if exp not in digests:
             try:
@@ -100,7 +100,12 @@ def comparison_points_csv(store: VitriFitStore, comparison_id: str) -> str:
     writer = csv.writer(buffer, lineterminator="\r\n")
     writer.writerow(POINT_COLUMNS)
     for meta, times, moduli, mask, normalized, t0, g0, fits, status in prepared:
+        retained_index = 0
         for idx, (t, g, keep, norm) in enumerate(zip(times, moduli, mask, normalized)):
-            prediction = next(fits) if keep and status == "available" else ("", "")
+            # Excluded rows may even share a timestamp with a retained row.
+            # Map by the verified retained row ordinal, not time alone.
+            prediction = fits.get(retained_index, ("", "")) if keep else ("", "")
+            if keep:
+                retained_index += 1
             writer.writerow((*meta, idx, keep, t, g, norm, t0, g0, *prediction, status))
     return buffer.getvalue()

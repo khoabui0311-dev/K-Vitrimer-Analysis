@@ -438,6 +438,9 @@ export default function App() {
       const hasZero = comparison.curves.some((row:any)=>row.time_s.includes(0)||
         (showExcluded&&row.excluded_time_s.includes(0)));
       return <>{graph(traces,"Instrument time (s)",curveDisplay==="absolute_mpa"?"Modulus (MPa)":"G/G(ref)",hasZero?"linear":"log")}
+        {comparison.curves.filter((row:any)=>row.fit_absolute_status==="available" &&
+          row.fit_sampled_points<row.retained_points).map((row:any)=>
+          <p className="hint" key={"sampling-"+row.run_id}>{row.sample} · {row.temperature_c} °C: saved fit sampled {row.fit_sampled_points} of {row.retained_points} retained observations. All retained measurements are plotted; predictions exist only at saved fit times, with no added model values.</p>)}
         {curveDisplay==="absolute_mpa"&&comparison.curves.filter((row:any)=>curveDisplayData(row,curveDisplay).absoluteFitUnavailable).map((row:any)=>
           <p className="warning" key={row.run_id}>Absolute fit not shown for {row.sample} · {row.temperature_c} °C: {row.fit_absolute_status||"missing_reference_pin"}. Observations are still displayed.</p>)}</>;
     }
@@ -659,7 +662,7 @@ export default function App() {
           {activeComparisonId && <p><a href={"/api/comparisons/" + encodeURIComponent(activeComparisonId) + "/export.csv"} download="vitrifit-comparison.csv">Download saved comparison CSV (includes revision provenance)</a></p>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="curves" && <div className="hint">
             <button disabled={busy} onClick={()=>downloadComparisonPlot(activeComparisonId,"points")}>Download saved curve points CSV</button>
-            <p>Exports the saved session (not unsaved selection edits), with every measured point in s/MPa, normalized values, trim mask, and verified fit predictions. Historical revisions remain pinned.</p>
+            <p>Exports the saved session (not unsaved selection edits), with every measured point in s/MPa, normalized values and trim mask. Verified predictions appear only at the saved fit sample rows; unsampled or excluded rows have blank predictions. Historical revisions remain pinned.</p>
           </div>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics" && <div className="hint">
             <button disabled={busy} onClick={()=>downloadComparisonPlot(activeComparisonId,"kinetics")}>Download saved kinetics plot CSV</button>

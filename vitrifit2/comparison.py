@@ -22,49 +22,98 @@ def _finite(value):
 
 
 def _absolute_fit(record, retained):
-    """Convert a saved normalized fit only if its normalization is pinned.
+    """Return dimensional saved predictions, status, and retained-row indices.
 
-    Never infer a legacy result's normalization or use a live/selected curve.
-    A missing or inconsistent pin hides only the absolute fit, not raw data.
+    Both a full observation vector and the fitter's explicitly pinned sampled
+    subset are supported. Never interpolate, reorder, guess a normalization or
+    attach a model value to an excluded/unsampled raw row.
     """
-    reference_time, reference_modulus = retained[0]
-    result = record["results"]
-    t, y = result.get("fit_time_s"), result.get("fit_normalized_prediction")
-    if not isinstance(t, list) or not isinstance(y, list) or not t or len(t) != len(y):
-        return [], "missing_fit_points"
-    ref, start = result.get("reference_modulus_mpa"), result.get("reference_time_s")
+    from .fit_reliability import EVIDENCE_VERSION, ENGINE_POLICY
+
+    def refused(reason):
+        return [], reason, []
+
     def number(v):
         try:
             return type(v) in (int, float) and math.isfinite(v)
         except OverflowError:
             return False
+
+    if not retained:
+        return refused("missing_observation_pin")
+    reference_time, reference_modulus = retained[0]
+    result = record["results"]
+    t, y = result.get("fit_time_s"), result.get("fit_normalized_prediction")
+    if not isinstance(t, list) or not isinstance(y, list) or not t or len(t) != len(y):
+        return refused("missing_fit_points")
+    ref, start = result.get("reference_modulus_mpa"), result.get("reference_time_s")
     if (not number(ref) or ref <= 0 or not number(start)
             or result.get("revision_id") != record.get("revision_id")):
-        return [], "missing_reference_pin"
-    if (not math.isclose(ref, reference_modulus, rel_tol=1e-12, abs_tol=0)
-            or not math.isclose(start, reference_time, rel_tol=1e-12, abs_tol=0)):
-        return [], "reference_mismatch"
+        return refused("missing_reference_pin")
+    if ref != reference_modulus or start != reference_time:
+        return refused("reference_mismatch")
     if not all(number(v) for v in t+y):
-        return [], "invalid_fit_points"
-    if not math.isclose(t[0], start, rel_tol=1e-12, abs_tol=0) or any(
-            b <= a for a,b in zip(t,t[1:])):
-        return [], "fit_time_mismatch"
-    # Current fitter records predictions at every retained observed time.
-    # A legacy/altered fit with no matching observed vector isn't verified.
+        return refused("invalid_fit_points")
+    if (t[0] != start or t[-1] != retained[-1][0] or
+            any(b <= a for a,b in zip(t,t[1:]))):
+        return refused("fit_time_mismatch")
+    # A real fitter requires ordered positive retained data. Exact row
+    # mapping is ambiguous if the retained timestamps repeat or are unordered.
+    if (not all(number(rt) and rt >= 0 and number(raw) and raw > 0
+                for rt, raw in retained)
+            or any(b[0] <= a[0] for a,b in zip(retained,retained[1:]))):
+        return refused("invalid_retained_observations")
     observed = result.get("fit_normalized_observed")
-    if not isinstance(observed, list) or len(observed) != len(t) or len(t) != len(retained):
-        return [], "missing_observation_pin"
+    if not isinstance(observed, list) or len(observed) != len(t) or len(t) > len(retained):
+        return refused("missing_observation_pin")
     if not all(number(v) for v in observed):
-        return [], "invalid_fit_points"
-    for ft, normalized, (rt, raw) in zip(t, observed, retained):
-        if not math.isclose(ft, rt, rel_tol=0, abs_tol=0):
-            return [], "fit_time_mismatch"
-        if not math.isclose(normalized, raw/ref, rel_tol=1e-12, abs_tol=0):
-            return [], "normalized_observation_mismatch"
+        return refused("invalid_fit_points")
+    sampled_subset = len(t) < len(retained)
+    if sampled_subset:
+        # Do not reinterpret arbitrary legacy/truncated vectors as downsampled
+        # fits. The current fitter persists both counts and explicit selection.
+        evidence = result.get("reliability")
+        if not isinstance(evidence, dict) or evidence.get("schema") != EVIDENCE_VERSION:
+            return refused("missing_sampling_pin")
+        engine, prep = evidence.get("engine"), evidence.get("preprocessing")
+        if (not isinstance(engine, dict) or engine.get("policy") != ENGINE_POLICY
+                or not isinstance(prep, dict)):
+            return refused("missing_sampling_pin")
+        if (len(t) < 8 or prep.get("selection") != "explicit_revision_mask"
+                or prep.get("automatic_preprocessing") is not False
+                or type(result.get("retained_points")) is not int
+                or result["retained_points"] != len(retained)
+                or type(prep.get("retained_points_before_downsampling")) is not int
+                or prep["retained_points_before_downsampling"] != len(retained)
+                or type(prep.get("retained_points")) is not int
+                or prep["retained_points"] != len(t)
+                or prep.get("reference_time") != start or prep.get("reference_modulus") != ref):
+            return refused("sampling_pin_mismatch")
+    # Linear merge of two strictly increasing sequences. Matching by row
+    # identity (not nearest time) is necessary for point-level CSV output.
+    indices = []
+    j = 0
+    for ft, normalized in zip(t, observed):
+        while j < len(retained) and retained[j][0] < ft:
+            j += 1
+        if j == len(retained) or retained[j][0] != ft:
+            return refused("fit_time_mismatch")
+        if not math.isclose(normalized, retained[j][1]/ref, rel_tol=1e-12, abs_tol=0):
+            return refused("normalized_observation_mismatch")
+        indices.append(j)
+        j += 1
+    if sampled_subset:
+        # A truncated or altered partial vector must also agree with the
+        # original saved residual evidence, not just declared counts.
+        residuals = evidence.get("residuals_normalized")
+        if (not isinstance(residuals, list) or len(residuals) != len(t)
+                or not all(number(v) for v in residuals)
+                or any(r != obs-pred for r,obs,pred in zip(residuals, observed, y))):
+            return refused("sampling_residual_mismatch")
     absolute = [v*ref for v in y]
     if not all(math.isfinite(v) for v in absolute):
-        return [], "nonfinite_absolute_prediction"
-    return absolute, "available"
+        return refused("nonfinite_absolute_prediction")
+    return absolute, "available", indices
 
 
 def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
@@ -139,7 +188,7 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
             if ref <= 0:
                 raise ValueError("Curve normalization requires a positive reference modulus")
             result = record["results"]
-            absolute_fit, absolute_fit_status = _absolute_fit(record, included)
+            absolute_fit, absolute_fit_status, fit_indices = _absolute_fit(record, included)
             overlays.append({
                 **row, "time_s": [time for time, _ in included],
                 "modulus_mpa": [modulus for _, modulus in included],
@@ -153,6 +202,9 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                 "observed_reference_modulus_mpa": ref,
                 "fit_absolute_prediction_mpa": absolute_fit,
                 "fit_absolute_status": absolute_fit_status,
+                "fit_retained_indices": fit_indices,
+                "fit_sampled_points": len(fit_indices),
+                "retained_points": len(included),
                 "fit_time_s": result.get("fit_time_s", []),
                 "fit_normalized_prediction": result.get("fit_normalized_prediction", []),
             })

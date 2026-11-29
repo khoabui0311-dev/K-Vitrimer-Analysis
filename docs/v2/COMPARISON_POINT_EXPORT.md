@@ -14,9 +14,15 @@ contains per-run results and configuration JSON.
   is the first retained measurement of that saved revision (also used for
   excluded points). No interpolation, re-fitting or pooled normalization.
 - For a verified fit, prediction columns contain the saved normalized
-  prediction and its dimensional counterpart on exactly the retained
-  observations. Excluded points have blank predictions. If fit references,
-  observed vector or times are missing/inconsistent, both fit columns are
+  prediction and its dimensional counterpart only at the exact saved fit
+  sampling rows. For long curves, CX-21 requires verified sampling evidence
+  (policy, counts, reference and endpoint, normalized observations and
+  residuals); retained but unsampled points have blank predictions, as do
+  excluded rows. `fit_absolute_status=available` with `included=True` and
+  blank prediction cells indicates a retained but unsampled row. Matching is
+  by exact retained-row ordinal, even when an excluded row shares a time.
+  If fit references, sampling evidence, observed vector or times are
+  missing/inconsistent, both fit columns are
   blank with an explicit `fit_absolute_status` explaining why; observations
   remain exportable. A blank field is not zero.
 - Source/sample/run/revision IDs and the verified original-file SHA-256
@@ -38,6 +44,7 @@ Synthetic acceptance (from repository root):
 
 ```sh
 python validation/comparison_curve_points_smoke.py
+python validation/comparison_downsample_smoke.py
 python validation/comparison_absolute_overlay_smoke.py
 cd vitrifit2/web && npm run build
 ```
