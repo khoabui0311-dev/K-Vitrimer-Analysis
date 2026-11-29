@@ -14,7 +14,7 @@ from .persistence import _json, _now
 from .rheology_workflow import _ensure_analysis_schema, _parse_columns
 from .sample_profile import attach_measurement_file, get_measurement_file
 from .thermal_analysis import (
-    ONSET_METHOD, SEGMENTER_VERSION, WORKSPACE_ALGORITHM,
+    MIDPOINT_METHOD, ONSET_METHOD, SEGMENTER_VERSION, WORKSPACE_ALGORITHM,
     analyze_dma_ramp, analyze_dsc_trace, analyze_dma_window, analyze_dsc_window,
     propose_segments,
 )
@@ -229,7 +229,8 @@ def _compute(raw, method, config):
         data["temperature_c"], data["heat_flow"], heat_flow_unit=config["heat_flow_unit"],
         row_start=w["row_start"], row_end=w["row_end"], direction=w["direction"],
         reversal_threshold_c=config["reversal_threshold_c"],
-        scan_rate_c_min=config.get("scan_rate_c_min"), csv_lines=data["csv_line"])
+        scan_rate_c_min=config.get("scan_rate_c_min"), csv_lines=data["csv_line"],
+        midpoint_windows=config.get("midpoint_windows"))
 
 
 def _record(store, row):
@@ -247,7 +248,8 @@ def _record(store, row):
 def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns,
                                       reversal_threshold_c, window, modulus_unit="Pa",
                                       heat_flow_unit="mW", scan_rate_c_min=None,
-                                      onset_windows=None, parent_id=None, label=None):
+                                      onset_windows=None, midpoint_windows=None, parent_id=None,
+                                      label=None):
     """Analyse one confirmed window as a NEW immutable record (never an update)."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
@@ -257,7 +259,10 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
     if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > 120):
         raise ValueError("Label must be 1-120 characters")
     if method == "calorimetry" and onset_windows is not None:
-        raise ValueError("Explicit DSC baseline/onset/enthalpy analysis is not implemented")
+        raise ValueError("DSC takes midpoint_windows (pre/post baselines); onset and enthalpy "
+                         "analysis is not implemented")
+    if method == "temperature_ramp" and midpoint_windows is not None:
+        raise ValueError("midpoint_windows applies to DSC only")
     if method == "temperature_ramp" and scan_rate_c_min is not None:
         raise ValueError("scan_rate_c_min applies to DSC only")
     if parent_id is not None:
@@ -273,6 +278,8 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
                       onset_method=ONSET_METHOD if onset_windows else None)
     else:
         config.update(heat_flow_unit=heat_flow_unit, scan_rate_c_min=scan_rate_c_min)
+        if midpoint_windows is not None:  # absent for old records so they still recompute exactly
+            config.update(midpoint_windows=midpoint_windows, midpoint_method=MIDPOINT_METHOD)
     _, raw = _file_for(store, measurement_id, file_id)
     results = _compute(raw, method, config)  # validate everything before any write
     aid = uuid4().hex

@@ -373,3 +373,110 @@ def test_dsc_window_rejects_non_strict_temperature_in_both_directions_without_sp
         analyze_dsc_window([0, 1, 2, 2, 3, 4], q, direction="heating", **kw)           # exact repeat
     ok = analyze_dsc_window([0, 1, 2, 3, 4, 5], q, direction="heating", **kw)         # strict -> accepted
     assert ok["max_abs_heat_flow_slope"]["temperature_c"] in (0, 1, 2, 3, 4, 5)
+
+
+# ------------------------------------------------ DSC glass-transition midpoint (owner decision)
+def dsc_step(t, t0, w=2.0, s1=0.002, s2=-0.001, a1=1.0, a2=1.6):
+    pre, post = a1 + s1 * t, a2 + s2 * t
+    return pre + (post - pre) / (1 + np.exp(-(t - t0) / w))
+
+
+MID = {"pre": {"row_start": 0, "row_end": 29}, "post": {"row_start": 90, "row_end": 119}}
+
+
+def run_mid(t, q, windows=MID, direction="heating", **kw):
+    return analyze_dsc_window(t, q, heat_flow_unit="mW", scan_rate_c_min=10, row_start=0,
+                              row_end=len(t) - 1, direction=direction, reversal_threshold_c=5,
+                              midpoint_windows=windows, **kw)
+
+
+def test_dsc_midpoint_recovers_analytic_half_step_height_and_is_sign_and_direction_independent():
+    t = np.arange(20.0, 140.0, 1.0)
+    q = dsc_step(t, 78.3)
+    r = run_mid(t, q)["dsc_midpoint"]
+    assert r["valid"] and r["method"] == "dsc_midpoint_half_step_height_v1"
+    assert r["midpoint_temperature_c"] == pytest.approx(78.3, abs=0.05)   # piecewise-linear interpolation of a logistic
+    assert r["step_height"] == pytest.approx((1.6 - 0.001 * 78.3) - (1.0 + 0.002 * 78.3), abs=1e-4)  # logistic tails leak slightly into baseline windows
+    neg = run_mid(t, -q)["dsc_midpoint"]                                   # heat-flow sign is unknown: Tmid must not depend on it
+    assert neg["midpoint_temperature_c"] == pytest.approx(r["midpoint_temperature_c"], abs=1e-9)
+    assert neg["step_height"] == pytest.approx(-r["step_height"], abs=1e-9)
+    # same data scanned downward: 'pre' is whichever baseline is scanned first (high T), windows in scan order
+    cool = run_mid(t[::-1], q[::-1], direction="cooling")["dsc_midpoint"]
+    assert cool["valid"] and cool["midpoint_temperature_c"] == pytest.approx(78.3, abs=0.05)
+
+
+def test_dsc_midpoint_exact_for_piecewise_linear_step():
+    t = np.arange(0.0, 100.0, 1.0)
+    q = np.where(t < 40, 1.0, np.where(t > 60, 3.0, 1.0 + 2.0 * (t - 40) / 20.0))
+    r = run_mid(t, q, windows={"pre": {"row_start": 0, "row_end": 30}, "post": {"row_start": 70, "row_end": 99}})["dsc_midpoint"]
+    assert r["valid"] and r["midpoint_temperature_c"] == pytest.approx(50.0, abs=1e-9)
+    assert r["step_height"] == pytest.approx(2.0, abs=1e-9)
+
+
+def test_dsc_midpoint_refuses_instead_of_guessing():
+    t = np.arange(20.0, 140.0, 1.0)
+    rng = np.random.default_rng(3)
+    flat = 1.0 + 0.002 * t
+    fr = run_mid(t, flat)["dsc_midpoint"]                                          # no step at all
+    assert fr["valid"] is False and fr["midpoint_temperature_c"] is None and fr["reason"]
+    noisy = flat + rng.normal(0, 0.3, t.size)
+    out = run_mid(t, noisy)["dsc_midpoint"]
+    assert out["valid"] is False and out["midpoint_temperature_c"] is None        # noise only: crossings or unresolved
+    tiny = dsc_step(t, 78.3, a2=1.0 + 0.002 * 78.3 + 0.0 + 0.0005) + rng.normal(0, 0.05, t.size)
+    out = run_mid(t, tiny)["dsc_midpoint"]
+    assert out["valid"] is False and out["midpoint_temperature_c"] is None
+    zig = np.where(np.arange(t.size) % 2 == 0, 1.0, 2.0)
+    zr = run_mid(t, zig)["dsc_midpoint"]
+    assert zr["valid"] is False and zr["midpoint_temperature_c"] is None
+
+
+@pytest.mark.parametrize("windows,match", [
+    ({"pre": {"row_start": 0, "row_end": 29}}, "explicit 'pre' and 'post'"),
+    ({"pre": {"row_start": 0, "row_end": 60}, "post": {"row_start": 50, "row_end": 119}}, "must not overlap|end before"),
+    ({"pre": {"row_start": 90, "row_end": 119}, "post": {"row_start": 0, "row_end": 29}}, "end before"),
+    ({"pre": {"row_start": 0, "row_end": 2}, "post": {"row_start": 90, "row_end": 119}}, "at least 4 points"),
+    ({"pre": {"row_start": 0, "row_end": 29}, "post": {"row_start": 90, "row_end": 500}}, "inside the analysis window"),
+    ({"pre": {"row_start": 0, "row_end": 29, "x": 1}, "post": {"row_start": 90, "row_end": 119}}, "row_start and row_end"),
+])
+def test_dsc_midpoint_window_validation(windows, match):
+    t = np.arange(20.0, 140.0, 1.0)
+    with pytest.raises(ValueError, match=match):
+        run_mid(t, dsc_step(t, 78.3), windows=windows)
+
+
+def test_dsc_without_midpoint_windows_is_byte_for_byte_unchanged():
+    t = np.arange(20.0, 100.0, 1.0)
+    q = 1 + 0.5 / (1 + np.exp(-(t - 60) / 2))
+    r = analyze_dsc_window(t, q, heat_flow_unit="mW", row_start=0, row_end=len(t) - 1,
+                           direction="heating", reversal_threshold_c=5)
+    assert r["schema"] == "thermal-dsc-window-1" and "dsc_midpoint" not in r
+    assert r["warning"].endswith("none is assigned automatically.")
+
+
+def test_dsc_midpoint_workflow_is_immutable_verifiable_and_scoped_to_dsc(lab):
+    store, dma, dsc, tmp = lab
+    t = np.arange(20.0, 140.0, 1.0)
+    q = dsc_step(t, 78.3)
+    raw = ("T,q\n" + "\n".join(f"{float(a)!r},{float(b)!r}" for a, b in zip(t, q)) + "\n").encode()
+    f = attach_thermal_workspace_file(store, dsc, "dsc.csv", raw)
+    kw = dict(columns={"temperature_c": "T", "heat_flow": "q"}, reversal_threshold_c=5, heat_flow_unit="mW",
+              scan_rate_c_min=10, window={"row_start": 0, "row_end": len(t) - 1, "direction": "heating"})
+    a = create_thermal_workspace_analysis(store, dsc, f["file_id"], midpoint_windows=MID, **kw)
+    assert a["results"]["dsc_midpoint"]["valid"] and a["config"]["midpoint_method"] == "dsc_midpoint_half_step_height_v1"
+    assert a["config"]["midpoint_windows"] == MID
+    assert verify_thermal_workspace_analysis(store, a["analysis_id"])["reproduced"] is True
+    with pytest.raises(ValueError, match="onset and enthalpy"):
+        create_thermal_workspace_analysis(store, dsc, f["file_id"], onset_windows={"glassy": {}, "transition": {}}, **kw)
+    before = len(list_thermal_workspace_analyses(store, dsc))
+    with pytest.raises(ValueError):
+        create_thermal_workspace_analysis(store, dsc, f["file_id"],
+                                          midpoint_windows={"pre": MID["post"], "post": MID["pre"]}, **kw)
+    assert len(list_thermal_workspace_analyses(store, dsc)) == before          # refusals write nothing
+    dfile = dma_file(store, dma)[0]
+    with pytest.raises(ValueError, match="DSC only"):
+        create_thermal_workspace_analysis(store, dma, dfile["file_id"], columns=DMA_COLS, reversal_threshold_c=5,
+                                          window={"row_start": 0, "row_end": 100, "direction": "heating"},
+                                          midpoint_windows=MID)
+    with sqlite3.connect(store.root / "vitrifit.sqlite3") as db:
+        with pytest.raises(sqlite3.DatabaseError, match="immutable"):
+            db.execute("UPDATE v2_thermal_workspace_analyses SET results_json='{}'")

@@ -28,13 +28,29 @@ than the glassy slope, and the intersection lies inside the temperature range sp
 with a reason and no number. It is an operational candidate, not a validated Tg: it depends on the windows,
 frequency, heating rate and thermal lag.
 
+### Owner-chosen definitions (Khoa, 2026-11-29)
+- **DSC Tg = midpoint** and **DMA T<sub>α</sub> = temperature of the tan δ peak**. These are different quantities
+  and must never be labelled with one another's name. The existing `tan_delta_peak` result is the T<sub>α</sub>
+  candidate (definition id `dma_tan_delta_peak_v1`, shown as "T<sub>α</sub> (observed tan δ peak; not Tg)" in the UI);
+  its calculation is unchanged. The E′ onset above remains an optional operational value.
+
 **DSC (`calorimetry`)**: raw heat flow in the window and the observed maximum |dQ/dT| location.
-`t_g_onset_c` and `enthalpy_j_g` stay `null`; the heat-flow sign convention stays `"unknown"`. Explicit
-baseline/onset/integration is deliberately **not** implemented (requests that send onset windows for DSC are refused).
+Optional **Tg midpoint** (`dsc_midpoint_half_step_height_v1`, results schema `thermal-dsc-window-2`): the user supplies a
+*pre* and a *post* baseline window (pre must end before post starts, in scan order). Each is an OLS line of heat flow vs T.
+The midpoint is the temperature where the measured curve crosses the mean of the two extrapolated baselines (half the
+step height), found by linear interpolation between the two bracketing points, searched between the two windows.
+It is independent of the heat-flow sign convention (the step height keeps its sign). It is refused (`valid=false`, reason, no number) when
+the curve never crosses, crosses more than once, or the step is not larger than 3× the larger baseline residual scatter
+(a plausibility guard, not a standard's criterion). The definition follows the midpoint concept of ASTM E1356 (preview text
+read); its full procedure/calibration is not implemented and ASTM E1356 / ISO 11357-2 conformance is **not** claimed.
+Heating/cooling rate and thermal lag are not corrected; the rate is only recorded.
+Without midpoint windows the output is exactly as before (`t_g_onset_c` and `enthalpy_j_g` stay `null`; sign convention `"unknown"`),
+so older records recompute identically. Onset and enthalpy are still **not** implemented
+(requests that send onset windows for DSC are refused; `midpoint_windows` for DMA is refused).
 
 ## Not done / limitations
 - No time column, frequency or heating-rate metadata is read; unknown metadata stays unknown.
-- No thermal-lag, frequency or rate correction; no automatic Tg for either technique.
+- No thermal-lag, frequency or rate correction; no Tg is chosen automatically (DSC midpoint needs your two baselines; DMA T<sub>α</sub> is only the observed tan δ peak).
 - Strictly one pass per window. DSC windows additionally need temperature *strictly* advancing in the stated direction
   (any repeat or small reversal is refused with its row) because the heat-flow derivative is otherwise meaningless;
   no smoothing or silent row removal is applied.

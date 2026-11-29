@@ -123,7 +123,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   async function analyze(){
     if(!window_||!bound||stale)return;
     await run(async()=>{
-      const onset=dma&&useOnset&&glassy&&transition?{glassy,transition}:null;
+      const onset=useOnset&&glassy&&transition?{glassy,transition}:null;
       const saved=await api<Saved>(base+"/analyses","POST",saveBody(bound,dma,window_,onset,parent,label));
       showRecord(saved);setParent(null);await refresh();
     });
@@ -146,8 +146,9 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       setScanRate(cfg.scan_rate_c_min==null?"":String(cfg.scan_rate_c_min));setThreshold(cfg.reversal_threshold_c);
       pickFile(null);setInputKey(k=>k+1);setLoadedToken(null);
       if(!await load(cfg))return;
-      setWindow(c.window);setGlassy(c.onset_windows?.glassy||null);setTransition(c.onset_windows?.transition||null);
-      setUseOnset(!!c.onset_windows);setParent({id:record.analysis_id,file_id:record.file_id});showRecord(record);
+      const w2=dma?c.onset_windows:c.midpoint_windows&&{glassy:c.midpoint_windows.pre,transition:c.midpoint_windows.post};
+      setWindow(c.window);setGlassy(w2?.glassy||null);setTransition(w2?.transition||null);
+      setUseOnset(!!w2);setParent({id:record.analysis_id,file_id:record.file_id});showRecord(record);
     });
   }
   const t=trace?.trace.temperature_c||[];
@@ -201,7 +202,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
           <option value="row">Row index</option><option value="temperature">Temperature</option></select></label>
         <label className="field">Box-select sets<select value={pick} onChange={e=>setPick(e.target.value as Pick)}>
           <option value="window">Analysis window</option>
-          {dma&&<option value="glassy">Glassy baseline (onset)</option>}{dma&&<option value="transition">Transition tangent (onset)</option>}</select></label>
+          <option value="glassy">{dma?"Glassy baseline (onset)":"Pre-transition baseline (Tg midpoint)"}</option><option value="transition">{dma?"Transition tangent (onset)":"Post-transition baseline (Tg midpoint)"}</option></select></label>
         <button className="subtle" disabled={!selection} onClick={applySelection}>
           Apply selection{selection?` (rows ${selection.row_start}–${selection.row_end})`:""}</button>
         <label className="field">Direction<select value={window_?.direction??"heating"} disabled={!window_}
@@ -215,10 +216,10 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         yaxis:{title:{text:dma?"Raw column values (unit chosen above)":"Heat flow ("+(bound?.heat_flow_unit??heatUnit)+")"},type:dma?"log":"linear"}} as any}
         onSelected={onSelected} onDeselect={()=>setSelection(null)}
         useResizeHandler style={{width:"100%",height:380}} config={{responsive:true,displaylogo:false}}/>
-      <p className="hint">Blue = analysis window{dma?", green = glassy baseline, orange = transition tangent":""}. Raw columns are plotted exactly as stored; unit conversion happens only in the saved analysis.</p>
-      {dma&&<label className="figure-check"><input type="checkbox" checked={useOnset} onChange={e=>setUseOnset(e.target.checked)}/>
-        Also compute the E′ onset from my two windows (glassy rows {glassy?`${glassy.row_start}–${glassy.row_end}`:"–"}, transition rows {transition?`${transition.row_start}–${transition.row_end}`:"–"})</label>}
-      {!dma&&<p className="warning">DSC: only the observed maximum heat-flow slope is reported. Tg, baseline and enthalpy need a validated explicit method and are not computed.</p>}
+      <p className="hint">Blue = analysis window{dma?", green = glassy baseline, orange = transition tangent":", green = pre-transition baseline, orange = post-transition baseline"}. Raw columns are plotted exactly as stored; unit conversion happens only in the saved analysis.</p>
+      <label className="figure-check"><input type="checkbox" checked={useOnset} onChange={e=>setUseOnset(e.target.checked)}/>
+        {dma?"Also compute the E′ onset from my two windows (glassy rows":"Also compute the Tg midpoint from my two baselines (pre rows"} {glassy?`${glassy.row_start}–${glassy.row_end}`:"–"}, {dma?"transition rows":"post rows"} {transition?`${transition.row_start}–${transition.row_end}`:"–"})</label>
+      {!dma&&<p className="warning">DSC: Tg is the half-step-height midpoint between two baselines you select (no onset, no enthalpy). Without both baselines only the maximum heat-flow slope is reported.</p>}
       <div className="controls">
         <label className="field">Label (optional)<input maxLength={120} value={label} onChange={e=>setLabel(e.target.value)}/></label>
         <button className="primary" disabled={busy||stale||!window_||(useOnset&&(!glassy||!transition))} onClick={analyze}>
@@ -229,7 +230,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       <h3>{active.label||"Analysis"} · {r.window.direction} rows {r.window.row_start}–{r.window.row_end} ({r.window.n_points} points, CSV lines {r.window.csv_line_first}–{r.window.csv_line_last})</h3>
       <p className="hint">Record <code>{active.analysis_id}</code>{active.parent_id&&<> · revises <code>{active.parent_id}</code></>} · file SHA-256 <code>{active.source_sha256}</code></p>
       {dma?<>
-        <p className="muted">Observed tan δ peak: {r.tan_delta_peak.temperature_c==null?"not captured (no unique interior maximum)":
+        <p className="muted">T<sub>α</sub> (observed tan δ peak; not Tg): {r.tan_delta_peak.temperature_c==null?"not captured (no unique interior maximum)":
           `${num(r.tan_delta_peak.temperature_c)} °C, tan δ ${num(r.tan_delta_peak.value,3)} at row ${r.tan_delta_peak.row_index} (CSV line ${r.tan_delta_peak.csv_line})`}</p>
         <p className="muted">Observed E″ peak: {r.loss_modulus_peak.temperature_c==null?"not captured":`${num(r.loss_modulus_peak.temperature_c)} °C at row ${r.loss_modulus_peak.row_index}`}</p>
         {r.storage_modulus_onset&&(r.storage_modulus_onset as Onset).valid&&<p className="muted">E′ onset (tangent intersection of your two windows): {num((r.storage_modulus_onset as Onset).onset_temperature_c)} °C ·
@@ -246,6 +247,11 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       </>:<>
         <p className="muted">Largest |dQ/dT| in this window at {num(r.max_abs_heat_flow_slope.temperature_c)} °C (row {r.max_abs_heat_flow_slope.row_index}) — not a Tg.
           Heat-flow sign convention: {r.heat_flow_sign_convention}.</p>
+        {r.dsc_midpoint&&(r.dsc_midpoint.valid
+          ?<p className="muted">Tg (midpoint, half step height): {num(r.dsc_midpoint.midpoint_temperature_c)} °C · step {num(r.dsc_midpoint.step_height,4)} {r.dsc_midpoint.step_height_unit} ·
+            baseline R² {num(r.dsc_midpoint.pre.r_squared,4)} / {num(r.dsc_midpoint.post.r_squared,4)}</p>
+          :<p className="warning">No Tg midpoint reported: {r.dsc_midpoint.reason}</p>)}
+        {r.dsc_midpoint&&<p className="hint">{r.dsc_midpoint.caveat}</p>}
         <Plot data={[{x:r.temperature_c,y:r.heat_flow,name:"Heat flow",type:"scatter",mode:"lines"}] as any}
           layout={{autosize:true,margin:{l:75,r:20,t:20,b:65},xaxis:{title:{text:"Temperature (°C)"}},
             yaxis:{title:{text:"Heat flow ("+r.heat_flow_unit+")"}}} as any}

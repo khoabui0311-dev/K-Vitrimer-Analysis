@@ -24,13 +24,16 @@ export function configFromRecord(rec:{file_id:string;config:Record<string,any>})
 export const keepParent=(parent:Parent|null,cfg:SourceConfig):Parent|null=>
   parent&&parent.file_id===cfg.file_id?parent:null;
 
-/** Payload comes from the bound (plotted) source, never from live form fields. */
+/** Payload comes from the bound (plotted) source, never from live form fields. DMA sends onset windows
+ *  (glassy/transition); DSC sends the same two picks as midpoint baselines (pre/post). */
 export function saveBody(bound:SourceConfig,dma:boolean,window:Window,onset:{glassy:Rows;transition:Rows}|null,
     parent:Parent|null,label:string){
   return {file_id:bound.file_id,columns:bound.columns,reversal_threshold_c:bound.reversal_threshold_c,window,
     modulus_unit:bound.modulus_unit,heat_flow_unit:bound.heat_flow_unit,
     scan_rate_c_min:dma?null:bound.scan_rate_c_min,
-    onset_windows:dma?onset:null,parent_id:parent?parent.id:null,label:label.trim()||null};
+    onset_windows:dma?onset:null,
+    midpoint_windows:!dma&&onset?{pre:onset.glassy,post:onset.transition}:null,
+    parent_id:parent?parent.id:null,label:label.trim()||null};
 }
 
 // --- pending file selection and verification verdicts -----------------------------------------

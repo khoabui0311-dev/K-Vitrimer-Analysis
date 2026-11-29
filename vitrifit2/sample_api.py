@@ -53,6 +53,11 @@ class ThermalOnsetInput(BaseModel):
     transition: ThermalRows
 
 
+class ThermalMidpointInput(BaseModel):
+    pre: ThermalRows
+    post: ThermalRows
+
+
 class ThermalTraceInput(BaseModel):
     file_id: str
     columns: dict[str, str]
@@ -65,6 +70,7 @@ class ThermalWorkspaceInput(ThermalTraceInput):
     heat_flow_unit: str = "mW"
     scan_rate_c_min: float | None = None
     onset_windows: ThermalOnsetInput | None = None
+    midpoint_windows: ThermalMidpointInput | None = None
     parent_id: str | None = None
     label: str | None = Field(default=None, max_length=120)
 
@@ -323,6 +329,7 @@ def thermal_workspace_create(measurement_id: str, body: ThermalWorkspaceInput,
         modulus_unit=body.modulus_unit, heat_flow_unit=body.heat_flow_unit,
         scan_rate_c_min=body.scan_rate_c_min,
         onset_windows=None if body.onset_windows is None else body.onset_windows.model_dump(),
+        midpoint_windows=None if body.midpoint_windows is None else body.midpoint_windows.model_dump(),
         parent_id=body.parent_id, label=body.label)
 
 

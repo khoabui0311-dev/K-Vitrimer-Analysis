@@ -96,6 +96,7 @@ SEGMENTER_VERSION = "turning_point_hysteresis_v1"
 WORKSPACE_ALGORITHM = "thermal_workspace_v1"
 ONSET_METHOD = "storage_modulus_tangent_intersection_v1"
 MIN_WINDOW_POINTS = 4
+MIDPOINT_METHOD = "dsc_midpoint_half_step_height_v1"
 _DIRECTIONS = ("heating", "cooling")
 _MODULUS_SCALES = {"Pa": 1.0, "kPa": 1e3, "MPa": 1e6, "GPa": 1e9}
 
@@ -302,9 +303,84 @@ def analyze_dma_window(temperature_c, storage_modulus, loss_modulus, *, modulus_
     return result
 
 
+def _midpoint(t, q, rows, midpoint_windows, heat_flow_unit):
+    """DSC glass-transition midpoint: temperature at which the measured curve reaches half the
+    step between two linearly extrapolated user-selected baselines (half-step-height)."""
+    if (not isinstance(midpoint_windows, dict)
+            or set(midpoint_windows) != {"pre", "post"}):
+        raise ValueError("Midpoint needs explicit 'pre' and 'post' baseline row windows")
+    spans, idx = {}, {}
+    for name in ("pre", "post"):
+        w = midpoint_windows[name]
+        if not isinstance(w, dict) or set(w) != {"row_start", "row_end"}:
+            raise ValueError(f"Midpoint {name} window needs row_start and row_end")
+        s, e = _row_int(w["row_start"], "row_start"), _row_int(w["row_end"], "row_end")
+        if not (rows[0] <= s < e <= rows[-1]):
+            raise ValueError(f"Midpoint {name} window must lie inside the analysis window")
+        lo, hi = int(np.searchsorted(rows, s)), int(np.searchsorted(rows, e, side="right"))
+        if hi - lo < MIN_WINDOW_POINTS:
+            raise ValueError(f"Midpoint {name} window needs at least {MIN_WINDOW_POINTS} points")
+        spans[name], idx[name] = (s, e), (lo, hi)
+    if not spans["pre"][1] < spans["post"][0]:
+        raise ValueError("The pre-transition baseline must end before the post-transition "
+                         "baseline starts (in scan order); the windows must not overlap")
+    out = {"method": MIDPOINT_METHOD, "valid": False, "midpoint_temperature_c": None,
+           "step_height": None, "step_height_unit": heat_flow_unit, "reason": None,
+           "definition": ("Temperature where the measured heat flow equals the mean of the two "
+                          "linearly extrapolated baselines (half step height)")}
+    fits = {}
+    for name in ("pre", "post"):
+        lo, hi = idx[name]
+        x, y = t[lo:hi], q[lo:hi]
+        slope, intercept, r2 = _fit_line(x, y)
+        sigma = float(np.sqrt(np.sum((y - (intercept + slope * x)) ** 2) / (len(x) - 2)))
+        fits[name] = (slope, intercept, sigma)
+        out[name] = {"row_start": spans[name][0], "row_end": spans[name][1], "n_points": hi - lo,
+                     "slope_per_c": slope, "intercept": intercept, "residual_sigma": sigma,
+                     "r_squared": r2}
+    (m1, b1, s1), (m2, b2, s2) = fits["pre"], fits["post"]
+    lo_r, hi_r = idx["pre"][1] - 1, idx["post"][0]
+    tr, qr = t[lo_r:hi_r + 1], q[lo_r:hi_r + 1]
+    f = qr - 0.5 * ((m1 + m2) * tr + (b1 + b2))
+    nz = np.flatnonzero(f != 0.0)
+    crossings, flat = [], False
+    for i, j in zip(nz[:-1], nz[1:]):
+        if f[i] * f[j] < 0:
+            if j == i + 1:
+                crossings.append((int(i), float(tr[i] + (tr[j] - tr[i]) * f[i] / (f[i] - f[j]))))
+            elif j == i + 2:
+                crossings.append((int(i), float(tr[i + 1])))
+            else:
+                flat = True
+    if flat:
+        out["reason"] = "Heat flow sits exactly on the half-step line for several points; ambiguous"
+    elif not crossings:
+        out["reason"] = ("The measured curve never crosses the half-step-height line between the "
+                         "two baselines; no midpoint reported")
+    elif len(crossings) > 1:
+        out["reason"] = (f"{len(crossings)} crossings of the half-step-height line between the "
+                         "baselines (noise or more than one step); narrow the windows; no midpoint reported")
+    else:
+        k, tm = crossings[0]
+        step = float((m2 - m1) * tm + (b2 - b1))
+        if step == 0.0 or abs(step) <= 3.0 * max(s1, s2):
+            out["reason"] = ("Step height is not above 3x the baseline residual scatter; "
+                             "no resolvable step, no midpoint reported")
+        else:
+            out.update(valid=True, midpoint_temperature_c=tm, step_height=step,
+                       crossing_between_rows=[int(rows[lo_r + k]), int(rows[lo_r + k + 1])],
+                       half_step_value=float(0.5 * ((m1 + m2) * tm + (b1 + b2))))
+    out["caveat"] = ("Depends on the selected baseline windows, heating/cooling rate and thermal lag. "
+                     "Follows the half-step-height midpoint concept of ASTM E1356 (preview text read); "
+                     "its full procedure and calibration are not implemented and conformance to "
+                     "ASTM E1356 or ISO 11357-2 is not claimed.")
+    return out
+
+
 def analyze_dsc_window(temperature_c, heat_flow, *, heat_flow_unit, row_start, row_end,
-                       direction, reversal_threshold_c, scan_rate_c_min=None, csv_lines=None):
-    """Inspect one user-selected DSC window; no Tg, baseline or enthalpy is derived."""
+                       direction, reversal_threshold_c, scan_rate_c_min=None, csv_lines=None,
+                       midpoint_windows=None):
+    """Inspect one DSC window. Tg midpoint only from explicit user baselines; no enthalpy."""
     if heat_flow_unit not in {"mW", "W", "W/g", "mW/mg"}:
         raise ValueError("Explicit supported heat-flow unit required")
     if scan_rate_c_min is not None and (
@@ -329,7 +405,7 @@ def analyze_dsc_window(temperature_c, heat_flow, *, heat_flow_unit, row_start, r
         raise ValueError("DSC heat-flow slope overflow; check units and temperature spacing")
     rows = np.arange(a, stop)
     k = int(np.argmax(np.abs(slope)))
-    return {"schema": "thermal-dsc-window-1",
+    result = {"schema": "thermal-dsc-window-1",
             "window": {"row_start": int(row_start), "row_end": int(row_end), "direction": direction,
                        "n_points": int(stop - a), "csv_line_first": int(lines_all[a]),
                        "csv_line_last": int(lines_all[stop - 1])},
@@ -342,3 +418,10 @@ def analyze_dsc_window(temperature_c, heat_flow, *, heat_flow_unit, row_start, r
             "warning": ("Maximum heat-flow slope is not a validated Tg onset. Tg and enthalpy "
                         "need an explicit baseline, sign convention, sample mass and validated "
                         "transition window; none is assigned automatically.")}
+    if midpoint_windows is not None:
+        result["schema"] = "thermal-dsc-window-2"
+        result["dsc_midpoint"] = _midpoint(tw, qw, rows, midpoint_windows, heat_flow_unit)
+        result["warning"] = ("Maximum heat-flow slope is not a validated Tg onset. The midpoint above "
+                             "comes only from the two baseline windows you selected; enthalpy and "
+                             "onset are not computed and the heat-flow sign convention is unknown.")
+    return result

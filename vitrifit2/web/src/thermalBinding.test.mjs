@@ -31,6 +31,9 @@ test("DMA never sends a scan rate and DSC never sends onset windows",()=>{
   assert.equal(d.scan_rate_c_min,null);assert.deepEqual(d.onset_windows,onset);
   const s=saveBody({...dma,scan_rate_c_min:10},false,win,onset,null,"");
   assert.equal(s.scan_rate_c_min,10);assert.equal(s.onset_windows,null);
+  assert.deepEqual(s.midpoint_windows,{pre:onset.glassy,post:onset.transition});   // DSC: same two picks = pre/post baselines
+  assert.equal(d.midpoint_windows,null);
+  assert.equal(saveBody({...dma,scan_rate_c_min:10},false,win,null,null,"").midpoint_windows,null);
 });
 test("a stored record restores file, mapping, units, rate and threshold exactly",()=>{
   const dsc=configFromRecord({file_id:"f9",config:{columns:{temperature_c:"T",heat_flow:"q"},reversal_threshold_c:2,

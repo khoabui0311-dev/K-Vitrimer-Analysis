@@ -62,3 +62,29 @@ def test_workspace_http_flow_immutability_and_legacy_endpoints(tmp_path, monkeyp
     assert client.post(base + "/trace", json={"file_id": "missing", "columns": COLS, "reversal_threshold_c": 5}).status_code == 404
     assert client.get("/api/v2/thermal/workspace/analyses/missing").status_code == 404
     assert len(client.get(base + "/analyses").json()) == 2
+
+
+def test_dsc_midpoint_http_flow_and_scope(tmp_path, monkeypatch):
+    monkeypatch.setenv("VITRIFIT2_DATA_DIR", str(tmp_path / "workspace"))
+    client = TestClient(app)
+    mid = _measurement(client, "DSC", "calorimetry")
+    base = f"/api/v2/measurements/{mid}/thermal/workspace"
+    t = np.arange(20.0, 140.0)
+    q = (1.0 + 0.002 * t) + ((1.6 - 0.001 * t) - (1.0 + 0.002 * t)) / (1 + np.exp(-(t - 78.3) / 2.0))
+    raw = ("T,q\n" + "\n".join(f"{float(a)!r},{float(b)!r}" for a, b in zip(t, q)) + "\n").encode()
+    file_id = client.post(base + "/files", files={"file": ("dsc.csv", raw, "text/csv")}).json()["file_id"]
+    body = {"file_id": file_id, "columns": {"temperature_c": "T", "heat_flow": "q"}, "reversal_threshold_c": 5,
+            "heat_flow_unit": "mW", "scan_rate_c_min": 10,
+            "window": {"row_start": 0, "row_end": 119, "direction": "heating"},
+            "midpoint_windows": {"pre": {"row_start": 0, "row_end": 29}, "post": {"row_start": 90, "row_end": 119}}}
+    res = client.post(base + "/analyses", json=body)
+    assert res.status_code == 201, res.text
+    rec = res.json()
+    assert rec["results"]["dsc_midpoint"]["valid"] is True
+    assert abs(rec["results"]["dsc_midpoint"]["midpoint_temperature_c"] - 78.3) < 0.05
+    assert client.get(f"/api/v2/thermal/workspace/analyses/{rec['analysis_id']}/verify").json()["reproduced"] is True
+    bad = {**body, "midpoint_windows": {"pre": {"row_start": 0.5, "row_end": 29}, "post": body["midpoint_windows"]["post"]}}
+    assert client.post(base + "/analyses", json=bad).status_code == 422          # float row ids are rejected
+    swapped = {**body, "midpoint_windows": {"pre": body["midpoint_windows"]["post"], "post": body["midpoint_windows"]["pre"]}}
+    assert client.post(base + "/analyses", json=swapped).status_code == 422      # pre must precede post
+    assert len(client.get(base + "/analyses").json()) == 1
