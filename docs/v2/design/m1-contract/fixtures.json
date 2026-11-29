@@ -2,7 +2,7 @@
   "note": "Synthetic records, artificial digest placeholders; no runtime records or real data",
   "records": {
     "dsc_a": {
-      "schema_version": "m1_scalar_quantity_proposal_v2",
+      "schema_version": "m1_scalar_quantity_proposal_v3",
       "quantity_id": "dsc-a",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_a",
@@ -75,7 +75,9 @@
             "csv_lines": [
               12,
               13
-            ]
+            ],
+            "mode": "bracket_interpolated",
+            "observed_row": null
           },
           "parent_record_id": null,
           "config_sha256": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
@@ -84,7 +86,7 @@
       "review_evidence_id": "synthetic-review-dsc_a"
     },
     "dsc_b": {
-      "schema_version": "m1_scalar_quantity_proposal_v2",
+      "schema_version": "m1_scalar_quantity_proposal_v3",
       "quantity_id": "dsc-b",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_b",
@@ -153,12 +155,14 @@
             "row_start": 9,
             "row_end": 11,
             "csv_line_first": 11,
-            "csv_line_last": 13,
+            "csv_line_last": 14,
             "csv_lines": [
               11,
-              12,
-              13
-            ]
+              13,
+              14
+            ],
+            "mode": "observed_row",
+            "observed_row": 10
           },
           "parent_record_id": null,
           "config_sha256": "b489961930980cb1b23e78f51d525767703ce5004814f23c7d1448f0419fabd0"
@@ -167,7 +171,7 @@
       "review_evidence_id": "synthetic-review-dsc_b"
     },
     "dma_a": {
-      "schema_version": "m1_scalar_quantity_proposal_v2",
+      "schema_version": "m1_scalar_quantity_proposal_v3",
       "quantity_id": "dma-a",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_a",
@@ -253,7 +257,9 @@
             "csv_line_last": 9,
             "csv_lines": [
               9
-            ]
+            ],
+            "mode": "observed_row",
+            "observed_row": 6
           },
           "parent_record_id": null,
           "config_sha256": "327d0695147576d6081fc21c8eaee0530654ce3c2c4ec00493d153a2b8d79cd5"
@@ -262,7 +268,7 @@
       "review_evidence_id": "synthetic-review-dma_a"
     },
     "dma_b": {
-      "schema_version": "m1_scalar_quantity_proposal_v2",
+      "schema_version": "m1_scalar_quantity_proposal_v3",
       "quantity_id": "dma-b",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_b",
@@ -348,7 +354,9 @@
             "csv_line_last": 8,
             "csv_lines": [
               8
-            ]
+            ],
+            "mode": "observed_row",
+            "observed_row": 6
           },
           "parent_record_id": null,
           "config_sha256": "760b8bc2082cb33ff290a33ae7d558c7fea76a1b2446604ce645628152dab082"
@@ -357,7 +365,7 @@
       "review_evidence_id": "synthetic-review-dma_b"
     },
     "dsc_invalid": {
-      "schema_version": "m1_scalar_quantity_proposal_v2",
+      "schema_version": "m1_scalar_quantity_proposal_v3",
       "quantity_id": "dsc-invalid",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_b",
@@ -431,7 +439,9 @@
               11,
               12,
               13
-            ]
+            ],
+            "mode": "analysis_window",
+            "observed_row": null
           },
           "parent_record_id": null,
           "config_sha256": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
@@ -440,7 +450,7 @@
       "review_evidence_id": "synthetic-review-dsc_invalid"
     },
     "legacy": {
-      "schema_version": "m1_scalar_quantity_proposal_v2",
+      "schema_version": "m1_scalar_quantity_proposal_v3",
       "quantity_id": "legacy-dsc",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_b",
@@ -474,7 +484,9 @@
             "row_end": null,
             "csv_line_first": null,
             "csv_line_last": null,
-            "csv_lines": null
+            "csv_lines": null,
+            "mode": "unknown",
+            "observed_row": null
           },
           "parent_record_id": null,
           "config_sha256": null
@@ -483,7 +495,7 @@
       "review_evidence_id": "synthetic-review-legacy"
     },
     "dsc_c": {
-      "schema_version": "m1_scalar_quantity_proposal_v2",
+      "schema_version": "m1_scalar_quantity_proposal_v3",
       "quantity_id": "dsc-c",
       "sample_id": "synthetic_sample",
       "specimen_id": "film_c",
@@ -557,13 +569,184 @@
               11,
               12,
               13
-            ]
+            ],
+            "mode": "observed_row",
+            "observed_row": 10
           },
           "parent_record_id": null,
           "config_sha256": "95401cf76b3907ecb3980296cd75545c024a86913abacc60d9ab2f2906e47e3b"
         }
       ],
       "review_evidence_id": "synthetic-review-dsc_c"
+    },
+    "dsc_window1": {
+      "schema_version": "m1_scalar_quantity_proposal_v3",
+      "quantity_id": "dsc-window-1",
+      "sample_id": "synthetic_sample",
+      "specimen_id": "film_b",
+      "scope": "specimen",
+      "technique_id": "dsc",
+      "method_id": "calorimetry",
+      "definition_id": "dsc_midpoint_half_step_height_v1",
+      "algorithm_version": "thermal_workspace_v1",
+      "value": null,
+      "unit": "degC",
+      "availability": "not_applicable",
+      "reason_code": "midpoint_not_computed",
+      "review_state": "unreviewed",
+      "integrity_status": "verified",
+      "conditions": {
+        "scan_rate": {
+          "status": "recorded",
+          "value": 10,
+          "unit": "degC/min",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
+        },
+        "scan_direction": {
+          "status": "recorded",
+          "value": "heating",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
+        },
+        "heating_cycle": {
+          "status": "recorded",
+          "value": 2,
+          "unit": "index",
+          "provenance": "operator_confirmed",
+          "evidence_ref": "synthetic-condition-dsc_invalid-heating_cycle"
+        },
+        "input_temperature_unit": {
+          "status": "recorded",
+          "value": "C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
+        },
+        "temperature_conversion": {
+          "status": "recorded",
+          "value": "identity_C",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
+        }
+      },
+      "sources": [
+        {
+          "record_kind": "thermal_workspace_analysis",
+          "record_id": "dsc_window1",
+          "revision_id": null,
+          "snapshot_sha256": null,
+          "sample_id": "synthetic_sample",
+          "specimen_id": "film_b",
+          "measurement_id": "measurement_dsc_b",
+          "file_id": "file_dsc_b",
+          "raw_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "locator": {
+            "kind": "csv_data_rows",
+            "sheet": null,
+            "row_start": 9,
+            "row_end": 11,
+            "csv_line_first": 11,
+            "csv_line_last": 13,
+            "csv_lines": [
+              11,
+              12,
+              13
+            ],
+            "mode": "analysis_window",
+            "observed_row": null
+          },
+          "parent_record_id": null,
+          "config_sha256": "51ca5555d66765b8c0f88a27b6887f0bf184c35b2136680dc3ff8a772dc471c8"
+        }
+      ],
+      "review_evidence_id": null
+    },
+    "dsc_unknown_conditions": {
+      "schema_version": "m1_scalar_quantity_proposal_v3",
+      "quantity_id": "dsc-legacy-unit",
+      "sample_id": "synthetic_sample",
+      "specimen_id": "film_a",
+      "scope": "specimen",
+      "technique_id": "dsc",
+      "method_id": "calorimetry",
+      "definition_id": "dsc_midpoint_half_step_height_v1",
+      "algorithm_version": "thermal_workspace_v1",
+      "value": 70.66666666666667,
+      "unit": "degC",
+      "availability": "available",
+      "reason_code": null,
+      "review_state": "unreviewed",
+      "integrity_status": "verified",
+      "conditions": {
+        "scan_rate": {
+          "status": "unknown",
+          "value": null,
+          "unit": null,
+          "provenance": "unknown",
+          "evidence_ref": null
+        },
+        "scan_direction": {
+          "status": "recorded",
+          "value": "heating",
+          "unit": "enum",
+          "provenance": "pinned_analysis_config",
+          "evidence_ref": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
+        },
+        "heating_cycle": {
+          "status": "unknown",
+          "value": null,
+          "unit": null,
+          "provenance": "unknown",
+          "evidence_ref": null
+        },
+        "input_temperature_unit": {
+          "status": "unknown",
+          "value": null,
+          "unit": null,
+          "provenance": "unknown",
+          "evidence_ref": null
+        },
+        "temperature_conversion": {
+          "status": "unknown",
+          "value": null,
+          "unit": null,
+          "provenance": "unknown",
+          "evidence_ref": null
+        }
+      },
+      "sources": [
+        {
+          "record_kind": "thermal_workspace_analysis",
+          "record_id": "dsc_a",
+          "revision_id": null,
+          "snapshot_sha256": null,
+          "sample_id": "synthetic_sample",
+          "specimen_id": "film_a",
+          "measurement_id": "measurement_dsc_a",
+          "file_id": "file_dsc_a",
+          "raw_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "locator": {
+            "kind": "csv_data_rows",
+            "sheet": null,
+            "row_start": 10,
+            "row_end": 11,
+            "csv_line_first": 12,
+            "csv_line_last": 13,
+            "csv_lines": [
+              12,
+              13
+            ],
+            "mode": "bracket_interpolated",
+            "observed_row": null
+          },
+          "parent_record_id": null,
+          "config_sha256": "e5fc2d2896381a4af3a5e704cb6416eaf42116d479cce3f507f9ed534dfa76d5"
+        }
+      ],
+      "review_evidence_id": null
     }
   },
   "pairs": [
@@ -917,6 +1100,21 @@
         "sources.0.locator.csv_line_last": 20
       },
       "expected": "ELIGIBLE_FOR_EXPLICIT_GROUP_REVIEW"
+    },
+    {
+      "id": "window1-not-midpoint",
+      "a": "dsc_a",
+      "b": "dsc_window1",
+      "expected": "UNAVAILABLE_RESULT"
+    },
+    {
+      "id": "second-vs-third-heating",
+      "a": "dsc_a",
+      "b": "dsc_b",
+      "b_updates": {
+        "conditions.heating_cycle.value": 3
+      },
+      "expected": "CONDITION_MISMATCH:heating_cycle"
     }
   ],
   "invalid_records": [
@@ -1061,7 +1259,9 @@
           "row_end": null,
           "csv_line_first": null,
           "csv_line_last": null,
-          "csv_lines": null
+          "csv_lines": null,
+          "mode": "unknown",
+          "observed_row": null
         }
       }
     },
@@ -1155,6 +1355,58 @@
       "record": "dsc_a",
       "updates": {
         "conditions.heating_cycle.value": true
+      }
+    },
+    {
+      "id": "dsc-observed-row-missing",
+      "record": "dsc_b",
+      "updates": {
+        "sources.0.locator.observed_row": null
+      }
+    },
+    {
+      "id": "dsc-observed-row-not-middle",
+      "record": "dsc_b",
+      "updates": {
+        "sources.0.locator.observed_row": 9
+      }
+    },
+    {
+      "id": "dsc-bracket-with-observed",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.locator.observed_row": 10
+      }
+    },
+    {
+      "id": "dsc-bracket-three-rows",
+      "record": "dsc_b",
+      "updates": {
+        "sources.0.locator.mode": "bracket_interpolated",
+        "sources.0.locator.observed_row": null
+      }
+    },
+    {
+      "id": "dma-bracket-not-peak",
+      "record": "dma_a",
+      "updates": {
+        "sources.0.locator.mode": "bracket_interpolated",
+        "sources.0.locator.observed_row": null
+      }
+    },
+    {
+      "id": "available-window-not-locator",
+      "record": "dsc_a",
+      "updates": {
+        "sources.0.locator.mode": "analysis_window"
+      }
+    },
+    {
+      "id": "legacy-fabricated-observed-row",
+      "record": "legacy",
+      "updates": {
+        "sources.0.locator.mode": "observed_row",
+        "sources.0.locator.observed_row": 1
       }
     }
   ],

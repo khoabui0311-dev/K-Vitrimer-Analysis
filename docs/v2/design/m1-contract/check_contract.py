@@ -27,10 +27,15 @@ Draft202012Validator.check_schema(SCHEMA)
 VALIDATOR = Draft202012Validator(SCHEMA)
 CATALOG = strict_json("definition-catalog.json")["definitions"]
 UNIT_CONVERSIONS = {"C": "identity_C", "K": "K_to_C_subtract_273.15"}
-CONFIG_KEYS = {
-    "dsc": {"scan_direction", "scan_rate", "input_temperature_unit", "temperature_conversion"},
-    "dma": {"scan_direction", "input_temperature_unit", "temperature_conversion"},
+# Actual persistence paths, not projection aliases. Unit fields are only
+# present on temperature-unit proposal branches, not integrated #26.
+CONFIG_PATHS = {
+    "dsc": {"scan_direction": ("window", "direction"), "scan_rate": ("scan_rate_c_min",),
+            "input_temperature_unit": ("temperature_unit",), "temperature_conversion": ("temperature_conversion",)},
+    "dma": {"scan_direction": ("window", "direction"),
+            "input_temperature_unit": ("temperature_unit",), "temperature_conversion": ("temperature_conversion",)},
 }
+CONFIG_KEYS = {technique: set(paths) for technique, paths in CONFIG_PATHS.items()}
 
 
 def quantity_identity(record):
@@ -93,6 +98,28 @@ def validate(record):
                     or lines[0] != loc["csv_line_first"] or lines[-1] != loc["csv_line_last"]
                     or any(b <= a for a, b in zip(lines, lines[1:]))):
                 raise ValueError("CSV row/physical-line map mismatch")
+            mode, observed = loc["mode"], loc["observed_row"]
+            start, end = loc["row_start"], loc["row_end"]
+            if mode == "observed_row":
+                if d["technique_id"] == "dsc" and source["record_kind"] == "thermal_workspace_analysis":
+                    if end != start + 2 or observed != start + 1:
+                        raise ValueError("Observed DSC midpoint needs its exact middle row and two neighbours")
+                elif end != start or observed != start:
+                    raise ValueError("Observed peak needs exactly its observed row")
+            elif mode == "bracket_interpolated":
+                if d["technique_id"] != "dsc" or end != start + 1 or observed is not None:
+                    raise ValueError("Interpolated DSC midpoint needs adjacent bracket rows and no observed row")
+            elif mode in ("analysis_window", "range"):
+                if observed is not None:
+                    raise ValueError("A range cannot claim an observed row")
+            else:
+                raise ValueError("Unknown CSV locator mode")
+            if source["record_kind"] == "thermal_workspace_analysis" and record["availability"] == "available":
+                if mode not in ("observed_row", "bracket_interpolated"):
+                    raise ValueError("Available scalar needs its exact result selector")
+        elif loc["observed_row"] is not None or loc["mode"] != (
+                "unknown" if loc["kind"] == "legacy_unknown" else "range"):
+            raise ValueError("Non-CSV locator cannot claim an observed CSV row")
     if record["value"] is not None and not math.isfinite(record["value"]):
         raise ValueError("Non-finite quantity")
     for key, entry in record["conditions"].items():

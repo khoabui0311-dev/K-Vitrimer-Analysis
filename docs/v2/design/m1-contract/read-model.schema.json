@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schema_version", "quantity_id", "sample_id", "specimen_id", "scope", "technique_id", "method_id", "definition_id", "algorithm_version", "value", "unit", "availability", "reason_code", "review_state", "review_evidence_id", "integrity_status", "conditions", "sources"],
   "properties": {
-    "schema_version": {"const": "m1_scalar_quantity_proposal_v2"},
+    "schema_version": {"const": "m1_scalar_quantity_proposal_v3"},
     "quantity_id": {"type": "string", "minLength": 1},
     "sample_id": {"type": "string", "minLength": 1},
     "specimen_id": {"type": ["string", "null"], "minLength": 1},
@@ -75,9 +75,11 @@
     },
     "locator": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "sheet", "row_start", "row_end", "csv_line_first", "csv_line_last", "csv_lines"],
+      "required": ["kind", "sheet", "row_start", "row_end", "csv_line_first", "csv_line_last", "csv_lines", "mode", "observed_row"],
       "properties": {
         "kind": {"enum": ["csv_data_rows", "workbook_rows", "legacy_unknown"]},
+        "mode": {"enum": ["observed_row", "bracket_interpolated", "analysis_window", "range", "unknown"]},
+        "observed_row": {"type": ["integer", "null"], "minimum": 0},
         "sheet": {"type": ["string", "null"]},
         "row_start": {"type": ["integer", "null"], "minimum": 0},
         "row_end": {"type": ["integer", "null"], "minimum": 0},
