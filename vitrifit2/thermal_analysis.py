@@ -241,6 +241,8 @@ def _onset(t, ep, rows, onset_windows, a, thr):
     (m1, b1, lo1, hi1, c1), (m2, b2, lo2, hi2, c2) = lines["glassy"], lines["transition"]
     if c1 >= c2:
         out["reason"] = "Glassy window must lie at lower temperature than the transition window"
+    elif not m2 < 0:
+        out["reason"] = "Transition tangent does not decrease with temperature (E' must fall through the transition)"
     elif not m2 < m1:
         out["reason"] = "Transition tangent is not steeper (more negative) than the glassy baseline"
     else:
@@ -316,8 +318,12 @@ def analyze_dsc_window(temperature_c, heat_flow, *, heat_flow_unit, row_start, r
     lines_all = np.arange(2, len(t) + 2) if csv_lines is None else np.asarray(csv_lines, dtype=int)
     a, stop = _window_slice(t, row_start, row_end, direction, thr)
     tw, qw = t[a:stop], q[a:stop]
-    if np.any(np.diff(tw) == 0):
-        raise ValueError("Repeated temperatures inside the window; shorten it to exclude isothermal rows")
+    step = np.diff(tw) * (1.0 if direction == "heating" else -1.0)
+    if np.any(step <= 0):
+        row = row_start + 1 + int(np.argmax(step <= 0))
+        raise ValueError(
+            f"DSC windows need temperature strictly advancing in the {direction} direction; "
+            f"repeat or reversal at row {row}. Narrow the window (no smoothing or row removal is applied)")
     slope = np.gradient(qw, tw)
     if not np.all(np.isfinite(slope)):
         raise ValueError("DSC heat-flow slope overflow; check units and temperature spacing")

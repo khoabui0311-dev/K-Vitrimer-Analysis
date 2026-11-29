@@ -190,7 +190,7 @@ def test_dsc_window_assigns_no_tg_and_keeps_legacy_slope_location():
     assert new["max_abs_heat_flow_slope"]["temperature_c"] == legacy["max_abs_heat_flow_slope_temperature_c"]
     assert new["t_g_onset_c"] is None and new["enthalpy_j_g"] is None
     assert new["heat_flow_sign_convention"] == "unknown"
-    with pytest.raises(ValueError, match="Repeated temperatures"):
+    with pytest.raises(ValueError, match="strictly advancing in the heating direction; repeat or reversal at row 2"):
         analyze_dsc_window([20, 30, 30, 40, 50, 60], [1] * 6, heat_flow_unit="mW", row_start=0, row_end=5,
                            direction="heating", reversal_threshold_c=5)
     with pytest.raises(ValueError, match="unit"):
@@ -342,3 +342,34 @@ def test_dsc_workspace_roundtrip_and_backup_restore(lab):
     restored = VitriFitStore(tmp / "restored")
     assert get_thermal_workspace_analysis(restored, a["analysis_id"]) == a
     assert verify_thermal_workspace_analysis(restored, a["analysis_id"])["reproduced"] is True
+
+
+# --------------------------------------------- regressions from Codex review of f31d428
+def test_onset_rejects_positive_slope_transition_even_if_steeper_than_baseline():
+    t = np.arange(8.0)
+    ep = 10 ** np.concatenate([2 + 0.2 * t[:4], 2.35 + 0.1 * t[4:]])      # both slopes positive
+    o = analyze_dma_window(t, ep, ep * .1, modulus_unit="Pa", row_start=0, row_end=7, direction="heating",
+                           reversal_threshold_c=1,
+                           onset_windows={"glassy": {"row_start": 0, "row_end": 3},
+                                          "transition": {"row_start": 4, "row_end": 7}})["storage_modulus_onset"]
+    assert o["valid"] is False and o["onset_temperature_c"] is None and "must fall" in o["reason"]
+    # A genuinely falling transition on the same geometry is still accepted.
+    ep2 = 10 ** np.concatenate([2 - 0.01 * t[:4], 2 - 0.03 - 0.5 * (t[4:] - 3)])
+    ok = analyze_dma_window(t, ep2, ep2 * .1, modulus_unit="Pa", row_start=0, row_end=7, direction="heating",
+                            reversal_threshold_c=1,
+                            onset_windows={"glassy": {"row_start": 0, "row_end": 3},
+                                           "transition": {"row_start": 4, "row_end": 7}})["storage_modulus_onset"]
+    assert ok["valid"] is True and 2.9 < ok["onset_temperature_c"] < 3.1
+
+
+def test_dsc_window_rejects_non_strict_temperature_in_both_directions_without_spurious_slopes():
+    q = [0, 1, 1.1, 2, 3, 4]
+    kw = dict(heat_flow_unit="mW", row_start=0, row_end=5, reversal_threshold_c=.5)
+    with pytest.raises(ValueError, match="heating direction; repeat or reversal at row 2"):
+        analyze_dsc_window([0, 1, 0.9999, 2, 3, 4], q, direction="heating", **kw)     # small reversal (< threshold)
+    with pytest.raises(ValueError, match="cooling direction; repeat or reversal at row 2"):
+        analyze_dsc_window([4, 3, 3.0001, 2, 1, 0], q, direction="cooling", **kw)
+    with pytest.raises(ValueError, match="repeat or reversal at row 3"):
+        analyze_dsc_window([0, 1, 2, 2, 3, 4], q, direction="heating", **kw)           # exact repeat
+    ok = analyze_dsc_window([0, 1, 2, 3, 4, 5], q, direction="heating", **kw)         # strict -> accepted
+    assert ok["max_abs_heat_flow_slope"]["temperature_c"] in (0, 1, 2, 3, 4, 5)

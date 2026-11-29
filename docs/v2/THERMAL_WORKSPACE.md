@@ -23,8 +23,8 @@ tan δ = E″/E′, *observed* tan δ and E″ peaks (reported only if unique an
 
 Optional **E′ onset** (`storage_modulus_tangent_intersection_v1`): the user supplies a glassy window and a
 transition window; each is an ordinary-least-squares line of log10(E′/Pa) vs T; the onset is their intersection.
-It is reported only if the glassy window is at lower temperature, the transition line is steeper (more negative),
-and the intersection lies inside the temperature range spanned by the two windows; otherwise `valid=false`
+It is reported only if the glassy window is at lower temperature, the transition slope is negative (E′ falls) and steeper
+than the glassy slope, and the intersection lies inside the temperature range spanned by the two windows; otherwise `valid=false`
 with a reason and no number. It is an operational candidate, not a validated Tg: it depends on the windows,
 frequency, heating rate and thermal lag.
 
@@ -35,9 +35,19 @@ baseline/onset/integration is deliberately **not** implemented (requests that se
 ## Not done / limitations
 - No time column, frequency or heating-rate metadata is read; unknown metadata stays unknown.
 - No thermal-lag, frequency or rate correction; no automatic Tg for either technique.
-- Strictly one pass per window; a repeated temperature inside a DSC window is refused rather than interpolated.
+- Strictly one pass per window. DSC windows additionally need temperature *strictly* advancing in the stated direction
+  (any repeat or small reversal is refused with its row) because the heat-flow derivative is otherwise meaningless;
+  no smoothing or silent row removal is applied.
 - Original-file integrity is rechecked on every read; algorithm/numpy versions are stored in each record's config.
 
 ## API (all under `/api/v2`)
 `POST /measurements/{id}/thermal/workspace/files`, `POST …/workspace/trace`, `POST …/workspace/analyses`,
 `GET …/workspace/analyses`, `GET /thermal/workspace/analyses/{id}`, `GET /thermal/workspace/analyses/{id}/verify`.
+
+## UI source binding
+The plot, the column mapping, units, scan rate and threshold are bound together when a trace loads successfully
+(`thermalBinding.ts`). A failed load clears the old trace/window; changing any setting after plotting marks the plot
+stale and disables saving until the user replots and re-confirms the window. The save payload is always built from the
+bound source, never from live form fields. "Start a revision" first restores the stored file, mapping, units, rate and
+threshold and loads that trace; the parent link survives only for the same raw file. Pure-logic tests:
+`node --test vitrifit2/web/src/thermalBinding.test.mjs` (not wired into CI by this PR).
