@@ -9,23 +9,21 @@ from __future__ import annotations
 import csv
 import io
 import math
-import warnings
 
 import numpy as np
 import scipy
 import sklearn
-from sklearn.exceptions import ConvergenceWarning
-from threadpoolctl import threadpool_limits
 
 from can_relax.core.kinetic_inputs import kinetic_inputs
 from can_relax.core.models import TAU_INDICES
-from can_relax.core.spectrum import SpectrumAnalyzer
 from can_relax.core.tts import TTSEngine
 from can_relax.io.analysis_report import PARAMETERS, plain
 from can_relax.version import VERSION
+from .spectrum_solver import SOLVER_ID, solve_spectrum
 
 MAX_CURVES = 40
 MAX_POINTS = 20_000
+MAX_TTS_TOTAL_POINTS = 100_000
 MIN_POINTS = 8
 
 
@@ -98,7 +96,14 @@ def build_tts(store, run_ids, reference_run_id, normalization="observed"):
         raise ValueError("Select an explicit reference from the chosen fits")
     if normalization not in ("observed", "absolute"):
         raise ValueError("Use observed-reference normalization or absolute modulus")
-    inputs = [_source(store, i) for i in run_ids]
+    inputs = []
+    total = 0
+    for run_id in run_ids:
+        item = _source(store, run_id)
+        total += len(item[2])
+        if total > MAX_TTS_TOTAL_POINTS:
+            raise ValueError(f"TTS exceeds {MAX_TTS_TOTAL_POINTS:,} retained points per session; select fewer curves. No points were discarded.")
+        inputs.append(item)
     runs = [item[0] for item in inputs]
     if len({r["sample_id"] for r in runs}) != 1:
         raise ValueError("TTS requires one sample; do not combine materials")
@@ -204,41 +209,30 @@ def build_spectrum(store, run_id, modes=50, alpha=0.1, subtract_tail=False):
     if not math.isfinite(alpha) or not 1e-6 <= alpha <= 100:
         raise ValueError("Choose regularization alpha between 1e-6 and 100")
     _, meta, t, g, indices = _source(store, run_id)
-    if t[t>0].min()/2 <= 0 or not math.isfinite(float(t.max())*5):
-        raise ValueError("Spectrum tau grid exceeds numerical range")
-    analyzer = SpectrumAnalyzer()
-    try:
-        with warnings.catch_warnings(), threadpool_limits(limits=1):
-            warnings.simplefilter("error", ConvergenceWarning)
-            tau, weights = analyzer.compute_continuous_spectrum(
-                t, g, num_modes=modes, alpha=alpha, optimize_alpha=False,
-                subtract_G_eq=subtract_tail)
-    except ConvergenceWarning as exc:
-        raise ValueError("Spectrum solver did not converge; inspect data or increase alpha") from exc
-    reconstruction = analyzer.last_reconstruction
-    if (not np.all(np.isfinite(tau)) or np.any(tau <= 0)
-            or not np.all(np.isfinite(weights)) or np.any(weights < 0)
-            or not np.all(np.isfinite(reconstruction))
-            or not math.isfinite(analyzer.last_relative_rmse)):
-        raise ValueError("Spectrum fit exceeds numerical range")
+    solved = solve_spectrum(t, g, modes, alpha, subtract_tail)
+    tau, weights, reconstruction = solved["tau_s"], solved["weights"], solved["reconstruction"]
     residual = g - reconstruction
-    total = float(np.sum(weights))
+    with np.errstate(over="ignore", invalid="ignore"):
+        total = float(np.sum(weights))
     if not np.all(np.isfinite(residual)) or not math.isfinite(total):
         raise ValueError("Spectrum total exceeds numerical range")
     return plain({"schema": "v2-spectrum-1", "engine": _engine(), "sources": [meta],
                   "settings": {"modes": modes, "alpha": alpha, "subtract_tail": subtract_tail,
-                               "method": "nonnegative ridge on discrete exponential weights"},
+                               "method": "nonnegative ridge on discrete exponential weights",
+                               "solver": SOLVER_ID},
+                  "solver_diagnostics": solved["diagnostics"],
                   "tau_s": tau, "modal_weights_mpa": weights, "time_s": t,
                   "observed_mpa": g, "reconstructed_mpa": reconstruction,
                   "retained_row_indices": indices, "residual_mpa": residual,
-                  "estimated_plateau_mpa": analyzer.last_G_eq,
-                  "relative_rmse": analyzer.last_relative_rmse,
+                  "estimated_plateau_mpa": solved["estimated_plateau"],
+                  "relative_rmse": solved["relative_rmse"],
                   "total_modal_weight_mpa": total,
-                  "weighted_geometric_tau_s": analyzer.get_weighted_avg_tau(tau, weights) if total > 0 else None,
+                  "weighted_geometric_tau_s": float(10**np.average(np.log10(tau), weights=weights/total)) if total > 0 else None,
                   "within_observed_time_window": (tau >= t[t>0].min()) & (tau <= t.max()),
                   "limitations": ["Discrete modal weights (MPa), not density per log-time bin.",
                                   "Regularized inverse problem; peaks and out-of-window bins are not proof of distinct molecular processes.",
                                   "Tail subtraction, if selected, is a heuristic, not proof of equilibrium; alpha and grid choice influence the distribution.",
+                                  "Ridge uses the unscaled observation-count loss; identical alpha is not directly comparable across unequal sampling density or point count.",
                                   "Uses measured absolute modulus and original elapsed time, independent of the saved fit parameters."]})
 
 

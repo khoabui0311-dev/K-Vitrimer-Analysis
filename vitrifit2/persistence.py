@@ -136,6 +136,9 @@ class VitriFitStore:
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, settings_json TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS figure_layout_templates (
+                id TEXT PRIMARY KEY,name TEXT NOT NULL,design_json TEXT NOT NULL,created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS figure_compositions (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, design_json TEXT NOT NULL,
                 provenance_json TEXT NOT NULL, created_at TEXT NOT NULL
@@ -149,6 +152,11 @@ class VitriFitStore:
                 figure_id TEXT NOT NULL REFERENCES figure_compositions(id),
                 session_id TEXT NOT NULL REFERENCES advanced_relaxation(id),
                 PRIMARY KEY(figure_id, session_id)
+            );
+            CREATE TABLE IF NOT EXISTS figure_composition_measurements (
+                figure_id TEXT NOT NULL REFERENCES figure_compositions(id),
+                analysis_id TEXT NOT NULL REFERENCES v2_measurement_analyses(id),
+                PRIMARY KEY(figure_id, analysis_id)
             );
             CREATE TABLE IF NOT EXISTS saved_figures (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL,
@@ -556,6 +564,29 @@ class VitriFitStore:
                     "overrides": json.loads(row["overrides_json"]),
                     "composition": composition}
 
+    def save_figure_template(self, name: str, design: dict) -> dict:
+        """Save a reusable source-free layout; validate again at persistence boundary."""
+        from .figure_composer import normalize_design
+        if not isinstance(name,str) or not name.strip() or len(name)>200:
+            raise ValueError("Choose a template name up to 200 characters")
+        clean = normalize_design(design, template=True)
+        key,timestamp = _id(),_now()
+        with self._db() as db:
+            db.execute("INSERT INTO figure_layout_templates VALUES (?,?,?,?)",
+                       (key,name.strip(),_json(clean),timestamp))
+        return self.get_figure_template(key)
+
+    def get_figure_template(self, key: str) -> dict:
+        with self._db() as db:
+            row = self._require(db,"figure_layout_templates",key)
+            return {"id":key,"name":row["name"],"created_at":row["created_at"],
+                    "design":json.loads(row["design_json"])}
+
+    def list_figure_templates(self) -> list[dict]:
+        with self._db() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,name,created_at FROM figure_layout_templates ORDER BY created_at DESC,id DESC")]
+
     def save_figure_composition(self, name: str, design: dict, provenance: dict) -> dict:
         """Freeze a validated composition and retain foreign-key provenance."""
         if not name.strip():
@@ -568,6 +599,8 @@ class VitriFitStore:
                 db.execute("INSERT INTO figure_composition_runs VALUES (?,?)", (key, run_id))
             for session_id in sorted(set(provenance["session_ids"])):
                 db.execute("INSERT INTO figure_composition_sessions VALUES (?,?)", (key, session_id))
+            for analysis_id in sorted(set(provenance.get("measurement_analysis_ids", []))):
+                db.execute("INSERT INTO figure_composition_measurements VALUES (?,?)", (key, analysis_id))
         return self.get_figure_composition(key)
 
     def get_figure_composition(self, key: str) -> dict:

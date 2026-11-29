@@ -109,6 +109,8 @@ def test_spectrum_mpa_reconstruction_nonnegative_and_regularization(tmp_path):
     assert min(report["modal_weights_mpa"])>=0
     assert report["estimated_plateau_mpa"]==0
     assert report["relative_rmse"] < .005
+    assert report["settings"]["solver"] == "scipy_nnls_augmented_v1"
+    assert report["solver_diagnostics"]["relative_kkt_violation"] <= report["solver_diagnostics"]["kkt_tolerance"]
     assert report["weighted_geometric_tau_s"]==pytest.approx(100,rel=.12)
     t=np.array(report["time_s"]); tau=np.array(report["tau_s"])
     predicted=np.exp(-t[:,None]/tau[None,:]) @ report["modal_weights_mpa"]
@@ -194,3 +196,14 @@ def test_tts_zero_time_and_provenance_mismatch(tmp_path):
         build_spectrum(store,runs[0],2,.001)
     with pytest.raises(ValueError, match="regularization"):
         build_spectrum(store,runs[0],30,0)
+
+
+def test_tts_total_point_budget_rejects_without_mutation(tmp_path,monkeypatch):
+    from vitrifit2 import advanced_relaxation
+    store,ids,runs=dataset(tmp_path)
+    before=[store.get_analysis(r) for r in runs]
+    monkeypatch.setattr(advanced_relaxation,"MAX_TTS_TOTAL_POINTS",500)
+    with pytest.raises(ValueError,match="500 retained points"):
+        build_tts(store,runs,runs[1])
+    assert store.list_advanced_relaxation()==[]
+    assert [store.get_analysis(r) for r in runs]==before

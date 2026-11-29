@@ -41,22 +41,34 @@ necessary. The sorted point collection is not a smoothed or averaged curve.
 
 Select a saved fit as an immutable measurement revision anchor; its model
 parameters are not used in the inversion. The full measured absolute modulus
-in MPa is used, without hidden preprocessing or resampling. Existing
-SpectrumAnalyzer computes a nonnegative, discrete ridge-regularized set of
+in MPa is used, without hidden preprocessing or resampling. The v2 solver computes a nonnegative, discrete ridge-regularized set of
 weights on a logarithmic tau grid from half the shortest positive time to
 five times the maximum time. Reconstruction is G(t) = G_eq + sum(w_j
 exp(-t/tau_j)). Alpha is explicit (1e-6–100), 10–100 bins, tail offset disabled
 by default. If enabled, the legacy tail-offset estimate is a heuristic
 (last 5% of measured points subject to the kernel guard), not equilibrium
-proof. Solver nonconvergence is an explicit error. The spectrum weights
+proof. With fixed alpha, the solver minimizes ||A w − y||² + alpha ||w||²
+over nonnegative normalized weights by directly solving the augmented
+least-squares system [A; sqrt(alpha) I] w ≈ [y; 0]. The grid, normalization
+and objective are unchanged from the earlier solver. It independently checks
+the stationarity/bound constraints (relative KKT violation ≤ 1e-9, scaled by
+max(1, ||Aᵀy||∞)) and saves the solver identifier, objective and certificate
+in each new result. Failed numerical certification is an explicit error,
+not a regularization change or relaxation of reconstruction tolerance.
+The certificate establishes numerical optimization, not validity of a physical
+model. Earlier saved results remain unchanged and reopen without these new
+diagnostics; v1's legacy SpectrumAnalyzer is unchanged. The spectrum weights
 are in MPa, **not a density per log-time**. The weighted geometric mean is
 not the peak relaxation time or the 1/e crossing. Out-of-window bins are
 marked; neither regularized peaks nor a good reconstruction alone identifies
 independent molecular mechanisms. Vary alpha and bin count via separate saved
-sessions to assess sensitivity.
+sessions to assess sensitivity. Alpha is a discrete objective penalty, not normalized
+against the count of retained points: the same numerical alpha need not imply
+the same effective regularization for traces with different sample counts.
 
 Both analyses support 8–20,000 retained points per curve, a deliberate
-first-version resource limit, and require strictly increasing nonnegative
+first-version resource limit. TTS also has a cumulative limit of 100,000
+retained points per session, checked before computing pairwise overlap. Both require strictly increasing nonnegative
 time and positive modulus. If the limit is exceeded, no silent subsampling is
 performed. API routes:
 - POST /api/advanced-relaxation/tts

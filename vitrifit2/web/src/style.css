@@ -123,3 +123,22 @@ textarea {
 .composer-order>div{display:flex;flex-direction:column;gap:4px;background:#f4f8fe;border:1px solid #dce6f2;border-radius:7px;padding:10px;font-size:12px;min-width:0}
 .composer-order strong{color:#285bb1}
 .composer-order small{color:#667b95}
+
+/* Material property matrix */
+.matrix-fieldset{border:1px solid #e0e8f2;padding:16px;border-radius:9px;min-width:0;margin:18px 0}
+.matrix-fieldset legend{font-size:13px;font-weight:700;color:#415675;padding:0 8px}
+.matrix-catalog{max-height:260px;overflow:auto;border:1px solid #e0e8f2;border-radius:7px;padding:5px 12px}
+.matrix-source{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #edf0f4;font-size:13px}
+.matrix-source:last-child{border-bottom:0}
+.matrix-source input{margin:4px 0}
+.matrix-source small,.matrix-table small{display:block;color:#60748e;font-size:11px;font-weight:400;line-height:1.5}
+.matrix-scroll{max-width:100%;overflow:auto;border:1px solid #e0e8f2;border-radius:8px}
+.matrix-scroll .matrix-table{margin:0;width:max-content;min-width:100%;border-collapse:separate;border-spacing:0}
+.matrix-table th,.matrix-table td{vertical-align:top;text-align:left;min-width:165px;max-width:250px;padding:10px;white-space:normal}
+.matrix-table th:first-child{position:sticky;left:0;z-index:1;background:#f2f5fa;min-width:210px}
+.matrix-table thead th{background:#edf3f9}
+.matrix-table details{font-size:11px;margin-top:5px;color:#60748e}
+.matrix-table summary,.matrix-provenance summary{cursor:pointer}
+.matrix-table .warning{color:#a35b11}
+.matrix-provenance{padding:10px;border:1px solid #edf0f4;border-radius:7px;margin:8px 0;overflow-wrap:anywhere}
+.matrix-provenance pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:#f6f8fb;padding:8px;border-radius:5px}

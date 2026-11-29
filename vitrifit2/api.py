@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictFloat, StrictBool, StrictInt, ConfigDict
 
 from .comparison import compare_runs
 from .arrhenius_policy import MEAN_POLICY
@@ -26,6 +26,19 @@ from .science import fit_saved_curve, suggest_automatic_trim
 from .fit_reliability import review_saved_fit
 from .advanced_relaxation import build_tts, build_spectrum, advanced_csv
 from .figure_composer import render_composition
+from .material_publication import list_material_sources
+from .material_matrix import (create_material_matrix, list_material_matrices,
+                              get_material_matrix, material_matrix_csv)
+from .material_relaxation import relaxation_catalog
+from .network_density import (list_network_sources, network_trace, build_network_estimate,
+                              save_network_estimate, list_network_estimates, get_network_estimate, network_estimate_csv)
+from .actuation import (
+    MAX_BYTES as MAX_ACTUATION_BYTES, list_actuation_measurements, attach_actuation_source,
+    inspect_actuation_source, actuation_workbook_layout, actuation_trace, propose_cycles, propose_sheet_pairs, build_actuation_report,
+    save_actuation_report, list_actuation_reports, get_actuation_report, actuation_csv,
+)
+from .actuation_stability import (stability_source, build_stability_series, save_stability_series,
+                                  list_stability_series, get_stability_series, stability_series_csv)
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -110,6 +123,8 @@ class CompositionPanel(BaseModel):
     kind: str
     run_ids: list[str] = Field(default_factory=list, max_length=40)
     session_ids: list[str] = Field(default_factory=list, max_length=6)
+    measurement_analysis_ids: list[str] = Field(default_factory=list, max_length=20)
+    material_yscale: str = "auto"
     xscale: str = "auto"
     modulus: str = "observed"
     legend: bool = True
@@ -127,6 +142,13 @@ class CompositionDraft(BaseModel):
 
 class NewComposition(CompositionDraft):
     name: str = Field(min_length=1, max_length=200)
+
+
+class ImportedFigureTemplate(BaseModel):
+    format: str
+    version: int
+    name: str = Field(min_length=1,max_length=200)
+    design: CompositionDraft
 
 
 class CompareRequest(BaseModel):
@@ -364,6 +386,378 @@ def export_comparison_csv(comparison_id: str,
         headers={"Content-Disposition": 'attachment; filename="vitrifit-comparison.csv"',
                  "Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/figure-templates")
+def list_figure_templates(store: VitriFitStore = Depends(get_store)):
+    return store.list_figure_templates()
+
+
+@app.post("/api/figure-templates",status_code=201)
+def save_figure_template(req: NewComposition,store: VitriFitStore = Depends(get_store)):
+    return store.save_figure_template(req.name, req.model_dump())
+
+
+@app.post("/api/figure-templates/import",status_code=201)
+def import_figure_template(req: ImportedFigureTemplate,store: VitriFitStore = Depends(get_store)):
+    if req.format!="vitrifit-layout-template" or req.version!=1:
+        raise ValueError("Unsupported layout template format or version")
+    return store.save_figure_template(req.name,req.design.model_dump())
+
+
+@app.get("/api/figure-templates/{template_id}")
+def load_figure_template(template_id: str,store: VitriFitStore = Depends(get_store)):
+    return store.get_figure_template(template_id)
+
+
+@app.get("/api/figure-templates/{template_id}/export")
+def export_figure_template(template_id: str,store: VitriFitStore = Depends(get_store)):
+    template = store.get_figure_template(template_id)
+    return JSONResponse({"format":"vitrifit-layout-template","version":1,
+                        "name":template["name"],"design":template["design"]},
+                        headers={"Cache-Control":"no-store","Content-Disposition":
+                                 f'attachment; filename="VitriFit_Layout_{template_id[:8]}.json"'})
+
+
+class MaterialMatrixRequest(Named):
+    analysis_ids: list[str] = Field(default_factory=list, max_length=40)
+    relaxation_run_ids: list[str] = Field(default_factory=list, max_length=40)
+    derive_arrhenius: StrictBool = False
+    target_temperatures_c: list[StrictFloat] = Field(min_length=1, max_length=4)
+    tolerance_c: StrictFloat = Field(ge=0, le=5)
+
+
+@app.post("/api/material-matrices", status_code=201)
+def save_material_matrix(req: MaterialMatrixRequest, store: VitriFitStore = Depends(get_store)):
+    try:
+        return create_material_matrix(store, req.name, req.analysis_ids,
+                                      req.target_temperatures_c, req.tolerance_c,
+                                      relaxation_run_ids=req.relaxation_run_ids, derive_arrhenius=req.derive_arrhenius)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/material-matrices/sources")
+def matrix_sources(store: VitriFitStore = Depends(get_store)):
+    return [{**s, "source_kind": "specimen"} for s in list_material_sources(store)] + relaxation_catalog(store)
+
+
+@app.get("/api/material-matrices")
+def material_matrices(store: VitriFitStore = Depends(get_store)):
+    return list_material_matrices(store)
+
+
+def _verified_material_matrix(store, matrix_id):
+    try:
+        return get_material_matrix(store, matrix_id)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/material-matrices/{matrix_id}")
+def load_material_matrix(matrix_id: str, store: VitriFitStore = Depends(get_store)):
+    return _verified_material_matrix(store, matrix_id)
+
+
+@app.get("/api/material-matrices/{matrix_id}/export.csv")
+def export_material_csv(matrix_id: str, store: VitriFitStore = Depends(get_store)):
+    report = _verified_material_matrix(store, matrix_id)
+    return Response(material_matrix_csv(report), media_type="text/csv",
+                    headers={"Cache-Control": "no-store", "Content-Disposition":
+                             f'attachment; filename="VitriFit_Matrix_{matrix_id[:8]}.csv"'})
+
+
+@app.get("/api/material-matrices/{matrix_id}/export.json")
+def export_material_json(matrix_id: str, store: VitriFitStore = Depends(get_store)):
+    report = _verified_material_matrix(store, matrix_id)
+    return JSONResponse(report, headers={"Cache-Control": "no-store", "Content-Disposition":
+                                        f'attachment; filename="VitriFit_Matrix_{matrix_id[:8]}.json"'})
+
+
+class NetworkDraft(BaseModel):
+    analysis_id: str = Field(min_length=1, max_length=128)
+    lower: StrictFloat
+    upper: StrictFloat
+    isothermal_temperature_c: StrictFloat | None = None
+    density_g_cm3: StrictFloat | None = None
+
+
+class NetworkSave(NetworkDraft, Named):
+    expected_preview_digest: str = Field(min_length=64, max_length=64)
+    physically_confirmed: StrictBool
+    warnings_acknowledged: StrictBool = False
+
+
+@app.get("/api/network-estimates/sources")
+def network_sources(store: VitriFitStore = Depends(get_store)):
+    return list_network_sources(store)
+
+
+@app.get("/api/network-estimates/sources/{analysis_id}")
+def load_network_trace(analysis_id: str, store: VitriFitStore = Depends(get_store)):
+    try:
+        return network_trace(store, analysis_id)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/network-estimates/preview")
+def preview_network(req: NetworkDraft, store: VitriFitStore = Depends(get_store)):
+    try:
+        return build_network_estimate(store, **req.model_dump())
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/network-estimates", status_code=201)
+def save_network(req: NetworkSave, store: VitriFitStore = Depends(get_store)):
+    try:
+        return save_network_estimate(store, **req.model_dump())
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/network-estimates")
+def network_estimates(store: VitriFitStore = Depends(get_store)):
+    return list_network_estimates(store)
+
+
+def _verified_network(store, estimate_id):
+    try:
+        return get_network_estimate(store, estimate_id)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/network-estimates/{estimate_id}")
+def load_network(estimate_id: str, store: VitriFitStore = Depends(get_store)):
+    return _verified_network(store, estimate_id)
+
+
+@app.get("/api/network-estimates/{estimate_id}/export.csv")
+def export_network_csv(estimate_id: str, store: VitriFitStore = Depends(get_store)):
+    return Response(network_estimate_csv(_verified_network(store, estimate_id)), media_type="text/csv",
+                    headers={"Cache-Control":"no-store","Content-Disposition":
+                             f'attachment; filename="VitriFit_Network_{estimate_id[:8]}.csv"'})
+
+
+@app.get("/api/network-estimates/{estimate_id}/export.json")
+def export_network_json(estimate_id: str, store: VitriFitStore = Depends(get_store)):
+    return JSONResponse(_verified_network(store, estimate_id), headers={"Cache-Control":"no-store",
+                        "Content-Disposition":f'attachment; filename="VitriFit_Network_{estimate_id[:8]}.json"'})
+
+
+class ActuationSheetRange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: str
+    first_row: StrictInt
+    last_row: StrictInt
+
+
+class ActuationMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: str | None
+    delimiter: str
+    decimal: str
+    first_row: StrictInt
+    last_row: StrictInt
+    time_column: StrictInt
+    temperature_column: StrictInt
+    length_column: StrictInt
+    time_unit: str
+    temperature_unit: str
+    length_unit: str
+    sheet_ranges: list[ActuationSheetRange] | None = Field(default=None,min_length=2,max_length=100)
+
+
+class ActuationTraceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file_id: str
+    mapping: ActuationMapping
+
+
+class ActuationProposal(ActuationTraceRequest):
+    expected_trace_digest: str
+    cold_threshold_c: StrictFloat
+    hot_threshold_c: StrictFloat
+
+
+class ActuationPairProposal(ActuationTraceRequest):
+    expected_trace_digest: str
+    first_cycle_number: StrictInt = 1
+
+
+class ActuationCycle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    number: StrictInt
+    start: StrictInt
+    hot: StrictInt
+    end: StrictInt
+    included: StrictBool
+    reason: str = Field(max_length=500)
+    cumulative_hold_h: StrictFloat | None
+
+
+class ActuationDraft(ActuationTraceRequest):
+    expected_trace_digest: str
+    series_kind: str
+    cycles: list[ActuationCycle] = Field(min_length=1,max_length=500)
+
+
+class ActuationSave(ActuationDraft):
+    name: str = Field(min_length=1,max_length=200)
+    expected_preview_digest: str
+    confirmed: StrictBool
+    warnings_acknowledged: StrictBool
+
+
+def _actuation_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except IOError as exc:
+        raise HTTPException(status_code=409,detail=str(exc)) from exc
+
+
+@app.get("/api/actuation/measurements")
+def actuation_measurements(store: VitriFitStore = Depends(get_store)):
+    return list_actuation_measurements(store)
+
+
+@app.post("/api/actuation/measurements/{measurement_id}/files",status_code=201)
+async def new_actuation_source(measurement_id: str, file: UploadFile = File(...),
+                               store: VitriFitStore = Depends(get_store)):
+    raw = await file.read(MAX_ACTUATION_BYTES+1)
+    if len(raw)>MAX_ACTUATION_BYTES:
+        raise HTTPException(status_code=413,detail="Upload exceeds 64 MiB")
+    return _actuation_call(attach_actuation_source,store,measurement_id,
+                          Path(file.filename or "upload.csv").name,raw)
+
+
+@app.get("/api/actuation/files/{file_id}/inspect")
+def actuation_inspect(file_id: str,sheet: str | None=None,delimiter: str=",",from_row: int=1,
+                      store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(inspect_actuation_source,store,file_id,sheet,delimiter,from_row)
+
+
+@app.get("/api/actuation/files/{file_id}/layout")
+def actuation_layout(file_id: str,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(actuation_workbook_layout,store,file_id)
+
+
+@app.post("/api/actuation/trace")
+def actuation_load_trace(req: ActuationTraceRequest,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(actuation_trace,store,req.file_id,**req.mapping.model_dump())
+
+
+@app.post("/api/actuation/propose")
+def actuation_propose(req: ActuationProposal,store: VitriFitStore = Depends(get_store)):
+    trace=_actuation_call(actuation_trace,store,req.file_id,**req.mapping.model_dump())
+    if trace["trace_digest"]!=req.expected_trace_digest:
+        raise ValueError("Source or mapping changed since trace review")
+    return propose_cycles(trace["points"],req.cold_threshold_c,req.hot_threshold_c)
+
+
+@app.post("/api/actuation/propose-sheet-pairs")
+def actuation_propose_sheet_pairs(req: ActuationPairProposal,store: VitriFitStore = Depends(get_store)):
+    trace=_actuation_call(actuation_trace,store,req.file_id,**req.mapping.model_dump())
+    if trace["trace_digest"]!=req.expected_trace_digest:
+        raise ValueError("Source or mapping changed since trace review")
+    return propose_sheet_pairs(trace,req.first_cycle_number)
+
+
+@app.post("/api/actuation/preview")
+def actuation_preview(req: ActuationDraft,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(build_actuation_report,store,**req.model_dump())
+
+
+@app.post("/api/actuation/reports",status_code=201)
+def actuation_save(req: ActuationSave,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(save_actuation_report,store,**req.model_dump())
+
+
+@app.get("/api/actuation/reports")
+def actuation_reports(store: VitriFitStore = Depends(get_store)):
+    return list_actuation_reports(store)
+
+
+@app.get("/api/actuation/reports/{report_id}")
+def actuation_report(report_id: str,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(get_actuation_report,store,report_id)
+
+
+@app.get("/api/actuation/reports/{report_id}/export.{fmt}")
+def actuation_export(report_id: str,fmt: str,store: VitriFitStore = Depends(get_store)):
+    if fmt not in ("csv","trace.csv","json"):
+        raise ValueError("Choose csv, trace.csv or json export")
+    report=_actuation_call(get_actuation_report,store,report_id)
+    headers={"Cache-Control":"no-store","Content-Disposition":f'attachment; filename="VitriFit_Actuation_{report_id[:8]}.{fmt}"'}
+    if fmt=="json":
+        return JSONResponse(report,headers=headers)
+    return Response(actuation_csv(report,points=fmt=="trace.csv"),media_type="text/csv",headers=headers)
+
+
+class StabilityEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    report_id: str
+    cycle_number: StrictInt
+    hold_value: StrictFloat
+    included: StrictBool
+    reason: str = Field(max_length=500)
+
+
+class StabilityDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    exposure_kind: str
+    exposure_unit: str
+    entries: list[StabilityEntry] = Field(min_length=2,max_length=100)
+
+
+class StabilitySave(StabilityDraft):
+    name: str = Field(min_length=1,max_length=200)
+    expected_preview_digest: str
+    confirmed: StrictBool
+    warnings_acknowledged: StrictBool
+
+
+@app.get("/api/actuation/stability/sources/{report_id}")
+def stability_cycle_source(report_id: str,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(stability_source,store,report_id)
+
+
+@app.post("/api/actuation/stability/preview")
+def stability_preview(req: StabilityDraft,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(build_stability_series,store,**req.model_dump())
+
+
+@app.post("/api/actuation/stability/series",status_code=201)
+def stability_save(req: StabilitySave,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(save_stability_series,store,**req.model_dump())
+
+
+@app.get("/api/actuation/stability/series")
+def stability_list(store: VitriFitStore = Depends(get_store)):
+    return list_stability_series(store)
+
+
+@app.get("/api/actuation/stability/series/{series_id}")
+def stability_get(series_id: str,store: VitriFitStore = Depends(get_store)):
+    return _actuation_call(get_stability_series,store,series_id)
+
+
+@app.get("/api/actuation/stability/series/{series_id}/export.{fmt}")
+def stability_export(series_id: str,fmt: str,store: VitriFitStore = Depends(get_store)):
+    if fmt not in ("csv","json"):
+        raise ValueError("Choose CSV or JSON")
+    report=_actuation_call(get_stability_series,store,series_id)
+    headers={"Cache-Control":"no-store","Content-Disposition":f'attachment; filename="VitriFit_Stability_{series_id[:8]}.{fmt}"'}
+    if fmt=="json":
+        return JSONResponse(report,headers=headers)
+    return Response(stability_series_csv(report),media_type="text/csv",headers=headers)
+
+
+@app.get("/api/figure-compositions/material-sources")
+def list_composition_material_sources(store: VitriFitStore = Depends(get_store)):
+    return list_material_sources(store)
 
 
 @app.get("/api/figure-compositions")

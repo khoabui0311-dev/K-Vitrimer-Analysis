@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from .persistence import VitriFitStore
 from .sample_profile import (
@@ -21,6 +21,11 @@ from .rheology_history import (
 from .rheology_manifest import export_rheology_manifest_json
 from .tensile_workflow import import_tensile_csv, get_tensile_analysis, list_tensile_analyses
 from .thermal_workflow import import_thermal_csv, get_thermal_analysis, list_thermal_analyses
+from .thermal_workflow import (
+    attach_thermal_workspace_file, open_thermal_workspace_trace,
+    create_thermal_workspace_analysis, get_thermal_workspace_analysis,
+    list_thermal_workspace_analyses, verify_thermal_workspace_analysis,
+)
 from .sample_manifest import export_sample_analysis_manifest
 from .backup_verify import verify_backup_bytes
 
@@ -32,6 +37,42 @@ def store_dependency():
     # Import lazily to avoid circular dependency with the main API module.
     from .api import get_store
     return get_store()
+
+
+class ThermalRows(BaseModel):
+    row_start: StrictInt
+    row_end: StrictInt
+
+
+class ThermalWindowInput(ThermalRows):
+    direction: str
+
+
+class ThermalOnsetInput(BaseModel):
+    glassy: ThermalRows
+    transition: ThermalRows
+
+
+class ThermalMidpointInput(BaseModel):
+    pre: ThermalRows
+    post: ThermalRows
+
+
+class ThermalTraceInput(BaseModel):
+    file_id: str
+    columns: dict[str, str]
+    reversal_threshold_c: float
+
+
+class ThermalWorkspaceInput(ThermalTraceInput):
+    window: ThermalWindowInput
+    modulus_unit: str = "Pa"
+    heat_flow_unit: str = "mW"
+    scan_rate_c_min: float | None = None
+    onset_windows: ThermalOnsetInput | None = None
+    midpoint_windows: ThermalMidpointInput | None = None
+    parent_id: str | None = None
+    label: str | None = Field(default=None, max_length=120)
 
 
 class SpecimenInput(BaseModel):
@@ -257,6 +298,57 @@ def thermal_history(measurement_id: str,
 def thermal_analysis(analysis_id: str,
                      store: VitriFitStore = Depends(store_dependency)):
     return get_thermal_analysis(store, analysis_id)
+
+
+@router.post("/measurements/{measurement_id}/thermal/workspace/files", status_code=201)
+async def thermal_workspace_file(
+    measurement_id: str, file: UploadFile = File(...),
+    store: VitriFitStore = Depends(store_dependency),
+):
+    content = await file.read(MAX_UPLOAD + 1)
+    if len(content) > MAX_UPLOAD:
+        raise HTTPException(413, "Upload exceeds 50 MiB")
+    return attach_thermal_workspace_file(
+        store, measurement_id, Path(file.filename or "thermal.csv").name, content)
+
+
+@router.post("/measurements/{measurement_id}/thermal/workspace/trace")
+def thermal_workspace_trace(measurement_id: str, body: ThermalTraceInput,
+                            store: VitriFitStore = Depends(store_dependency)):
+    return open_thermal_workspace_trace(
+        store, measurement_id, body.file_id, columns=body.columns,
+        reversal_threshold_c=body.reversal_threshold_c)
+
+
+@router.post("/measurements/{measurement_id}/thermal/workspace/analyses", status_code=201)
+def thermal_workspace_create(measurement_id: str, body: ThermalWorkspaceInput,
+                             store: VitriFitStore = Depends(store_dependency)):
+    return create_thermal_workspace_analysis(
+        store, measurement_id, body.file_id, columns=body.columns,
+        reversal_threshold_c=body.reversal_threshold_c, window=body.window.model_dump(),
+        modulus_unit=body.modulus_unit, heat_flow_unit=body.heat_flow_unit,
+        scan_rate_c_min=body.scan_rate_c_min,
+        onset_windows=None if body.onset_windows is None else body.onset_windows.model_dump(),
+        midpoint_windows=None if body.midpoint_windows is None else body.midpoint_windows.model_dump(),
+        parent_id=body.parent_id, label=body.label)
+
+
+@router.get("/measurements/{measurement_id}/thermal/workspace/analyses")
+def thermal_workspace_history(measurement_id: str,
+                              store: VitriFitStore = Depends(store_dependency)):
+    return list_thermal_workspace_analyses(store, measurement_id)
+
+
+@router.get("/thermal/workspace/analyses/{analysis_id}")
+def thermal_workspace_analysis(analysis_id: str,
+                               store: VitriFitStore = Depends(store_dependency)):
+    return get_thermal_workspace_analysis(store, analysis_id)
+
+
+@router.get("/thermal/workspace/analyses/{analysis_id}/verify")
+def thermal_workspace_verify(analysis_id: str,
+                             store: VitriFitStore = Depends(store_dependency)):
+    return verify_thermal_workspace_analysis(store, analysis_id)
 
 
 @router.post("/analyses/manifest")
