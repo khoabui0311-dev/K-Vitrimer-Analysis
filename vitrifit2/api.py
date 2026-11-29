@@ -21,6 +21,7 @@ from .arrhenius_policy import MEAN_POLICY
 from .comparison_export import comparison_csv
 from .comparison_points import comparison_points_csv
 from .kinetic_plot_export import kinetic_plot_csv
+from .kinetic_prediction import prediction_catalog, predict_saved_kinetics, prediction_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
@@ -424,6 +425,32 @@ def export_kinetic_plot_csv(comparison_id: str, store: VitriFitStore = Depends(g
         headers={"Content-Disposition": 'attachment; filename="vitrifit-kinetics-plot.csv"',
                  "Cache-Control": "no-store"},
     )
+
+
+class KineticPredictionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sample_id: str
+    temperatures_c: list = Field(min_length=1, max_length=100)
+    allow_extrapolation: StrictBool
+    tv: dict
+
+
+@app.get("/api/comparisons/{comparison_id}/prediction-catalog")
+def kinetic_prediction_catalog(comparison_id: str, store: VitriFitStore = Depends(get_store)):
+    return prediction_catalog(store, comparison_id)
+
+
+@app.post("/api/comparisons/{comparison_id}/predict")
+def predict_kinetics(comparison_id: str, req: KineticPredictionRequest, store: VitriFitStore = Depends(get_store)):
+    return predict_saved_kinetics(store, comparison_id, **req.model_dump())
+
+
+@app.post("/api/comparisons/{comparison_id}/predict.csv")
+def export_kinetic_prediction(comparison_id: str, req: KineticPredictionRequest, store: VitriFitStore = Depends(get_store)):
+    report = predict_saved_kinetics(store, comparison_id, **req.model_dump())
+    return Response(prediction_csv(report).encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="vitrifit-kinetic-prediction.csv"',
+                             "Cache-Control":"no-store"})
 
 
 @app.get("/api/figure-templates")
