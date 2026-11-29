@@ -1,13 +1,23 @@
 """Persistent thermal CSV analyses for DMA and DSC measurements."""
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
+import math
+from io import StringIO
 from uuid import uuid4
+
+import numpy as np
 
 from .persistence import _json, _now
 from .rheology_workflow import _ensure_analysis_schema, _parse_columns
 from .sample_profile import attach_measurement_file, get_measurement_file
-from .thermal_analysis import analyze_dma_ramp, analyze_dsc_trace
+from .thermal_analysis import (
+    ONSET_METHOD, SEGMENTER_VERSION, WORKSPACE_ALGORITHM,
+    analyze_dma_ramp, analyze_dsc_trace, analyze_dma_window, analyze_dsc_window,
+    propose_segments,
+)
 
 
 def import_thermal_csv(store, measurement_id, filename, raw_bytes, *,
@@ -76,3 +86,225 @@ def list_thermal_analyses(store, measurement_id):
             "WHERE measurement_id=? AND method=? ORDER BY created_at,id",
             (measurement_id, row["method"])).fetchall()
     return [get_thermal_analysis(store, record["id"]) for record in records]
+
+
+# ---------------------------------------------------------------------------
+# Thermal workspace (``thermal_workspace_v1``).  Records live in their own
+# append-only table; the legacy ``thermal_csv_v1`` rows, history and outputs
+# above are never read or written by this code.
+# ---------------------------------------------------------------------------
+_COLUMNS = {"temperature_ramp": {"temperature_c", "storage_modulus", "loss_modulus"},
+            "calorimetry": {"temperature_c", "heat_flow"}}
+
+
+def _ensure_workspace_schema(store):
+    _ensure_analysis_schema(store)
+    with store._db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS v2_thermal_workspace_analyses (
+            id TEXT PRIMARY KEY,
+            measurement_id TEXT NOT NULL REFERENCES v2_measurements(id),
+            file_id TEXT NOT NULL REFERENCES v2_measurement_files(id),
+            parent_id TEXT REFERENCES v2_thermal_workspace_analyses(id),
+            method TEXT NOT NULL,
+            algorithm_version TEXT NOT NULL,
+            label TEXT,
+            config_json TEXT NOT NULL,
+            results_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_v2_thermal_ws_measurement
+            ON v2_thermal_workspace_analyses(measurement_id);
+        CREATE TRIGGER IF NOT EXISTS v2_thermal_ws_no_update
+            BEFORE UPDATE ON v2_thermal_workspace_analyses
+            BEGIN SELECT RAISE(ABORT, 'thermal workspace analyses are immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS v2_thermal_ws_no_delete
+            BEFORE DELETE ON v2_thermal_workspace_analyses
+            BEGIN SELECT RAISE(ABORT, 'thermal workspace analyses are immutable'); END;
+        """)
+
+
+def _thermal_measurement(store, measurement_id):
+    with store._db() as db:
+        row = store._require(db, "v2_measurements", measurement_id)
+    pair = (row["technique"], row["method"])
+    if pair not in (("DMA", "temperature_ramp"), ("DSC", "calorimetry")):
+        raise ValueError("Not a DMA temperature-ramp or DSC calorimetry measurement")
+    return row
+
+
+def _parse_trace(raw_bytes, columns, method):
+    """Explicitly mapped numeric columns plus the source line of every row."""
+    if (not isinstance(columns, dict) or set(columns) != _COLUMNS[method]
+            or any(not isinstance(v, str) for v in columns.values())
+            or len(set(columns.values())) != len(columns)):
+        raise ValueError("Explicit complete column mapping with distinct CSV headers required")
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("CSV must be UTF-8 encoded") from exc
+    reader = csv.DictReader(StringIO(text), strict=True)
+    if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise ValueError("Missing or duplicate CSV headers")
+    if any(c not in reader.fieldnames for c in columns.values()):
+        raise ValueError("Mapped CSV columns missing")
+    data = {k: [] for k in columns}
+    lines = []
+    try:
+        rows = []
+        for row in reader:
+            rows.append((reader.line_num, row))
+    except csv.Error as exc:
+        raise ValueError("Malformed CSV rows") from exc
+    for line, row in rows:
+        if None in row:
+            raise ValueError("CSV row contains more fields than the header")
+        try:
+            for k, c in columns.items():
+                data[k].append(float(row[c]))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Non-numeric or missing mapped CSV values") from exc
+        lines.append(line)
+    if not lines:
+        raise ValueError("CSV contains no observations")
+    if any(not math.isfinite(v) for vals in data.values() for v in vals):
+        raise ValueError("CSV contains NaN or infinite mapped observations")
+    data["csv_line"] = lines
+    return data
+
+
+def attach_thermal_workspace_file(store, measurement_id, filename, raw_bytes):
+    """Store the raw CSV once (content-addressed); nothing is analysed or changed."""
+    _ensure_workspace_schema(store)
+    _thermal_measurement(store, measurement_id)
+    if isinstance(raw_bytes, bytes):
+        try:
+            head = csv.reader(StringIO(raw_bytes.decode("utf-8-sig")))
+            if not next(head, None):
+                raise ValueError
+        except (UnicodeDecodeError, ValueError, csv.Error) as exc:
+            raise ValueError("A UTF-8 CSV with a header row is required") from exc
+    file_id = attach_measurement_file(store, measurement_id, filename, raw_bytes,
+                                      {"adapter": "thermal_workspace_csv"})
+    return {"file_id": file_id, "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            "byte_count": len(raw_bytes), "filename": filename}
+
+
+def _file_for(store, measurement_id, file_id):
+    with store._db() as db:
+        rec = store._require(db, "v2_measurement_files", file_id)
+    if rec["measurement_id"] != measurement_id:
+        raise ValueError("File does not belong to this measurement")
+    return rec, get_measurement_file(store, file_id)
+
+
+def open_thermal_workspace_trace(store, measurement_id, file_id, *, columns,
+                                 reversal_threshold_c):
+    """Parse the stored bytes and propose segments; nothing is persisted."""
+    _ensure_workspace_schema(store)
+    method = _thermal_measurement(store, measurement_id)["method"]
+    rec, raw = _file_for(store, measurement_id, file_id)
+    data = _parse_trace(raw, columns, method)
+    segments = propose_segments(data["temperature_c"], reversal_threshold_c=reversal_threshold_c)
+    return {"measurement_id": measurement_id, "file_id": file_id, "method": method,
+            "source_sha256": rec["sha256"], "n_rows": len(data["csv_line"]),
+            "columns": columns, "row_index": list(range(len(data["csv_line"]))),
+            "csv_line": data["csv_line"],
+            "trace": {k: v for k, v in data.items() if k != "csv_line"},
+            "segmenter": {"version": SEGMENTER_VERSION, "reversal_threshold_c": reversal_threshold_c,
+                          "note": "Proposal from the temperature column only; confirm or change before analysis."},
+            "segments": segments}
+
+
+def _compute(raw, method, config):
+    data = _parse_trace(raw, config["columns"], method)
+    w = config["window"]
+    if method == "temperature_ramp":
+        return analyze_dma_window(
+            data["temperature_c"], data["storage_modulus"], data["loss_modulus"],
+            modulus_unit=config["modulus_unit"], row_start=w["row_start"], row_end=w["row_end"],
+            direction=w["direction"], reversal_threshold_c=config["reversal_threshold_c"],
+            csv_lines=data["csv_line"], onset_windows=config.get("onset_windows"))
+    return analyze_dsc_window(
+        data["temperature_c"], data["heat_flow"], heat_flow_unit=config["heat_flow_unit"],
+        row_start=w["row_start"], row_end=w["row_end"], direction=w["direction"],
+        reversal_threshold_c=config["reversal_threshold_c"],
+        scan_rate_c_min=config.get("scan_rate_c_min"), csv_lines=data["csv_line"])
+
+
+def _record(store, row):
+    with store._db() as db:
+        original = store._require(db, "v2_measurement_files", row["file_id"])
+    get_measurement_file(store, row["file_id"])  # raw-byte integrity on every read
+    return {"analysis_id": row["id"], "measurement_id": row["measurement_id"],
+            "file_id": row["file_id"], "source_sha256": original["sha256"],
+            "parent_id": row["parent_id"], "method": row["method"],
+            "algorithm_version": row["algorithm_version"], "label": row["label"],
+            "config": json.loads(row["config_json"]),
+            "results": json.loads(row["results_json"]), "created_at": row["created_at"]}
+
+
+def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns,
+                                      reversal_threshold_c, window, modulus_unit="Pa",
+                                      heat_flow_unit="mW", scan_rate_c_min=None,
+                                      onset_windows=None, parent_id=None, label=None):
+    """Analyse one confirmed window as a NEW immutable record (never an update)."""
+    _ensure_workspace_schema(store)
+    method = _thermal_measurement(store, measurement_id)["method"]
+    _file_for(store, measurement_id, file_id)
+    if (not isinstance(window, dict) or set(window) != {"row_start", "row_end", "direction"}):
+        raise ValueError("Window needs row_start, row_end and direction")
+    if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > 120):
+        raise ValueError("Label must be 1-120 characters")
+    if method == "calorimetry" and onset_windows is not None:
+        raise ValueError("Explicit DSC baseline/onset/enthalpy analysis is not implemented")
+    if method == "temperature_ramp" and scan_rate_c_min is not None:
+        raise ValueError("scan_rate_c_min applies to DSC only")
+    if parent_id is not None:
+        with store._db() as db:
+            parent = store._require(db, "v2_thermal_workspace_analyses", parent_id)
+        if parent["measurement_id"] != measurement_id or parent["file_id"] != file_id:
+            raise ValueError("Parent analysis must use the same measurement and raw file")
+    config = {"columns": columns, "reversal_threshold_c": reversal_threshold_c,
+              "window": {k: window[k] for k in ("row_start", "row_end", "direction")},
+              "numpy_version": np.__version__, "segmenter_version": SEGMENTER_VERSION}
+    if method == "temperature_ramp":
+        config.update(modulus_unit=modulus_unit, onset_windows=onset_windows,
+                      onset_method=ONSET_METHOD if onset_windows else None)
+    else:
+        config.update(heat_flow_unit=heat_flow_unit, scan_rate_c_min=scan_rate_c_min)
+    _, raw = _file_for(store, measurement_id, file_id)
+    results = _compute(raw, method, config)  # validate everything before any write
+    aid = uuid4().hex
+    with store._db() as db:
+        db.execute("INSERT INTO v2_thermal_workspace_analyses VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (aid, measurement_id, file_id, parent_id, method, WORKSPACE_ALGORITHM,
+                    label, _json(config), _json(results), _now()))
+    return get_thermal_workspace_analysis(store, aid)
+
+
+def get_thermal_workspace_analysis(store, analysis_id):
+    _ensure_workspace_schema(store)
+    with store._db() as db:
+        row = store._require(db, "v2_thermal_workspace_analyses", analysis_id)
+    return _record(store, row)
+
+
+def list_thermal_workspace_analyses(store, measurement_id):
+    _ensure_workspace_schema(store)
+    _thermal_measurement(store, measurement_id)
+    with store._db() as db:
+        rows = db.execute("SELECT * FROM v2_thermal_workspace_analyses WHERE measurement_id=? "
+                          "ORDER BY created_at,id", (measurement_id,)).fetchall()
+    return [_record(store, r) for r in rows]
+
+
+def verify_thermal_workspace_analysis(store, analysis_id):
+    """Recompute from the original bytes and compare with the stored result."""
+    record = get_thermal_workspace_analysis(store, analysis_id)
+    _, raw = _file_for(store, record["measurement_id"], record["file_id"])
+    again = json.loads(_json(_compute(raw, record["method"], record["config"])))
+    return {"analysis_id": analysis_id, "reproduced": again == record["results"],
+            "source_sha256": record["source_sha256"], "algorithm_version": record["algorithm_version"],
+            "numpy_version_recorded": record["config"].get("numpy_version"),
+            "numpy_version_now": np.__version__}

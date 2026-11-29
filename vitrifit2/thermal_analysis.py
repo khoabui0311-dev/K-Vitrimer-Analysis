@@ -83,3 +83,256 @@ def analyze_dsc_trace(temperature_c, heat_flow, *,
                         "Tg and enthalpy require baseline selection, heat-flow sign "
                         "convention, sample mass and validated transition windows. "
                         "No thermal transition is automatically assigned.")}
+
+
+# ---------------------------------------------------------------------------
+# Thermal workspace (additive, versioned).  Everything above this line is the
+# original ``thermal_csv_v1`` implementation and is intentionally unchanged.
+# Row indices are zero-based positions among the CSV *data* rows and are
+# always carried alongside values so every reported number can be traced back
+# to the original file.
+# ---------------------------------------------------------------------------
+SEGMENTER_VERSION = "turning_point_hysteresis_v1"
+WORKSPACE_ALGORITHM = "thermal_workspace_v1"
+ONSET_METHOD = "storage_modulus_tangent_intersection_v1"
+MIN_WINDOW_POINTS = 4
+_DIRECTIONS = ("heating", "cooling")
+_MODULUS_SCALES = {"Pa": 1.0, "kPa": 1e3, "MPa": 1e6, "GPa": 1e9}
+
+
+def _threshold(value) -> float:
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not np.isfinite(value) or value <= 0):
+        raise ValueError("Reversal threshold (°C) must be a positive finite number")
+    return float(value)
+
+
+def _row_int(value, name) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer row index")
+    return value
+
+
+def propose_segments(temperature_c, *, reversal_threshold_c):
+    """Propose heating/cooling segments from the temperature column only.
+
+    A reversal is declared when temperature retreats from the running extreme
+    by at least ``reversal_threshold_c``.  The turning point belongs to the
+    segment it ends.  Leading points before any movement of at least the
+    threshold belong to the first segment, whose direction stays
+    ``undetermined`` if the trace never moves that far.  This is a proposal:
+    an analysis is only ever made on windows the user confirms.
+    """
+    thr = _threshold(reversal_threshold_c)
+    t = np.asarray(temperature_c, dtype=float)
+    if t.ndim != 1 or len(t) < 2 or not np.all(np.isfinite(t)):
+        raise ValueError("At least two finite temperature observations required")
+    n = len(t)
+    spans, start, direction, extreme = [], 0, None, 0
+    for i in range(1, n):
+        if direction is None:
+            if t[i] - t[0] >= thr:
+                direction, extreme = "heating", i
+            elif t[0] - t[i] >= thr:
+                direction, extreme = "cooling", i
+        elif direction == "heating":
+            if t[i] > t[extreme]:
+                extreme = i
+            elif t[extreme] - t[i] >= thr:
+                spans.append((start, extreme, "heating"))
+                start, direction, extreme = extreme + 1, "cooling", i
+        else:
+            if t[i] < t[extreme]:
+                extreme = i
+            elif t[i] - t[extreme] >= thr:
+                spans.append((start, extreme, "cooling"))
+                start, direction, extreme = extreme + 1, "heating", i
+    spans.append((start, n - 1, direction or "undetermined"))
+    out = []
+    for k, (a, b, d) in enumerate(spans):
+        part = t[a:b + 1]
+        out.append({"segment_index": k, "direction": d, "row_start": a, "row_end": b,
+                    "n_points": b - a + 1,
+                    "temperature_start_c": float(t[a]), "temperature_end_c": float(t[b]),
+                    "temperature_min_c": float(part.min()),
+                    "temperature_max_c": float(part.max())})
+    return out
+
+
+def _window_slice(t, row_start, row_end, direction, thr, *, min_points=MIN_WINDOW_POINTS,
+                  label="Window"):
+    """Validate a user-selected window and return the (start, stop) slice."""
+    a, b = _row_int(row_start, "row_start"), _row_int(row_end, "row_end")
+    if direction not in _DIRECTIONS:
+        raise ValueError("Window direction must be 'heating' or 'cooling'")
+    if not (0 <= a < b < len(t)):
+        raise ValueError(f"{label} rows must satisfy 0 <= start < end < {len(t)}")
+    if b - a + 1 < min_points:
+        raise ValueError(f"{label} needs at least {min_points} points")
+    part = t[a:b + 1]
+    sign = 1.0 if direction == "heating" else -1.0
+    path = sign * part
+    if path[-1] - path[0] < thr:
+        raise ValueError(f"{label} does not move at least {thr:g} °C in the {direction} direction")
+    retreat = np.maximum.accumulate(path) - path
+    if retreat.max() >= thr:
+        row = a + int(np.argmax(retreat >= thr))
+        raise ValueError(f"{label} reverses by at least {thr:g} °C at row {row}; split cycles into separate windows")
+    return a, b + 1
+
+
+def _fit_line(x, y):
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    xm = x.mean()
+    sxx = float(np.sum((x - xm) ** 2))
+    if sxx <= 0:
+        raise ValueError("Baseline/tangent window has no temperature spread")
+    slope = float(np.sum((x - xm) * (y - y.mean())) / sxx)
+    intercept = float(y.mean() - slope * xm)
+    resid = y - (intercept + slope * x)
+    ss_tot = float(np.sum((y - y.mean()) ** 2))
+    r2 = None if ss_tot == 0 else float(1.0 - np.sum(resid ** 2) / ss_tot)
+    return slope, intercept, r2
+
+
+def _peak(t, y, rows, lines):
+    idx = int(np.argmax(y))
+    unique = bool(np.count_nonzero(y == y[idx]) == 1)
+    interior = 0 < idx < len(y) - 1
+    ok = unique and interior
+    return {"temperature_c": float(t[idx]) if ok else None,
+            "value": float(y[idx]) if ok else None,
+            "row_index": int(rows[idx]) if ok else None,
+            "csv_line": int(lines[idx]) if ok else None,
+            "is_interior": bool(interior), "is_unique": unique}
+
+
+def _onset(t, ep, rows, onset_windows, a, thr):
+    """Tangent intersection of two user-selected lines in log10(E') vs T."""
+    if (not isinstance(onset_windows, dict)
+            or set(onset_windows) != {"glassy", "transition"}):
+        raise ValueError("Onset needs explicit 'glassy' and 'transition' row windows")
+    fits = {}
+    spans = {}
+    for name in ("glassy", "transition"):
+        w = onset_windows[name]
+        if not isinstance(w, dict) or set(w) != {"row_start", "row_end"}:
+            raise ValueError(f"Onset {name} window needs row_start and row_end")
+        s, e = _row_int(w["row_start"], "row_start"), _row_int(w["row_end"], "row_end")
+        lo, hi = a + int(np.searchsorted(rows, s)), a + int(np.searchsorted(rows, e, side="right"))
+        if not (rows[0] <= s < e <= rows[-1]):
+            raise ValueError(f"Onset {name} window must lie inside the analysis window")
+        if hi - lo < MIN_WINDOW_POINTS:
+            raise ValueError(f"Onset {name} window needs at least {MIN_WINDOW_POINTS} points")
+        spans[name] = (s, e)
+        fits[name] = (lo - a, hi - a)
+    (gs, ge), (ts_, te) = spans["glassy"], spans["transition"]
+    if not (ge < ts_ or te < gs):
+        raise ValueError("Onset windows must not overlap")
+    out = {"method": ONSET_METHOD, "basis": "log10(E' / Pa) versus temperature (°C)",
+           "onset_temperature_c": None, "valid": False, "reason": None}
+    lines = {}
+    for name, (lo, hi) in fits.items():
+        x, y = t[lo:hi], np.log10(ep[lo:hi])
+        slope, intercept, r2 = _fit_line(x, y)
+        lines[name] = (slope, intercept, float(x.min()), float(x.max()), float(x.mean()))
+        out[name] = {"row_start": spans[name][0], "row_end": spans[name][1], "n_points": hi - lo,
+                     "slope_log10_per_c": slope, "intercept_log10": intercept, "r_squared": r2}
+    (m1, b1, lo1, hi1, c1), (m2, b2, lo2, hi2, c2) = lines["glassy"], lines["transition"]
+    if c1 >= c2:
+        out["reason"] = "Glassy window must lie at lower temperature than the transition window"
+    elif not m2 < m1:
+        out["reason"] = "Transition tangent is not steeper (more negative) than the glassy baseline"
+    else:
+        tx = (b2 - b1) / (m1 - m2)
+        if lo1 <= tx <= hi2:
+            out.update(onset_temperature_c=float(tx), valid=True)
+        else:
+            out["reason"] = ("Tangents intersect outside the selected windows' temperature range "
+                             f"[{lo1:g}, {hi2:g}] °C; no onset reported")
+    out["caveat"] = ("Depends on the selected windows, frequency, heating rate and thermal lag; "
+                     "an operational DMA onset candidate, not a validated Tg.")
+    return out
+
+
+def analyze_dma_window(temperature_c, storage_modulus, loss_modulus, *, modulus_unit,
+                       row_start, row_end, direction, reversal_threshold_c,
+                       csv_lines=None, onset_windows=None):
+    """Analyze one user-selected heating or cooling window of a DMA trace.
+
+    Reports measured E', E'', tan delta = E''/E' and *observed* interior peaks
+    of tan delta and E''.  The optional E' onset is computed only from two
+    explicit user windows and carries its own validity flag and caveat.
+    """
+    if modulus_unit not in _MODULUS_SCALES:
+        raise ValueError("DMA modulus unit must be Pa, kPa, MPa or GPa")
+    thr = _threshold(reversal_threshold_c)
+    t, ep, epp = (np.asarray(v, dtype=float) for v in (temperature_c, storage_modulus, loss_modulus))
+    if t.ndim != 1 or t.shape != ep.shape or t.shape != epp.shape or not np.all(np.isfinite(t + ep + epp)):
+        raise ValueError("Paired finite temperature, E' and E'' observations required")
+    lines_all = np.arange(2, len(t) + 2) if csv_lines is None else np.asarray(csv_lines, dtype=int)
+    if lines_all.shape != t.shape:
+        raise ValueError("csv_lines must match the observations")
+    a, stop = _window_slice(t, row_start, row_end, direction, thr)
+    sc = _MODULUS_SCALES[modulus_unit]
+    tw, epw, eppw = t[a:stop], ep[a:stop] * sc, epp[a:stop] * sc
+    if np.any(epw <= 0) or np.any(eppw < 0) or not np.all(np.isfinite(epw + eppw)):
+        raise ValueError("DMA moduli must be finite with E'>0 and E''>=0 inside the window")
+    tan = eppw / epw
+    if not np.all(np.isfinite(tan)):
+        raise ValueError("DMA tan delta overflow; inspect modulus magnitudes")
+    rows = np.arange(a, stop)
+    lines = lines_all[a:stop]
+    result = {
+        "schema": "thermal-dma-window-1",
+        "window": {"row_start": int(row_start), "row_end": int(row_end), "direction": direction,
+                   "n_points": int(stop - a), "csv_line_first": int(lines[0]), "csv_line_last": int(lines[-1])},
+        "row_index": rows.tolist(), "csv_line": lines.tolist(),
+        "temperature_c": tw.tolist(), "storage_modulus_pa": epw.tolist(),
+        "loss_modulus_pa": eppw.tolist(), "tan_delta": tan.tolist(),
+        "tan_delta_peak": _peak(tw, tan, rows, lines),
+        "loss_modulus_peak": _peak(tw, eppw, rows, lines),
+        "storage_modulus_onset": (None if onset_windows is None
+                                  else _onset(tw, epw, rows, onset_windows, 0, thr)),
+        "warning": ("Observed DMA alpha-relaxation candidates inside the selected window only; "
+                    "frequency, heating/cooling rate and thermal lag are not corrected. "
+                    "No Tg is assigned.")}
+    return result
+
+
+def analyze_dsc_window(temperature_c, heat_flow, *, heat_flow_unit, row_start, row_end,
+                       direction, reversal_threshold_c, scan_rate_c_min=None, csv_lines=None):
+    """Inspect one user-selected DSC window; no Tg, baseline or enthalpy is derived."""
+    if heat_flow_unit not in {"mW", "W", "W/g", "mW/mg"}:
+        raise ValueError("Explicit supported heat-flow unit required")
+    if scan_rate_c_min is not None and (
+            isinstance(scan_rate_c_min, bool) or not isinstance(scan_rate_c_min, (int, float))
+            or not np.isfinite(scan_rate_c_min) or scan_rate_c_min <= 0):
+        raise ValueError("Scan rate must be positive")
+    thr = _threshold(reversal_threshold_c)
+    t, q = np.asarray(temperature_c, dtype=float), np.asarray(heat_flow, dtype=float)
+    if t.ndim != 1 or t.shape != q.shape or not np.all(np.isfinite(t + q)):
+        raise ValueError("Paired finite temperature and heat-flow observations required")
+    lines_all = np.arange(2, len(t) + 2) if csv_lines is None else np.asarray(csv_lines, dtype=int)
+    a, stop = _window_slice(t, row_start, row_end, direction, thr)
+    tw, qw = t[a:stop], q[a:stop]
+    if np.any(np.diff(tw) == 0):
+        raise ValueError("Repeated temperatures inside the window; shorten it to exclude isothermal rows")
+    slope = np.gradient(qw, tw)
+    if not np.all(np.isfinite(slope)):
+        raise ValueError("DSC heat-flow slope overflow; check units and temperature spacing")
+    rows = np.arange(a, stop)
+    k = int(np.argmax(np.abs(slope)))
+    return {"schema": "thermal-dsc-window-1",
+            "window": {"row_start": int(row_start), "row_end": int(row_end), "direction": direction,
+                       "n_points": int(stop - a), "csv_line_first": int(lines_all[a]),
+                       "csv_line_last": int(lines_all[stop - 1])},
+            "row_index": rows.tolist(), "csv_line": lines_all[a:stop].tolist(),
+            "temperature_c": tw.tolist(), "heat_flow": qw.tolist(), "heat_flow_unit": heat_flow_unit,
+            "scan_rate_c_min": scan_rate_c_min,
+            "max_abs_heat_flow_slope": {"temperature_c": float(tw[k]), "row_index": int(rows[k])},
+            "t_g_onset_c": None, "enthalpy_j_g": None,
+            "heat_flow_sign_convention": "unknown",
+            "warning": ("Maximum heat-flow slope is not a validated Tg onset. Tg and enthalpy "
+                        "need an explicit baseline, sign convention, sample mass and validated "
+                        "transition window; none is assigned automatically.")}

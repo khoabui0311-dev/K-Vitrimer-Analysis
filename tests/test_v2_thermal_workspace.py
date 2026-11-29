@@ -1,0 +1,344 @@
+"""Synthetic-physics, segmentation, immutability and legacy-parity tests for the thermal workspace."""
+import io
+import json
+import sqlite3
+from zipfile import ZipFile
+
+import numpy as np
+import pytest
+
+from vitrifit2.persistence import VitriFitStore
+from vitrifit2.sample_profile import create_measurement, create_specimen
+from vitrifit2.thermal_analysis import (
+    analyze_dma_ramp, analyze_dma_window, analyze_dsc_trace, analyze_dsc_window,
+    propose_segments,
+)
+from vitrifit2.thermal_workflow import (
+    attach_thermal_workspace_file, create_thermal_workspace_analysis,
+    get_thermal_analysis, get_thermal_workspace_analysis, import_thermal_csv,
+    list_thermal_analyses, list_thermal_workspace_analyses,
+    open_thermal_workspace_trace, verify_thermal_workspace_analysis,
+)
+
+DMA_COLS = {"temperature_c": "T", "storage_modulus": "Ep", "loss_modulus": "Epp"}
+
+
+def cycle(rng=None, noise=0.0):
+    """30 -> 150 heating, 150 -> 30 cooling, 30 -> 150 heating, 1 degC steps."""
+    up, down = np.arange(30.0, 151.0), np.arange(149.0, 29.0, -1.0)
+    t = np.concatenate([up, down, np.arange(31.0, 151.0)])
+    if noise:
+        t = t + rng.normal(0, noise, t.size)
+    return t
+
+
+# ------------------------------------------------------------------ segments
+def test_segments_are_exact_and_keep_row_identities():
+    t = cycle()
+    seg = propose_segments(t, reversal_threshold_c=5)
+    assert [(s["direction"], s["row_start"], s["row_end"]) for s in seg] == [
+        ("heating", 0, 120), ("cooling", 121, 240), ("heating", 241, 360)]
+    assert sum(s["n_points"] for s in seg) == len(t)            # every row in exactly one segment
+    assert seg[0]["temperature_max_c"] == 150 and seg[1]["temperature_min_c"] == 30
+
+
+def test_noise_below_threshold_does_not_create_segments():
+    rng = np.random.default_rng(3)
+    seg = propose_segments(cycle(rng, noise=0.4), reversal_threshold_c=5)
+    assert [s["direction"] for s in seg] == ["heating", "cooling", "heating"]
+
+
+def test_flat_trace_is_undetermined_and_threshold_is_explicit():
+    seg = propose_segments([25.0] * 6, reversal_threshold_c=1)
+    assert seg[0]["direction"] == "undetermined"
+    for bad in (0, -1, True, None, float("nan"), "5"):
+        with pytest.raises(ValueError):
+            propose_segments([1, 2, 3, 4], reversal_threshold_c=bad)
+
+
+# --------------------------------------------------------- DMA legacy parity
+def test_dma_window_matches_legacy_values_on_full_monotonic_ramp():
+    t = np.arange(20.0, 100.0, 2)
+    ep = 1e9 * np.exp(-((t - 60) / 25) ** 2) + 1e7
+    epp = 3e7 * np.exp(-((t - 62) / 8) ** 2) + 1e5
+    legacy = analyze_dma_ramp(t, ep, epp)
+    new = analyze_dma_window(t, ep, epp, modulus_unit="Pa", row_start=0, row_end=len(t) - 1,
+                             direction="heating", reversal_threshold_c=5)
+    np.testing.assert_array_equal(new["storage_modulus_pa"], legacy["storage_modulus_pa"])
+    np.testing.assert_array_equal(new["tan_delta"], legacy["tan_delta"])
+    assert new["tan_delta_peak"]["temperature_c"] == legacy["tan_delta_peak_temperature_c"]
+    assert new["row_index"] == list(range(len(t)))
+    assert new["csv_line"][0] == 2                              # header is line 1
+
+
+def test_dma_peak_row_identity_and_unit_scaling():
+    t = [20, 30, 40, 50, 60]
+    r = analyze_dma_window(t, [1000, 900, 700, 500, 400], [100, 180, 350, 100, 40], modulus_unit="MPa",
+                           row_start=0, row_end=4, direction="heating", reversal_threshold_c=5)
+    assert r["tan_delta_peak"]["row_index"] == 2 and r["tan_delta_peak"]["temperature_c"] == 40
+    assert r["tan_delta_peak"]["value"] == pytest.approx(.5)
+    assert r["storage_modulus_pa"][0] == 1e9 and r["storage_modulus_onset"] is None
+
+
+def test_endpoint_or_tied_peak_is_not_claimed():
+    flat = analyze_dma_window([20, 30, 40, 50], [100] * 4, [10, 20, 30, 40], modulus_unit="Pa",
+                              row_start=0, row_end=3, direction="heating", reversal_threshold_c=5)
+    assert flat["tan_delta_peak"]["temperature_c"] is None and not flat["tan_delta_peak"]["is_interior"]
+    tied = analyze_dma_window([20, 30, 40, 50, 60], [100] * 5, [10, 30, 30, 20, 10], modulus_unit="Pa",
+                              row_start=0, row_end=4, direction="heating", reversal_threshold_c=5)
+    assert tied["tan_delta_peak"]["temperature_c"] is None and not tied["tan_delta_peak"]["is_unique"]
+
+
+# --------------------------------------------------------- onset ground truth
+def log_modulus_piecewise(t, t0, m1, m2, a=9.0):
+    """log10 E' made of two exact lines meeting at t0 -> analytic onset == t0."""
+    return np.where(t <= t0, a + m1 * (t - t0), a + m2 * (t - t0))
+
+
+def test_onset_recovers_exact_tangent_intersection_piecewise_lines():
+    t = np.arange(30.0, 181.0, 1.0)
+    ep = 10 ** log_modulus_piecewise(t, 100.0, -0.002, -0.06)
+    r = analyze_dma_window(t, ep, ep * 0.05, modulus_unit="Pa", row_start=0, row_end=len(t) - 1,
+                           direction="heating", reversal_threshold_c=5,
+                           onset_windows={"glassy": {"row_start": 5, "row_end": 50},
+                                          "transition": {"row_start": 80, "row_end": 120}})
+    o = r["storage_modulus_onset"]
+    assert o["valid"] and o["onset_temperature_c"] == pytest.approx(100.0, abs=1e-8)
+    assert o["glassy"]["slope_log10_per_c"] == pytest.approx(-0.002)
+    assert o["transition"]["slope_log10_per_c"] == pytest.approx(-0.06)
+    assert o["glassy"]["r_squared"] == pytest.approx(1.0) and "not a validated Tg" in o["caveat"]
+
+
+def test_onset_logistic_ground_truth_and_cooling_gives_same_value():
+    # log10 E' = A - B/(1+exp(-(T-T0)/w)): tangent at inflection meets the glassy plateau at T0 - 2w.
+    t = np.arange(30.0, 181.0, 0.5)
+    T0, w = 120.0, 3.0
+    ep = 10 ** (9.0 - 3.0 / (1 + np.exp(-(t - T0) / w)))
+    kw = dict(modulus_unit="Pa", reversal_threshold_c=5,
+              onset_windows={"glassy": {"row_start": 0, "row_end": 60},
+                             "transition": {"row_start": int(np.argmin(abs(t - (T0 - 1.5)))),
+                                            "row_end": int(np.argmin(abs(t - (T0 + 1.5))))}})
+    heat = analyze_dma_window(t, ep, ep * .05, row_start=0, row_end=len(t) - 1, direction="heating", **kw)
+    assert heat["storage_modulus_onset"]["onset_temperature_c"] == pytest.approx(T0 - 2 * w, abs=0.3)
+    # Same physics recorded on a cooling run (rows reversed): windows are row ids of the *source* file.
+    n = len(t)
+    kw["onset_windows"] = {k: {"row_start": n - 1 - v["row_end"], "row_end": n - 1 - v["row_start"]}
+                           for k, v in kw["onset_windows"].items()}
+    cool = analyze_dma_window(t[::-1], ep[::-1], ep[::-1] * .05, row_start=0, row_end=n - 1,
+                              direction="cooling", **kw)
+    assert cool["storage_modulus_onset"]["onset_temperature_c"] == pytest.approx(
+        heat["storage_modulus_onset"]["onset_temperature_c"], abs=1e-9)
+    assert cool["tan_delta_peak"]["temperature_c"] == heat["tan_delta_peak"]["temperature_c"]
+
+
+def test_onset_refuses_invalid_selections_instead_of_guessing():
+    t = np.arange(30.0, 181.0)
+    ep = 10 ** log_modulus_piecewise(t, 100.0, -0.002, -0.06)
+    base = dict(modulus_unit="Pa", row_start=0, row_end=len(t) - 1, direction="heating", reversal_threshold_c=5)
+    ok_g, ok_t = {"row_start": 5, "row_end": 50}, {"row_start": 80, "row_end": 120}
+    def run(g, tr):
+        return analyze_dma_window(t, ep, ep * .1, onset_windows={"glassy": g, "transition": tr}, **base)
+    with pytest.raises(ValueError, match="overlap"):
+        run(ok_g, {"row_start": 40, "row_end": 100})
+    with pytest.raises(ValueError, match="at least 4"):
+        run(ok_g, {"row_start": 80, "row_end": 82})
+    with pytest.raises(ValueError, match="inside"):
+        run(ok_g, {"row_start": 80, "row_end": 999})
+    with pytest.raises(ValueError, match="explicit"):
+        analyze_dma_window(t, ep, ep * .1, onset_windows={"glassy": ok_g}, **base)
+    swapped = run(ok_t, ok_g)["storage_modulus_onset"]         # glassy window placed above transition
+    assert not swapped["valid"] and swapped["onset_temperature_c"] is None and swapped["reason"]
+    parallel = run({"row_start": 5, "row_end": 30}, {"row_start": 35, "row_end": 60})["storage_modulus_onset"]
+    assert not parallel["valid"] and parallel["onset_temperature_c"] is None   # same straight line: no steeper tangent
+
+
+# ------------------------------------------------------------ window validation
+def test_window_must_be_single_monotonic_pass_in_the_claimed_direction():
+    t = cycle(); ep = np.full(t.size, 1e8); epp = np.full(t.size, 1e6)
+    kw = dict(modulus_unit="Pa", reversal_threshold_c=5)
+    with pytest.raises(ValueError, match="reverses.*row 120|reverses.*row 1"):
+        analyze_dma_window(t, ep, epp, row_start=0, row_end=200, direction="heating", **kw)
+    with pytest.raises(ValueError, match="does not move"):
+        analyze_dma_window(t, ep, epp, row_start=0, row_end=100, direction="cooling", **kw)
+    with pytest.raises(ValueError, match="at least 4"):
+        analyze_dma_window(t, ep, epp, row_start=0, row_end=2, direction="heating", **kw)
+    for rs, re in ((True, 50), (0.0, 50), (-1, 50), (10, 10), (0, 10_000)):
+        with pytest.raises(ValueError):
+            analyze_dma_window(t, ep, epp, row_start=rs, row_end=re, direction="heating", **kw)
+    with pytest.raises(ValueError, match="direction"):
+        analyze_dma_window(t, ep, epp, row_start=0, row_end=50, direction="up", **kw)
+    r = analyze_dma_window(t, ep, epp, row_start=121, row_end=240, direction="cooling", **kw)
+    assert r["window"]["n_points"] == 120 and r["row_index"][0] == 121
+
+
+def test_dma_rejects_nonphysical_moduli_and_unit_guesses():
+    t = [20, 30, 40, 50, 60]
+    kw = dict(row_start=0, row_end=4, direction="heating", reversal_threshold_c=5)
+    with pytest.raises(ValueError, match="E'>0"):
+        analyze_dma_window(t, [1, 1, 0, 1, 1], [1] * 5, modulus_unit="Pa", **kw)
+    with pytest.raises(ValueError, match="unit"):
+        analyze_dma_window(t, [1] * 5, [1] * 5, modulus_unit="psi", **kw)
+
+
+# ------------------------------------------------------------------------ DSC
+def test_dsc_window_assigns_no_tg_and_keeps_legacy_slope_location():
+    t = np.arange(20.0, 100.0, 1.0)
+    q = 1 + 0.5 / (1 + np.exp(-(t - 60) / 2))
+    legacy = analyze_dsc_trace(t, q, heating_rate_c_min=10)
+    new = analyze_dsc_window(t, q, heat_flow_unit="mW", scan_rate_c_min=10, row_start=0,
+                             row_end=len(t) - 1, direction="heating", reversal_threshold_c=5)
+    assert new["max_abs_heat_flow_slope"]["temperature_c"] == legacy["max_abs_heat_flow_slope_temperature_c"]
+    assert new["t_g_onset_c"] is None and new["enthalpy_j_g"] is None
+    assert new["heat_flow_sign_convention"] == "unknown"
+    with pytest.raises(ValueError, match="Repeated temperatures"):
+        analyze_dsc_window([20, 30, 30, 40, 50, 60], [1] * 6, heat_flow_unit="mW", row_start=0, row_end=5,
+                           direction="heating", reversal_threshold_c=5)
+    with pytest.raises(ValueError, match="unit"):
+        analyze_dsc_window(t, q, heat_flow_unit="J", row_start=0, row_end=10, direction="heating",
+                           reversal_threshold_c=5)
+    cool = analyze_dsc_window(t[::-1], q[::-1], heat_flow_unit="mW", row_start=0, row_end=len(t) - 1,
+                              direction="cooling", reversal_threshold_c=5)
+    assert cool["max_abs_heat_flow_slope"]["temperature_c"] == new["max_abs_heat_flow_slope"]["temperature_c"]
+
+
+# ----------------------------------------------------------------- persistence
+def csv_bytes(t, ep, epp, blank_after=None):
+    lines = ["T,Ep,Epp,note"]
+    for i, (a, b, c) in enumerate(zip(t, ep, epp)):
+        lines.append(f"{float(a)!r},{float(b)!r},{float(c)!r},x")
+        if i == blank_after:
+            lines.append("")                                     # blank line: row identities must not shift silently
+    return ("\n".join(lines) + "\n").encode()
+
+
+@pytest.fixture
+def lab(tmp_path):
+    store = VitriFitStore(tmp_path / "data")
+    sample = store.create_sample(store.create_project("P"), "VUGT")
+    specimen = create_specimen(store, sample, "film")
+    return store, create_measurement(store, specimen, "DMA", "temperature_ramp"), \
+        create_measurement(store, specimen, "DSC", "calorimetry"), tmp_path
+
+
+def dma_file(store, dma):
+    t = cycle()
+    ep = 10 ** (9 - 2.5 / (1 + np.exp(-(t - 110) / 4)))
+    epp = ep * (0.02 + 0.5 * np.exp(-((t - 112) / 6) ** 2))
+    raw = csv_bytes(t, ep, epp, blank_after=9)
+    return attach_thermal_workspace_file(store, dma, "cycle.csv", raw), raw, t
+
+
+def test_trace_open_reports_source_lines_and_segments(lab):
+    store, dma, _, _ = lab
+    f, raw, t = dma_file(store, dma)
+    tr = open_thermal_workspace_trace(store, dma, f["file_id"], columns=DMA_COLS, reversal_threshold_c=5)
+    assert tr["source_sha256"] == f["sha256"] and tr["n_rows"] == len(t)
+    assert tr["csv_line"][9] == 11 and tr["csv_line"][10] == 13        # the blank line 12 is skipped, not renumbered
+    assert [s["direction"] for s in tr["segments"]] == ["heating", "cooling", "heating"]
+    assert tr["trace"]["temperature_c"][:3] == [30.0, 31.0, 32.0]
+    assert list_thermal_workspace_analyses(store, dma) == []             # opening a trace persists no analysis
+
+
+def test_analysis_is_immutable_reproducible_and_reanalysis_is_new_record(lab):
+    store, dma, _, tmp = lab
+    f, raw, t = dma_file(store, dma)
+    common = dict(columns=DMA_COLS, reversal_threshold_c=5, modulus_unit="Pa")
+    a1 = create_thermal_workspace_analysis(store, dma, f["file_id"], window={"row_start": 0, "row_end": 120, "direction": "heating"},
+                                           label="first heat", **common)
+    a2 = create_thermal_workspace_analysis(
+        store, dma, f["file_id"], window={"row_start": 121, "row_end": 240, "direction": "cooling"},
+        onset_windows={"glassy": {"row_start": 135, "row_end": 190}, "transition": {"row_start": 205, "row_end": 218}},
+        parent_id=a1["analysis_id"], **common)
+    assert a1["algorithm_version"] == "thermal_workspace_v1" and a1["source_sha256"] == f["sha256"]
+    assert a2["parent_id"] == a1["analysis_id"] and a1["parent_id"] is None
+    assert a1["results"]["tan_delta_peak"]["row_index"] is not None
+    assert a2["results"]["window"]["direction"] == "cooling"
+    assert [r["analysis_id"] for r in list_thermal_workspace_analyses(store, dma)] == [a1["analysis_id"], a2["analysis_id"]]
+    assert get_thermal_workspace_analysis(store, a1["analysis_id"]) == a1             # unchanged after later records
+    assert verify_thermal_workspace_analysis(store, a2["analysis_id"])["reproduced"] is True
+    # Database-level immutability, independent of Python callers.
+    with store._db() as db:
+        with pytest.raises(sqlite3.DatabaseError, match="immutable"):
+            db.execute("UPDATE v2_thermal_workspace_analyses SET label='x'")
+        with pytest.raises(sqlite3.DatabaseError, match="immutable"):
+            db.execute("DELETE FROM v2_thermal_workspace_analyses")
+    reopened = VitriFitStore(tmp / "data")
+    assert get_thermal_workspace_analysis(reopened, a2["analysis_id"]) == a2
+
+
+def test_legacy_thermal_records_and_history_are_untouched(lab):
+    store, dma, _, _ = lab
+    raw = b"T,Ep,Epp\n20,1000,100\n30,900,180\n40,700,350\n50,500,100\n60,400,40\n"
+    legacy_id = import_thermal_csv(store, dma, "dma.csv", raw, method="temperature_ramp",
+                                   columns=DMA_COLS, modulus_unit="MPa")
+    before = get_thermal_analysis(store, legacy_id)
+    f, _, _ = dma_file(store, dma)
+    create_thermal_workspace_analysis(store, dma, f["file_id"], columns=DMA_COLS, reversal_threshold_c=5,
+                                      window={"row_start": 0, "row_end": 120, "direction": "heating"})
+    assert get_thermal_analysis(store, legacy_id) == before
+    assert before["algorithm_version"] == "thermal_csv_v1"
+    assert before["results"]["tan_delta_peak_temperature_c"] == 40
+    assert [x["analysis_id"] for x in list_thermal_analyses(store, dma)] == [legacy_id]   # workspace rows not leaked
+
+
+def test_corrupt_raw_file_blocks_reads_and_verification(lab):
+    store, dma, _, _ = lab
+    f, _, _ = dma_file(store, dma)
+    a = create_thermal_workspace_analysis(store, dma, f["file_id"], columns=DMA_COLS, reversal_threshold_c=5,
+                                          window={"row_start": 0, "row_end": 120, "direction": "heating"})
+    (store.blobs / f["sha256"]).write_bytes(b"tampered")
+    with pytest.raises(IOError):
+        get_thermal_workspace_analysis(store, a["analysis_id"])
+    with pytest.raises(IOError):
+        verify_thermal_workspace_analysis(store, a["analysis_id"])
+
+
+def test_invalid_requests_leave_no_record(lab):
+    store, dma, dsc, _ = lab
+    f, _, _ = dma_file(store, dma)
+    g = dict(columns=DMA_COLS, reversal_threshold_c=5)
+    good = {"row_start": 0, "row_end": 120, "direction": "heating"}
+    bad_calls = [
+        dict(window={**good, "row_end": 200}),                                   # reversal inside the window
+        dict(window=good, modulus_unit="psi"),
+        dict(window=good, scan_rate_c_min=5),                                   # DSC-only field
+        dict(window=good, label=" "),
+        dict(window=good, parent_id="missing"),
+        dict(window=good, columns={**DMA_COLS, "loss_modulus": "Ep"}),            # duplicate header
+        dict(window=good, columns={"temperature_c": "T"}),                        # incomplete mapping
+        dict(window=good, columns={**DMA_COLS, "loss_modulus": "nope"}),
+        dict(window={"row_start": 0, "row_end": 120}),
+    ]
+    for extra in bad_calls:
+        kwargs = {**g, **extra}
+        with pytest.raises((ValueError, KeyError)):
+            create_thermal_workspace_analysis(store, dma, f["file_id"], **kwargs)
+    with pytest.raises(ValueError, match="belong"):
+        create_thermal_workspace_analysis(store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "Ep"},
+                                          reversal_threshold_c=5, window=good)
+    with pytest.raises(ValueError, match="not implemented"):
+        attach = attach_thermal_workspace_file(store, dsc, "d.csv", b"T,q\n1,1\n2,2\n3,3\n4,4\n5,5\n")
+        create_thermal_workspace_analysis(store, dsc, attach["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
+                                          reversal_threshold_c=1, window={"row_start": 0, "row_end": 4, "direction": "heating"},
+                                          onset_windows={"glassy": {"row_start": 0, "row_end": 3}, "transition": {"row_start": 1, "row_end": 4}})
+    with pytest.raises(ValueError):
+        attach_thermal_workspace_file(store, dma, "x.csv", b"")
+    assert list_thermal_workspace_analyses(store, dma) == []
+    assert list_thermal_workspace_analyses(store, dsc) == []
+
+
+def test_dsc_workspace_roundtrip_and_backup_restore(lab):
+    store, dma, dsc, tmp = lab
+    t = np.arange(20.0, 100.0)
+    q = 1 + 0.5 / (1 + np.exp(-(t - 60) / 2))
+    raw = ("T,q\n" + "\n".join(f"{float(a)!r},{float(b)!r}" for a, b in zip(t, q)) + "\n").encode()
+    f = attach_thermal_workspace_file(store, dsc, "dsc.csv", raw)
+    a = create_thermal_workspace_analysis(store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
+                                          reversal_threshold_c=5, heat_flow_unit="mW", scan_rate_c_min=10,
+                                          window={"row_start": 0, "row_end": len(t) - 1, "direction": "heating"})
+    assert a["results"]["t_g_onset_c"] is None and a["config"]["scan_rate_c_min"] == 10
+    with ZipFile(io.BytesIO(store.export_backup_bytes())) as archive:
+        archive.extractall(tmp / "restored")
+    restored = VitriFitStore(tmp / "restored")
+    assert get_thermal_workspace_analysis(restored, a["analysis_id"]) == a
+    assert verify_thermal_workspace_analysis(restored, a["analysis_id"])["reproduced"] is True

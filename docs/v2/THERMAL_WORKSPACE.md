@@ -1,0 +1,43 @@
+# DMA / DSC thermal workspace (`thermal_workspace_v1`)
+
+Additive layer on the existing specimen-centric profile. The original `thermal_csv_v1`
+import, `get_thermal_analysis`, `list_thermal_analyses`, their fields, units and method
+names are unchanged and never read or written by the workspace.
+
+## Workflow
+1. **Store the file** – raw bytes are attached once (content-addressed, SHA-256). Nothing is analysed.
+2. **Open a trace** – the stored bytes are re-parsed with an explicit column mapping. Every row keeps its
+   zero-based data-row index and the physical CSV line number (blank lines are skipped, not renumbered).
+   Heating/cooling segments are *proposed* from the temperature column only (`turning_point_hysteresis_v1`,
+   explicit `reversal_threshold_c`). Nothing is persisted.
+3. **Confirm a window** – the user picks `row_start`, `row_end` and a direction (box-select on the plot or a
+   proposed segment). The window must make one monotonic pass: net movement ≥ threshold in the stated
+   direction and no retreat ≥ threshold anywhere inside. Otherwise it is refused with the offending row.
+4. **Save** – a new row in `v2_thermal_workspace_analyses` (own table; `UPDATE`/`DELETE` are blocked by
+   SQLite triggers). A re-analysis is a new row with `parent_id`; it must use the same raw file.
+   `verify` recomputes from the original bytes and compares with the stored result.
+
+## What is computed
+**DMA (`temperature_ramp`)** inside the window only: E′, E″ (converted to Pa from the declared unit),
+tan δ = E″/E′, *observed* tan δ and E″ peaks (reported only if unique and interior to the window, with row and CSV line).
+
+Optional **E′ onset** (`storage_modulus_tangent_intersection_v1`): the user supplies a glassy window and a
+transition window; each is an ordinary-least-squares line of log10(E′/Pa) vs T; the onset is their intersection.
+It is reported only if the glassy window is at lower temperature, the transition line is steeper (more negative),
+and the intersection lies inside the temperature range spanned by the two windows; otherwise `valid=false`
+with a reason and no number. It is an operational candidate, not a validated Tg: it depends on the windows,
+frequency, heating rate and thermal lag.
+
+**DSC (`calorimetry`)**: raw heat flow in the window and the observed maximum |dQ/dT| location.
+`t_g_onset_c` and `enthalpy_j_g` stay `null`; the heat-flow sign convention stays `"unknown"`. Explicit
+baseline/onset/integration is deliberately **not** implemented (requests that send onset windows for DSC are refused).
+
+## Not done / limitations
+- No time column, frequency or heating-rate metadata is read; unknown metadata stays unknown.
+- No thermal-lag, frequency or rate correction; no automatic Tg for either technique.
+- Strictly one pass per window; a repeated temperature inside a DSC window is refused rather than interpolated.
+- Original-file integrity is rechecked on every read; algorithm/numpy versions are stored in each record's config.
+
+## API (all under `/api/v2`)
+`POST /measurements/{id}/thermal/workspace/files`, `POST …/workspace/trace`, `POST …/workspace/analyses`,
+`GET …/workspace/analyses`, `GET /thermal/workspace/analyses/{id}`, `GET /thermal/workspace/analyses/{id}/verify`.
