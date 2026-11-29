@@ -30,6 +30,8 @@ from .material_publication import list_material_sources
 from .material_matrix import (create_material_matrix, list_material_matrices,
                               get_material_matrix, material_matrix_csv)
 from .material_relaxation import relaxation_catalog
+from .network_density import (list_network_sources, network_trace, build_network_estimate,
+                              save_network_estimate, list_network_estimates, get_network_estimate, network_estimate_csv)
 from .sample_api import router as sample_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
@@ -463,6 +465,79 @@ def export_material_json(matrix_id: str, store: VitriFitStore = Depends(get_stor
     report = _verified_material_matrix(store, matrix_id)
     return JSONResponse(report, headers={"Cache-Control": "no-store", "Content-Disposition":
                                         f'attachment; filename="VitriFit_Matrix_{matrix_id[:8]}.json"'})
+
+
+class NetworkDraft(BaseModel):
+    analysis_id: str = Field(min_length=1, max_length=128)
+    lower: StrictFloat
+    upper: StrictFloat
+    isothermal_temperature_c: StrictFloat | None = None
+    density_g_cm3: StrictFloat | None = None
+
+
+class NetworkSave(NetworkDraft, Named):
+    expected_preview_digest: str = Field(min_length=64, max_length=64)
+    physically_confirmed: StrictBool
+    warnings_acknowledged: StrictBool = False
+
+
+@app.get("/api/network-estimates/sources")
+def network_sources(store: VitriFitStore = Depends(get_store)):
+    return list_network_sources(store)
+
+
+@app.get("/api/network-estimates/sources/{analysis_id}")
+def load_network_trace(analysis_id: str, store: VitriFitStore = Depends(get_store)):
+    try:
+        return network_trace(store, analysis_id)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/network-estimates/preview")
+def preview_network(req: NetworkDraft, store: VitriFitStore = Depends(get_store)):
+    try:
+        return build_network_estimate(store, **req.model_dump())
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/network-estimates", status_code=201)
+def save_network(req: NetworkSave, store: VitriFitStore = Depends(get_store)):
+    try:
+        return save_network_estimate(store, **req.model_dump())
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/network-estimates")
+def network_estimates(store: VitriFitStore = Depends(get_store)):
+    return list_network_estimates(store)
+
+
+def _verified_network(store, estimate_id):
+    try:
+        return get_network_estimate(store, estimate_id)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/network-estimates/{estimate_id}")
+def load_network(estimate_id: str, store: VitriFitStore = Depends(get_store)):
+    return _verified_network(store, estimate_id)
+
+
+@app.get("/api/network-estimates/{estimate_id}/export.csv")
+def export_network_csv(estimate_id: str, store: VitriFitStore = Depends(get_store)):
+    return Response(network_estimate_csv(_verified_network(store, estimate_id)), media_type="text/csv",
+                    headers={"Cache-Control":"no-store","Content-Disposition":
+                             f'attachment; filename="VitriFit_Network_{estimate_id[:8]}.csv"'})
+
+
+@app.get("/api/network-estimates/{estimate_id}/export.json")
+def export_network_json(estimate_id: str, store: VitriFitStore = Depends(get_store)):
+    return JSONResponse(_verified_network(store, estimate_id), headers={"Cache-Control":"no-store",
+                        "Content-Disposition":f'attachment; filename="VitriFit_Network_{estimate_id[:8]}.json"'})
 
 
 @app.get("/api/figure-compositions/material-sources")
