@@ -30,7 +30,7 @@ MAX_POINTS = 100_000
 _RENDER_LOCK = RLock()
 
 
-def normalize_design(design):
+def normalize_design(design, *, template=False):
     """Validate structure and freeze explicit rendering defaults."""
     panels = design.get("panels", [])
     columns = design.get("columns", 2)
@@ -62,6 +62,16 @@ def normalize_design(design):
         width, height = _physical_size(style)
     except (TypeError, OverflowError) as exc:
         raise ValueError("Invalid publication dimensions") from exc
+    if template:
+        # A portable layout carries only bounded settings, never raw arbitrary
+        # preset values (even dimensions ignored by fixed-size presets).
+        try:
+            style["pub_w"] = _validated_number(style,"pub_w",17,1,40)
+            style["pub_h"] = _validated_number(style,"pub_h",14,1,40)
+        except (TypeError, OverflowError) as exc:
+            raise ValueError("Invalid publication dimensions") from exc
+        if "pub_rel_mirror" in style:
+            style["pub_rel_mirror"]=bool(style["pub_rel_mirror"])
     if width/columns < 5 or height/rows < 4.5:
         raise ValueError("Each panel needs at least 50 × 45 mm; enlarge the figure or reduce panels/columns")
     normalized = []
@@ -69,13 +79,16 @@ def normalize_design(design):
         kind = panel.get("kind")
         run_ids, session_ids = panel.get("run_ids", []), panel.get("session_ids", [])
         measurement_ids = panel.get("measurement_analysis_ids", [])
+        if template:
+            # Never copy sample/analysis/temperature-window identities.
+            run_ids, session_ids, measurement_ids = [], [], []
         if kind not in KINDS:
             raise ValueError("Unknown panel kind")
         ids = run_ids if kind in FIT_KINDS else measurement_ids if kind in MATERIAL_KINDS else session_ids
         unused = (bool(session_ids or measurement_ids) if kind in FIT_KINDS else
                   bool(run_ids or session_ids) if kind in MATERIAL_KINDS else bool(run_ids or measurement_ids))
         limit = 40 if kind in FIT_KINDS else 20 if kind in MATERIAL_KINDS else 6
-        if (unused or not isinstance(ids, list) or not 1 <= len(ids) <= limit
+        if (unused or not isinstance(ids, list) or not (0 if template else 1) <= len(ids) <= limit
                 or any(not isinstance(i, str) or not i for i in ids)
                 or len(ids) != len(set(ids))):
             raise ValueError(f"{kind}: choose 1–{limit} distinct sources of the correct kind")
@@ -106,7 +119,7 @@ def normalize_design(design):
                            "xscale": scale, "modulus": modulus,
                            "legend": bool(panel.get("legend", True)), "legend_position":position,
                            "kinetic_model": model, "arrhenius_policy": policy,
-                           "windows": panel.get("windows", {})})
+                           "windows": {} if template else panel.get("windows", {})})
     return {"schema": "v2-publication-composition-1", "columns": columns, "panels": normalized,
             "style": style}
 
@@ -336,12 +349,16 @@ def _draw(ax,panel,sources,style):
             else:
                 t=r["time_s"];xs.append(t)
                 _series(ax,t,r["observed_mpa"],label+" (measured)",i,style)
+                cfg=r["settings"]
+                recon_label=f"{label} (α={cfg['alpha']:g}, n={cfg['modes']}, tail {'on' if cfg['subtract_tail'] else 'off'})"
                 # A marker-only reconstruction respects retained gaps.
                 ax.plot(t,r["reconstructed_mpa"],"+",color=V1_PALETTE[i%len(V1_PALETTE)],
-                        label=label+" (reconstructed)",markersize=_validated_number(style,"pub_rel_ms",3,1,15))
+                        label=recon_label,markersize=_validated_number(style,"pub_rel_ms",3,1,15))
                 ax.set_xlabel("Elapsed time (s)")
                 ax.set_ylabel("Modulus (MPa)")
         _time_axis(ax,xs,panel["xscale"])
+        if kind=="reconstruction":
+            ax.set_title("Spectrum reconstruction",fontsize=_validated_number(style,"pub_rel_num_sz",8,4,30),loc="right")
         if kind=="spectrum":
             if outside:
                 ax.plot([],[],"x",color="#777777",label="Outside time window",

@@ -53,10 +53,13 @@ are in MPa, **not a density per log-time**. The weighted geometric mean is
 not the peak relaxation time or the 1/e crossing. Out-of-window bins are
 marked; neither regularized peaks nor a good reconstruction alone identifies
 independent molecular mechanisms. Vary alpha and bin count via separate saved
-sessions to assess sensitivity.
+sessions to assess sensitivity. Alpha is a discrete objective penalty, not normalized
+against the count of retained points: the same numerical alpha need not imply
+the same effective regularization for traces with different sample counts.
 
 Both analyses support 8–20,000 retained points per curve, a deliberate
-first-version resource limit, and require strictly increasing nonnegative
+first-version resource limit. TTS also has a cumulative limit of 100,000
+retained points per session, checked before computing pairwise overlap. Both require strictly increasing nonnegative
 time and positive modulus. If the limit is exceeded, no silent subsampling is
 performed. API routes:
 - POST /api/advanced-relaxation/tts

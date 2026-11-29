@@ -14,6 +14,7 @@ type Panel = {kind:Kind;run_ids:string[];session_ids:string[];measurement_analys
   windows:Record<string,number[]>};
 type Design = {columns:number;panels:Panel[];style:Record<string,unknown>};
 type Project = {id:string;name:string;created_at:string};
+type Template = Project & {design:Design};
 type Saved = Project & {design:Design;stale_run_ids:string[];provenance:{panels:{panel:string;kind:Kind;run_ids:string[];
   session_ids:string[];measurement_analysis_ids?:string[];limitations?:string[];eligibility?:{excluded:{run_id:string;reason:string;temperature_c:number}[];
   warnings:{run_id:string;reason:string;temperature_c:number}[]}}[]}};
@@ -33,6 +34,12 @@ const initial:Design={columns:2,panels:[fresh(),fresh("kinetics")],style:{
   pub_preset:double,pub_w:17,pub_h:14,pub_relfont_family:"DejaVu Sans",
   pub_rel_lbl_sz:9,pub_rel_num_sz:8,pub_rel_ms:3,pub_rel_lw:1.2,pub_rellegfont:7,pub_colorspace:"RGB"}};
 const styleKeys=Object.keys(initial.style).concat("pub_rel_mirror");
+function rasterTooLarge(style:Record<string,unknown>,fmt:string,dpi:number) {
+  const cmyk=String(style.pub_colorspace||"RGB").startsWith("CMYK");
+  if(!cmyk&&["pdf","svg"].includes(fmt))return false;
+  const [w,h]=style.pub_preset===single?[8.5,7.5]:style.pub_preset===double?[17,14]:[Number(style.pub_w),Number(style.pub_h)];
+  return w/2.54*h/2.54*dpi*dpi>40_000_000;
+}
 const label=(r:Run)=>r.project_name+" / "+r.sample_name+" · "+r.temperature_c+" °C · "+r.source_curve_id+" · "+r.model+" · "+r.id.slice(0,6)+(r.is_current?"":" (historical)");
 
 function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remove}:{panel:Panel;index:number;count:number;
@@ -84,6 +91,10 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
       {!fit&&!material&&!sessions.some(s=>s.kind===sessionKind)&&<p className="hint">Create a {sessionKind} session in Advanced Relaxation first.</p>}
     </div>
     {kind==="kinetics"&&<>
+      {panel.kinetic_model==="Arrhenius"&&<label className="field">Replicate regression policy
+        <select value={panel.arrhenius_policy} onChange={e=>update({arrhenius_policy:e.target.value})}>
+          <option value="equal_temperature_mean_ln_tau_v1">Equal weight per temperature (current)</option>
+          <option value="legacy_all_observations_v0">All observations (legacy)</option></select></label>}
       <p className="hint">{panel.arrhenius_policy==="equal_temperature_mean_ln_tau_v1"?"Equal-weight mean ln(τ) at each distinct temperature; individual replicates remain visible.":"Historical all-observation policy."}</p>
       {selectedSamples.map(r=>{
         const values=runs.filter(v=>v.sample_id===r.sample_id&&panel.run_ids.includes(v.id)).map(v=>v.temperature_c);
@@ -105,6 +116,9 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
   const [sessions,setSessions]=useState<Source[]>([]);
   const [materials,setMaterials]=useState<MaterialSource[]>([]);
   const [projects,setProjects]=useState<Project[]>([]);
+  const [templates,setTemplates]=useState<Project[]>([]);
+  const [templateId,setTemplateId]=useState("");
+  const [templateName,setTemplateName]=useState("");
   const [saved,setSaved]=useState<Saved|null>(null);
   const [preview,setPreview]=useState<{key:string;url:string}|null>(null);
   const [busy,setBusy]=useState(false);
@@ -113,8 +127,8 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
   const [dpi,setDpi]=useState(600);
   const fingerprint=JSON.stringify(design);
   useEffect(()=>{let live=true;Promise.all([api<Source[]>("/advanced-relaxation"),api<Project[]>("/figure-compositions"),
-        api<MaterialSource[]>("/figure-compositions/material-sources")])
-    .then(([sessions,projects,materials])=>{if(live){setSessions(sessions);setProjects(projects);setMaterials(materials);}})
+        api<MaterialSource[]>("/figure-compositions/material-sources"),api<Project[]>("/figure-templates")])
+    .then(([sessions,projects,materials,templates])=>{if(live){setSessions(sessions);setProjects(projects);setMaterials(materials);setTemplates(templates);}})
     .catch(e=>{if(live)setError(errorMessage(e));});return()=>{live=false;};},[]);
   useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
   function style(key:string,value:unknown){setDesign(d=>({...d,style:{...d.style,[key]:value}}));}
@@ -136,6 +150,28 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
     await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);setDesign(result.design);
       setName(result.name);setPreview(null);});
   }
+  async function saveTemplate(){
+    await action(async()=>{
+      const result=await api<Template>("/figure-templates","POST",{...design,name:templateName});
+      setTemplates(old=>[result,...old]);setTemplateId(result.id);setTemplateName("");
+    });
+  }
+  async function applyTemplate(){
+    if(!templateId)return;
+    if(design.panels.some(p=>sourceIds(p).length)&&!window.confirm("Apply layout and clear current draft source selections? Saved figures are unchanged."))return;
+    await action(async()=>{
+      const template=await api<Template>("/figure-templates/"+templateId);
+      setDesign(template.design);setSaved(null);setName("");setPreview(null);
+    });
+  }
+  async function importTemplate(file:File){
+    await action(async()=>{
+      if(file.size>128*1024)throw new Error("Layout JSON must be under 128 KB.");
+      const payload=JSON.parse(await file.text());
+      const result=await api<Template>("/figure-templates/import","POST",payload);
+      setTemplates(old=>[result,...old]);setTemplateId(result.id);
+    });
+  }
   function downloadManifest(){
     if(!saved)return;
     const url=URL.createObjectURL(new Blob([JSON.stringify(saved,null,2)],{type:"application/json"}));
@@ -153,6 +189,7 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
   const number=(key:string,text:string,min:number,max:number,step:number)=><label className="field">{text}
     <input type="number" min={min} max={max} step={step} value={Number(design.style[key])} onChange={e=>style(key,Number(e.target.value))}/></label>;
   const cmyk=String(saved?.design.style.pub_colorspace||"RGB").startsWith("CMYK");
+  const overLimit=Boolean(saved&&rasterTooLarge(saved.design.style,fmt,dpi));
   return <div className="profile-stack">
     <section className="card"><div className="card-head"><h2>Multi-panel publication studio</h2><span className="tag">ACS/RSC dimensions</span></div>
       <p className="muted">Compose up to six independent panels from saved DMA, DSC, tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Existing Figure Studio projects stay unchanged.</p>
@@ -160,6 +197,18 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
         <div className="controls"><label className="field">Figure project name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder="Figure 4 — relaxation mechanisms"/></label>
           <label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>reopen(e.target.value)}>
             <option value="">Choose saved composition</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label>
+        </div>
+        <div className="advanced-figure-controls"><h3>Reusable layout templates</h3>
+          <p className="hint">Save panel types, layout and appearance without sample names, source IDs, data or sample-specific temperature windows. Apply the layout to new source selections.</p>
+          <div className="controls"><label className="field">Layout template<select value={templateId} onChange={e=>setTemplateId(e.target.value)}>
+            <option value="">Select saved layout</option>{templates.map(t=><option key={t.id} value={t.id}>{t.name} · {new Date(t.created_at).toLocaleString()}</option>)}</select></label>
+            <button className="subtle" disabled={!templateId} onClick={applyTemplate}>Apply layout</button>
+            {templateId&&<a href={"/api/figure-templates/"+templateId+"/export"} download>Download layout JSON</a>}</div>
+          <div className="controls"><label className="field">New template name<input maxLength={200} value={templateName} placeholder="Relaxation + DMA publication layout" onChange={e=>setTemplateName(e.target.value)}/></label>
+            <button className="subtle" disabled={!templateName.trim()} onClick={saveTemplate}>Save current layout</button>
+            <label className="field">Import layout JSON<input type="file" accept=".json,application/json" onChange={e=>{
+              const file=e.target.files?.[0]; e.target.value=""; if(file)void importTemplate(file);
+            }}/></label></div>
         </div>
         <div className="advanced-figure-controls"><h3>Figure size and typography</h3>
           <div className="controls"><label className="field">Style preset<select defaultValue="" onChange={e=>{
@@ -207,9 +256,10 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
       <fieldset disabled={busy} className="composer-fields"><div className="controls">
         <label className="field">Export format<select value={fmt} onChange={e=>setFmt(e.target.value)}><option value="tiff">TIFF</option><option value="pdf">PDF</option>
           <option value="svg">SVG</option><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label>
-        <label className="field">Resolution<select value={dpi} onChange={e=>setDpi(Number(e.target.value))}>{[300,600,1200].map(v=><option key={v} value={v}>{v} DPI</option>)}</select></label>
-        <button className="primary" disabled={cmyk&&["svg","png"].includes(fmt)} onClick={exportFile}>Export saved figure</button>
+        <label className="field">Resolution<select value={dpi} onChange={e=>setDpi(Number(e.target.value))}>{[300,600,1200].map(v=><option key={v} value={v} disabled={rasterTooLarge(saved.design.style,fmt,v)}>{v} DPI{rasterTooLarge(saved.design.style,fmt,v)?" (over 40 MP)":""}</option>)}</select></label>
+        <button className="primary" disabled={overLimit||(cmyk&&["svg","png"].includes(fmt))} onClick={exportFile}>Export saved figure</button>
         <button className="subtle" onClick={downloadManifest}>Download provenance JSON</button></div></fieldset>
+      {overLimit&&<p className="warning">The saved dimensions exceed 40 megapixels at this resolution. Choose a lower DPI or RGB vector output.</p>}
       {cmyk&&<p className="hint">CMYK uses TIFF/JPEG/PDF only. The preview is RGB; CMYK PDF is rasterized.</p>}
       <p className="hint">Large raster exports are limited to 40 megapixels. Increase resolution only when dimensions permit it.</p>
     </section>}

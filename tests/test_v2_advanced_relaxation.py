@@ -194,3 +194,14 @@ def test_tts_zero_time_and_provenance_mismatch(tmp_path):
         build_spectrum(store,runs[0],2,.001)
     with pytest.raises(ValueError, match="regularization"):
         build_spectrum(store,runs[0],30,0)
+
+
+def test_tts_total_point_budget_rejects_without_mutation(tmp_path,monkeypatch):
+    from vitrifit2 import advanced_relaxation
+    store,ids,runs=dataset(tmp_path)
+    before=[store.get_analysis(r) for r in runs]
+    monkeypatch.setattr(advanced_relaxation,"MAX_TTS_TOTAL_POINTS",500)
+    with pytest.raises(ValueError,match="500 retained points"):
+        build_tts(store,runs,runs[1])
+    assert store.list_advanced_relaxation()==[]
+    assert [store.get_analysis(r) for r in runs]==before

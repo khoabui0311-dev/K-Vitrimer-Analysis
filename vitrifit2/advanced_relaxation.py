@@ -26,6 +26,7 @@ from can_relax.version import VERSION
 
 MAX_CURVES = 40
 MAX_POINTS = 20_000
+MAX_TTS_TOTAL_POINTS = 100_000
 MIN_POINTS = 8
 
 
@@ -98,7 +99,14 @@ def build_tts(store, run_ids, reference_run_id, normalization="observed"):
         raise ValueError("Select an explicit reference from the chosen fits")
     if normalization not in ("observed", "absolute"):
         raise ValueError("Use observed-reference normalization or absolute modulus")
-    inputs = [_source(store, i) for i in run_ids]
+    inputs = []
+    total = 0
+    for run_id in run_ids:
+        item = _source(store, run_id)
+        total += len(item[2])
+        if total > MAX_TTS_TOTAL_POINTS:
+            raise ValueError(f"TTS exceeds {MAX_TTS_TOTAL_POINTS:,} retained points per session; select fewer curves. No points were discarded.")
+        inputs.append(item)
     runs = [item[0] for item in inputs]
     if len({r["sample_id"] for r in runs}) != 1:
         raise ValueError("TTS requires one sample; do not combine materials")
@@ -239,6 +247,7 @@ def build_spectrum(store, run_id, modes=50, alpha=0.1, subtract_tail=False):
                   "limitations": ["Discrete modal weights (MPa), not density per log-time bin.",
                                   "Regularized inverse problem; peaks and out-of-window bins are not proof of distinct molecular processes.",
                                   "Tail subtraction, if selected, is a heuristic, not proof of equilibrium; alpha and grid choice influence the distribution.",
+                                  "Ridge uses the unscaled observation-count loss; identical alpha is not directly comparable across unequal sampling density or point count.",
                                   "Uses measured absolute modulus and original elapsed time, independent of the saved fit parameters."]})
 
 
