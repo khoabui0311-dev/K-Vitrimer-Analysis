@@ -8,7 +8,7 @@ const src = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const makeNode = () => ({innerHTML:'',textContent:'',attributes:{},listeners:{},
  setAttribute(k,v){this.attributes[k]=String(v)},addEventListener(k,v){this.listeners[k]=v},
  insertAdjacentHTML(_,s){this.innerHTML+=s},querySelector(){return null}});
-const nodes = Object.fromEntries(['workspace','modeA','modeB','sampleInfo','navLabel','nav','specimen'].map(id=>[id,makeNode()]));
+const nodes = Object.fromEntries(['workspace','modeA','modeB','sampleInfo','navLabel','nav','specimen','status'].map(id=>[id,makeNode()]));
 const doc = {getElementById(id){return nodes[id]},body:makeNode(),querySelector(){return null}};
 const ctx = vm.createContext({document:doc});vm.runInContext(src,ctx);
 const render = code => vm.runInContext(code+';render()',ctx);
@@ -95,4 +95,37 @@ render("state.page='derived'");
 assert.match(view(),/No quantities saved/);
 assert.doesNotMatch(view(),/M-DMA-01/);
 assert.match(view(),/DEMO-SOL-02/);
-console.log('PASS: 60 offline state/markup assertions; no browser layout or scientific validation.');
+
+// CL-01 polish: counts, vocabulary, missing-metadata fixture, focus target, small live region.
+const ev = code => vm.runInContext(code,ctx);
+nodes.specimen.listeners.change({target:{value:'A'}});
+nodes.modeA.listeners.click();
+render("state.page='derived'");
+assert.match(view(),/Q-DMA-03/);
+assert.match(view(),/E′ plateau \(rubbery\)/);
+assert.match(view(),/Invalid \/ missing metadata/);
+assert.match(view(),/No value computed/);
+const counts = ev('qCounts()');
+assert.equal(counts.a + counts.u, ev('readQuantities().length'));
+assert.ok(counts.u >= 2, 'unavailable results are counted separately');
+assert.match(nodes.nav.innerHTML, new RegExp(counts.a+' available · '+counts.u+' unavailable'));
+assert.match(view(), new RegExp('Available demo quantities</div><strong>'+counts.a+'</strong>'));
+assert.doesNotMatch(view(), /Illustrative \/ unreviewed|reviewed-window/);
+assert.match(view(), /Available \(mock · planned module\)/);
+assert.match(view(), /Review state<\/div><div class="availability-legend"><div>Not reviewed<\/div><div>Reviewed<\/div>/);
+// Availability and review never share a vocabulary.
+assert.ok(ev('statusLegend').every(x => !ev('reviewLegend').includes(x)));
+// One small live region carries state changes; the workspace itself is not live.
+assert.doesNotMatch(html, /<main[^>]*aria-live/);
+assert.match(html, /id="status"[^>]*role="status"[^>]*aria-live="polite"/);
+assert.match(nodes.status.textContent, /Derived quantities · \d+ available/);
+render("state.page='compare';state.comparison='conditions'");
+assert.match(nodes.status.textContent, /Comparison refused · Incompatible declared conditions/);
+// Back returns focus to the navigation item of the current view, not the specimen item.
+render("state.page='specimen';state.mode='A';state.tech='DSC'");
+assert.equal(ev('focusSelector()'), '#nav [data-tech="DSC"]');
+render("state.mode='B';state.filter='figure'");
+assert.equal(ev('focusSelector()'), '#nav [data-filter="figure"]');
+render("state.page='derived'");
+assert.equal(ev('focusSelector()'), '#nav [data-page="derived"]');
+console.log('PASS: offline state/markup assertions; no browser layout or scientific validation.');
