@@ -1,0 +1,52 @@
+{
+  "spec": "CL-03 thermal Compare/publication golden fixtures (proposal, not implemented)",
+  "tolerance_temperature_c": 1e-9,
+  "tolerance_relative_other": 1e-9,
+  "fixtures": {
+    "dsc_midpoint_main.csv": {
+      "sha256": "b8facaca1d5ed0f856b8df25b9771085fb8bc353e0fe7ec6c352bbfe1a97db80",
+      "definition_id": "dsc_midpoint_half_step_height_v1",
+      "inputs": {"heat_flow_unit": "W/g", "direction": "heating", "row_start": 0, "row_end": 20,
+                 "midpoint_windows": {"pre": {"row_start": 0, "row_end": 5}, "post": {"row_start": 15, "row_end": 20}},
+                 "scan_rate_c_min": 10, "reversal_threshold_c": 1.0},
+      "expected": {"valid": true, "midpoint_temperature_c": 70.66666666666667, "midpoint_exact": "212/3",
+                   "step_height": -0.2, "half_step_value": -0.3933333333333333,
+                   "crossing_between_rows": [10, 11], "crossing_between_csv_lines": [12, 13],
+                   "midpoint_on_observed_row": null}
+    },
+    "dsc_midpoint_on_row.csv": {
+      "sha256": "a920477db2060062712ce6b1bd01a7b3950600fe8613cf47ac837fc5d18170c0",
+      "definition_id": "dsc_midpoint_half_step_height_v1",
+      "inputs": "same as dsc_midpoint_main.csv",
+      "expected": {"valid": true, "midpoint_temperature_c": 70.0, "step_height": -0.5, "half_step_value": -0.25,
+                   "crossing_between_rows": [9, 11], "crossing_between_csv_lines": [11, 13],
+                   "midpoint_on_observed_row": 10}
+    },
+    "dsc_midpoint_three_crossings.csv": {
+      "sha256": "2aa67e206d1e66d4fc4ae16935925b83b75a6127d6fa42058962efca94fdf8ca",
+      "definition_id": "dsc_midpoint_half_step_height_v1",
+      "inputs": "same as dsc_midpoint_main.csv",
+      "expected": {"valid": false, "midpoint_temperature_c": null, "crossing_temperatures_c_for_diagnosis": ["212/3", "368/5", "667/9"],
+                   "compare_outcome": "EXCLUDED_INVALID_RESULT"}
+    },
+    "dma_tan_delta_main.csv": {
+      "sha256": "6784e7fa78ac649761ba428f2660bd56396b91a0a8a4d7271cbb8ce7ca6f2886",
+      "definition_id": "dma_tan_delta_peak_v1",
+      "inputs": {"modulus_unit": "MPa", "direction": "heating", "row_start": 0, "row_end": 12, "reversal_threshold_c": 1.0,
+                 "frequency_hz": 1.0, "heating_rate_c_min": 3.0, "note": "frequency and rate are Compare-level metadata; the workspace does not read them"},
+      "expected": {"tan_delta_peak": {"temperature_c": 90.0, "value": 0.5, "row_index": 6, "csv_line": 9, "is_interior": true, "is_unique": true},
+                   "loss_modulus_peak": {"temperature_c": 80.0, "value_pa": 2.0e8, "row_index": 4, "csv_line": 7}}
+    },
+    "dma_tan_delta_tied_peak.csv": {
+      "sha256": "e8bb77423bd98306f1314f4f6fc1c388e43f55410fe08640aaca6923eb271a7c",
+      "definition_id": "dma_tan_delta_peak_v1",
+      "expected": {"tan_delta_peak": {"temperature_c": null, "row_index": null, "is_interior": true, "is_unique": false},
+                   "compare_outcome": "EXCLUDED_INVALID_RESULT"}
+    },
+    "dsc_invalid_cells.csv": {
+      "sha256": "eb0d9d040db187a3405057f546f1cc3f339b475da23b6f7186e9175e2ab4830f",
+      "expected": {"import": "REFUSED", "first_offending": {"csv_line": 3, "column": "heat_flow_w_g", "text": "nan"},
+                   "also_offending": {"csv_line": 4, "column": "heat_flow_w_g", "text": "1_0"}}
+    }
+  }
+}
