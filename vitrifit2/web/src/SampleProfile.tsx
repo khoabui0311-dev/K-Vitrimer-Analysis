@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
+import ThermalWorkspace from "./ThermalWorkspace";
 
 type Measurement = {measurement_id:string;specimen_id:string;technique:string;method:string;
   conditions:Record<string,unknown>;files:{file_id:string;filename:string;sha256:string}[]};
@@ -237,6 +238,8 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
           <small>{m.conditions.temperature_c==null?"Temperature not supplied":String(m.conditions.temperature_c)+" °C"} · {m.files.length} raw files</small>
         </button>)}</div>
     </section>}
+    {selected&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
+      <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}
     {selected&&<section className="card">
       <h2>{selected.method} · Import and analyses</h2>
       {!((selected.technique==="Rheology"&&["amplitude_sweep","frequency_sweep"].includes(selected.method))||
