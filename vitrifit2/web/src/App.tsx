@@ -11,6 +11,7 @@ import MaterialMatrix from "./MaterialMatrix";
 import NetworkDensity from "./NetworkDensity";
 import Actuation from "./Actuation";
 import { api, apiBlob, errorMessage } from "./api";
+import { curveDisplayData, curveDisplayFromSettings, type CurveDisplay } from "./comparisonCurveDisplay";
 
 type Item = { id: string; name: string };
 type Experiment = { id: string; original_filename: string; metadata?: {
@@ -84,6 +85,7 @@ export default function App() {
   const [batchFits, setBatchFits] = useState<{curve: CurveSummary; id?: string; error?: string}[]>([]);
   const [selectedRuns, setSelectedRuns] = useState<string[]>([]);
   const [compareMode, setCompareMode] = useState("kinetics");
+  const [curveDisplay, setCurveDisplay] = useState<CurveDisplay>("normalized");
   const [figureKind, setFigureKind] = useState("curves");
   const [kineticModel, setKineticModel] = useState("Arrhenius");
   const [arrheniusPolicy, setArrheniusPolicy] = useState("equal_temperature_mean_ln_tau_v1");
@@ -297,7 +299,8 @@ export default function App() {
     if (!comparisonIsCurrent) return;
     const name=window.prompt("Name this comparison","Cross-sample comparison"); if(!name?.trim()) return;
     await run(async () => {const saved = await api<{id:string}>("/comparisons","POST",
-      {name,run_ids:selectedRuns,mode:compareMode,settings:{temperature_c:temperature,kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy}});
+      {name,run_ids:selectedRuns,mode:compareMode,settings:{temperature_c:temperature,kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy,
+        ...(compareMode==="curves"?{curve_display:curveDisplay}:{})}});
       setActiveComparisonId(saved.id);
       await refreshComparisons();});
   }
@@ -339,6 +342,7 @@ export default function App() {
       const saved:any = await api("/comparisons/" + id);
       setActiveComparisonId(id);
       setSelectedRuns(saved.run_ids); setCompareMode(saved.mode);
+      setCurveDisplay(curveDisplayFromSettings(saved.settings.curve_display));
       setTemperature(Number(saved.settings.temperature_c ?? 100));
       setKineticModel(saved.settings.kinetic_model || "Arrhenius");
       setFitWindows(saved.settings.windows || {});
@@ -401,21 +405,24 @@ export default function App() {
         const name = `${row.sample} · ${row.original_filename} · ${row.source_curve_id} · ${row.temperature_c} °C`;
         const color = colors[index % colors.length];
         const shared = {type:"scattergl" as const,legendgroup:row.run_id};
-        const series: Data[] = [{...shared,name:name+" · Retained",x:row.time_s,y:row.normalized_modulus,
+        const values = curveDisplayData(row,curveDisplay);
+        const series: Data[] = [{...shared,name:name+" · Retained",x:row.time_s,y:values.retained,
           mode:"markers",marker:{color,size:5}}];
-        if (row.fit_time_s?.length) series.push({
-          ...shared,name:name+" · Fit",x:row.fit_time_s,y:row.fit_normalized_prediction,
+        if (row.fit_time_s?.length && values.fit.length===row.fit_time_s.length) series.push({
+          ...shared,name:name+" · Fit",x:row.fit_time_s,y:values.fit,
           mode:"lines",line:{color,width:2},showlegend:false,
         });
-        if (showExcluded&&row.excluded_time_s.length) series.push({
-          ...shared,name:name+" · Excluded",x:row.excluded_time_s,y:row.excluded_normalized_modulus,
+        if (showExcluded&&row.excluded_time_s.length&&values.excluded.length===row.excluded_time_s.length) series.push({
+          ...shared,name:name+" · Excluded",x:row.excluded_time_s,y:values.excluded,
           mode:"markers",marker:{color,size:6,symbol:"x",opacity:.55},showlegend:false,
         });
         return series;
       });
       const hasZero = comparison.curves.some((row:any)=>row.time_s.includes(0)||
         (showExcluded&&row.excluded_time_s.includes(0)));
-      return graph(traces,"Instrument time (s)","G/G(ref)",hasZero?"linear":"log");
+      return <>{graph(traces,"Instrument time (s)",curveDisplay==="absolute_mpa"?"Modulus (MPa)":"G/G(ref)",hasZero?"linear":"log")}
+        {curveDisplay==="absolute_mpa"&&comparison.curves.filter((row:any)=>curveDisplayData(row,curveDisplay).absoluteFitUnavailable).map((row:any)=>
+          <p className="warning" key={row.run_id}>Absolute fit not shown for {row.sample} · {row.temperature_c} °C: {row.fit_absolute_status||"missing_reference_pin"}. Observations are still displayed.</p>)}</>;
     }
     if (comparison.mode === "fixed_temperature") return graph([{
       x:comparison.rows.map((r:any)=>r.sample), y:comparison.rows.map((r:any)=>r.tau_s),
@@ -655,6 +662,12 @@ export default function App() {
               "Equal-weight mean ln(τ) per exact stored temperature (no rounding or tolerance). All replicates remain visible. CI is conditional on fitted τ; fit uncertainty and unequal variances are not propagated. R² on individual observations describes scatter around the same fitted line, not a separate fit."}
           </p>}
           {compareMode==="kinetics"&&selectedRuns.length>0&&kineticWindowEditor()}
+          {compareMode==="curves"&&<><label className="field" style={{maxWidth:360}}>Curve display
+            <select value={curveDisplay} onChange={e=>setCurveDisplay(curveDisplayFromSettings(e.target.value))}>
+              <option value="normalized">Normalized G/G(ref)</option>
+              <option value="absolute_mpa">Absolute modulus (MPa)</option>
+            </select></label>
+            {curveDisplay==="absolute_mpa"&&<p className="muted">Original retained modulus values in MPa. Check acquisition mode, strain and geometry before comparing materials; no modulus conversion is inferred.</p>}</>}
           {comparisonIsCurrent&&comparison?.mode==="curves"&&<label>
             <input type="checkbox" checked={showExcluded} onChange={e=>setShowExcluded(e.target.checked)}/>
             Show excluded observations

@@ -21,6 +21,52 @@ def _finite(value):
     return value if math.isfinite(value) else None
 
 
+def _absolute_fit(record, retained):
+    """Convert a saved normalized fit only if its normalization is pinned.
+
+    Never infer a legacy result's normalization or use a live/selected curve.
+    A missing or inconsistent pin hides only the absolute fit, not raw data.
+    """
+    reference_time, reference_modulus = retained[0]
+    result = record["results"]
+    t, y = result.get("fit_time_s"), result.get("fit_normalized_prediction")
+    if not isinstance(t, list) or not isinstance(y, list) or not t or len(t) != len(y):
+        return [], "missing_fit_points"
+    ref, start = result.get("reference_modulus_mpa"), result.get("reference_time_s")
+    def number(v):
+        try:
+            return type(v) in (int, float) and math.isfinite(v)
+        except OverflowError:
+            return False
+    if (not number(ref) or ref <= 0 or not number(start)
+            or result.get("revision_id") != record.get("revision_id")):
+        return [], "missing_reference_pin"
+    if (not math.isclose(ref, reference_modulus, rel_tol=1e-12, abs_tol=0)
+            or not math.isclose(start, reference_time, rel_tol=1e-12, abs_tol=0)):
+        return [], "reference_mismatch"
+    if not all(number(v) for v in t+y):
+        return [], "invalid_fit_points"
+    if not math.isclose(t[0], start, rel_tol=1e-12, abs_tol=0) or any(
+            b <= a for a,b in zip(t,t[1:])):
+        return [], "fit_time_mismatch"
+    # Current fitter records predictions at every retained observed time.
+    # A legacy/altered fit with no matching observed vector isn't verified.
+    observed = result.get("fit_normalized_observed")
+    if not isinstance(observed, list) or len(observed) != len(t) or len(t) != len(retained):
+        return [], "missing_observation_pin"
+    if not all(number(v) for v in observed):
+        return [], "invalid_fit_points"
+    for ft, normalized, (rt, raw) in zip(t, observed, retained):
+        if not math.isclose(ft, rt, rel_tol=0, abs_tol=0):
+            return [], "fit_time_mismatch"
+        if not math.isclose(normalized, raw/ref, rel_tol=1e-12, abs_tol=0):
+            return [], "normalized_observation_mismatch"
+    absolute = [v*ref for v in y]
+    if not all(math.isfinite(v) for v in absolute):
+        return [], "nonfinite_absolute_prediction"
+    return absolute, "available"
+
+
 def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                  temperature_c: float | None = None,
                  kinetic_model: str = "Arrhenius",
@@ -93,12 +139,20 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
             if ref <= 0:
                 raise ValueError("Curve normalization requires a positive reference modulus")
             result = record["results"]
+            absolute_fit, absolute_fit_status = _absolute_fit(record, included)
             overlays.append({
                 **row, "time_s": [time for time, _ in included],
                 "modulus_mpa": [modulus for _, modulus in included],
                 "normalized_modulus": [modulus / ref for _, modulus in included],
                 "excluded_time_s": [time for time, _ in excluded],
+                # Absolute observations are the original pinned values, not
+                # rescaled normalized points or newly recalculated fits.
+                "excluded_modulus_mpa": [_finite(modulus) for _, modulus in excluded],
                 "excluded_normalized_modulus": [_finite(modulus / ref) for _, modulus in excluded],
+                "observed_reference_time_s": included[0][0],
+                "observed_reference_modulus_mpa": ref,
+                "fit_absolute_prediction_mpa": absolute_fit,
+                "fit_absolute_status": absolute_fit_status,
                 "fit_time_s": result.get("fit_time_s", []),
                 "fit_normalized_prediction": result.get("fit_normalized_prediction", []),
             })
