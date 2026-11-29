@@ -14,6 +14,7 @@ import { api, apiBlob, errorMessage } from "./api";
 import { curveDisplayData, curveDisplayFromSettings, type CurveDisplay } from "./comparisonCurveDisplay";
 
 type Item = { id: string; name: string };
+type SavedComparison = Item & { mode: string };
 type Experiment = { id: string; original_filename: string; metadata?: {
   curve_quality?: {source_curve_id: string;temperature_c:number;warnings:string[]}[];
   import_warnings?: string[]; import_requires_review?: boolean; }; };
@@ -90,7 +91,7 @@ export default function App() {
   const [kineticModel, setKineticModel] = useState("Arrhenius");
   const [arrheniusPolicy, setArrheniusPolicy] = useState("equal_temperature_mean_ln_tau_v1");
   const [fitWindows, setFitWindows] = useState<Record<string, [number, number]>>({});
-  const [savedComparisons, setSavedComparisons] = useState<Item[]>([]);
+  const [savedComparisons, setSavedComparisons] = useState<SavedComparison[]>([]);
   const [activeComparisonId, setActiveComparisonId] = useState("");
   const [savedFigures, setSavedFigures] = useState<Item[]>([]);
   const [temperature, setTemperature] = useState(100);
@@ -110,7 +111,7 @@ export default function App() {
   const refreshProjects = () => api<Item[]>("/projects").then(setProjects);
   const refreshRuns = () => api<Run[]>("/analyses").then(setRuns);
   const refreshPresets = () => api<Preset[]>("/figures/presets").then(setPresets);
-  const refreshComparisons = () => api<Item[]>("/comparisons").then(setSavedComparisons);
+  const refreshComparisons = () => api<SavedComparison[]>("/comparisons").then(setSavedComparisons);
   const refreshFigures = () => api<Item[]>("/figures").then(setSavedFigures);
   useEffect(() => { Promise.all([refreshProjects(), refreshRuns(), refreshPresets(), refreshComparisons(), refreshFigures()]).catch(e => setError(errorMessage(e))); }, []);
   useEffect(() => {
@@ -303,6 +304,22 @@ export default function App() {
         ...(compareMode==="curves"?{curve_display:curveDisplay}:{})}});
       setActiveComparisonId(saved.id);
       await refreshComparisons();});
+  }
+  async function downloadComparisonPoints(id: string) {
+    await run(async () => {
+      const blob = await apiBlob("/comparisons/" + encodeURIComponent(id) + "/points.csv");
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "vitrifit-comparison-points.csv";
+        document.body.appendChild(link);
+        try { link.click(); } finally { link.remove(); }
+      } finally {
+        // Allow the browser to begin the download before releasing its URL.
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    });
   }
   async function savePreset() {
     const name=window.prompt("Name this figure style","ACS/RSC style"); if(!name?.trim()) return;
@@ -640,6 +657,10 @@ export default function App() {
             </select>
           </label>
           {activeComparisonId && <p><a href={"/api/comparisons/" + encodeURIComponent(activeComparisonId) + "/export.csv"} download="vitrifit-comparison.csv">Download saved comparison CSV (includes revision provenance)</a></p>}
+          {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="curves" && <div className="hint">
+            <button disabled={busy} onClick={()=>downloadComparisonPoints(activeComparisonId)}>Download saved curve points CSV</button>
+            <p>Exports the saved session (not unsaved selection edits), with every measured point in s/MPa, normalized values, trim mask, and verified fit predictions. Historical revisions remain pinned.</p>
+          </div>}
           <div className="run-list">{runs.map(r=><label key={r.id} className={"run-item "+(r.is_current?"":"stale")}>
             <input type="checkbox" checked={selectedRuns.includes(r.id)} onChange={e=>{
               setComparison(null);setSelectedRuns(a=>e.target.checked?[...a,r.id]:a.filter(x=>x!==r.id));}}/>
