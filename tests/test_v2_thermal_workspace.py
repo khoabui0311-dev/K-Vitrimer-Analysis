@@ -430,6 +430,43 @@ def test_dsc_midpoint_refuses_instead_of_guessing():
     assert zr["valid"] is False and zr["midpoint_temperature_c"] is None
 
 
+def _hand_step(n=41, hit=20, value=1.0):
+    t = np.arange(0.0, float(n), 1.0)
+    q = np.where(t < hit, 0.0, 2.0)
+    q[hit] = value
+    return t, q
+
+
+def test_dsc_midpoint_on_an_observed_point_reports_that_row_and_its_bracketing_neighbours():
+    t, q = _hand_step()                       # baselines 0 and 2 -> half-step line is 1.0, hit exactly at row 20
+    w = {"pre": {"row_start": 0, "row_end": 9}, "post": {"row_start": 30, "row_end": 40}}
+    r = run_mid(t, q, windows=w)["dsc_midpoint"]
+    assert r["valid"] and r["midpoint_temperature_c"] == 20.0
+    assert r["midpoint_on_observed_row"] == 20
+    assert r["crossing_between_rows"] == [19, 21]                  # neighbours with opposite sign, not [19, 20]
+    c = run_mid(t[::-1], q[::-1], windows=w, direction="cooling")["dsc_midpoint"]
+    assert c["valid"] and c["midpoint_temperature_c"] == 20.0 and c["midpoint_on_observed_row"] == 20
+    assert c["crossing_between_rows"] == [19, 21]
+    between = _hand_step(value=0.4)           # no point on the line: interpolated, no observed-row claim
+    b = run_mid(*between, windows=w)["dsc_midpoint"]
+    assert b["valid"] and b["midpoint_on_observed_row"] is None and b["crossing_between_rows"] == [20, 21]
+    assert b["midpoint_temperature_c"] == pytest.approx(20 + (1.0 - 0.4) / (2.0 - 0.4), abs=1e-12)
+
+
+def test_dsc_midpoint_refuses_several_points_on_the_half_step_line_and_ignores_a_mere_touch():
+    t, q = _hand_step()
+    w = {"pre": {"row_start": 0, "row_end": 9}, "post": {"row_start": 30, "row_end": 40}}
+    q2 = q.copy(); q2[21] = 1.0                                    # two consecutive points exactly on the line
+    r = run_mid(t, q2, windows=w)["dsc_midpoint"]
+    assert r["valid"] is False and r["midpoint_temperature_c"] is None and "ambiguous" in r["reason"]
+    q3 = np.where(t < 20, 0.0, 2.0).astype(float); q3[15] = 1.0     # touches the line from below, never crosses
+    t3 = run_mid(t, q3, windows=w)["dsc_midpoint"]
+    assert t3["valid"] and t3["midpoint_temperature_c"] == pytest.approx(19.5, abs=1e-12)
+    q4 = q3.copy(); q4[15] = 1.5                                   # genuine early crossing plus the real step: two crossings
+    r4 = run_mid(t, q4, windows=w)["dsc_midpoint"]
+    assert r4["valid"] is False and "crossings" in r4["reason"]
+
+
 @pytest.mark.parametrize("windows,match", [
     ({"pre": {"row_start": 0, "row_end": 29}}, "explicit 'pre' and 'post'"),
     ({"pre": {"row_start": 0, "row_end": 60}, "post": {"row_start": 50, "row_end": 119}}, "must not overlap|end before"),
@@ -502,3 +539,17 @@ def test_workspace_parser_still_accepts_ordinary_decimal_and_scientific_notation
     tr = open_thermal_workspace_trace(store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
                                       reversal_threshold_c=1)
     assert tr["n_rows"] == len(cells)
+
+
+def test_workspace_parser_checks_the_temperature_column_and_tolerates_bom_crlf_and_padding(lab):
+    store, dma, dsc, tmp = lab
+    bad = ["T,q", "20.0,1.0", "2_1.0,1.1", "22.0,1.2", "23.0,1.3"]
+    f = attach_thermal_workspace_file(store, dsc, "bad.csv", ("\n".join(bad) + "\n").encode())
+    with pytest.raises(ValueError, match=r"CSV line 3, column 'T'"):
+        open_thermal_workspace_trace(store, dsc, f["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
+                                     reversal_threshold_c=1)
+    good = "\ufeffT,q\r\n" + "\r\n".join(f" {20 + i}.0 , {1 + i / 10} " for i in range(6)) + "\r\n"
+    g = attach_thermal_workspace_file(store, dsc, "good.csv", good.encode("utf-8"))
+    tr = open_thermal_workspace_trace(store, dsc, g["file_id"], columns={"temperature_c": "T", "heat_flow": "q"},
+                                      reversal_threshold_c=1)
+    assert tr["n_rows"] == 6

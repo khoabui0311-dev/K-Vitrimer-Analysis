@@ -347,9 +347,9 @@ def _midpoint(t, q, rows, midpoint_windows, heat_flow_unit):
     for i, j in zip(nz[:-1], nz[1:]):
         if f[i] * f[j] < 0:
             if j == i + 1:
-                crossings.append((int(i), float(tr[i] + (tr[j] - tr[i]) * f[i] / (f[i] - f[j]))))
+                crossings.append((int(i), 1, float(tr[i] + (tr[j] - tr[i]) * f[i] / (f[i] - f[j])), False))
             elif j == i + 2:
-                crossings.append((int(i), float(tr[i + 1])))
+                crossings.append((int(i), 2, float(tr[i + 1]), True))   # a point sits exactly on the half-step line
             else:
                 flat = True
     if flat:
@@ -361,14 +361,15 @@ def _midpoint(t, q, rows, midpoint_windows, heat_flow_unit):
         out["reason"] = (f"{len(crossings)} crossings of the half-step-height line between the "
                          "baselines (noise or more than one step); narrow the windows; no midpoint reported")
     else:
-        k, tm = crossings[0]
+        k, span, tm, on_row = crossings[0]
         step = float((m2 - m1) * tm + (b2 - b1))
         if step == 0.0 or abs(step) <= 3.0 * max(s1, s2):
             out["reason"] = ("Step height is not above 3x the baseline residual scatter; "
                              "no resolvable step, no midpoint reported")
         else:
             out.update(valid=True, midpoint_temperature_c=tm, step_height=step,
-                       crossing_between_rows=[int(rows[lo_r + k]), int(rows[lo_r + k + 1])],
+                       crossing_between_rows=[int(rows[lo_r + k]), int(rows[lo_r + k + span])],
+                       midpoint_on_observed_row=int(rows[lo_r + k + 1]) if on_row else None,
                        half_step_value=float(0.5 * ((m1 + m2) * tm + (b1 + b2))))
     out["caveat"] = ("Depends on the selected baseline windows, heating/cooling rate and thermal lag. "
                      "Follows the half-step-height midpoint concept of ASTM E1356 (preview text read); "

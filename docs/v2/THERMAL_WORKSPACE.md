@@ -38,7 +38,7 @@ frequency, heating rate and thermal lag.
 Optional **Tg midpoint** (`dsc_midpoint_half_step_height_v1`, results schema `thermal-dsc-window-2`): the user supplies a
 *pre* and a *post* baseline window (pre must end before post starts, in scan order). Each is an OLS line of heat flow vs T.
 The midpoint is the temperature where the measured curve crosses the mean of the two extrapolated baselines (half the
-step height), found by linear interpolation between the two bracketing points, searched between the two windows.
+step height), found by linear interpolation between the two bracketing points, searched between the two windows. If an observed point lies exactly on the half-step line, that row is reported (`midpoint_on_observed_row`) and the bracketing rows are its neighbours; several consecutive such points are refused as ambiguous.
 It is independent of the heat-flow sign convention (the step height keeps its sign). It is refused (`valid=false`, reason, no number) when
 the curve never crosses, crosses more than once, or the step is not larger than 3× the larger baseline residual scatter
 (a plausibility guard, not a standard's criterion). The definition follows the midpoint concept of ASTM E1356 (preview text
