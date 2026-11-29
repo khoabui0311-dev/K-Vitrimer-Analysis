@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {isStale,configFromRecord,keepParent,saveBody,sourceKey,isPendingSource,reusableUpload,verdictFor} from "./thermalBinding.ts";
+import {isStale,configFromRecord,keepParent,saveBody,sourceKey,isPendingSource,reusableUpload,verdictFor,traceBody,traceSettingsMatch} from "./thermalBinding.ts";
 
 const dma={file_id:"f1",columns:{temperature_c:"T",storage_modulus:"Ep",loss_modulus:"Epp"},
-  reversal_threshold_c:5,modulus_unit:"Pa",heat_flow_unit:"mW",scan_rate_c_min:null};
+  reversal_threshold_c:5,modulus_unit:"Pa",heat_flow_unit:"mW",scan_rate_c_min:null,temperature_unit:"C",trailing_empty:"refuse"};
 
 test("no plotted source means stale (nothing can be saved)",()=>assert.equal(isStale(null,dma),true));
 test("identical form and bound source is not stale",()=>assert.equal(isStale(dma,{...dma,columns:{...dma.columns}}),false));
@@ -14,7 +14,8 @@ test("column order does not matter, values do",()=>{
 });
 test("changing mapping, unit, threshold, scan rate or file marks the plot stale",()=>{
   for(const change of [{columns:{...dma.columns,storage_modulus:"Epp"}},{modulus_unit:"MPa"},{reversal_threshold_c:2},
-      {scan_rate_c_min:10},{heat_flow_unit:"W"},{file_id:"f2"}])
+      {scan_rate_c_min:10},{heat_flow_unit:"W"},{file_id:"f2"},{temperature_unit:"K"},
+      {temperature_unit:null},{trailing_empty:"exclude"}])
     assert.equal(isStale(dma,{...dma,...change}),true,JSON.stringify(change));
 });
 test("save payload is built from the bound source, not from edited form values",()=>{
@@ -23,6 +24,7 @@ test("save payload is built from the bound source, not from edited form values",
   assert.equal(body.columns.storage_modulus,"Ep");assert.equal(body.modulus_unit,"Pa");
   assert.notEqual(sourceKey(edited),sourceKey(dma));
   assert.equal(body.label,"run");assert.equal(body.parent_id,null);assert.equal(body.onset_windows,null);
+  assert.equal(body.temperature_unit,"C");assert.equal(body.trailing_empty,"refuse");
 });
 test("DMA never sends a scan rate and DSC never sends onset windows",()=>{
   const win={row_start:0,row_end:9,direction:"cooling"};
@@ -39,9 +41,35 @@ test("a stored record restores file, mapping, units, rate and threshold exactly"
   const dsc=configFromRecord({file_id:"f9",config:{columns:{temperature_c:"T",heat_flow:"q"},reversal_threshold_c:2,
     heat_flow_unit:"W/g",scan_rate_c_min:10,window:{row_start:0,row_end:5,direction:"heating"}}});
   assert.deepEqual(dsc,{file_id:"f9",columns:{temperature_c:"T",heat_flow:"q"},reversal_threshold_c:2,
-    modulus_unit:"Pa",heat_flow_unit:"W/g",scan_rate_c_min:10});
+    modulus_unit:"Pa",heat_flow_unit:"W/g",scan_rate_c_min:10,temperature_unit:null,trailing_empty:"refuse"});
   const d=configFromRecord({file_id:"f1",config:{columns:dma.columns,reversal_threshold_c:5,modulus_unit:"MPa"}});
   assert.equal(d.modulus_unit,"MPa");assert.equal(d.scan_rate_c_min,null);
+});
+test("saved Kelvin and explicit trailing exclusion restore exact trace and child payload",()=>{
+  const cfg=configFromRecord({file_id:"f1",config:{columns:dma.columns,reversal_threshold_c:5,
+    temperature_unit:"K",temperature_conversion:"K_to_C_subtract_273.15",trailing_empty:"exclude"}});
+  const trace=traceBody(cfg);
+  assert.equal(trace.temperature_unit,"K");assert.equal(trace.trailing_empty,"exclude");
+  const body=saveBody(cfg,true,{row_start:0,row_end:9,direction:"heating"},null,{id:"k-parent",file_id:"f1"},"rev");
+  assert.equal(body.temperature_unit,"K");assert.equal(body.trailing_empty,"exclude");assert.equal(body.parent_id,"k-parent");
+  assert.equal(isStale(cfg,{...cfg,temperature_unit:"C"}),true);
+  assert.equal(isStale(cfg,{...cfg,trailing_empty:"refuse"}),true);
+  const echo={input_temperature_unit:"K",temperature_conversion:"K_to_C_subtract_273.15",trailing_empty:"exclude"};
+  assert.equal(traceSettingsMatch(cfg,echo),true);
+  assert.equal(traceSettingsMatch(cfg,{...echo,input_temperature_unit:null}),false);
+  assert.equal(traceSettingsMatch(cfg,{...echo,temperature_conversion:"identity_C"}),false);
+  assert.equal(traceSettingsMatch(cfg,{...echo,trailing_empty:"refuse"}),false);
+});
+test("legacy unknown is never transformed to explicit C by client source reconstruction",()=>{
+  const cfg=configFromRecord({file_id:"f1",config:{columns:dma.columns,reversal_threshold_c:5}});
+  assert.equal(cfg.temperature_unit,null);assert.equal("temperature_unit" in traceBody(cfg),false);
+  assert.equal(traceSettingsMatch(cfg,{input_temperature_unit:null,temperature_conversion:null,trailing_empty:"refuse"}),true);
+  assert.equal(traceSettingsMatch(cfg,{input_temperature_unit:"C",temperature_conversion:"identity_C",trailing_empty:"refuse"}),false);
+  assert.equal(isStale(cfg,{...cfg,temperature_unit:"C"}),true);
+});
+test("invalid saved source settings refuse rather than default to Celsius",()=>{
+  assert.throws(()=>configFromRecord({file_id:"x",config:{temperature_unit:"F"}}),/temperature unit/);
+  assert.throws(()=>configFromRecord({file_id:"x",config:{trailing_empty:"drop"}}),/trailing-row policy/);
 });
 test("parent revision is dropped when a different file is loaded",()=>{
   const parent={id:"a1",file_id:"f1"};

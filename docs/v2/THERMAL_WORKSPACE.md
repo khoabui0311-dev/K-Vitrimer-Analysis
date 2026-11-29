@@ -76,19 +76,30 @@ verification answer is attached to the record it was requested for and history s
 
 ## Temperature unit
 
-The mapped temperature column is read as degrees Celsius unless the request declares `temperature_unit: "K"`. With `"K"`
-the workspace subtracts 273.15 from every mapped temperature before analysis, records `temperature_unit` and
-`temperature_conversion` (`K_to_C_subtract_273.15`) in the analysis config, and leaves the stored raw bytes untouched. Any other
-unit is refused; nothing is guessed from a header or a value range. Records made without the field keep their exact shape and
-recompute identically (the keys are written only for Kelvin). The web form does not expose the field yet, so a Kelvin file still
-needs the API. Declaring the unit does not correct thermal lag, rate or calibration.
+New web uploads require a declaration of the mapped input temperature unit: Celsius (`C`) or Kelvin (`K`).
+Both plot and save requests carry this declaration. Celsius records store `temperature_conversion: "identity_C"`;
+Kelvin records store `temperature_conversion: "K_to_C_subtract_273.15"`, and every mapped temperature is
+converted to Celsius before analysis. The original raw bytes remain untouched. The trace distinguishes
+`input_temperature_unit` (declared unit or null) from the historical effective `temperature_unit`.
+API requests that omit the unit retain the historical Celsius interpretation without claiming a declaration.
+Older records with no declaration retain their exact config and numerical interpretation. On reopening such a
+record, the web form warns that its original unit was not recorded and requires an explicit declaration and
+replot before saving a revision. A revision of any record with a declared unit requires an explicit unit
+in the API; a deliberate correction creates a new immutable record. Inconsistent stored conversion metadata
+is refused by verification. Nothing is guessed from a header or value range. Declaring the unit does not
+correct thermal lag, rate or calibration.
 
 ## Spreadsheet padding and actionable refusals
 
 An export taken from a compiled spreadsheet can end with a block of rows whose mapped cell is empty (column padding). By default
 the whole file is still refused, with the first offending CSV line and column. A request may declare `trailing_empty: "exclude"`:
-then ONE contiguous block at the end of the file, in which a mapped cell is empty and no mapped cell is non-numeric text, is set aside.
+then ONE contiguous block at the end of the file, in which a mapped cell is empty and every remaining mapped cell is finite numeric or empty, is set aside.
 The excluded CSV line range and count are returned by the trace preview and recorded in the analysis config (only when the option is
 used, so earlier records recompute identically). An empty cell anywhere else, any non-numeric text, or a file that is all padding still
 refuses. Raw bytes are never changed. A DMA window refused for a non-positive storage modulus or negative loss modulus now names the first
 offending row and CSV line and the number of offending rows; no row is dropped or repaired.
+
+The web form exposes this opt-in choice, restores it on revision and binds it to the confirmed trace.
+Verification recomputes the excluded-row metadata and refuses a mismatch. Source changes require a replot.
+Run the synthetic HTTP regression with `python validation/thermal_unit_binding_smoke.py` and the pure
+frontend tests with `node --test vitrifit2/web/src/thermalBinding.test.mjs`. Neither replaces real browser acceptance.
