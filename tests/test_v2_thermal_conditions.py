@@ -247,17 +247,19 @@ def test_overflowing_integer_is_a_validation_error_not_an_overflow(lab, field):
 def test_api_refuses_overflowing_condition_with_422_and_writes_nothing(lab):
     pytest.importorskip("fastapi")
     pytest.importorskip("httpx")
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import vitrifit2.sample_api as sample_api
+    from vitrifit2.api import app                      # the real app, with its ValueError -> 422 handler
     store, dma, dsc, fd, _, _ = lab
-    app = FastAPI()
-    app.include_router(sample_api.router)
-    app.dependency_overrides[sample_api.store_dependency] = lambda: store
     body = ('{"file_id": "%s", "columns": %s, "reversal_threshold_c": 5, "window": %s, "modulus_unit": "Pa", '
             '"measurement_conditions": {"frequency_hz": 1%s}}' % (fd, json.dumps(DMA_COLS), json.dumps(DMA_WINDOW), "0" * 400))
-    url = f"/api/v2/measurements/{dma}/thermal/workspace/analyses"
-    resp = TestClient(app, raise_server_exceptions=False).post(url, content=body,
-                                                               headers={"content-type": "application/json"})
+    app.dependency_overrides[sample_api.store_dependency] = lambda: store
+    try:
+        resp = TestClient(app, raise_server_exceptions=False).post(
+            f"/api/v2/measurements/{dma}/thermal/workspace/analyses", content=body,
+            headers={"content-type": "application/json"})
+    finally:
+        app.dependency_overrides.pop(sample_api.store_dependency, None)
     assert resp.status_code == 422, resp.text
+    assert "frequency_hz" in resp.text
     assert n_records(store, dma, dsc) == 0
