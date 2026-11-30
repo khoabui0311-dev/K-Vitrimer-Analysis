@@ -3,7 +3,7 @@ import Plot from "react-plotly.js";
 import type {Data} from "plotly.js";
 import {api,errorMessage} from "./api";
 
-import {pinSpectrum,overlayCsv,safePlotLabel} from "./ftirComparison";
+import {pinSpectrum,overlayCsv,safePlotLabel,moveSpectrum,overlayView,offsetOverlayCsv} from "./ftirComparison";
 import {saveSession,openSession} from "./ftirSession";
 import type {StoredPin} from "./ftirSession";
 import type {SpectrumSettings as Settings,SpectrumPreview as Preview} from "./ftirComparison";
@@ -31,6 +31,7 @@ export default function FtirWorkspace(){
   const [reference,setReference]=useState(["","","",""]),[quantity,setQuantity]=useState("");
   const [ratio,setRatio]=useState<RatioResult|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [viewMode,setViewMode]=useState<"overlay"|"offset">("overlay"),[offsetStep,setOffsetStep]=useState("0.2");
   const [suggestion,setSuggestion]=useState<Suggestion|null>(null);
   function reset(){setSuggestion(null);setPreview(null);setResult(null);setRatio(null);setRows(["","","",""]);setReference(["","","",""]);setError("");}
   function change(k:keyof Omit<Settings,"layout">,v:string){setCfg(s=>({...s,[k]:v}));reset();}
@@ -90,7 +91,7 @@ export default function FtirWorkspace(){
   }
   async function restore(session:File){
     setBusy(true);setError("");
-    try{const restored=await openSession(session,(raw,cfg)=>api<Preview>("/ftir/preview","POST",sourceForm(raw,cfg)));setPinned(restored);nextId.current=restored.length+1;}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
+    try{const restored=await openSession(session,(raw,cfg)=>api<Preview>("/ftir/preview","POST",sourceForm(raw,cfg)));setPinned(restored);nextId.current=restored.length+1;setViewMode("overlay");setOffsetStep("0.2");}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
   function reopen(p:StoredPin){reset();if(rawInput.current)rawInput.current.value="";setFile(p.file);setCfg({...p.settings});setPreview(p.preview);}
   function download(){if(result)downloadBlob(JSON.stringify(result,null,2),"vitrifit-ftir-band.json","application/json");}
@@ -110,6 +111,11 @@ export default function FtirWorkspace(){
       traces.push({x:[preview.axis[i]],y:[preview.signal[i]],type:"scatter",mode:"markers",name:name+" peak",marker:{size:10}});
     }
   }
+  let comparisonView:ReturnType<typeof overlayView>|null=null,viewError="";
+  try{if(viewMode==="offset"&&!offsetStep.trim())throw Error("Enter a finite vertical offset step.");
+    comparisonView=overlayView(pinned,viewMode==="offset"?Number(offsetStep):0);
+  }catch(e){viewError=errorMessage(e);}
+  const colors=["#1b528e","#c24e37","#238063","#8653a8","#c08518","#427d88","#676767","#a53d75"];
   return <section className="panel"><h2>FTIR · Experimental band analysis</h2>
     <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text or an explicitly mapped multi-column export. No automatic conversion or chemical assignment.</p>
     <label className="field">Spectrum file<input ref={rawInput} type="file" accept=".csv,.txt,.tsv,.dat" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
@@ -169,15 +175,26 @@ export default function FtirWorkspace(){
       {[...ratio.result.warnings,...ratio.result.caveats].map((v,i)=><p key={i} className="hint">{v}</p>)}
       <button className="subtle" onClick={()=>downloadBlob(JSON.stringify(ratio,null,2),"vitrifit-ftir-ratio.json","application/json")}>Download exact ratio JSON</button></>}
     <div className="panel"><h3>Spectrum comparison ({pinned.length}/8)</h3>
-      <p className="hint">Load a spectrum with its own settings, then pin it. Pinned raw traces stay in this session when loading a different file. Only identical declared axis and signal units are allowed. No resampling, normalization or baseline subtraction is applied to this overlay. Exported points are binary64 display values, not the original raw file.</p>
-      <p className="hint">Session files contain original research data. Store them privately. Opening a session replaces pinned traces only after all sources are verified; it does not restore analysis results or write to the library.</p>
+      <p className="hint">Load a spectrum with its own settings, then pin it. Pinned raw traces stay in this session when loading a different file. Only identical declared axis and signal units are allowed. Compare unshifted spectra or add an explicit vertical offset for a publication figure. No resampling, normalization or baseline subtraction. Band analysis always uses unshifted source values.</p>
+      <p className="hint">Session files contain original research data. Store them privately. Opening a session replaces pinned traces only after all sources are verified; it restores labels and order, not display offsets or analysis results, and does not write to the library.</p>
       <button disabled={busy||!pinned.length} onClick={save}>Save FTIR session</button>
       <label className="field">Open saved FTIR session (replace pinned traces)<input type="file" accept=".json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void restore(f);}}/></label>
       {pinned.length>0&&<>
-        <table><thead><tr><th>Trace</th><th>Source</th><th>Points</th><th>Action</th></tr></thead><tbody>{pinned.map(p=><tr key={p.id}><td>{p.id}</td><td title={p.preview.raw_sha256}>{p.label}</td><td>{p.preview.point_count}</td><td><button disabled={busy} className="subtle" onClick={()=>setPinned(a=>a.filter(x=>x.id!==p.id))}>Remove {p.id}</button> <button disabled={busy} className="subtle" onClick={()=>reopen(p)}>Use {p.id} for analysis</button></td></tr>)}</tbody></table>
-        <Plot data={pinned.map(p=>({x:p.preview.axis,y:p.preview.signal,type:"scatter",mode:"lines",name:p.id+" · "+p.label,line:{width:2}}))} layout={{autosize:true,height:500,paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{family:"Arial",size:14,color:"#111"},margin:{l:80,r:25,t:25,b:70},xaxis:{title:{text:pinned[0].settings.axis_unit==="cm-1"?"Wavenumber (cm⁻¹)":"Wavelength (µm)"},autorange:pinned[0].settings.axis_unit==="cm-1"?"reversed":true,showline:true,linecolor:"#111",mirror:true},yaxis:{title:{text:pinned[0].settings.signal_type},showline:true,linecolor:"#111",mirror:true},showlegend:true}} config={{displaylogo:false,toImageButtonOptions:{format:"svg",filename:"vitrifit-ftir-overlay",width:1200,height:800,scale:1}}} useResizeHandler style={{width:"100%"}}/>
-        <button className="subtle" onClick={()=>downloadBlob(overlayCsv(pinned),"vitrifit-ftir-overlay-display.csv","text/csv")}>Export display points CSV</button>{" "}
-        <button className="subtle" onClick={()=>downloadBlob(JSON.stringify({schema:"ftir-overlay-display-v1",traces:pinned.map(p=>({id:p.id,label:p.label,settings:p.settings,raw_sha256:p.preview.raw_sha256,source_token:p.preview.source_token,point_count:p.preview.point_count,axis_orientation:p.preview.axis_orientation,import_warnings:p.preview.import_warnings}))},null,2),"vitrifit-ftir-overlay-provenance.json","application/json")}>Export overlay provenance JSON</button>
+        <div className="controls">
+          <label className="field">Comparison view<select value={viewMode} onChange={e=>setViewMode(e.target.value as "overlay"|"offset")}><option value="overlay">Unshifted overlay</option><option value="offset">Vertical offset (display only)</option></select></label>
+          {viewMode==="offset"&&<label className="field">Offset step per trace (signal units)<input type="number" step="any" value={offsetStep} onChange={e=>setOffsetStep(e.target.value)}/></label>}
+        </div>
+        <p className="hint">Trace order defines the offset: first trace = 0; each next trace = index × step. Offset is additive and never changes source values or band analysis.</p>
+        <table><thead><tr><th>Trace</th><th>Figure label</th><th>Points</th><th>Offset</th><th>Action</th></tr></thead><tbody>{pinned.map((p,i)=><tr key={p.id}>
+          <td style={{color:colors[i]}}>{p.id}</td>
+          <td title={p.preview.raw_sha256}><input aria-label={"Label "+p.id} maxLength={100} disabled={busy} value={p.label} onChange={e=>{const label=e.target.value? safePlotLabel(e.target.value):"";setPinned(a=>a.map(x=>x.id===p.id?{...x,label}:x));}} onBlur={()=>setPinned(a=>a.map(x=>x.id===p.id?{...x,label:safePlotLabel(x.label)}:x))}/></td>
+          <td>{p.preview.point_count}</td><td>{comparisonView?.[i].offset??"—"}</td><td><button disabled={busy||i===0} className="subtle" aria-label={"Move "+p.id+" up"} onClick={()=>setPinned(a=>moveSpectrum(a,p.id,-1))}>↑</button> <button disabled={busy||i===pinned.length-1} className="subtle" aria-label={"Move "+p.id+" down"} onClick={()=>setPinned(a=>moveSpectrum(a,p.id,1))}>↓</button> <button disabled={busy} className="subtle" onClick={()=>setPinned(a=>a.filter(x=>x.id!==p.id))}>Remove {p.id}</button> <button disabled={busy} className="subtle" onClick={()=>reopen(p)}>Use {p.id} for analysis</button></td></tr>)}</tbody></table>
+        {viewError&&<p className="warning" role="alert">{viewError}</p>}
+        {comparisonView&&<><Plot data={comparisonView.map(({pin:p,signal,offset},i)=>({x:p.preview.axis,y:signal,customdata:p.preview.signal.map((raw,j)=>[raw,p.preview.physical_lines[j],offset]),hovertemplate:"Axis %{x}<br>Unshifted %{customdata[0]}<br>Display %{y}<br>Offset %{customdata[2]}<br>Physical line %{customdata[1]}<extra></extra>",type:"scatter",mode:"lines",name:p.id+" · "+safePlotLabel(p.label),line:{width:2,color:colors[i]}}))} layout={{autosize:true,height:500,paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{family:"Arial",size:14,color:"#111"},margin:{l:80,r:25,t:25,b:70},xaxis:{title:{text:pinned[0].settings.axis_unit==="cm-1"?"Wavenumber (cm⁻¹)":"Wavelength (µm)"},autorange:pinned[0].settings.axis_unit==="cm-1"?"reversed":true,showline:true,linecolor:"#111",mirror:true},yaxis:{title:{text:pinned[0].settings.signal_type+(viewMode==="offset"?" + display offset":"")},showline:true,linecolor:"#111",mirror:true},showlegend:true}} config={{displaylogo:false,toImageButtonOptions:{format:"svg",filename:"vitrifit-ftir-"+viewMode,width:1200,height:800,scale:1}}} useResizeHandler style={{width:"100%"}}/>
+        <button className="subtle" onClick={()=>downloadBlob(offsetOverlayCsv(comparisonView),"vitrifit-ftir-figure-points.csv","text/csv")}>Export figure points CSV</button>{" "}
+        <button className="subtle" onClick={()=>downloadBlob(JSON.stringify({schema:"ftir-figure-display-v1",view_mode:viewMode,offset_step:viewMode==="offset"?Number(offsetStep):0,traces:comparisonView.map(({pin:p,offset},i)=>({id:p.id,label:safePlotLabel(p.label),color:colors[i],vertical_offset:offset,settings:p.settings,raw_sha256:p.preview.raw_sha256,source_token:p.preview.source_token,point_count:p.preview.point_count,axis_orientation:p.preview.axis_orientation,import_warnings:p.preview.import_warnings}))},null,2),"vitrifit-ftir-figure-provenance.json","application/json")}>Export figure provenance JSON</button></>}
+        {" "}<button className="subtle" onClick={()=>downloadBlob(overlayCsv(pinned),"vitrifit-ftir-overlay-display.csv","text/csv")}>Export unshifted points CSV</button>
+        {" "}<button className="subtle" onClick={()=>downloadBlob(JSON.stringify({schema:"ftir-overlay-display-v1",traces:pinned.map(p=>({id:p.id,label:safePlotLabel(p.label),settings:p.settings,raw_sha256:p.preview.raw_sha256,source_token:p.preview.source_token,point_count:p.preview.point_count,axis_orientation:p.preview.axis_orientation,import_warnings:p.preview.import_warnings}))},null,2),"vitrifit-ftir-overlay-provenance.json","application/json")}>Export unshifted provenance JSON</button>
         <p className="hint">Use the plot camera icon to export SVG.</p>
       </>}
     </div>

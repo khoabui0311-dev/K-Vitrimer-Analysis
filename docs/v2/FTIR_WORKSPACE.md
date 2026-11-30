@@ -122,3 +122,21 @@ both observed endpoints and warns about discrepancies; these are
 diagnostics, not conformity criteria. No rows are excluded, re-scaled or
 assigned physical units from metadata. Numeric footer lines that agree
 with metadata may still go undetected: the user must inspect the source.
+
+## CX-43: publication comparison
+
+Pin up to eight spectra with identical declared axis/signal units. Edit each
+figure label and reorder the list with the arrows (the first row is unshifted).
+Choose Unshifted overlay or Vertical offset; in offset mode the entered step
+is added in signal units, with offset = zero-based trace index × step. Signed
+steps are permitted. The y-axis and hover identify the offset explicitly.
+Invalid or overflowing offsets block figure generation. Source arrays,
+raw SHA-256, source tokens, and band/ratio calculations are unchanged.
+
+Figure points CSV distinguishes unshifted signal, vertical offset and shifted
+signal for each original physical line; figure provenance JSON records labels,
+order, colors, offsets, settings and source digests. Both original unshifted
+exports remain available. The plot camera exports SVG. Session v1 saves labels
+and order with the original bytes; it does not persist the display offset
+or band calculations. Reopening resets the view to unshifted. The default
+0.2-unit step is a display convenience, not a scientific normalization.
