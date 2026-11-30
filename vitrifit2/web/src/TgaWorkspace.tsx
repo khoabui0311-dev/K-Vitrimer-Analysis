@@ -3,7 +3,7 @@ import Plot from "react-plotly.js";
 import {api,errorMessage} from "./api";
 
 type Config={encoding:string;delimiter:string;decimal_mark:string;header_rows:string;temperature_unit:string;mass_unit:string;reference_mass_mg:string;gas_mode:string;gas:string};
-type Preview={source_token:string;raw_sha256:string;point_count:number;temperature_c:number[];mass:number[];gas:string[];physical_lines:number[]};
+type Preview={source_token:string;raw_sha256:string;point_count:number;temperature_c:number[];mass:number[];gas:string[];physical_lines:number[];import_warnings?:string[]};
 type Step={rows:number[];temperature_start_c:string;temperature_end_c:string;gas:string;loss_mg:string;loss_percent_of_reference:string;mass_end_percent_of_reference:string};
 type Overlay={name:string;axis:"mass"|"dtg";x:number[];y:number[];mode:"lines"|"markers";rows:number[]|null};
 type Result={plot:Overlay[];plot_warnings:string[];result:{definition_id:string;steps?:Step[];summary?:Record<string,string>;peak_temperature_c?:string;dtg_min?:string;dtg_at_peak?:string;onset_bounds?:string;dtg_unit?:string;onset_temperature_c?:string;bounds_policy?:string;warnings?:string[];caveats?:string[]}};
@@ -45,7 +45,7 @@ export default function TgaWorkspace(){
   const select=(k:keyof Config,label:string,values:string[])=><label className="field">{label}<select disabled={busy} value={cfg[k]} onChange={e=>edit(k,e.target.value)}><option value="">Choose</option>{values.map(v=><option key={v} value={v}>{v==="\t"?"Tab":v}</option>)}</select></label>;
   return <section className="panel"><h2>TGA · Experimental analysis</h2><p className="hint">Stateless local import. Default: temperature, mass, optional gas. Use explicit column mapping for files with time or other extra columns. No automatic renormalization, smoothing, kinetics or mechanism assignment.</p>
     <label className="field">TGA file<input type="file" accept=".csv,.txt,.tsv" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
-    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
+    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii","windows-1252"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
     <label className="field">Header rows<input type="number" min="0" value={cfg.header_rows} disabled={busy} onChange={e=>edit("header_rows",e.target.value)}/></label>
     {select("temperature_unit","Temperature unit",["C","K"])}{select("mass_unit","Mass unit",["mg","percent"])}
     <label className="field">Declared reference mass (mg)<input value={cfg.reference_mass_mg} disabled={busy} onChange={e=>edit("reference_mass_mg",e.target.value)}/></label>
@@ -54,6 +54,7 @@ export default function TgaWorkspace(){
     {mapping&&<div className="controls">{(Object.keys(columns) as (keyof typeof columns)[]).filter(k=>k!=="gas"||cfg.gas_mode==="column").map(k=><label className="field" key={k}>{k==="column_count"?"Total columns":k+" column"}<input type="number" min="1" max="100" value={columns[k]} disabled={busy} onChange={e=>{setColumns(old=>({...old,[k]:e.target.value}));reset();}}/></label>)}</div>}
     <button disabled={!file||busy} onClick={load}>Load TGA trace</button>{error&&<p className="warning">{error}</p>}
     {preview&&<><p className="hint">{preview.point_count} observations · SHA-256 {preview.raw_sha256}</p>
+      {(preview.import_warnings||[]).map((w,i)=><p className="warning" key={"iw"+i}>{w}</p>)}
       <Plot data={[{x:preview.temperature_c,y:preview.mass,customdata:preview.physical_lines.map((line,i)=>[i,line,preview.gas[i]]),type:"scattergl",mode:"lines",name:"TGA",hovertemplate:"%{x} °C · %{y}<br>Row %{customdata[0]}, line %{customdata[1]}<br>Gas %{customdata[2]}<extra></extra>"},...(result?.plot||[]).filter(t=>t.axis==="mass").map(t=>({x:t.x,y:t.y,type:"scatter" as const,mode:t.mode,name:t.name}))]} layout={{height:400,autosize:true,xaxis:{title:{text:"Temperature (°C)"}},yaxis:{title:{text:"Mass ("+cfg.mass_unit+")"}}}} useResizeHandler style={{width:"100%"}}/>
       <p className="hint">Hover to find file-order row indices. Each window must be one strictly increasing heating pass under one gas. Isothermal segments cannot lie within analysis windows. Overlays are approximate display projections of exact results.</p>
       <label className="field">Method<select value={method} disabled={busy} onChange={e=>{setMethod(e.target.value);setWindow("");setLoss("");setPolicy("");setResult(null);}}><option value="steps">Mass loss intervals</option><option value="dtg">DTG fastest loss</option><option value="onset">Two-window onset</option><option value="max_dtg_onset">Onset at maximum DTG loss</option></select></label>

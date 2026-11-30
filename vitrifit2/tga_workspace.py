@@ -27,7 +27,7 @@ class ColumnMapping(BaseModel):
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    encoding: Literal["utf-8", "utf-8-sig", "ascii"]
+    encoding: Literal["utf-8", "utf-8-sig", "ascii", "windows-1252"]
     delimiter: Literal[",", ";", "\t"]
     decimal_mark: Literal[".", ","]
     header_rows: StrictInt = Field(ge=0, le=1000)
@@ -105,6 +105,19 @@ def read_source(file, settings):
     raw = file.file.read(MAX_BYTES+1)
     if not raw or len(raw)>MAX_BYTES:
         raise ValueError("TGA input must contain 1 byte to 2 MiB")
+    import_warnings = []
+    if cfg.encoding == "windows-1252":
+        # CL-41: strict single-byte decoding (Python refuses the 5 undefined bytes); never a fallback.
+        if raw.startswith(b"\xef\xbb\xbf"):
+            raise ValueError("File starts with a UTF-8 byte-order mark; declare utf-8-sig, not windows-1252")
+        if any(b >= 128 for b in raw):
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+            else:
+                import_warnings.append("Bytes also decode as UTF-8; verify the declared Windows-1252 encoding "
+                                       "(accented text may be shown incorrectly).")
     try:
         text = raw.decode(cfg.encoding)
     except UnicodeError:
@@ -151,6 +164,8 @@ def read_source(file, settings):
     token=hashlib.sha256(b"tga-workspace-v2\0"+bytes.fromhex(digest)+canonical).hexdigest()
     evidence=dict(schema="tga-workspace-v2",source_token=token,raw_sha256=digest,
                   raw_byte_length=len(raw),settings=cfg.model_dump(),point_count=len(t))
+    if import_warnings:                      # key present only when needed (legacy response shape unchanged)
+        evidence["import_warnings"]=import_warnings
     return cfg,t,m,gas,lines,evidence,xplot,yplot
 
 

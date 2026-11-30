@@ -11,6 +11,7 @@ B  mapped 5-column K/% export (time;gas;temperature;weight;note, decimal comma, 
    lines): onset at maximum DTG loss refused without a bounds policy, then exact onset 55 °C,
    DTG -2 percent per C at 70 °C, DTG plot shown, exact JSON download
 C  changing a source setting after loading clears the preview (no stale result)
+D  Windows-1252 export with accented metadata (CL-41): exact steps with the explicit encoding
 """
 import json
 import os
@@ -117,10 +118,27 @@ def main():
                 choose("Temperature unit", "C")
                 assert page.get_by_text("Extrapolated onset:", exact=False).count() == 0
                 assert page.get_by_text("observations ·", exact=False).count() == 0
+                # D
+                cp = ("Température (°C);Masse (mg) – échantillon\r\n" + "".join(
+                    f"{t};{m.replace('.', ',')}\r\n" for t, m, _ in MAIN[:11])).encode("cp1252")
+                page.get_by_label("Explicit column mapping", exact=False).uncheck()
+                choose("Encoding", "windows-1252"); choose("Delimiter", ";"); choose("Decimal mark", ",")
+                choose("Temperature unit", "C"); choose("Mass unit", "mg"); choose("Gas source", "constant")
+                page.get_by_label("Declared gas").fill("N2")
+                page.get_by_label("Declared reference mass (mg)").fill("10")
+                page.get_by_label("TGA file").set_input_files({"name": "cp1252.csv", "mimeType": "text/csv", "buffer": cp})
+                page.get_by_role("button", name="Load TGA trace").click()
+                page.get_by_text("11 observations", exact=False).wait_for(timeout=15000)
+                assert not warnings(), warnings()
+                choose("Method", "steps")
+                page.get_by_label("Windows (first,last; one per line)").fill("0,4\n6,10")
+                analyze()
+                rows = page.get_by_role("table").get_by_role("row").all_inner_texts()
+                assert len(rows) == 3 and "exact 1/5" in rows[1] and "exact 139/50" in rows[2], rows
                 browser.close()
         finally:
             proc.terminate(); proc.wait(timeout=10)
-    print("PASS browser: TGA mass-loss windows, mapped K/% max-DTG onset with explicit policy, DTG plot, exact JSON, stale reset")
+    print("PASS browser: TGA mass-loss windows, mapped K/% max-DTG onset with explicit policy, DTG plot, exact JSON, stale reset, Windows-1252 export")
 
 
 if __name__ == "__main__":
