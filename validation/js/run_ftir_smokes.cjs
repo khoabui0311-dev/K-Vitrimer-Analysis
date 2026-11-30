@@ -9,9 +9,9 @@ const tmp=mkdtempSync(join(tmpdir(),"vitrifit-ftir-"));
 function node(args){execFileSync(process.execPath,args,{cwd:root,stdio:"inherit"});}
 try{
   node([join(web,"node_modules","typescript","bin","tsc"),
-    join(web,"src","ftirComparison.ts"),join(web,"src","ftirSession.ts"),
-    "--target","es2022","--module","commonjs","--skipLibCheck","--outDir",tmp]);
-  for(const [test,compiled] of [["ftir_comparison_smoke.cjs","ftirComparison.js"],["ftir_session_smoke.cjs","ftirSession.js"]]){
+    join(web,"src","ftirComparison.ts"),join(web,"src","ftirSession.ts"),join(web,"src","thermalRoutes.ts"),
+    "--target","es2022","--module","commonjs","--resolveJsonModule","--esModuleInterop","--skipLibCheck","--outDir",tmp]);
+  for(const [test,compiled] of [["ftir_comparison_smoke.cjs","ftirComparison.js"],["ftir_session_smoke.cjs","ftirSession.js"],["thermal_routes_smoke.cjs","thermalRoutes.js"]]){
     node([join(__dirname,test),join(tmp,compiled)]);
   }
 }finally{rmSync(tmp,{recursive:true,force:true});}

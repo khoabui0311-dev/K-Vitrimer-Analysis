@@ -1,0 +1,8 @@
+{
+  "files": {"path": "/v2/measurements/{measurement_id}/thermal/workspace/files", "method": "POST"},
+  "inspect": {"path": "/v2/measurements/{measurement_id}/thermal/workspace/inspect", "method": "POST"},
+  "trace": {"path": "/v2/measurements/{measurement_id}/thermal/workspace/trace", "method": "POST"},
+  "history": {"path": "/v2/measurements/{measurement_id}/thermal/workspace/analyses", "method": "GET"},
+  "create": {"path": "/v2/measurements/{measurement_id}/thermal/workspace/analyses", "method": "POST"},
+  "verify": {"path": "/v2/thermal/workspace/analyses/{analysis_id}/verify", "method": "GET"}
+}

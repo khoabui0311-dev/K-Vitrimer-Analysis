@@ -126,3 +126,19 @@ on disk.
 Synthetic verification: `PYTHONPATH=. python tests/test_v2_thermal_guided_import.py`
 or pytest; `node --test src/thermalBinding.test.mjs` from vitrifit2/web.
 Original-byte and saved-analysis verification are exercised through real API.
+
+## CX-44: corrected browser API route binding
+
+The CX-41 real-browser audit found a P0 integration defect: the thermal
+workspace was calling /api/measurements and /api/thermal/workspace rather
+than the mounted /api/v2 routes. Direct Python and executable HTTP tests
+could pass without catching this. Preview 40 and 42 are superseded for
+DMA/DSC trial use.
+
+The React workspace now uses one typed route helper and a shared manifest
+for all file, inspect, trace, history, save and verify calls. The Python
+test checks every manifest path/method against the actual OpenAPI routes;
+the JavaScript smoke exercises the same helper and common api() prefix
+with multipart, JSON and GET requests. These complement, not replace, the
+real-browser acceptance gate. No analysis algorithms or stored records
+are changed by this route fix.

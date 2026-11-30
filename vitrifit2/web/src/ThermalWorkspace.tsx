@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import Plot from "react-plotly.js";
-import {api,errorMessage} from "./api";
+import {errorMessage} from "./api";
+import {thermalRequest} from "./thermalRoutes";
 import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,reusableUpload,verdictFor,configFromRecord,keepParent,saveBody} from "./thermalBinding";
 
 type Direction="heating"|"cooling";
@@ -58,7 +59,6 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const [verdict,setVerdict]=useState<Verdict|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
-  const base="/measurements/"+measurementId+"/thermal/workspace";
   const columns=():Record<string,string>=>dma?{temperature_c:cols.temperature_c,storage_modulus:cols.a,loss_modulus:cols.b}
     :{temperature_c:cols.temperature_c,heat_flow:cols.a};
   const form=(file_id:string):SourceConfig=>({file_id,columns:columns(),reversal_threshold_c:threshold,
@@ -71,9 +71,9 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     setBusy(true);setError("");
     try{await task();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
-  const refresh=async()=>setHistory(await api<Saved[]>(base+"/analyses"));
+  const refresh=async()=>setHistory(await thermalRequest<Saved[]>("history",measurementId));
   useEffect(()=>{let live=true;
-    api<Saved[]>(base+"/analyses").then(h=>{if(live)setHistory(h);}).catch(e=>{if(live)setError(errorMessage(e));});
+    thermalRequest<Saved[]>("history",measurementId).then(h=>{if(live)setHistory(h);}).catch(e=>{if(live)setError(errorMessage(e));});
     return()=>{live=false;};},[measurementId]);
   function showRecord(record:Saved|null){setActive(record);setVerdict(null);}
   function invalidate(){
@@ -84,7 +84,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   async function load(cfg:SourceConfig):Promise<boolean>{
     invalidate();
     try{
-      const result=await api<Trace>(base+"/trace","POST",{file_id:cfg.file_id,columns:cfg.columns,reversal_threshold_c:cfg.reversal_threshold_c,...(cfg.layout?{layout:cfg.layout}:{})});
+      const result=await thermalRequest<Trace>("trace",measurementId,{file_id:cfg.file_id,columns:cfg.columns,reversal_threshold_c:cfg.reversal_threshold_c,...(cfg.layout?{layout:cfg.layout}:{})});
       setTrace(result);setBound(cfg);setParent(p=>keepParent(p,cfg));return true;
     }catch(e){setParent(null);throw e;}
   }
@@ -99,7 +99,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     await run(async()=>{
       setTable(null);setInfo(null);invalidate();setLoadedToken(null);
       const data=new FormData();data.append("file",file);
-      const res=await api<{file_id:string;kind:string;sheets:string[];encodings:string[];encoding_ambiguous:boolean}>(base+"/files","POST",data);
+      const res=await thermalRequest<{file_id:string;kind:string;sheets:string[];encodings:string[];encoding_ambiguous:boolean}>("files",measurementId,data);
       const enc=res.kind===".csv"?(res.encodings?.[0]??"utf-8-sig"):"";setEncoding(enc);
       setUploaded({token:selToken,file_id:res.file_id});setInfo(res);
       setSheet(res.sheets.length===1?res.sheets[0]:"");
@@ -108,14 +108,14 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       if(res.sheets.length<=1){
         const selected=res.sheets[0]??null;
         const sep=res.kind===".csv"?delimiter:",";
-        setTable(await api(base+"/inspect","POST",{file_id:res.file_id,sheet:selected,delimiter:sep,from_row:1,...(enc?{encoding:enc}:{})}));
+        setTable(await thermalRequest("inspect",measurementId,{file_id:res.file_id,sheet:selected,delimiter:sep,from_row:1,...(enc?{encoding:enc}:{})}));
       }
     });
   }
   async function inspectRows(){
     if(!info||!uploaded)return;
     await run(async()=>{setTable(null);
-      setTable(await api(base+"/inspect","POST",{file_id:uploaded.file_id,sheet:sheet||null,delimiter,from_row:Number(previewFrom),...(encoding?{encoding}:{})}));
+      setTable(await thermalRequest("inspect",measurementId,{file_id:uploaded.file_id,sheet:sheet||null,delimiter,from_row:Number(previewFrom),...(encoding?{encoding}:{})}));
     });
   }
   const validMapping=!!cols.temperature_c&&!!cols.a&&(!dma||!!cols.b)&&new Set(Object.values(columns())).size===Object.keys(columns()).length&&(threshold>0)&&
@@ -129,7 +129,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       let id=reusableUpload(uploaded,token);
       if(!id){
         const form_=new FormData();form_.append("file",file);
-        id=(await api<{file_id:string}>(base+"/files","POST",form_)).file_id;
+        id=(await thermalRequest<{file_id:string}>("files",measurementId,form_)).file_id;
         setUploaded({token,file_id:id});
       }
       await load(form(id));setLoadedToken(token);await refresh();
@@ -161,7 +161,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     if(!window_||!bound||stale)return;
     await run(async()=>{
       const onset=useOnset&&glassy&&transition?{glassy,transition}:null;
-      const saved=await api<Saved>(base+"/analyses","POST",saveBody(bound,dma,window_,onset,parent,label));
+      const saved=await thermalRequest<Saved>("create",measurementId,saveBody(bound,dma,window_,onset,parent,label));
       showRecord(saved);setParent(null);await refresh();
     });
   }
@@ -169,7 +169,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     if(!active)return;
     const requested=active.analysis_id;
     await run(async()=>{
-      const v=await api<{reproduced:boolean}>("/thermal/workspace/analyses/"+requested+"/verify");
+      const v=await thermalRequest<{reproduced:boolean}>("verify",requested);
       setVerdict({analysis_id:requested,text:v.reproduced?"Recomputed from the original file: identical.":"Recomputation differs from the stored record."});
     });
   }
