@@ -13,6 +13,7 @@ import MaterialMatrix from "./MaterialMatrix";
 import NetworkDensity from "./NetworkDensity";
 import Actuation from "./Actuation";
 import KineticPrediction from "./KineticPrediction";
+import MaxwellTvCalculator from "./MaxwellTvCalculator";
 import KineticWindows from "./KineticWindows";
 import ParameterTrends from "./ParameterTrends";
 import RelaxationCrossings from "./RelaxationCrossings";
@@ -659,7 +660,7 @@ export default function App() {
           </>}
         </section>}
         {tab==="Reliability"&&<FitReliability runs={runs} selected={reliabilityRun} onSelect={setReliabilityRun}/>}
-        {tab==="Advanced Relaxation"&&<AdvancedRelaxation runs={runs}/>}
+        {tab==="Advanced Relaxation"&&<><AdvancedRelaxation runs={runs}/><MaxwellTvCalculator/></>}
         {tab==="FTIR"&&<FtirWorkspace/>}
         {tab==="TGA"&&<TgaWorkspace/>}
         {tab==="Comparison"&&<section className="card"><h2>Cross-sample analysis</h2>
