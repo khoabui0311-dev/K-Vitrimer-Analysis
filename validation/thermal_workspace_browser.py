@@ -191,10 +191,24 @@ def main():
                 ws().get_by_role("combobox", name="Modulus unit").select_option("MPa")
                 ws().get_by_role("button", name="Store file and plot").click()
                 plotted()
+                # F  one-click DMA entry: workspace opens directly, breadcrumb shown, no assumed conditions
+                open_measurement("DMA · temperature_ramp")
+                before = page.get_by_role("button", name="DMA · temperature_ramp").count()
+                page.get_by_role("button", name="New DMA measurement (temperature ramp)").click()
+                page.get_by_text("DMA measurement created", exact=False).wait_for(timeout=15000)
+                assert page.get_by_role("button", name="DMA · temperature_ramp").count() == before + 1
+                newest = page.locator("button.profile-measurement.selected")
+                assert "DMA · temperature_ramp" in newest.inner_text() and "Temperature not supplied" in newest.inner_text(), newest.inner_text()
+                crumb = page.get_by_label("Location")
+                assert "Synthetic sample › Synthetic specimen › DMA · temperature_ramp" in crumb.inner_text(), crumb.inner_text()
+                ws().get_by_role("button", name="Inspect & map file (Excel / text)").wait_for(timeout=10000)
+                assert ws().locator("summary", has_text="saved workspace record").count() == 0     # a fresh measurement
+                backup = page.locator("summary", has_text="Verify backup integrity").bounding_box()
+                assert backup["y"] > ws().bounding_box()["y"], "backup card should be below the workspace"
                 browser.close()
         finally:
             proc.terminate(); proc.wait(timeout=10)
-    print("PASS browser: thermal workspace CP1252 guided import, stale/decode refusal, verify + revision restore, DSC xlsx, legacy CSV")
+    print("PASS browser: thermal workspace CP1252 guided import, stale/decode refusal, verify + revision restore, DSC xlsx, legacy CSV, one-click DMA entry")
 
 
 if __name__ == "__main__":

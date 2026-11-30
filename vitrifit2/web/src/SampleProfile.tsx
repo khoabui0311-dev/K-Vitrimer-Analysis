@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
 import ThermalWorkspace from "./ThermalWorkspace";
@@ -120,6 +120,19 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
       await refresh();setMeasurementId(created.id);setNotice("Measurement created.");
     });
   }
+  /** One-click DMA/DSC entry: same endpoint, fixed technique/method, NO assumed conditions. */
+  async function quickMeasurement(t:"DMA"|"DSC"){
+    if(!specimenId)return;
+    await execute(async()=>{
+      const created=await request<{id:string}>("/specimens/"+specimenId+"/measurements","POST",
+        {technique:t,method:t==="DMA"?"temperature_ramp":"calorimetry",conditions:{}});
+      await refresh();setMeasurementId(created.id);setNotice(t+" measurement created. Import its file in the workspace below.");
+    });
+  }
+  const workspaceRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(measurementId)setTimeout(()=>workspaceRef.current?.scrollIntoView({block:"start",behavior:"smooth"}),0);
+  },[measurementId]);
   async function importCsv(){
     if(!measurementId||!file)return;
     await execute(async()=>{
@@ -195,17 +208,6 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
   return <div className="profile-stack">
     {error&&<div className="error">{error}</div>}
     {notice&&<p className="ok-text" role="status">{notice}</p>}
-    <details className="card"><summary>Verify backup integrity (optional)</summary>
-      <p className="muted">Checks a VitriFit ZIP without restoring files or changing the current workspace.</p>
-      <div className="controls">
-        <label className="field">Backup ZIP<input type="file" accept=".zip,application/zip"
-          onChange={e=>{setBackupFile(e.target.files?.[0]||null);setBackupReport(null);}}/></label>
-        <button className="subtle" disabled={!backupFile||busy} onClick={verifyBackup}>Verify ZIP</button>
-      </div>
-      {backupReport&&<p className="ok-text" role="status">Verified: {String(backupReport.raw_blob_count)} raw blobs,
-        {" "}{String(backupReport.database_integrity)} SQLite integrity.
-        No restore performed.</p>}
-    </details>
     <section className="card">
       <div className="card-head"><h2>{profile?.name||"Loading sample..."}</h2>
         <button className="subtle" disabled={busy} onClick={addSpecimen}>+ New specimen</button></div>
@@ -215,6 +217,10 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
       <label className="field">Specimen<select aria-label="Specimen" value={specimenId} disabled={busy} onChange={e=>{setSpecimenId(e.target.value);setMeasurementId("");}}>
         <option value="">Choose specimen</option>{profile?.specimens.map(s=>
           <option key={s.specimen_id} value={s.specimen_id}>{s.label}</option>)}</select></label>
+      {specimenId?<div className="controls">
+        <button className="primary" disabled={busy} onClick={()=>quickMeasurement("DMA")}>New DMA measurement (temperature ramp)</button>
+        <button className="primary" disabled={busy} onClick={()=>quickMeasurement("DSC")}>New DSC measurement (calorimetry)</button>
+      </div>:<p className="hint">Choose a specimen (or create one with “+ New specimen”) to add DMA, DSC, rheology or tensile measurements.</p>}
     </section>
     {specimenId&&<section className="card">
       <h2>Create measurement</h2><div className="controls">
@@ -237,8 +243,9 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
           <small>{m.conditions.temperature_c==null?"Temperature not supplied":String(m.conditions.temperature_c)+" °C"} · {m.files.length} legacy-import file{m.files.length===1?"":"s"}</small>
         </button>)}</div>
     </section>}
+    <div ref={workspaceRef}>{selected&&<p className="hint" aria-label="Location">{profile?.name} › {profile?.specimens.find(s=>s.specimen_id===specimenId)?.label} › {selected.technique} · {selected.method}</p>}
     {selected&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
-      <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}
+      <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}</div>
     {selected&&<section className="card">
       <h2>{selected.method} · Original files and legacy analyses</h2>
       {!((selected.technique==="Rheology"&&["amplitude_sweep","frequency_sweep"].includes(selected.method))||
@@ -371,5 +378,16 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
           <pre className="profile-json">{JSON.stringify(active,null,2)}</pre></details>
       </div>}
     </section>}
+    <details className="card"><summary>Verify backup integrity (optional)</summary>
+      <p className="muted">Checks a VitriFit ZIP without restoring files or changing the current workspace.</p>
+      <div className="controls">
+        <label className="field">Backup ZIP<input type="file" accept=".zip,application/zip"
+          onChange={e=>{setBackupFile(e.target.files?.[0]||null);setBackupReport(null);}}/></label>
+        <button className="subtle" disabled={!backupFile||busy} onClick={verifyBackup}>Verify ZIP</button>
+      </div>
+      {backupReport&&<p className="ok-text" role="status">Verified: {String(backupReport.raw_blob_count)} raw blobs,
+        {" "}{String(backupReport.database_integrity)} SQLite integrity.
+        No restore performed.</p>}
+    </details>
   </div>;
 }
