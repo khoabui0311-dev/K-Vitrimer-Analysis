@@ -73,3 +73,36 @@ and plotted counts as a different, unconfirmed source (saving disabled); identit
 name/size/mtime (two different files can share all three), and a stored upload is reused only for the selection that made it; a failed upload/plot clears the previous trace; a
 verification answer is attached to the record it was requested for and history switching is disabled while a request is in flight. Pure-logic tests:
 `node --test vitrifit2/web/src/thermalBinding.test.mjs` (not wired into CI by this PR).
+
+## CX-39: native workbook and guided text import
+
+In **DMA · DSC · Rheology · Tensile** (Sample Profile), choose project,
+sample, specimen and measurement. Open the DMA or DSC workspace and select
+the original .xls, .xlsx, CSV, TSV or TXT file. Click **Inspect & map file**.
+For a workbook choose the data sheet rather than its metadata sheet; a
+one-sheet workbook opens its preview immediately. For text choose delimiter
+and decimal mark explicitly. Use Preview rows to inspect another region,
+including the last physical rows.
+
+Choose first and last numeric data rows (inclusive, one-based) and select
+the appropriate column numbers and units from the table. Repeated headers
+are allowed because the physical column indices are bound to the original
+bytes. Never combine columns from different samples by guessing. Plot the
+selected rows and confirm a heating/cooling window as before. The original
+workbook is attached, not converted into a replacement CSV. The analysis
+record binds sheet, row range, delimiter, decimal mark and mapping, and
+recomputes from the unchanged source. The existing API's `csv_line`
+field means physical workbook row for an Excel layout. Exact legacy CSV
+headers and results remain supported when the layout is omitted.
+
+The existing bounded table reader supports up to 50,000 physical rows and
+100 columns per sheet. Non-numeric, empty mapped cells, duplicate mappings
+and missing/interior rows are refused. For one workbook with different
+samples or tests, choose a distinct mapping/range for each measurement.
+No unit inference, interpolation or implicit removal of rows. The user
+must confirm which sheet, columns and data range correspond to the
+experiment. Text import remains UTF-8 only in this increment.
+
+Synthetic verification: `PYTHONPATH=. python tests/test_v2_thermal_guided_import.py`
+or pytest; `node --test src/thermalBinding.test.mjs` from vitrifit2/web.
+Original-byte and saved-analysis verification are exercised through real API.

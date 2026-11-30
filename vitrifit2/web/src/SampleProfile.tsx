@@ -195,8 +195,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
   return <div className="profile-stack">
     {error&&<div className="error">{error}</div>}
     {notice&&<p className="ok-text" role="status">{notice}</p>}
-    <section className="card">
-      <h2>Verify backup integrity</h2>
+    <details className="card"><summary>Verify backup integrity (optional)</summary>
       <p className="muted">Checks a VitriFit ZIP without restoring files or changing the current workspace.</p>
       <div className="controls">
         <label className="field">Backup ZIP<input type="file" accept=".zip,application/zip"
@@ -206,7 +205,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
       {backupReport&&<p className="ok-text" role="status">Verified: {String(backupReport.raw_blob_count)} raw blobs,
         {" "}{String(backupReport.database_integrity)} SQLite integrity.
         No restore performed.</p>}
-    </section>
+    </details>
     <section className="card">
       <div className="card-head"><h2>{profile?.name||"Loading sample..."}</h2>
         <button className="subtle" disabled={busy} onClick={addSpecimen}>+ New specimen</button></div>
@@ -227,8 +226,8 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
             technique==="DMA"?["temperature_ramp"]:
             technique==="DSC"?["calorimetry"]:["tensile_test"]).map(m=><option key={m}>{m}</option>)}</select></label>
       </div>
-      <label className="field">Measurement conditions (JSON)
-        <textarea rows={3} value={conditions} onChange={e=>setConditions(e.target.value)}/></label>
+      <details><summary>Measurement conditions (advanced)</summary><label className="field">Conditions JSON
+        <textarea rows={3} value={conditions} onChange={e=>setConditions(e.target.value)}/></label></details>
       <button className="primary" disabled={busy} onClick={addMeasurement}>Create measurement</button>
       <h2 style={{marginTop:20}}>Saved measurements</h2>
       <div className="run-list">{profile?.specimens.find(s=>s.specimen_id===specimenId)?.measurements.map(m=>
@@ -241,14 +240,14 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
     {selected&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
       <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}
     {selected&&<section className="card">
-      <h2>{selected.method} · Import and analyses</h2>
+      <h2>{selected.method} · Original files and legacy analyses</h2>
       {!((selected.technique==="Rheology"&&["amplitude_sweep","frequency_sweep"].includes(selected.method))||
          (selected.technique==="Tensile"&&selected.method==="tensile_test")||
          (selected.technique==="DMA"&&selected.method==="temperature_ramp")||
          (selected.technique==="DSC"&&selected.method==="calorimetry"))
         ?<p className="warning">Metadata only. This method has no CSV analysis adapter yet.</p>
         :<>
-        <p className="muted">CSV with header row, numeric values and explicit mapping. No automatic instrument parsing or hidden unit assumptions.</p>
+        <details open={selected.technique!=="DMA"&&selected.technique!=="DSC"}><summary>{selected.technique==="DMA"||selected.technique==="DSC"?"Legacy CSV import (optional; use workspace above for Excel)":"Import CSV"}</summary><p className="muted">CSV with header row, numeric values and explicit mapping. No automatic instrument parsing or hidden unit assumptions.</p>
         {selected.method==="calorimetry"&&<div className="controls">
           <label className="field">Heat-flow unit<select value={heatFlowUnit} onChange={e=>setHeatFlowUnit(e.target.value)}>
             {["mW","W","W/g","mW/mg"].map(u=><option key={u}>{u}</option>)}</select></label>
@@ -277,7 +276,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
           </label>)}</div>
         </fieldset>
         <button className="primary" disabled={!file||busy} onClick={importCsv}>Import, analyze and save</button>
-        </>}
+        </details></>}
       <h2 style={{marginTop:22}}>Original measurement files ({selected.files.length})</h2>
       {selected.files.length===0&&<p className="muted">No original files attached yet.</p>}
       {selected.files.map(original=><div className="profile-raw-file" key={original.file_id}>

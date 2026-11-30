@@ -74,3 +74,15 @@ test("a verification answer is shown only for the record it was requested for",(
   assert.equal(verdictFor(v,null),"");
   assert.equal(verdictFor(null,"A"),"");
 });
+
+test("native table layout is bound to plot, persisted and restored",()=>{
+  const layout={kind:".xlsx",sheet:"Heat",first_row:4,last_row:200,delimiter:",",decimal_mark:"."};
+  const bound={...dma,layout};
+  assert.equal(isStale(bound,{...bound,layout:{...layout,last_row:199}}),true);
+  assert.equal(isStale(bound,{...bound,layout:{...layout,sheet:"Other"}}),true);
+  assert.equal(isStale(bound,{...bound,layout:{last_row:200,...layout}}),false);
+  assert.equal(isStale(bound,dma),true);
+  const body=saveBody(bound,true,{row_start:0,row_end:10,direction:"heating"},null,null,"");
+  assert.deepEqual(body.layout,layout);
+  assert.deepEqual(configFromRecord({file_id:bound.file_id,config:body}).layout,layout);
+});

@@ -30,6 +30,11 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const [loadedToken,setLoadedToken]=useState<number|null>(null);
   // Stored-but-not-yet-plotted upload kept apart from the confirmed trace so a retry does not re-upload.
   const [uploaded,setUploaded]=useState<{token:number;file_id:string}|null>(null);
+  const [guided,setGuided]=useState(false);
+  const [info,setInfo]=useState<{kind:string;sheets:string[]}|null>(null);
+  const [sheet,setSheet]=useState(""),[delimiter,setDelimiter]=useState(","),[decimal,setDecimal]=useState(".");
+  const [first,setFirst]=useState(""),[last,setLast]=useState(""),[previewFrom,setPreviewFrom]=useState("1");
+  const [table,setTable]=useState<{last_row:number;column_count:number;preview:{row:number;cells:string[]}[]}|null>(null);
   const [cols,setCols]=useState({temperature_c:"",a:"",b:""});
   const [modulusUnit,setModulusUnit]=useState("Pa");
   const [heatUnit,setHeatUnit]=useState("mW");
@@ -56,7 +61,9 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const columns=():Record<string,string>=>dma?{temperature_c:cols.temperature_c,storage_modulus:cols.a,loss_modulus:cols.b}
     :{temperature_c:cols.temperature_c,heat_flow:cols.a};
   const form=(file_id:string):SourceConfig=>({file_id,columns:columns(),reversal_threshold_c:threshold,
-    modulus_unit:modulusUnit,heat_flow_unit:heatUnit,scan_rate_c_min:!dma&&scanRate!==""?Number(scanRate):null});
+    modulus_unit:modulusUnit,heat_flow_unit:heatUnit,scan_rate_c_min:!dma&&scanRate!==""?Number(scanRate):null,
+    ...(guided?{layout:{kind:info?.kind??bound?.layout?.kind??".csv",sheet:sheet||null,
+      first_row:Number(first),last_row:Number(last),delimiter,decimal_mark:decimal}}:{})});
   const pending=isPendingSource(loadedToken,selToken);
   const stale=pending||isStale(bound,form(bound?.file_id??""));
   async function run(task:()=>Promise<void>){
@@ -76,14 +83,43 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   async function load(cfg:SourceConfig):Promise<boolean>{
     invalidate();
     try{
-      const result=await api<Trace>(base+"/trace","POST",{file_id:cfg.file_id,columns:cfg.columns,reversal_threshold_c:cfg.reversal_threshold_c});
+      const result=await api<Trace>(base+"/trace","POST",{file_id:cfg.file_id,columns:cfg.columns,reversal_threshold_c:cfg.reversal_threshold_c,...(cfg.layout?{layout:cfg.layout}:{})});
       setTrace(result);setBound(cfg);setParent(p=>keepParent(p,cfg));return true;
     }catch(e){setParent(null);throw e;}
   }
   function pickFile(f:File|null){
     setFile(f);setSelToken(f?++selections.current:null);
     setUploaded(null);                                   // a new selection never inherits an earlier upload
+    setInfo(null);setTable(null);setSheet("");setFirst("");setLast("");setPreviewFrom("1");
+    if(f&&/\.xlsx?$/i.test(f.name)){setGuided(true);setCols({temperature_c:"",a:"",b:""});setModulusUnit("");setHeatUnit("");setDelimiter(",");setDecimal(".");}
+    else if(f){setGuided(false);setModulusUnit("Pa");setHeatUnit("mW");}
   }
+  async function inspectFile(){
+    if(!file||selToken===null)return;
+    await run(async()=>{
+      setTable(null);setInfo(null);invalidate();setLoadedToken(null);
+      const data=new FormData();data.append("file",file);
+      const res=await api<{file_id:string;kind:string;sheets:string[]}>(base+"/files","POST",data);
+      setUploaded({token:selToken,file_id:res.file_id});setInfo(res);
+      setSheet(res.sheets.length===1?res.sheets[0]:"");
+      setGuided(true);setCols({temperature_c:"",a:"",b:""});setModulusUnit("");setHeatUnit("");
+      setFirst("");setLast("");
+      if(res.sheets.length<=1){
+        const selected=res.sheets[0]??null;
+        const sep=res.kind===".csv"?delimiter:",";
+        setTable(await api(base+"/inspect","POST",{file_id:res.file_id,sheet:selected,delimiter:sep,from_row:1}));
+      }
+    });
+  }
+  async function inspectRows(){
+    if(!info||!uploaded)return;
+    await run(async()=>{setTable(null);
+      setTable(await api(base+"/inspect","POST",{file_id:uploaded.file_id,sheet:sheet||null,delimiter,from_row:Number(previewFrom)}));
+    });
+  }
+  const validMapping=!!cols.temperature_c&&!!cols.a&&(!dma||!!cols.b)&&(threshold>0)&&
+    (!guided||(!!(info||bound?.layout)&&!!(table||bound?.layout)&&!!first&&!!last&&Number(first)<Number(last)&&
+    (dma?!!modulusUnit:!!heatUnit)&&((info?.kind??bound?.layout?.kind)===".csv"||!!sheet)));
   async function open(){
     if(!file||selToken===null)return;
     const token=selToken;
@@ -145,6 +181,10 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       setModulusUnit(cfg.modulus_unit);setHeatUnit(cfg.heat_flow_unit);
       setScanRate(cfg.scan_rate_c_min==null?"":String(cfg.scan_rate_c_min));setThreshold(cfg.reversal_threshold_c);
       pickFile(null);setInputKey(k=>k+1);setLoadedToken(null);
+      const l=cfg.layout;setGuided(!!l);
+      if(l){setInfo({kind:l.kind,sheets:l.sheet?[l.sheet]:[]});setSheet(l.sheet??"");
+        setFirst(String(l.first_row));setLast(String(l.last_row));setDelimiter(l.delimiter);setDecimal(l.decimal_mark);}
+
       if(!await load(cfg))return;
       const w2=dma?c.onset_windows:c.midpoint_windows&&{glassy:c.midpoint_windows.pre,transition:c.midpoint_windows.post};
       setWindow(c.window);setGlassy(w2?.glassy||null);setTransition(w2?.transition||null);
@@ -163,24 +203,47 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     ?[{x:xs,y:trace.trace.storage_modulus,name:"E′ (raw column)",type:"scattergl",mode:"markers",marker:{size:3}},
       {x:xs,y:trace.trace.loss_modulus,name:"E″ (raw column)",type:"scattergl",mode:"markers",marker:{size:3}}]
     :[{x:xs,y:trace.trace.heat_flow,name:"Heat flow (raw column)",type:"scattergl",mode:"markers",marker:{size:3}}];
+  const columnField=(key:keyof typeof cols,label:string)=><label className="field">{label}{guided?" number":""}
+    {guided&&table?<select value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}>
+      <option value="">Choose column</option>{Array.from({length:table.column_count},(_,i)=><option key={i} value={String(i+1)}>Column {i+1} · {table.preview.slice(0,3).map(r=>r.cells[i]).filter(Boolean).join(" / ").slice(0,100)}</option>)}
+    </select>:<input value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}/>}</label>;
   const r=active?.results;
   return <section className="card" aria-label="Thermal analysis workspace">
     <div className="card-head"><h2>{technique} workspace</h2><span className="tag">thermal_workspace_v1</span></div>
-    <p className="muted">Pick the file, say which CSV columns mean what, confirm a heating or cooling window, and save it.
+    <p className="muted">1. Choose file and map columns. 2. Plot and select a heating or cooling window. 3. Analyze and save.
       Every save is a new immutable record linked to the original file’s SHA-256; nothing is assigned automatically.</p>
     <div className="controls">
-      <label className="field">CSV file<input key={inputKey} type="file" accept=".csv,text/csv" onChange={e=>pickFile(e.target.files?.[0]||null)}/></label>
-      <label className="field">Temperature column<input value={cols.temperature_c} onChange={e=>setCols({...cols,temperature_c:e.target.value})}/></label>
-      <label className="field">{dma?"E′ column":"Heat-flow column"}<input value={cols.a} onChange={e=>setCols({...cols,a:e.target.value})}/></label>
-      {dma&&<label className="field">E″ column<input value={cols.b} onChange={e=>setCols({...cols,b:e.target.value})}/></label>}
+      <label className="field">CSV file / Excel workbook<input key={inputKey} type="file" accept=".csv,.tsv,.txt,.xls,.xlsx" disabled={busy} onChange={e=>pickFile(e.target.files?.[0]||null)}/></label>
+      <button className="subtle" disabled={!file||busy} onClick={inspectFile}>Inspect &amp; map file (Excel / text)</button>
+    </div>
+    {guided&&<div className="import-preview">
+      <h3>Step 1 · Inspect the original table</h3>
+      {!info&&<p className="hint">Click Inspect &amp; map file to read the original file.</p>}
+      {info&&<><div className="controls">
+        {info.kind!==".csv"?<label className="field">Workbook sheet<select value={sheet} disabled={busy} onChange={e=>{setSheet(e.target.value);setTable(null);setFirst("");setLast("");}}><option value="">Choose sheet</option>{info.sheets.map(s=><option key={s}>{s}</option>)}</select></label>:
+        <><label className="field">Separator<select value={delimiter} disabled={busy} onChange={e=>{setDelimiter(e.target.value);setTable(null);}}><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option></select></label>
+        <label className="field">Decimal mark<select value={decimal} disabled={busy} onChange={e=>setDecimal(e.target.value)}><option value=".">Dot</option><option value=",">Comma</option></select></label></>}
+        <label className="field">Preview from row<input type="number" min="1" max="50000" value={previewFrom} disabled={busy} onChange={e=>setPreviewFrom(e.target.value)}/></label>
+        <button className="subtle" disabled={busy||!uploaded||(info.kind!==".csv"&&!sheet)} onClick={inspectRows}>Preview rows</button>
+      </div>
+      {table&&<><p className="hint">Last physical row: {table.last_row} · {table.column_count} columns. Scroll horizontally to inspect. Select only numeric data rows, ignoring headers/units. <button className="subtle" onClick={()=>setPreviewFrom(String(Math.max(1,table.last_row-11)))}>Jump to end row</button> then Preview rows.</p>
+        <div className="preview-table"><table className="results"><thead><tr><th>Row</th>{Array.from({length:table.column_count},(_,i)=><th key={i}>Column {i+1}</th>)}</tr></thead><tbody>{table.preview.map(r=><tr key={r.row}><th>{r.row}</th>{Array.from({length:table.column_count},(_,i)=><td key={i}>{r.cells[i]??""}</td>)}</tr>)}</tbody></table></div></>}
+      <div className="controls"><label className="field">First data row<input type="number" min="1" max="50000" value={first} onChange={e=>setFirst(e.target.value)}/></label>
+      <label className="field">Last data row<input type="number" min="2" max="50000" value={last} onChange={e=>setLast(e.target.value)}/></label></div></>}
+    </div>}
+    <div className="controls">
+      {guided&&<p className="hint">Map using one-based column numbers from the preview. Units must match the source.</p>}
+      {columnField("temperature_c","Temperature column")}
+      {columnField("a",dma?"E′ column":"Heat-flow column")}
+      {dma&&columnField("b","E″ column")}
       {dma?<label className="field">Modulus unit<select value={modulusUnit} onChange={e=>setModulusUnit(e.target.value)}>
-          {["Pa","kPa","MPa","GPa"].map(u=><option key={u}>{u}</option>)}</select></label>
+          {guided&&<option value="">Choose unit</option>}{["Pa","kPa","MPa","GPa"].map(u=><option key={u}>{u}</option>)}</select></label>
         :<><label className="field">Heat-flow unit<select value={heatUnit} onChange={e=>setHeatUnit(e.target.value)}>
-          {["mW","W","W/g","mW/mg"].map(u=><option key={u}>{u}</option>)}</select></label>
+          {guided&&<option value="">Choose unit</option>}{["mW","W","W/g","mW/mg"].map(u=><option key={u}>{u}</option>)}</select></label>
           <label className="field">Scan rate (°C/min, optional)<input type="number" min=".001" step=".5" value={scanRate} onChange={e=>setScanRate(e.target.value)}/></label></>}
       <label className="field">Reversal threshold (°C)<input type="number" min=".01" step=".5" value={threshold} onChange={e=>setThreshold(Number(e.target.value))}/></label>
-      <button className="primary" disabled={busy||!file||!cols.temperature_c||!cols.a||(dma&&!cols.b)||!(threshold>0)} onClick={open}>Store file and plot</button>
-      {bound&&!pending&&<button className={stale?"primary":"subtle"} disabled={busy||!(threshold>0)||!cols.temperature_c||!cols.a||(dma&&!cols.b)} onClick={replot}>
+      <button className="primary" disabled={busy||!file||!validMapping||(guided&&!uploaded)} onClick={open}>Store file and plot</button>
+      {bound&&!pending&&<button className={stale?"primary":"subtle"} disabled={busy||!validMapping} onClick={replot}>
         {stale?"Replot with these settings (required before saving)":"Re-propose segments"}</button>}
     </div>
     {busy&&<p className="loading">Working…</p>}
@@ -188,11 +251,11 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     {trace&&<>
       <p className="hint">Original file SHA-256 <code>{trace.source_sha256}</code> · {trace.n_rows} rows ·
         segments proposed by <code>{trace.segmenter.version}</code> from the temperature column only (threshold {trace.segmenter.reversal_threshold_c} °C).</p>
-      {pending&&<p className="warning" role="status">A different CSV file is selected but not stored or plotted. The plot below still shows the previous source;
+      {pending&&<p className="warning" role="status">A different source file is selected but not stored or plotted. The plot below still shows the previous source;
         saving is disabled until you click “Store file and plot” and re-confirm the window.</p>}
       {stale&&!pending&&<p className="warning" role="status">Source settings (column mapping, units, scan rate or threshold) differ from the plot above.
         Saving is disabled until you replot with the current settings and re-confirm the window.</p>}
-      <p className="hint">This plot and any record you save use: {bound?Object.entries(bound.columns).map(([k,v])=>`${k}=“${v}”`).join(", "):""}
+      <p className="hint">This plot and any record you save use: {bound?.layout?((bound.layout.sheet||"Text")+" · physical rows "+bound.layout.first_row+"–"+bound.layout.last_row+" · "):""}{bound?Object.entries(bound.columns).map(([k,v])=>`${k}=“${v}”`).join(", "):""}
         {dma?` · modulus unit ${bound?.modulus_unit}`:` · heat-flow unit ${bound?.heat_flow_unit}${bound?.scan_rate_c_min==null?" · scan rate not supplied":` · scan rate ${bound.scan_rate_c_min} °C/min`}`}.</p>
       <div className="controls">{trace.segments.map(s=><button key={s.segment_index} className="subtle"
         disabled={s.direction!=="heating"&&s.direction!=="cooling"}

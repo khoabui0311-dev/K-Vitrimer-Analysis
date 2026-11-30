@@ -1,13 +1,14 @@
 // Pure helpers that bind a saved thermal analysis to the exact source the user confirmed on the plot.
 // No React or DOM here so the rules can be tested with `node --test` (no extra dependencies).
+export type TableLayout={kind:string;sheet:string|null;first_row:number;last_row:number;delimiter:string;decimal_mark:string};
 export type SourceConfig={file_id:string;columns:Record<string,string>;reversal_threshold_c:number;
-  modulus_unit:string;heat_flow_unit:string;scan_rate_c_min:number|null};
+  modulus_unit:string;heat_flow_unit:string;scan_rate_c_min:number|null;layout?:TableLayout};
 export type Rows={row_start:number;row_end:number};
 export type Window={row_start:number;row_end:number;direction:"heating"|"cooling"};
 export type Parent={id:string;file_id:string};
 
 export const sourceKey=(c:SourceConfig):string=>JSON.stringify([c.file_id,Object.entries(c.columns).sort(),
-  c.reversal_threshold_c,c.modulus_unit,c.heat_flow_unit,c.scan_rate_c_min]);
+  c.reversal_threshold_c,c.modulus_unit,c.heat_flow_unit,c.scan_rate_c_min,c.layout?Object.entries(c.layout).sort():null]);
 
 /** True unless the plotted (bound) source is exactly what the form currently describes. */
 export const isStale=(bound:SourceConfig|null,current:SourceConfig):boolean=>
@@ -17,7 +18,7 @@ export const isStale=(bound:SourceConfig|null,current:SourceConfig):boolean=>
 export function configFromRecord(rec:{file_id:string;config:Record<string,any>}):SourceConfig{
   const c=rec.config;
   return {file_id:rec.file_id,columns:{...c.columns},reversal_threshold_c:c.reversal_threshold_c,
-    modulus_unit:c.modulus_unit??"Pa",heat_flow_unit:c.heat_flow_unit??"mW",scan_rate_c_min:c.scan_rate_c_min??null};
+    modulus_unit:c.modulus_unit??"Pa",heat_flow_unit:c.heat_flow_unit??"mW",scan_rate_c_min:c.scan_rate_c_min??null,...(c.layout?{layout:c.layout}:{})};
 }
 
 /** A parent revision only survives a reload of the very same raw file. */
@@ -29,6 +30,7 @@ export const keepParent=(parent:Parent|null,cfg:SourceConfig):Parent|null=>
 export function saveBody(bound:SourceConfig,dma:boolean,window:Window,onset:{glassy:Rows;transition:Rows}|null,
     parent:Parent|null,label:string){
   return {file_id:bound.file_id,columns:bound.columns,reversal_threshold_c:bound.reversal_threshold_c,window,
+    ...(bound.layout?{layout:bound.layout}:{}),
     modulus_unit:bound.modulus_unit,heat_flow_unit:bound.heat_flow_unit,
     scan_rate_c_min:dma?null:bound.scan_rate_c_min,
     onset_windows:dma?onset:null,

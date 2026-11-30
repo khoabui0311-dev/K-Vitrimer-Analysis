@@ -43,7 +43,12 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
 type Tab = "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio";
-const tabs: Tab[] = ["Library", "Sample Profile", "Preparation", "Analysis", "Reliability", "Advanced Relaxation", "FTIR", "TGA", "Comparison", "Material Matrix", "Network Density", "LCE Actuation", "Figure Studio", "Multi-panel Studio", "Notes"];
+const navGroups:{title:string;items:{tab:Tab;label?:string}[]}[]=[
+  {title:"Data & samples",items:[{tab:"Library",label:"Library / import"},{tab:"Sample Profile",label:"DMA · DSC · Rheology · Tensile"},{tab:"Notes"}]},
+  {title:"Relaxation & kinetics",items:[{tab:"Preparation"},{tab:"Analysis"},{tab:"Reliability"},{tab:"Advanced Relaxation"},{tab:"Comparison"},{tab:"Network Density"}]},
+  {title:"Other measurements",items:[{tab:"FTIR",label:"IR / FTIR"},{tab:"TGA"},{tab:"LCE Actuation"}]},
+  {title:"Results & figures",items:[{tab:"Material Matrix"},{tab:"Figure Studio"},{tab:"Multi-panel Studio"}]}
+];
 const initialStyle: Record<string, unknown> = {
   pub_preset: "ACS/RSC Single-Column (85 x 75 mm)", pub_w: 8.5, pub_h: 7.5,
   pub_relfont_family: "Arial", pub_rel_lbl_sz: 12, pub_rel_num_sz: 10,
@@ -528,10 +533,7 @@ export default function App() {
     </header>
     <div className="shell">
       <aside className="sidebar">
-        <p className="section-label">WORKSPACES</p>
-        {tabs.map(t=><button key={t} className={"nav "+(tab===t?"active":"")}
-          onClick={()=>{setTab(t);setError("");}}>{t}</button>)}
-        <p className="section-label space-top">RESEARCH LIBRARY</p>
+        <p className="section-label">ACTIVE PROJECT / SAMPLE</p>
         <label className="field">Project<select aria-label="Project" value={projectId} disabled={busy} onChange={e=>setProjectId(e.target.value)}>
           <option value="">Choose project</option>{projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}
         </select></label>
@@ -546,6 +548,11 @@ export default function App() {
         <label className="field">Curve<select aria-label="Curve" value={curveId} disabled={busy||!experimentId} onChange={e=>setCurveId(e.target.value)}>
           <option value="">Choose curve</option>{curves.map(c=><option value={c.id} key={c.id}>{c.temperature_c}°C · {c.source_curve_id}</option>)}
         </select></label>
+        <div className="nav-groups">{navGroups.map(group=><div key={group.title} className="nav-group">
+          <p className="section-label">{group.title}</p>
+          {group.items.map(({tab:t,label})=><button key={t} className={"nav "+(tab===t?"active":"")}
+            onClick={()=>{setTab(t);setError("");}} aria-label={t} aria-current={tab===t?"page":undefined}>{label??t}</button>)}
+        </div>)}</div>
         <p className="sidebar-hint">Your original file, processing revisions, fits and figure configurations are saved locally.</p>
       </aside>
 
@@ -570,7 +577,14 @@ export default function App() {
         {busy&&<p className="loading">Processing…</p>}
         {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId}/>}
         <div hidden={tab!=="Notes"}><SampleNotes sampleId={sampleId}/></div>
-        <section hidden={tab!=="Library"} className="card"><h2>Import relaxation experiments</h2>
+        <section hidden={tab!=="Library"} className="card">
+          <h2>Choose a measurement workspace</h2>
+          <div className="quick-workspaces">
+            <button className="subtle" onClick={()=>setTab("Sample Profile")}><strong>DMA / DSC / Rheology / Tensile</strong><small>Sample-linked measurements and original files</small></button>
+            <button className="subtle" onClick={()=>setTab("FTIR")}><strong>IR / FTIR</strong><small>Import and compare spectra</small></button>
+            <button className="subtle" onClick={()=>setTab("TGA")}><strong>TGA</strong><small>Mass loss and decomposition</small></button>
+            <button className="subtle" onClick={()=>setTab("LCE Actuation")}><strong>LCE actuation</strong><small>Thermomechanical cycles</small></button>
+          </div><h2>Import relaxation experiments</h2>
           <RelaxationImport key={projectId} samples={samples} defaultSampleId={sampleId}
             onSaved={()=>setExperimentRefresh(count=>count+1)}/>
           <p className="hint"><a href="/api/backup" download>Download complete local-library backup (SQLite + original uploads)</a></p>

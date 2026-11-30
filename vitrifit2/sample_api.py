@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, Field, StrictInt, ConfigDict
 
 from .persistence import VitriFitStore
 from .sample_profile import (
@@ -22,7 +22,7 @@ from .rheology_manifest import export_rheology_manifest_json
 from .tensile_workflow import import_tensile_csv, get_tensile_analysis, list_tensile_analyses
 from .thermal_workflow import import_thermal_csv, get_thermal_analysis, list_thermal_analyses
 from .thermal_workflow import (
-    attach_thermal_workspace_file, open_thermal_workspace_trace,
+    attach_thermal_workspace_file, open_thermal_workspace_trace, inspect_thermal_workspace_file,
     create_thermal_workspace_analysis, get_thermal_workspace_analysis,
     list_thermal_workspace_analyses, verify_thermal_workspace_analysis,
 )
@@ -58,10 +58,28 @@ class ThermalMidpointInput(BaseModel):
     post: ThermalRows
 
 
+class ThermalLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: str
+    sheet: str | None
+    first_row: StrictInt
+    last_row: StrictInt
+    delimiter: str
+    decimal_mark: str
+
+
+class ThermalInspectInput(BaseModel):
+    file_id: str
+    sheet: str | None
+    delimiter: str
+    from_row: StrictInt = 1
+
+
 class ThermalTraceInput(BaseModel):
     file_id: str
     columns: dict[str, str]
     reversal_threshold_c: float
+    layout: ThermalLayout | None = None
 
 
 class ThermalWorkspaceInput(ThermalTraceInput):
@@ -312,12 +330,19 @@ async def thermal_workspace_file(
         store, measurement_id, Path(file.filename or "thermal.csv").name, content)
 
 
+@router.post("/measurements/{measurement_id}/thermal/workspace/inspect")
+def thermal_workspace_inspect(measurement_id: str, body: ThermalInspectInput,
+                              store: VitriFitStore = Depends(store_dependency)):
+    return inspect_thermal_workspace_file(store, measurement_id, body.file_id,
+        sheet=body.sheet, delimiter=body.delimiter, from_row=body.from_row)
+
+
 @router.post("/measurements/{measurement_id}/thermal/workspace/trace")
 def thermal_workspace_trace(measurement_id: str, body: ThermalTraceInput,
                             store: VitriFitStore = Depends(store_dependency)):
     return open_thermal_workspace_trace(
         store, measurement_id, body.file_id, columns=body.columns,
-        reversal_threshold_c=body.reversal_threshold_c)
+        reversal_threshold_c=body.reversal_threshold_c, layout=body.layout.model_dump() if body.layout else None)
 
 
 @router.post("/measurements/{measurement_id}/thermal/workspace/analyses", status_code=201)
@@ -330,7 +355,7 @@ def thermal_workspace_create(measurement_id: str, body: ThermalWorkspaceInput,
         scan_rate_c_min=body.scan_rate_c_min,
         onset_windows=None if body.onset_windows is None else body.onset_windows.model_dump(),
         midpoint_windows=None if body.midpoint_windows is None else body.midpoint_windows.model_dump(),
-        parent_id=body.parent_id, label=body.label)
+        parent_id=body.parent_id, label=body.label, layout=body.layout.model_dump() if body.layout else None)
 
 
 @router.get("/measurements/{measurement_id}/thermal/workspace/analyses")

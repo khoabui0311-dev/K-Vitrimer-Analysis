@@ -7,10 +7,12 @@ import json
 import math
 import re
 from io import StringIO
+from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
 
+from .actuation import _sheets, _table, MAX_ROWS, MAX_COLUMNS
 from .persistence import _json, _now
 from .rheology_workflow import _ensure_analysis_schema, _parse_columns
 from .sample_profile import attach_measurement_file, get_measurement_file
@@ -145,8 +147,67 @@ def _strict_float(cell):
     return float(cell)
 
 
-def _parse_trace(raw_bytes, columns, method):
-    """Explicitly mapped numeric columns plus the source line of every row."""
+def _layout_kind(raw):
+    if raw.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        return ".xls"
+    if raw.startswith(b"PK\x03\x04"):
+        return ".xlsx"
+    return ".csv"
+
+
+def _mapped_table(raw, columns, method, layout):
+    keys = {"kind", "sheet", "first_row", "last_row", "delimiter", "decimal_mark"}
+    if type(layout) is not dict or set(layout) != keys:
+        raise ValueError("Explicit table layout required")
+    kind = _layout_kind(raw)
+    if layout["kind"] != kind:
+        raise ValueError("Declared format does not match original file")
+    first, last = layout["first_row"], layout["last_row"]
+    if type(first) is not int or type(last) is not int or not 1 <= first < last <= MAX_ROWS:
+        raise ValueError("Choose a valid inclusive physical row range")
+    decimal = layout["decimal_mark"]
+    if decimal not in (".", ",") or (kind == ".csv" and layout["delimiter"] == decimal):
+        raise ValueError("Choose a non-ambiguous decimal mark and separator")
+    if kind != ".csv" and (decimal != "." or layout["delimiter"] != ","):
+        raise ValueError("Excel numeric cells use the workbook values; choose dot and comma placeholders")
+    if (not isinstance(columns, dict) or set(columns) != _COLUMNS[method]
+            or any(not isinstance(v,str) or not re.fullmatch(r"(?:[1-9][0-9]?|100)",v) for v in columns.values())):
+        raise ValueError("Choose one-based source column numbers")
+    indices = {k:int(v)-1 for k,v in columns.items()}
+    if len(set(indices.values()))!=len(indices) or max(indices.values())>=MAX_COLUMNS:
+        raise ValueError("Mapped columns must be distinct and within 1–100")
+    table = _table(raw, kind, layout["sheet"], layout["delimiter"])
+    selected = [(n, row) for n,row in table if first <= n <= last]
+    if [n for n,_ in selected] != list(range(first,last+1)):
+        raise ValueError("Selected physical rows missing; no interior rows are skipped")
+    data = {k:[] for k in columns}
+    for n,row in selected:
+        for k,i in indices.items():
+            v = row[i] if i<len(row) else None
+            try:
+                if type(v) in (int,float):
+                    value=float(v)
+                elif isinstance(v,str):
+                    if decimal==",":
+                        if "." in v:
+                            raise ValueError
+                        v=v.replace(",",".")
+                    value=_strict_float(v)
+                else:
+                    raise ValueError
+                if not math.isfinite(value):
+                    raise ValueError
+            except (ValueError, OverflowError) as exc:
+                raise ValueError(f"Non-numeric or missing mapped value (physical row {n}, column {i+1})") from exc
+            data[k].append(value)
+    data["csv_line"]=[n for n,_ in selected]
+    return data
+
+
+def _parse_trace(raw_bytes, columns, method, layout=None):
+    """Explicitly mapped numeric columns plus the physical source row of every observation."""
+    if layout is not None:
+        return _mapped_table(raw_bytes, columns, method, layout)
     if (not isinstance(columns, dict) or set(columns) != _COLUMNS[method]
             or any(not isinstance(v, str) for v in columns.values())
             or len(set(columns.values())) != len(columns)):
@@ -187,10 +248,22 @@ def _parse_trace(raw_bytes, columns, method):
 
 
 def attach_thermal_workspace_file(store, measurement_id, filename, raw_bytes):
-    """Store the raw CSV once (content-addressed); nothing is analysed or changed."""
+    """Store the raw text or workbook once; nothing is analysed or changed."""
     _ensure_workspace_schema(store)
     _thermal_measurement(store, measurement_id)
-    if isinstance(raw_bytes, bytes):
+    if not isinstance(raw_bytes, bytes) or not raw_bytes:
+        raise ValueError("A nonempty source file is required")
+    kind = _layout_kind(raw_bytes)
+    suffix=Path(filename).suffix.lower()
+    if kind in (".xls",".xlsx"):
+        if suffix!=kind:
+            raise ValueError("Excel file extension does not match its content")
+        sheets=_sheets(raw_bytes,kind)
+    else:
+        if suffix in (".xls",".xlsx"):
+            raise ValueError("Not a genuine Excel workbook")
+        sheets=[]
+    if kind == ".csv" and isinstance(raw_bytes, bytes):
         try:
             head = csv.reader(StringIO(raw_bytes.decode("utf-8-sig")))
             if not next(head, None):
@@ -198,9 +271,9 @@ def attach_thermal_workspace_file(store, measurement_id, filename, raw_bytes):
         except (UnicodeDecodeError, ValueError, csv.Error) as exc:
             raise ValueError("A UTF-8 CSV with a header row is required") from exc
     file_id = attach_measurement_file(store, measurement_id, filename, raw_bytes,
-                                      {"adapter": "thermal_workspace_csv"})
+                                      {"adapter": "thermal_workspace_csv" if kind==".csv" else "thermal_workspace_excel"})
     return {"file_id": file_id, "sha256": hashlib.sha256(raw_bytes).hexdigest(),
-            "byte_count": len(raw_bytes), "filename": filename}
+            "byte_count": len(raw_bytes), "filename": filename, "kind": kind, "sheets": sheets}
 
 
 def _file_for(store, measurement_id, file_id):
@@ -211,13 +284,30 @@ def _file_for(store, measurement_id, file_id):
     return rec, get_measurement_file(store, file_id)
 
 
+def inspect_thermal_workspace_file(store, measurement_id, file_id, *, sheet, delimiter, from_row=1):
+    _thermal_measurement(store, measurement_id)
+    rec,raw=_file_for(store,measurement_id,file_id)
+    kind=_layout_kind(raw)
+    if type(from_row) is not int or not 1<=from_row<=MAX_ROWS:
+        raise ValueError("Invalid preview start row")
+    table=_table(raw,kind,sheet,delimiter)
+    if not table:
+        raise ValueError("No source rows")
+    def cell(v):
+        if v is None: return ""
+        return str(v)[:200]
+    return {"kind":kind,"sheet":sheet,"source_sha256":rec["sha256"],
+            "last_row":table[-1][0],"column_count":max(len(r) for _,r in table),
+            "preview":[{"row":n,"cells":[cell(v) for v in r]} for n,r in table if from_row<=n<from_row+12]}
+
+
 def open_thermal_workspace_trace(store, measurement_id, file_id, *, columns,
-                                 reversal_threshold_c):
+                                 reversal_threshold_c, layout=None):
     """Parse the stored bytes and propose segments; nothing is persisted."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
     rec, raw = _file_for(store, measurement_id, file_id)
-    data = _parse_trace(raw, columns, method)
+    data = _parse_trace(raw, columns, method, layout)
     segments = propose_segments(data["temperature_c"], reversal_threshold_c=reversal_threshold_c)
     return {"measurement_id": measurement_id, "file_id": file_id, "method": method,
             "source_sha256": rec["sha256"], "n_rows": len(data["csv_line"]),
@@ -230,7 +320,7 @@ def open_thermal_workspace_trace(store, measurement_id, file_id, *, columns,
 
 
 def _compute(raw, method, config):
-    data = _parse_trace(raw, config["columns"], method)
+    data = _parse_trace(raw, config["columns"], method, config.get("layout"))
     w = config["window"]
     if method == "temperature_ramp":
         return analyze_dma_window(
@@ -262,7 +352,7 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
                                       reversal_threshold_c, window, modulus_unit="Pa",
                                       heat_flow_unit="mW", scan_rate_c_min=None,
                                       onset_windows=None, midpoint_windows=None, parent_id=None,
-                                      label=None):
+                                      label=None, layout=None):
     """Analyse one confirmed window as a NEW immutable record (never an update)."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
@@ -286,6 +376,8 @@ def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns
     config = {"columns": columns, "reversal_threshold_c": reversal_threshold_c,
               "window": {k: window[k] for k in ("row_start", "row_end", "direction")},
               "numpy_version": np.__version__, "segmenter_version": SEGMENTER_VERSION}
+    if layout is not None:
+        config["layout"]=layout
     if method == "temperature_ramp":
         config.update(modulus_unit=modulus_unit, onset_windows=onset_windows,
                       onset_method=ONSET_METHOD if onset_windows else None)
