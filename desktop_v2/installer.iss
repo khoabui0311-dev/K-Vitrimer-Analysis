@@ -18,7 +18,7 @@ OutputBaseFilename=VitriFit2_Preview_Setup_x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\VitriFit2.exe
+UninstallDisplayIcon={app}\desktop\VitriFit2Desktop.exe
 DisableProgramGroupPage=yes
 CloseApplications=yes
 
@@ -26,7 +26,8 @@ CloseApplications=yes
 Source: "..\dist\VitriFit2\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\VitriFit 2 Preview"; Filename: "{app}\VitriFit2.exe"; WorkingDir: "{app}"
+Name: "{group}\VitriFit 2 Preview"; Filename: "{app}\desktop\VitriFit2Desktop.exe"; WorkingDir: "{app}"
+Name: "{group}\VitriFit 2 Preview (browser compatibility mode)"; Filename: "{app}\VitriFit2.exe"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\VitriFit2.exe"; Description: "Launch VitriFit 2 Preview"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\desktop\VitriFit2Desktop.exe"; Description: "Launch VitriFit 2 Preview"; Flags: nowait postinstall skipifsilent

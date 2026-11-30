@@ -9,9 +9,10 @@ The new installer has a distinct product ID/name, installs per user, and keeps
 data under %LOCALAPPDATA%/VitriFit2-Preview/library. It does not adopt the old
 desktop or ZIP beta library. Uninstall removes installed program files, not
 the separately located library. No automatic migration; keep backups.
-Launch the Start Menu entry. Its console window manages a service at
-127.0.0.1:8000 and opens the browser after startup. Close the window or Ctrl+C
-to stop. A busy port is refused; do not expose the service to a network.
+Through Preview 52, the Start Menu entry opens a console and browser.
+CX-53's candidate changes the primary shortcut to a native WebView2 window;
+see the section below. The compatibility shortcut still uses the console.
+A busy port is refused; do not expose the service to a network.
 The preview is unsigned, so Windows may flag an unknown publisher.
 
 ## CI
@@ -50,3 +51,37 @@ No production release or migration. Source smoke and clean Linux lock build
 do not replace the required Windows portable/install/uninstall CI. Synthetic
 validation only; the newest TGA browser path and real instrument files still
 need acceptance testing.
+
+## CX-53 native Windows desktop candidate
+
+The new primary Start Menu shortcut starts `desktop/VitriFit2Desktop.exe`,
+a self-contained x64 .NET WinForms host using the pinned Microsoft WebView2
+SDK. The existing `VitriFit2.exe` Python/PyInstaller backend remains unchanged
+scientifically and is started without a visible console or external browser.
+The host navigates only after receiving its own child process's readiness
+marker; closing the private stdin pipe requests normal backend shutdown.
+The browser compatibility shortcut remains explicit, not an automatic fallback.
+
+Library path and database schema are unchanged. A separate writable WebView2
+profile is stored at %LOCALAPPDATA%/VitriFit2-Preview/webview, outside the
+library ZIP. The primary shortcut does not download or install a runtime.
+WebView2 Runtime must be installed and permitted on the machine. If unavailable
+or restricted, use the browser compatibility shortcut. The .NET runtime is
+included with the native host; Python and Node are still not user prerequisites.
+This larger installer is a candidate, not a release. Windows policy and runtime
+compatibility on managed PCs require actual acceptance.
+
+Only the existing local origin is allowed in the embedded page; new windows,
+other navigation and external page resource requests are blocked. No custom
+JS/native bridge. The host offers a native Save As dialog for exports.
+The WebView2 Runtime itself is maintained by Microsoft; application-local
+resource filtering is not a proof of OS-wide network isolation.
+
+For Windows CI, both portable and installed hosts must mount the actual React
+UI, create a synthetic project in a disposable explicit library, download
+its backup through WebView2, verify the SQLite snapshot and stop the backend.
+Existing full HTTP-smoke gates remain required. Native upload dialog and
+interactive export behavior also need manual review on a managed PC.
+The embedded-renderer checks cannot be performed by the Linux source tests.
+
+See [local recovery instructions](../docs/v2/LOCAL_START.md#data-safety).

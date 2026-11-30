@@ -26,11 +26,38 @@ def open_when_ready(server):
         time.sleep(.1)
 
 
+def notify_desktop_when_ready(server, token, output=None):
+    """Report readiness only after this Uvicorn instance owns its listening socket."""
+    output = output if output is not None else sys.stdout
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and not server.should_exit:
+        if server.started:
+            print("VITRIFIT_DESKTOP_READY:" + token, file=output, flush=True)
+            return
+        time.sleep(.1)
+
+
+def stop_on_host_disconnect(server, stream=None):
+    """The native host owns the stdin pipe. EOF (including host crash) stops us."""
+    stream = stream if stream is not None else sys.stdin
+    try:
+        # Only the host holds the write end. No command language or remote API.
+        while stream.read(1024):
+            pass
+    finally:
+        server.should_exit = True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="VitriFit 2.0 Preview")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--data-dir", type=Path, help="Explicit alternate library (e.g. disposable test)")
+    parser.add_argument("--desktop-host-token", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.desktop_host_token is not None:
+        import re
+        if not args.no_browser or not re.fullmatch(r"[a-f0-9]{32}", args.desktop_host_token):
+            parser.error("Desktop host requires --no-browser and a valid readiness token")
     # Ignore inherited VITRIFIT2_DATA_DIR unless the operator explicitly selects it here.
     root = (args.data_dir or data_root()).resolve()
     os.environ["VITRIFIT2_DATA_DIR"] = str(root)
@@ -54,7 +81,10 @@ def main(argv=None):
     print(f"VitriFit 2.0 Preview | {root}\nhttp://{HOST}:{PORT}\nCtrl+C or close this window to stop.", flush=True)
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, loop="asyncio",
                                           http="h11", ws="none", lifespan="on"))
-    if not args.no_browser:
+    if args.desktop_host_token:
+        threading.Thread(target=stop_on_host_disconnect, args=(server,), daemon=True).start()
+        threading.Thread(target=notify_desktop_when_ready, args=(server,args.desktop_host_token), daemon=True).start()
+    elif not args.no_browser:
         threading.Thread(target=open_when_ready, args=(server,), daemon=True).start()
     server.run()
     return 0 if server.started else 4

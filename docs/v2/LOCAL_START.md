@@ -36,8 +36,11 @@ in another terminal, and open http://127.0.0.1:5173.
 
 - The application binds to 127.0.0.1:8000 only. There is no login; do not
   deploy the service to a public host or LAN.
-- By default, persistent data is at ~/.vitrifit2 (Windows user home).
-  Override with VITRIFIT2_DATA_DIR if needed.
+- Source/developer mode (run_v2.py): persistent data defaults to
+  ~/.vitrifit2; override with VITRIFIT2_DATA_DIR.
+- Installed Windows preview: default library is
+  %LOCALAPPDATA%/VitriFit2-Preview/library. It deliberately ignores inherited
+  VITRIFIT2_DATA_DIR; use the explicit --data-dir argument instead.
 - Use the **Download complete local-library backup** link in the Library tab.
   The resulting ZIP contains vitrifit.sqlite3, raw_blobs/<SHA256> and manifest.json.
 - Before restoring, use **Verify backup integrity (optional)** in Sample
@@ -48,10 +51,17 @@ in another terminal, and open http://127.0.0.1:5173.
 - Manual recovery (no restore wizard): stop the local services, preserve
   the original workspace unchanged, and extract the *verified, unchanged* ZIP
   into a **new, empty** recovery directory. Never extract over an existing
-  workspace or merge two databases. Set VITRIFIT2_DATA_DIR to the recovery
-  directory before starting v2. Check projects, original files, saved
-  analyses, revisions and figure exports before adopting the recovery copy.
-  To return to the original workspace, stop v2 and restore its previous
+  workspace or merge two databases. In source/developer mode, set
+  VITRIFIT2_DATA_DIR to the recovery directory before starting v2.
+  In the installed Windows desktop preview, run explicitly (PowerShell):
+  `& "$env:LOCALAPPDATA/Programs/VitriFit2-Preview/desktop/VitriFit2Desktop.exe" --data-dir "C:/path/to/new recovery"`
+  (adjust the EXE path if installed elsewhere). The browser compatibility
+  launcher, VitriFit2.exe, also supports --data-dir. Preview 52 and earlier
+  use VitriFit2.exe instead of the native host.
+  Check projects, original files, saved analyses, revisions and figure
+  exports before adopting the recovery copy. To return to the original
+  workspace, stop v2 and relaunch with the original --data-dir (or normal
+  shortcut for the default library); in source mode restore the previous
   VITRIFIT2_DATA_DIR setting.
 - The library ZIP covers persistent library records and their raw blobs;
   it is not a backup of all transient UI state. For FTIR, separately use
