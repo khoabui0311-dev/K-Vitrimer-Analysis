@@ -52,5 +52,5 @@ matches CL-19 (rel 1e-13) and an independent `brentq` root (1e-9 K).
 
 ## Open (owner/Codex)
 
-Uncertainty interval for the threshold T (not claimed);
+Threshold-T confidence interval is CL-26 (separate branch `claude/cl-26-threshold-confidence-interval`);
 whether mixed model forms should ever be allowed in the UI; saved-fit provenance is a runtime-bridge duty.
