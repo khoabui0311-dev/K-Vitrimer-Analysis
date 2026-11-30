@@ -53,6 +53,8 @@ def _num(value, label: str, *, positive=False, nonnegative=False) -> float:
         v = float(value)
     except (OverflowError, ValueError, TypeError, ZeroDivisionError) as exc:
         raise ViscosityError(f"{label} is outside the representable float range") from exc
+    if v == 0.0 and value != 0:
+        raise ViscosityError(f"{label} is non-zero but underflows to 0.0 as a float; refused, not treated as zero")
     if not math.isfinite(v):
         raise ViscosityError(f"{label} must be finite")
     if positive and v <= 0:
@@ -144,7 +146,11 @@ def integral_viscosity(components, *, modulus_unit: str, modulus_kind: str,
     factor = _unit(modulus_unit, modulus_kind)
     if not isinstance(plateau_evidence, str) or not plateau_evidence.strip() or len(plateau_evidence) > 200:
         raise ViscosityError("plateau_evidence is required: 1-200 characters naming the source of the zero plateau")
-    if _num(plateau_modulus, "plateau_modulus", nonnegative=True) != 0.0:
+    if isinstance(plateau_modulus, bool) or not isinstance(plateau_modulus, Real):
+        raise ViscosityError("plateau_modulus must be a real number (not bool/str)")
+    if plateau_modulus != 0:                  # exact comparison BEFORE any float conversion
+        if plateau_modulus < 0:
+            raise ViscosityError("plateau_modulus must be >= 0")
         raise ViscosityError("finite plateau modulus: the integral diverges (solid-like), no viscosity")
     if not isinstance(components, (list, tuple)) or not 1 <= len(components) <= MAX_COMPONENTS:
         raise ViscosityError(f"components must be a list of 1..{MAX_COMPONENTS} entries")

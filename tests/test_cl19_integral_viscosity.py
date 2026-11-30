@@ -267,3 +267,30 @@ def test_replicate_temperatures_are_refused_and_must_be_averaged_explicitly():
         viscosity_threshold_temperature([140, 150, 150, 160], [1e4, 1e3, 1.1e3, 1e2], quantity=Q, threshold_pa_s=1e3)
     avg = [1e4, (1e3 + 1.1e3) / 2, 1e2]
     assert viscosity_threshold_temperature([140, 150, 160], avg, quantity=Q, threshold_pa_s=1e3)["n_points"] == 3
+
+
+# ---- CL-19C: exact-zero plateau guard (QA-CL17B/19B 7273942523) ------------------------------------
+
+@pytest.mark.parametrize("plateau, match", [
+    (F(1, 10 ** 400), "diverges"),            # positive, underflows to 0.0 as a float
+    (F(-1, 10 ** 400), "must be >= 0"),
+    (F(1, 10 ** 30), "diverges"),
+    (1e-320, "diverges"),                     # subnormal float, still non-zero
+    (True, "real number"),
+    ("0", "real number"),
+])
+def test_nonzero_plateau_is_never_treated_as_zero(plateau, match):
+    with pytest.raises(ViscosityError, match=match):
+        eta(mx(1.0, 1.0), plateau_modulus=plateau)
+
+
+@pytest.mark.parametrize("zero", [0, 0.0, -0.0, F(0), F(0, 5)])
+def test_only_exact_zero_plateau_is_accepted(zero):
+    assert eta(mx(1.0, 1.0), plateau_modulus=zero)["plateau_modulus"] == 0.0
+
+
+def test_other_nonzero_values_that_underflow_are_refused_not_zeroed():
+    with pytest.raises(ViscosityError, match="underflows"):
+        eta(mx(F(1, 10 ** 400), 1.0))
+    with pytest.raises(ViscosityError, match="underflows"):
+        observed_window_integral([0, F(1, 10 ** 400), 2], [1, 1, 1], **KW)

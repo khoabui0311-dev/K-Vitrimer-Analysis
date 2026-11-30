@@ -48,7 +48,18 @@ For a liquid-like relaxation modulus (G(∞) = 0): **η = ∫₀^∞ G(t) dt**.
 - **Replicates.** Duplicate temperatures refuse; the caller averages explicitly (and decides how) beforehand.
 - **Raw integration is never a bound** (restated): the trapezoid is descriptive, head and tail are unobserved.
 
+## CL-19C change
+
+A non-zero plateau that underflows to 0.0 when cast to a float (for example `Fraction(1, 10**400)`) is refused: the
+plateau is compared with 0 on the exact value before any conversion, and `_num` refuses any non-zero real that casts to
+zero. Only an exact 0 is accepted.
+
 ## Requirements for any future runtime bridge (not implemented here)
+
+- **Evidence must be pinned, not caller text.** `plateau_evidence` here is a label; the bridge must take the zero plateau
+  from the verified saved model (pinned revision and parameters), refuse a tiny non-zero plateau explicitly before any
+  JSON/float conversion, and never accept a generic client dict as a verified result (the quantity guard is a caller
+  assertion, not authenticated provenance).
 
 - A saved fit's reference modulus is a *conditional* value at the reference time, so the loading-origin amplitude G(0)
   must be recovered from it: for a zero plateau and a single normalized kernel F(t), **G0 = G_ref / F(t_ref)**; for
