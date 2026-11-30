@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -66,6 +67,7 @@ class ThermalLayout(BaseModel):
     last_row: StrictInt
     delimiter: str
     decimal_mark: str
+    encoding: Literal["utf-8-sig", "windows-1252"] = "utf-8-sig"
 
 
 class ThermalInspectInput(BaseModel):
@@ -73,6 +75,7 @@ class ThermalInspectInput(BaseModel):
     sheet: str | None
     delimiter: str
     from_row: StrictInt = 1
+    encoding: Literal["utf-8-sig", "windows-1252"] = "utf-8-sig"
 
 
 class ThermalTraceInput(BaseModel):
@@ -334,7 +337,7 @@ async def thermal_workspace_file(
 def thermal_workspace_inspect(measurement_id: str, body: ThermalInspectInput,
                               store: VitriFitStore = Depends(store_dependency)):
     return inspect_thermal_workspace_file(store, measurement_id, body.file_id,
-        sheet=body.sheet, delimiter=body.delimiter, from_row=body.from_row)
+        sheet=body.sheet, delimiter=body.delimiter, from_row=body.from_row, encoding=body.encoding)
 
 
 @router.post("/measurements/{measurement_id}/thermal/workspace/trace")
@@ -342,7 +345,7 @@ def thermal_workspace_trace(measurement_id: str, body: ThermalTraceInput,
                             store: VitriFitStore = Depends(store_dependency)):
     return open_thermal_workspace_trace(
         store, measurement_id, body.file_id, columns=body.columns,
-        reversal_threshold_c=body.reversal_threshold_c, layout=body.layout.model_dump() if body.layout else None)
+        reversal_threshold_c=body.reversal_threshold_c, layout=body.layout.model_dump(exclude_unset=True) if body.layout else None)
 
 
 @router.post("/measurements/{measurement_id}/thermal/workspace/analyses", status_code=201)
@@ -355,7 +358,7 @@ def thermal_workspace_create(measurement_id: str, body: ThermalWorkspaceInput,
         scan_rate_c_min=body.scan_rate_c_min,
         onset_windows=None if body.onset_windows is None else body.onset_windows.model_dump(),
         midpoint_windows=None if body.midpoint_windows is None else body.midpoint_windows.model_dump(),
-        parent_id=body.parent_id, label=body.label, layout=body.layout.model_dump() if body.layout else None)
+        parent_id=body.parent_id, label=body.label, layout=body.layout.model_dump(exclude_unset=True) if body.layout else None)
 
 
 @router.get("/measurements/{measurement_id}/thermal/workspace/analyses")

@@ -33,6 +33,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const [guided,setGuided]=useState(false);
   const [info,setInfo]=useState<{kind:string;sheets:string[]}|null>(null);
   const [sheet,setSheet]=useState(""),[delimiter,setDelimiter]=useState(","),[decimal,setDecimal]=useState(".");
+  const [encoding,setEncoding]=useState("");
   const [first,setFirst]=useState(""),[last,setLast]=useState(""),[previewFrom,setPreviewFrom]=useState("1");
   const [table,setTable]=useState<{last_row:number;column_count:number;preview:{row:number;cells:string[]}[]}|null>(null);
   const [cols,setCols]=useState({temperature_c:"",a:"",b:""});
@@ -63,7 +64,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const form=(file_id:string):SourceConfig=>({file_id,columns:columns(),reversal_threshold_c:threshold,
     modulus_unit:modulusUnit,heat_flow_unit:heatUnit,scan_rate_c_min:!dma&&scanRate!==""?Number(scanRate):null,
     ...(guided?{layout:{kind:info?.kind??bound?.layout?.kind??".csv",sheet:sheet||null,
-      first_row:Number(first),last_row:Number(last),delimiter,decimal_mark:decimal}}:{})});
+      first_row:Number(first),last_row:Number(last),delimiter,decimal_mark:decimal,...(encoding?{encoding}:{})}}:{})});
   const pending=isPendingSource(loadedToken,selToken);
   const stale=pending||isStale(bound,form(bound?.file_id??""));
   async function run(task:()=>Promise<void>){
@@ -90,16 +91,16 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   function pickFile(f:File|null){
     setFile(f);setSelToken(f?++selections.current:null);
     setUploaded(null);                                   // a new selection never inherits an earlier upload
-    setInfo(null);setTable(null);setSheet("");setFirst("");setLast("");setPreviewFrom("1");
-    if(f&&/\.xlsx?$/i.test(f.name)){setGuided(true);setCols({temperature_c:"",a:"",b:""});setModulusUnit("");setHeatUnit("");setDelimiter(",");setDecimal(".");}
-    else if(f){setGuided(false);setModulusUnit("Pa");setHeatUnit("mW");}
+    setInfo(null);setTable(null);setSheet("");setFirst("");setLast("");setPreviewFrom("1");setEncoding("");setDelimiter(",");setDecimal(".");
+    if(f){setGuided(true);setCols({temperature_c:"",a:"",b:""});setModulusUnit("");setHeatUnit("");}
   }
   async function inspectFile(){
     if(!file||selToken===null)return;
     await run(async()=>{
       setTable(null);setInfo(null);invalidate();setLoadedToken(null);
       const data=new FormData();data.append("file",file);
-      const res=await api<{file_id:string;kind:string;sheets:string[]}>(base+"/files","POST",data);
+      const res=await api<{file_id:string;kind:string;sheets:string[];encodings:string[]}>(base+"/files","POST",data);
+      const enc=res.kind===".csv"?(res.encodings?.[0]??"utf-8-sig"):"";setEncoding(enc);
       setUploaded({token:selToken,file_id:res.file_id});setInfo(res);
       setSheet(res.sheets.length===1?res.sheets[0]:"");
       setGuided(true);setCols({temperature_c:"",a:"",b:""});setModulusUnit("");setHeatUnit("");
@@ -107,18 +108,18 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       if(res.sheets.length<=1){
         const selected=res.sheets[0]??null;
         const sep=res.kind===".csv"?delimiter:",";
-        setTable(await api(base+"/inspect","POST",{file_id:res.file_id,sheet:selected,delimiter:sep,from_row:1}));
+        setTable(await api(base+"/inspect","POST",{file_id:res.file_id,sheet:selected,delimiter:sep,from_row:1,...(enc?{encoding:enc}:{})}));
       }
     });
   }
   async function inspectRows(){
     if(!info||!uploaded)return;
     await run(async()=>{setTable(null);
-      setTable(await api(base+"/inspect","POST",{file_id:uploaded.file_id,sheet:sheet||null,delimiter,from_row:Number(previewFrom)}));
+      setTable(await api(base+"/inspect","POST",{file_id:uploaded.file_id,sheet:sheet||null,delimiter,from_row:Number(previewFrom),...(encoding?{encoding}:{})}));
     });
   }
-  const validMapping=!!cols.temperature_c&&!!cols.a&&(!dma||!!cols.b)&&(threshold>0)&&
-    (!guided||(!!(info||bound?.layout)&&!!(table||bound?.layout)&&!!first&&!!last&&Number(first)<Number(last)&&
+  const validMapping=!!cols.temperature_c&&!!cols.a&&(!dma||!!cols.b)&&new Set(Object.values(columns())).size===Object.keys(columns()).length&&(threshold>0)&&
+    (!guided||(!!(info||bound?.layout)&&!!(table||bound?.layout)&&!!first&&!!last&&Number.isInteger(Number(first))&&Number.isInteger(Number(last))&&Number(first)>=1&&Number(first)<Number(last)&&(!table||Number(last)<=table.last_row)&&
     (dma?!!modulusUnit:!!heatUnit)&&((info?.kind??bound?.layout?.kind)===".csv"||!!sheet)));
   async function open(){
     if(!file||selToken===null)return;
@@ -183,7 +184,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       pickFile(null);setInputKey(k=>k+1);setLoadedToken(null);
       const l=cfg.layout;setGuided(!!l);
       if(l){setInfo({kind:l.kind,sheets:l.sheet?[l.sheet]:[]});setSheet(l.sheet??"");
-        setFirst(String(l.first_row));setLast(String(l.last_row));setDelimiter(l.delimiter);setDecimal(l.decimal_mark);}
+        setFirst(String(l.first_row));setLast(String(l.last_row));setDelimiter(l.delimiter);setDecimal(l.decimal_mark);setEncoding(l.encoding??"");}
 
       if(!await load(cfg))return;
       const w2=dma?c.onset_windows:c.midpoint_windows&&{glassy:c.midpoint_windows.pre,transition:c.midpoint_windows.post};
@@ -214,25 +215,31 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       Every save is a new immutable record linked to the original file’s SHA-256; nothing is assigned automatically.</p>
     <div className="controls">
       <label className="field">CSV file / Excel workbook<input key={inputKey} type="file" accept=".csv,.tsv,.txt,.xls,.xlsx" disabled={busy} onChange={e=>pickFile(e.target.files?.[0]||null)}/></label>
-      <button className="subtle" disabled={!file||busy} onClick={inspectFile}>Inspect &amp; map file (Excel / text)</button>
+      <button className="primary" disabled={!file||busy} onClick={inspectFile}>Inspect &amp; map file (Excel / text)</button>
+      {file&&!/\.xlsx?$/i.test(file.name)&&<button className="subtle" disabled={busy} onClick={()=>{
+        if(guided){setGuided(false);setInfo(null);setTable(null);setEncoding("");setCols({temperature_c:"",a:"",b:""});setModulusUnit("Pa");setHeatUnit("mW");}
+        else {setGuided(true);setCols({temperature_c:"",a:"",b:""});setModulusUnit("");setHeatUnit("");}
+      }}>{guided?"Use legacy CSV header mapping":"Use guided import"}</button>}
     </div>
     {guided&&<div className="import-preview">
       <h3>Step 1 · Inspect the original table</h3>
       {!info&&<p className="hint">Click Inspect &amp; map file to read the original file.</p>}
       {info&&<><div className="controls">
         {info.kind!==".csv"?<label className="field">Workbook sheet<select value={sheet} disabled={busy} onChange={e=>{setSheet(e.target.value);setTable(null);setFirst("");setLast("");}}><option value="">Choose sheet</option>{info.sheets.map(s=><option key={s}>{s}</option>)}</select></label>:
-        <><label className="field">Separator<select value={delimiter} disabled={busy} onChange={e=>{setDelimiter(e.target.value);setTable(null);}}><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option></select></label>
+        <><label className="field">Text encoding<select value={encoding||"utf-8-sig"} disabled={busy} onChange={e=>{setEncoding(e.target.value);setTable(null);setFirst("");setLast("");}}><option value="utf-8-sig">UTF-8 (with or without BOM)</option><option value="windows-1252">Windows-1252</option></select></label>
+        <label className="field">Separator<select value={delimiter} disabled={busy} onChange={e=>{setDelimiter(e.target.value);setTable(null);setFirst("");setLast("");}}><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option></select></label>
         <label className="field">Decimal mark<select value={decimal} disabled={busy} onChange={e=>setDecimal(e.target.value)}><option value=".">Dot</option><option value=",">Comma</option></select></label></>}
         <label className="field">Preview from row<input type="number" min="1" max="50000" value={previewFrom} disabled={busy} onChange={e=>setPreviewFrom(e.target.value)}/></label>
         <button className="subtle" disabled={busy||!uploaded||(info.kind!==".csv"&&!sheet)} onClick={inspectRows}>Preview rows</button>
       </div>
-      {table&&<><p className="hint">Last physical row: {table.last_row} · {table.column_count} columns. Scroll horizontally to inspect. Select only numeric data rows, ignoring headers/units. <button className="subtle" onClick={()=>setPreviewFrom(String(Math.max(1,table.last_row-11)))}>Jump to end row</button> then Preview rows.</p>
-        <div className="preview-table"><table className="results"><thead><tr><th>Row</th>{Array.from({length:table.column_count},(_,i)=><th key={i}>Column {i+1}</th>)}</tr></thead><tbody>{table.preview.map(r=><tr key={r.row}><th>{r.row}</th>{Array.from({length:table.column_count},(_,i)=><td key={i}>{r.cells[i]??""}</td>)}</tr>)}</tbody></table></div></>}
+      {table&&<><p className="hint">Last physical row: {table.last_row} · {table.column_count} columns. Scroll horizontally to inspect. Select only numeric data rows, ignoring headers/units. First/last row buttons below can select the interval directly. <button className="subtle" onClick={()=>setPreviewFrom(String(Math.max(1,table.last_row-11)))}>Jump to end row</button> then Preview rows.</p>
+        <div className="preview-table"><table className="results"><thead><tr><th>Row</th>{Array.from({length:table.column_count},(_,i)=><th key={i}>Column {i+1}</th>)}</tr></thead><tbody>{table.preview.map(r=><tr key={r.row}><th>{r.row} <button className="subtle" disabled={busy} aria-label={"First data row "+r.row} onClick={()=>setFirst(String(r.row))}>Start</button> <button className="subtle" disabled={busy} aria-label={"Last data row "+r.row} onClick={()=>setLast(String(r.row))}>End</button></th>{Array.from({length:table.column_count},(_,i)=><td key={i}>{r.cells[i]??""}</td>)}</tr>)}</tbody></table></div></>}
       <div className="controls"><label className="field">First data row<input type="number" min="1" max="50000" value={first} onChange={e=>setFirst(e.target.value)}/></label>
       <label className="field">Last data row<input type="number" min="2" max="50000" value={last} onChange={e=>setLast(e.target.value)}/></label></div></>}
     </div>}
+    {(!guided||info||bound?.layout)&&<><h3>Step 2 · Confirm data columns and plot</h3>
     <div className="controls">
-      {guided&&<p className="hint">Map using one-based column numbers from the preview. Units must match the source.</p>}
+      {guided&&<p className="hint">Map using one-based column numbers from the preview. Units must match the source. The temperature column must be in °C.</p>}
       {columnField("temperature_c","Temperature column")}
       {columnField("a",dma?"E′ column":"Heat-flow column")}
       {dma&&columnField("b","E″ column")}
@@ -241,11 +248,11 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         :<><label className="field">Heat-flow unit<select value={heatUnit} onChange={e=>setHeatUnit(e.target.value)}>
           {guided&&<option value="">Choose unit</option>}{["mW","W","W/g","mW/mg"].map(u=><option key={u}>{u}</option>)}</select></label>
           <label className="field">Scan rate (°C/min, optional)<input type="number" min=".001" step=".5" value={scanRate} onChange={e=>setScanRate(e.target.value)}/></label></>}
-      <label className="field">Reversal threshold (°C)<input type="number" min=".01" step=".5" value={threshold} onChange={e=>setThreshold(Number(e.target.value))}/></label>
+      <details><summary>Advanced segmentation settings</summary><label className="field">Reversal threshold (°C)<input type="number" min=".01" step=".5" value={threshold} onChange={e=>setThreshold(Number(e.target.value))}/></label></details>
       <button className="primary" disabled={busy||!file||!validMapping||(guided&&!uploaded)} onClick={open}>Store file and plot</button>
       {bound&&!pending&&<button className={stale?"primary":"subtle"} disabled={busy||!validMapping} onClick={replot}>
         {stale?"Replot with these settings (required before saving)":"Re-propose segments"}</button>}
-    </div>
+    </div></>}
     {busy&&<p className="loading">Working…</p>}
     {error&&<p className="warning" role="alert">{error}</p>}
     {trace&&<>

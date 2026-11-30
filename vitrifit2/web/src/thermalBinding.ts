@@ -1,6 +1,6 @@
 // Pure helpers that bind a saved thermal analysis to the exact source the user confirmed on the plot.
 // No React or DOM here so the rules can be tested with `node --test` (no extra dependencies).
-export type TableLayout={kind:string;sheet:string|null;first_row:number;last_row:number;delimiter:string;decimal_mark:string};
+export type TableLayout={kind:string;sheet:string|null;first_row:number;last_row:number;delimiter:string;decimal_mark:string;encoding?:string};
 export type SourceConfig={file_id:string;columns:Record<string,string>;reversal_threshold_c:number;
   modulus_unit:string;heat_flow_unit:string;scan_rate_c_min:number|null;layout?:TableLayout};
 export type Rows={row_start:number;row_end:number};

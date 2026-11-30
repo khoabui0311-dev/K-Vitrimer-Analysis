@@ -155,9 +155,36 @@ def _layout_kind(raw):
     return ".csv"
 
 
+_TEXT_ENCODINGS = ("utf-8-sig", "windows-1252")
+
+
+def _decode_thermal_text(raw, encoding):
+    if encoding not in _TEXT_ENCODINGS:
+        raise ValueError("Choose UTF-8 (with or without BOM) or Windows-1252")
+    if b"\x00" in raw or raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise ValueError("UTF-16/NUL bytes are not supported for thermal text")
+    if encoding == "windows-1252" and raw.startswith(b"\xef\xbb\xbf"):
+        raise ValueError("UTF-8 BOM found; choose UTF-8")
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Cannot decode thermal text as {encoding}; choose the correct encoding") from exc
+
+
+def _thermal_table(raw, kind, sheet, delimiter, encoding="utf-8-sig"):
+    if kind != ".csv":
+        if encoding != "utf-8-sig":
+            raise ValueError("Text encoding does not apply to Excel workbooks")
+        return _table(raw, kind, sheet, delimiter)
+    # Decode strictly, then use the existing bounded reader. Original raw bytes
+    # are always stored and hashed; this conversion exists only in memory.
+    decoded = _decode_thermal_text(raw, encoding)
+    return _table(raw if encoding == "utf-8-sig" else decoded.encode("utf-8"), kind, sheet, delimiter)
+
+
 def _mapped_table(raw, columns, method, layout):
     keys = {"kind", "sheet", "first_row", "last_row", "delimiter", "decimal_mark"}
-    if type(layout) is not dict or set(layout) != keys:
+    if type(layout) is not dict or set(layout) not in (keys, keys | {"encoding"}):
         raise ValueError("Explicit table layout required")
     kind = _layout_kind(raw)
     if layout["kind"] != kind:
@@ -176,7 +203,9 @@ def _mapped_table(raw, columns, method, layout):
     indices = {k:int(v)-1 for k,v in columns.items()}
     if len(set(indices.values()))!=len(indices) or max(indices.values())>=MAX_COLUMNS:
         raise ValueError("Mapped columns must be distinct and within 1–100")
-    table = _table(raw, kind, layout["sheet"], layout["delimiter"])
+    if kind != ".csv" and "encoding" in layout:
+        raise ValueError("Text encoding does not apply to Excel workbooks")
+    table = _thermal_table(raw, kind, layout["sheet"], layout["delimiter"], layout.get("encoding", "utf-8-sig"))
     selected = [(n, row) for n,row in table if first <= n <= last]
     if [n for n,_ in selected] != list(range(first,last+1)):
         raise ValueError("Selected physical rows missing; no interior rows are skipped")
@@ -263,17 +292,20 @@ def attach_thermal_workspace_file(store, measurement_id, filename, raw_bytes):
         if suffix in (".xls",".xlsx"):
             raise ValueError("Not a genuine Excel workbook")
         sheets=[]
-    if kind == ".csv" and isinstance(raw_bytes, bytes):
-        try:
-            head = csv.reader(StringIO(raw_bytes.decode("utf-8-sig")))
-            if not next(head, None):
-                raise ValueError
-        except (UnicodeDecodeError, ValueError, csv.Error) as exc:
-            raise ValueError("A UTF-8 CSV with a header row is required") from exc
+    encodings = []
+    if kind == ".csv":
+        for encoding in _TEXT_ENCODINGS:
+            try:
+                if _decode_thermal_text(raw_bytes, encoding).strip():
+                    encodings.append(encoding)
+            except ValueError:
+                continue
+        if not encodings:
+            raise ValueError("A nonempty UTF-8 or Windows-1252 text file is required")
     file_id = attach_measurement_file(store, measurement_id, filename, raw_bytes,
                                       {"adapter": "thermal_workspace_csv" if kind==".csv" else "thermal_workspace_excel"})
     return {"file_id": file_id, "sha256": hashlib.sha256(raw_bytes).hexdigest(),
-            "byte_count": len(raw_bytes), "filename": filename, "kind": kind, "sheets": sheets}
+            "byte_count": len(raw_bytes), "filename": filename, "kind": kind, "sheets": sheets, "encodings": encodings}
 
 
 def _file_for(store, measurement_id, file_id):
@@ -284,13 +316,13 @@ def _file_for(store, measurement_id, file_id):
     return rec, get_measurement_file(store, file_id)
 
 
-def inspect_thermal_workspace_file(store, measurement_id, file_id, *, sheet, delimiter, from_row=1):
+def inspect_thermal_workspace_file(store, measurement_id, file_id, *, sheet, delimiter, from_row=1, encoding="utf-8-sig"):
     _thermal_measurement(store, measurement_id)
     rec,raw=_file_for(store,measurement_id,file_id)
     kind=_layout_kind(raw)
     if type(from_row) is not int or not 1<=from_row<=MAX_ROWS:
         raise ValueError("Invalid preview start row")
-    table=_table(raw,kind,sheet,delimiter)
+    table=_thermal_table(raw,kind,sheet,delimiter,encoding)
     if not table:
         raise ValueError("No source rows")
     def cell(v):

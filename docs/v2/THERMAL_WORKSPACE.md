@@ -101,7 +101,27 @@ and missing/interior rows are refused. For one workbook with different
 samples or tests, choose a distinct mapping/range for each measurement.
 No unit inference, interpolation or implicit removal of rows. The user
 must confirm which sheet, columns and data range correspond to the
-experiment. Text import remains UTF-8 only in this increment.
+experiment.
+
+## CX-41: Windows text exports and simpler mapping
+
+Guided import is now the default for both Excel and text. Legacy UTF-8
+header-name mapping is available via **Use legacy CSV header mapping**.
+For text the encoding selector offers UTF-8 (with or without BOM) and
+Windows-1252; the first strictly decodable option is prefilled, but it is
+editable and the user must confirm the preview. A successful decode alone
+does not prove which encoding the instrument used. Undefined Windows-1252
+bytes, UTF-16/NUL and whitespace-only sources are refused when no supported
+encoding is valid. Leading blank rows are allowed and retain their physical
+row numbers. Start/End buttons in the preview set the inclusive interval;
+column indices and physical units still require confirmation. Temperature
+must already be °C. Reversal threshold is in Advanced segmentation settings.
+
+New text layouts bind encoding along with the original SHA-256 and all
+other mapping settings. Older six-field layouts continue to use UTF-8
+without adding an encoding field to the stored config. Workbook mappings
+do not include text encoding, and the original file is never transcoded
+on disk.
 
 Synthetic verification: `PYTHONPATH=. python tests/test_v2_thermal_guided_import.py`
 or pytest; `node --test src/thermalBinding.test.mjs` from vitrifit2/web.

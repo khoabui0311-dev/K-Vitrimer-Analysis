@@ -86,3 +86,13 @@ test("native table layout is bound to plot, persisted and restored",()=>{
   assert.deepEqual(body.layout,layout);
   assert.deepEqual(configFromRecord({file_id:bound.file_id,config:body}).layout,layout);
 });
+
+test("text encoding is source-bound and restored, old layouts remain unchanged",()=>{
+  const layout={kind:".csv",sheet:null,first_row:5,last_row:100,delimiter:";",decimal_mark:","};
+  const encoded={...dma,layout:{...layout,encoding:"windows-1252"}};
+  assert.equal(isStale(encoded,{...encoded,layout:{...layout,encoding:"utf-8-sig"}}),true);
+  assert.equal(isStale(encoded,{...encoded,layout}),true);
+  const body=saveBody(encoded,true,{row_start:0,row_end:10,direction:"heating"},null,null,"");
+  assert.deepEqual(configFromRecord({file_id:encoded.file_id,config:body}).layout,encoded.layout);
+  assert.deepEqual(configFromRecord({file_id:encoded.file_id,config:{...body,layout}}).layout,layout);
+});

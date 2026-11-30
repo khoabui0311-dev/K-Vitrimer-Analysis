@@ -66,6 +66,33 @@ def _run_thermal_guided_import():
         assert c.get(f"/api/v2/thermal/workspace/analyses/{rec['analysis_id']}/verify").json()["reproduced"]
         assert c.get(f"/api/v2/files/{up['file_id']}/raw").content==raw
         assert c.post(base+"/trace",json={**body,"layout":{**layout,"decimal_mark":"."}}).status_code==422
+        # Windows-1252 export with physical leading blank rows and accent metadata.
+        encoded=("\r\n\r\nInstrument;Température\r\nT;q\r\n"+"\r\n".join(
+            f"{t};{str(round(1+0.5/(1+math.exp(-(t-70)/4)),6)).replace('.',',')}" for t in range(20,121))+"\r\n").encode("cp1252")
+        up=c.post(base+"/files",files={"file":("synthetic-encoded.csv",encoded)}).raise_for_status().json()
+        assert up["encodings"]==["windows-1252"]
+        fid=up["file_id"]
+        inspect={"file_id":fid,"sheet":None,"delimiter":";","from_row":1,"encoding":"windows-1252"}
+        prev=c.post(base+"/inspect",json=inspect).raise_for_status().json()
+        assert prev["preview"][:3]==[{"row":1,"cells":[]},{"row":2,"cells":[]},{"row":3,"cells":["Instrument","Température"]}]
+        assert prev["last_row"]==105
+        layout=dict(kind=".csv",sheet=None,first_row=5,last_row=105,delimiter=";",decimal_mark=",",encoding="windows-1252")
+        body=dict(file_id=fid,columns={"temperature_c":"1","heat_flow":"2"},layout=layout,reversal_threshold_c=5)
+        tr=c.post(base+"/trace",json=body).raise_for_status().json()
+        assert tr["csv_line"]==list(range(5,106)) and tr["trace"]["temperature_c"]==list(range(20,121))
+        rec=c.post(base+"/analyses",json={**body,"heat_flow_unit":"W/g","window":{"row_start":0,"row_end":100,"direction":"heating"}}).raise_for_status().json()
+        assert rec["config"]["layout"]==layout
+        assert c.get(f"/api/v2/thermal/workspace/analyses/{rec['analysis_id']}/verify").json()["reproduced"]
+        assert c.get(f"/api/v2/files/{fid}/raw").content==encoded
+        assert c.post(base+"/inspect",json={**inspect,"encoding":"utf-8-sig"}).status_code==422
+        for bad in ["utf-8-sig","latin-1",None]:
+            assert c.post(base+"/trace",json={**body,"layout":{**layout,"encoding":bad}}).status_code==422
+        assert c.post(base+"/trace",json={**body,"layout":{k:v for k,v in layout.items() if k!="encoding"}}).status_code==422
+        for invalid in (b"\x81",b"\xff\xfea\x00",b"\r\n\r\n",b"\x00"):
+            assert c.post(base+"/files",files={"file":("invalid.txt",invalid)}).status_code==422
+        blank_utf=b"\n\nT,q\n20,1\n21,2\n22,3\n"
+        up=c.post(base+"/files",files={"file":("blank-first.csv",blank_utf)}).raise_for_status().json()
+        assert up["encodings"]==["utf-8-sig","windows-1252"]
         # Legacy CSV mapping remains intact with no layout.
         raw=b"T,q\n20,1\n21,1.1\n22,1.2\n23,1.3\n24,1.4\n"
         fid=c.post(base+"/files",files={"file":("legacy.csv",raw)}).raise_for_status().json()["file_id"]
