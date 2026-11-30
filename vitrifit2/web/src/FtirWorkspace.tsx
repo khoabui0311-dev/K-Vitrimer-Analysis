@@ -7,6 +7,8 @@ import {pinSpectrum,overlayCsv,safePlotLabel} from "./ftirComparison";
 import {saveSession,openSession} from "./ftirSession";
 import type {StoredPin} from "./ftirSession";
 import type {SpectrumSettings as Settings,SpectrumPreview as Preview} from "./ftirComparison";
+import {DEFAULT_LAYOUT,apiSettings,declaredLayout,layoutFrom,LAYOUT_KEYS} from "./ftirLayout";
+import type {Layout} from "./ftirLayout";
 
 type Exact={exact:string;float:number|null};
 type Result={raw_sha256:string;result:{peak_row:number;feature:string;peak_wavenumber_cm_inv:Exact;peak_height:Exact;
@@ -20,10 +22,12 @@ function downloadBlob(content:string,name:string,type:string){
   const url=URL.createObjectURL(new Blob([content],{type}));
   const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-const choices=(values:string[])=>values.map(v=><option key={v} value={v}>{v==="\t"?"Tab":v}</option>);
+const choices=(values:string[])=>values.map(v=><option key={v} value={v}>{v==="\t"?"Tab":v==="whitespace"?"Whitespace (spaces/tabs)":v}</option>);
+type Required6={encoding:string;delimiter:string;decimal_mark:string;header_rows:string;axis_unit:string;signal_type:string};
 
 export default function FtirWorkspace(){
-  const [file,setFile]=useState<File|null>(null),[cfg,setCfg]=useState<Settings>({encoding:"",delimiter:"",decimal_mark:"",header_rows:"",axis_unit:"",signal_type:""});
+  const [file,setFile]=useState<File|null>(null),[cfg,setCfg]=useState<Required6>({encoding:"",delimiter:"",decimal_mark:"",header_rows:"",axis_unit:"",signal_type:""});
+  const [layout,setLayout]=useState<Layout>(DEFAULT_LAYOUT);
   const [preview,setPreview]=useState<Preview|null>(null),[result,setResult]=useState<Result|null>(null);
   const [rows,setRows]=useState(["","","",""]),[tolerance,setTolerance]=useState("");
   const [pinned,setPinned]=useState<StoredPin[]>([]),nextId=useRef(1),rawInput=useRef<HTMLInputElement>(null);
@@ -31,13 +35,16 @@ export default function FtirWorkspace(){
   const [ratio,setRatio]=useState<RatioResult|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   function reset(){setPreview(null);setResult(null);setRatio(null);setRows(["","","",""]);setReference(["","","",""]);setError("");}
-  function change(k:keyof Settings,v:string){setCfg(s=>({...s,[k]:v}));reset();}
+  function change(k:keyof Required6,v:string){setCfg(s=>({...s,[k]:v}));reset();}
+  function changeLayout(patch:Partial<Layout>){setLayout(l=>({...l,...patch}));reset();}
+  /** Six required settings plus only the switched-on layout opt-ins (CL-35). */
+  function current():Settings{return {...cfg,...declaredLayout(layout,cfg.delimiter)};}
   function form(){
     if(!file||Object.values(cfg).some(v=>v==="")||!/^\d+$/.test(cfg.header_rows)) throw Error("Choose a file and declare all import settings.");
-    return sourceForm(file,cfg);
+    return sourceForm(file,current());
   }
   function sourceForm(raw:File,settings:Settings){
-    const data=new FormData();data.append("file",raw);data.append("settings",JSON.stringify({...settings,header_rows:Number(settings.header_rows)}));return data;
+    const data=new FormData();data.append("file",raw);data.append("settings",JSON.stringify(apiSettings(settings as unknown as Record<string,string>)));return data;
   }
   async function load(){
     reset();setBusy(true);
@@ -68,7 +75,7 @@ export default function FtirWorkspace(){
     setError("");
     if(!preview||!file)return;
     try{
-      const item={id:"trace_"+nextId.current,label:safePlotLabel(file.name),settings:{...cfg},preview,file};
+      const item={id:"trace_"+nextId.current,label:safePlotLabel(file.name),settings:current(),preview,file};
       setPinned(pinSpectrum(pinned,item));nextId.current++;
     }catch(e){setError(errorMessage(e));}
   }
@@ -80,10 +87,14 @@ export default function FtirWorkspace(){
     setBusy(true);setError("");
     try{const restored=await openSession(session,(raw,cfg)=>api<Preview>("/ftir/preview","POST",sourceForm(raw,cfg)));setPinned(restored);nextId.current=restored.length+1;}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
-  function reopen(p:StoredPin){reset();if(rawInput.current)rawInput.current.value="";setFile(p.file);setCfg({...p.settings});setPreview(p.preview);}
+  function reopen(p:StoredPin){
+    reset();if(rawInput.current)rawInput.current.value="";setFile(p.file);
+    const six={...p.settings} as Record<string,unknown>;for(const k of LAYOUT_KEYS)delete six[k];
+    setCfg(six as Required6);setLayout(layoutFrom(p.settings as unknown as Record<string,unknown>));setPreview(p.preview);
+  }
   function download(){if(result)downloadBlob(JSON.stringify(result,null,2),"vitrifit-ftir-band.json","application/json");}
 
-  const select=(name:keyof Settings,label:string,values:string[])=><label className="field">{label}<select value={cfg[name]} disabled={busy} onChange={e=>change(name,e.target.value)}><option value="">Choose</option>{choices(values)}</select></label>;
+  const select=(name:keyof Required6,label:string,values:string[])=><label className="field">{label}<select value={cfg[name]} disabled={busy} onChange={e=>change(name,e.target.value)}><option value="">Choose</option>{choices(values)}</select></label>;
   const display=(v:Exact)=>v.float===null?v.exact:`${v.float.toPrecision(7)} (exact: ${v.exact})`;
   const traces:Data[]=preview?[{x:preview.axis,y:preview.signal,customdata:preview.physical_lines.map((line,i)=>[i,line]),type:"scattergl",mode:"lines",name:"Raw spectrum",hovertemplate:"%{x}, %{y}<br>Row %{customdata[0]}, physical line %{customdata[1]}<extra></extra>"}]:[];
   if(preview&&result){
@@ -99,11 +110,25 @@ export default function FtirWorkspace(){
     }
   }
   return <section className="panel"><h2>FTIR · Experimental band analysis</h2>
-    <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text only, no automatic conversion or chemical assignment.</p>
+    <p className="hint">Local, read-only preview. No data are saved to the research library yet. Delimited text; two columns unless a column mapping is declared under File layout options. No automatic conversion or chemical assignment.</p>
     <label className="field">Spectrum file<input ref={rawInput} type="file" accept=".csv,.txt,.tsv,.dat" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
-    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
+    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii"])}{select("delimiter","Delimiter",[",",";","\t","whitespace"])}{select("decimal_mark","Decimal mark",[".",","])}
       <label className="field">Header rows<input type="number" min="0" step="1" value={cfg.header_rows} disabled={busy} onChange={e=>change("header_rows",e.target.value)}/></label>
       {select("axis_unit","Axis unit",["cm-1","um"])}{select("signal_type","Signal",["absorbance","transmittance_fraction","transmittance_percent"])}</div>
+    <details className="panel"><summary>File layout options (only if your export needs them)</summary>
+      <p className="hint">Each option is off by default and must be switched on explicitly. Nothing is detected automatically; rows inside the data are never skipped.</p>
+      <div className="controls">
+        <label className="field">Trailing delimiter<select value={layout.trailing_delimiter} disabled={busy} onChange={e=>changeLayout({trailing_delimiter:e.target.value})}><option value="refuse">Refuse (default)</option><option value="ignore_one_empty">Ignore one empty trailing cell</option></select></label>
+        <label className="field">Footer lines at end of file<input type="number" min="0" max="1000" step="1" value={layout.footer_rows} disabled={busy} onChange={e=>changeLayout({footer_rows:e.target.value})}/></label>
+        <label className="field">Quoted cells<select value={layout.quote} disabled={busy} onChange={e=>changeLayout({quote:e.target.value})}><option value="none">No quotes (default)</option><option value="double">Double-quoted cells</option></select></label>
+        <label className="field"><input type="checkbox" checked={layout.map_columns} disabled={busy} onChange={e=>changeLayout({map_columns:e.target.checked})}/> Map columns (file has more than two columns)</label>
+        {layout.map_columns&&<>
+          <label className="field">Columns per line<input type="number" min="2" max="64" step="1" value={layout.column_count} disabled={busy} onChange={e=>changeLayout({column_count:e.target.value})}/></label>
+          <label className="field">Wavenumber/wavelength column (1-based)<input type="number" min="1" max="64" step="1" value={layout.axis_column} disabled={busy} onChange={e=>changeLayout({axis_column:e.target.value})}/></label>
+          <label className="field">Signal column (1-based)<input type="number" min="1" max="64" step="1" value={layout.signal_column} disabled={busy} onChange={e=>changeLayout({signal_column:e.target.value})}/></label>
+        </>}
+      </div>
+    </details>
     {file&&<p className="hint">Active source: {safePlotLabel(file.name)}</p>}
     <button disabled={busy||!file} onClick={load}>Load raw spectrum</button>
     {error&&<p className="warning">{error}</p>}

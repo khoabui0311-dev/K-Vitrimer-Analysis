@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, File, Form, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
@@ -15,14 +15,34 @@ from .ftir_band_ratio import band_ratio
 router = APIRouter(prefix="/api/ftir", tags=["FTIR experimental"])
 
 
+class ColumnMap(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    column_count: StrictInt = Field(ge=2, le=64)
+    axis: StrictInt = Field(ge=1, le=64)
+    signal: StrictInt = Field(ge=1, le=64)
+
+
 class Settings(BaseModel):
+    """Six required CL-15 settings plus CL-35 layout opt-ins.
+
+    The opt-ins default to the strict CL-15 behaviour. Only values that differ
+    from those defaults enter the source token and the echoed settings, so a
+    legacy six-key request yields the same token as before CL-35.
+    """
     model_config = ConfigDict(extra="forbid", strict=True)
     encoding: Literal["utf-8", "utf-8-sig", "ascii"]
-    delimiter: Literal[",", ";", "\t"]
+    delimiter: Literal[",", ";", "\t", "whitespace"]
     decimal_mark: Literal[".", ","]
     header_rows: StrictInt = Field(ge=0, le=1000)
     axis_unit: Literal["cm-1", "um"]
     signal_type: Literal["absorbance", "transmittance_fraction", "transmittance_percent"]
+    trailing_delimiter: Literal["refuse", "ignore_one_empty"] = "refuse"
+    footer_rows: StrictInt = Field(default=0, ge=0, le=1000)
+    columns: Optional[ColumnMap] = None
+    quote: Literal["none", "double"] = "none"
+
+    def declared(self) -> dict:
+        return self.model_dump(exclude_defaults=True)
 
 
 class BandSettings(BaseModel):
@@ -56,13 +76,16 @@ def read_source(file, settings):
     raw = file.file.read(MAX_RAW_BYTES + 1)
     probe = parse_ftir_text(raw, **cfg.model_dump())
     # Domain-separate and bind settings to the exact bytes used for preview.
-    encoded = json.dumps(cfg.model_dump(), sort_keys=True, separators=(",", ":")).encode()
+    # Only declared (non-default) values: legacy six-key tokens are unchanged.
+    encoded = json.dumps(cfg.declared(), sort_keys=True, separators=(",", ":")).encode()
     token = hashlib.sha256(b"ftir-workspace-v1\0" + bytes.fromhex(probe.raw_sha256) + encoded).hexdigest()
     evidence = {"schema": "ftir-workspace-v1", "source_token": token,
                 "raw_sha256": probe.raw_sha256, "raw_byte_length": probe.raw_byte_length,
-                "settings": cfg.model_dump(), "import_method": probe.method,
+                "settings": cfg.declared(), "import_method": probe.method,
                 "axis_orientation": probe.axis_orientation,
                 "point_count": len(probe.points), "import_warnings": list(probe.warnings)}
+    if probe.footer_lines:
+        evidence["footer_lines"] = list(probe.footer_lines)
     return raw, probe, evidence
 
 

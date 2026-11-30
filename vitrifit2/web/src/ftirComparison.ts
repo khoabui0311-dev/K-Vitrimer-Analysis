@@ -1,6 +1,8 @@
 export type SpectrumPreview={source_token:string;raw_sha256:string;point_count:number;axis_orientation:string;
   axis:number[];signal:number[];physical_lines:number[];import_warnings:string[]};
-export type SpectrumSettings={encoding:string;delimiter:string;decimal_mark:string;header_rows:string;axis_unit:string;signal_type:string};
+export type SpectrumSettings={encoding:string;delimiter:string;decimal_mark:string;header_rows:string;axis_unit:string;signal_type:string;
+  // CL-35 opt-ins: present only when switched on (see ftirLayout.ts)
+  trailing_delimiter?:string;footer_rows?:string;quote?:string;column_count?:string;axis_column?:string;signal_column?:string};
 export type PinnedSpectrum={id:string;label:string;settings:SpectrumSettings;preview:SpectrumPreview};
 export const MAX_OVERLAY_TRACES=8;
 export const MAX_OVERLAY_POINTS=80000;

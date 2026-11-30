@@ -27,6 +27,25 @@ The raw bytes are hashed (SHA-256) and every parsed point keeps its physical
 line number and its raw cell text, so the result can be re-verified against
 the original bytes with :func:`verify_ftir_probe`.
 
+CL-35 layout opt-ins (Codex request on #6 7279857437; findings CL-33 F1-F5).
+Each one is OFF by default: the default is exactly the strict CL-15 behaviour,
+and an opt-in appears in ``settings`` only when it is switched on, so results,
+tokens and saved sessions made without opt-ins are byte-identical to before.
+Nothing is auto-detected and no row in the middle of the data is ever skipped:
+
+* ``trailing_delimiter="ignore_one_empty"`` (F1): one EMPTY cell after a final
+  delimiter is dropped; a non-empty extra cell is still refused. Not with
+  ``delimiter="whitespace"`` (there is no trailing delimiter to ignore).
+* ``footer_rows=N`` (F2): after blank lines at the very end of the file, the
+  last N lines are footer (kept verbatim in ``footer_lines``); blank lines
+  between data and footer are then treated as trailing blanks.
+* ``columns={"column_count": W, "axis": i, "signal": j}`` (F3): every data line
+  must have exactly W cells; the 1-based columns i and j are parsed, the others
+  are kept only in the raw bytes (bound by the SHA-256), never interpreted.
+* ``delimiter="whitespace"`` (F4): cells separated by runs of ASCII spaces/tabs.
+* ``quote="double"`` (F5): a parsed cell may be wrapped in ONE pair of double
+  quotes; any other quote character in a parsed cell is refused.
+
 No peak detection, band assignment or chemical interpretation happens here.
 No ISO/ASTM or instrument-format conformity is claimed.
 """
@@ -40,7 +59,12 @@ import re
 
 METHOD = "ftir_import_probe_v1"
 
-DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab"}
+DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab", "whitespace": "whitespace"}
+TRAILING_DELIMITER = ("refuse", "ignore_one_empty")
+QUOTES = ("none", "double")
+MAX_FOOTER_ROWS = 1000
+MAX_COLUMNS = 64
+_WHITESPACE = re.compile(r"[ \t]+")
 DECIMAL_MARKS = {".": "dot", ",": "comma"}
 AXIS_UNITS = ("cm-1", "um")
 SIGNAL_TYPES = ("absorbance", "transmittance_fraction", "transmittance_percent")
@@ -86,6 +110,7 @@ class FtirProbeResult:
     axis_orientation: str     # "ascending" | "descending" (file order kept)
     trailing_blank_lines: int
     warnings: tuple = field(default_factory=tuple)
+    footer_lines: tuple = field(default_factory=tuple)
 
     @property
     def axis_values(self) -> tuple:
@@ -109,6 +134,7 @@ class FtirProbeResult:
             "n_points": len(self.points),
             "trailing_blank_lines": self.trailing_blank_lines,
             "warnings": list(self.warnings),
+            **({"footer_lines": list(self.footer_lines)} if self.footer_lines else {}),
             "points": [
                 {
                     "line_number": p.line_number,
@@ -180,10 +206,43 @@ def _require_choice(name: str, value, allowed) -> None:
             f"got {value!r}")
 
 
+def _columns(columns):
+    """Validate the optional CL-35 column mapping; returns (width, axis_i, signal_i) 0-based."""
+    if columns is None:
+        return 2, 0, 1
+    if not isinstance(columns, dict) or set(columns) != {"column_count", "axis", "signal"}:
+        raise FtirImportError("columns must be exactly {column_count, axis, signal} (1-based) or omitted")
+    vals = [columns["column_count"], columns["axis"], columns["signal"]]
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in vals):
+        raise FtirImportError("columns values must be integers")
+    width, a, b = vals
+    if not 2 <= width <= MAX_COLUMNS:
+        raise FtirImportError(f"column_count must be 2..{MAX_COLUMNS}")
+    if not (1 <= a <= width and 1 <= b <= width) or a == b:
+        raise FtirImportError("axis and signal columns must be distinct 1-based indices within column_count")
+    return width, a - 1, b - 1
+
+
+def _unquote(text: str, *, quote: str, where: str) -> str:
+    if quote == "double" and len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        text = text[1:-1].strip(" ")
+    if '"' in text:
+        raise FtirImportError(
+            f"{where}: unexpected double quote in {text!r}"
+            + ("" if quote == "double" else " (declare quote='double' for quoted cells)"))
+    return text
+
+
 def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
                     decimal_mark: str, header_rows: int, axis_unit: str,
-                    signal_type: str) -> FtirProbeResult:
-    """Parse FTIR text bytes under fully explicit settings (no defaults)."""
+                    signal_type: str, trailing_delimiter: str = "refuse",
+                    footer_rows: int = 0, columns=None,
+                    quote: str = "none") -> FtirProbeResult:
+    """Parse FTIR text bytes under fully explicit settings.
+
+    The six CL-15 settings have no defaults. The CL-35 layout opt-ins default
+    to the strict CL-15 behaviour and must be switched on explicitly.
+    """
     if not isinstance(raw, (bytes, bytearray)):
         raise FtirImportError("raw input must be bytes")
     raw = bytes(raw)
@@ -202,6 +261,14 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
             f"header_rows must be a non-negative integer; got {header_rows!r}")
     if header_rows > MAX_HEADER_ROWS:
         raise FtirImportError(f"header_rows must be at most {MAX_HEADER_ROWS}")
+    _require_choice("trailing_delimiter", trailing_delimiter, TRAILING_DELIMITER)
+    _require_choice("quote", quote, QUOTES)
+    if isinstance(footer_rows, bool) or not isinstance(footer_rows, int) \
+            or not 0 <= footer_rows <= MAX_FOOTER_ROWS:
+        raise FtirImportError(f"footer_rows must be an integer 0..{MAX_FOOTER_ROWS}")
+    width, axis_col, signal_col = _columns(columns)
+    if delimiter == "whitespace" and trailing_delimiter != "refuse":
+        raise FtirImportError("trailing_delimiter does not apply to delimiter='whitespace'")
     if delimiter == decimal_mark:
         raise FtirImportError(
             "delimiter and decimal mark are both ',': ambiguous locale, refused")
@@ -227,6 +294,16 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
 
     body = lines[header_rows:]
     trailing_blank = 0
+    footer: list[str] = []
+    if footer_rows:
+        while body and body[-1].strip() == "":
+            body.pop()
+            trailing_blank += 1
+        if len(body) < footer_rows:
+            raise FtirImportError(
+                f"footer_rows={footer_rows} exceeds the {len(body)} non-blank lines after the header")
+        footer = body[len(body) - footer_rows:]
+        body = body[:len(body) - footer_rows]
     while body and body[-1].strip() == "":
         body.pop()
         trailing_blank += 1
@@ -241,14 +318,22 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         line_number = header_rows + offset + 1
         if line.strip() == "":
             raise FtirImportError(f"line {line_number}: blank line inside data")
-        cells = line.split(delimiter)
-        if len(cells) != 2:
+        if delimiter == "whitespace":
+            cells = _WHITESPACE.split(line.strip(" \t"))
+        else:
+            cells = line.split(delimiter)
+            if (trailing_delimiter == "ignore_one_empty" and len(cells) == width + 1
+                    and cells[-1].strip(" \t") == ""):
+                cells = cells[:-1]
+        if len(cells) != width:
             raise FtirImportError(
-                f"line {line_number}: expected exactly 2 cells separated by "
+                f"line {line_number}: expected exactly {width} cells separated by "
                 f"{DELIMITERS[delimiter]}, found {len(cells)}")
-        axis_raw, signal_raw = (c.strip(" ") for c in cells)
+        axis_raw, signal_raw = (cells[axis_col].strip(" "), cells[signal_col].strip(" "))
         if delimiter != "\t":
             axis_raw, signal_raw = axis_raw.strip("\t"), signal_raw.strip("\t")
+        axis_raw = _unquote(axis_raw, quote=quote, where=f"line {line_number}, axis column")
+        signal_raw = _unquote(signal_raw, quote=quote, where=f"line {line_number}, signal column")
         a_dec, a_val = _parse_cell(axis_raw, decimal_mark=decimal_mark,
                                    pattern=pattern, line_number=line_number,
                                    column="axis")
@@ -290,6 +375,28 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
                 "decimals but collide as floats; refused")
 
     warnings: list[str] = []
+    for k, text in enumerate(footer):
+        # Not a refusal and not auto-detection: the declared count stands, but a
+        # footer line that would parse as a data row is reported.
+        try:
+            if delimiter == "whitespace":
+                fc = _WHITESPACE.split(text.strip(" \t"))
+            else:
+                fc = text.split(delimiter)
+                if (trailing_delimiter == "ignore_one_empty" and len(fc) == width + 1
+                        and fc[-1].strip(" \t") == ""):
+                    fc = fc[:-1]
+            if len(fc) == width:
+                for col in (axis_col, signal_col):
+                    _parse_cell(_unquote(fc[col].strip(" \t"), quote=quote, where="footer"),
+                                decimal_mark=decimal_mark, pattern=pattern,
+                                line_number=0, column="footer")
+                warnings.append(
+                    f"footer line {k + 1} of "
+                    f"{len(footer)} parses as a data row under the declared settings; "
+                    "check footer_rows (it is kept as footer, not data)")
+        except FtirImportError:
+            pass
     if signal_type in _NOMINAL_RANGE:
         lo, hi = _NOMINAL_RANGE[signal_type]
         outside = [p.line_number for p, s in zip(points, signal_decimals)
@@ -307,6 +414,15 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         "axis_unit": axis_unit,
         "signal_type": signal_type,
     }
+    # CL-35 opt-ins are recorded only when switched on (legacy records unchanged).
+    if trailing_delimiter != "refuse":
+        settings["trailing_delimiter"] = trailing_delimiter
+    if footer_rows:
+        settings["footer_rows"] = footer_rows
+    if columns is not None:
+        settings["columns"] = {"column_count": width, "axis": axis_col + 1, "signal": signal_col + 1}
+    if quote != "none":
+        settings["quote"] = quote
     return FtirProbeResult(
         method=METHOD,
         raw_sha256=hashlib.sha256(raw).hexdigest(),
@@ -317,6 +433,7 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         axis_orientation=orientation,
         trailing_blank_lines=trailing_blank,
         warnings=tuple(warnings),
+        footer_lines=tuple(footer),
     )
 
 
@@ -346,7 +463,10 @@ def verify_ftir_probe(raw: bytes, result: FtirProbeResult) -> bool:
             delimiter=_SETTING_KEYS["delimiter"][s["delimiter"]],
             decimal_mark=_SETTING_KEYS["decimal_mark"][s["decimal_mark"]],
             header_rows=s["header_rows"], axis_unit=s["axis_unit"],
-            signal_type=s["signal_type"])
+            signal_type=s["signal_type"],
+            trailing_delimiter=s.get("trailing_delimiter", "refuse"),
+            footer_rows=s.get("footer_rows", 0), columns=s.get("columns"),
+            quote=s.get("quote", "none"))
         recorded = result.as_dict()
     except (FtirImportError, KeyError, TypeError, AttributeError):
         return False

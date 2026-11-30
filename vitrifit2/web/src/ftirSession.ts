@@ -1,20 +1,28 @@
 import {pinSpectrum,safePlotLabel,MAX_OVERLAY_TRACES} from "./ftirComparison";
 import type {PinnedSpectrum,SpectrumSettings,SpectrumPreview} from "./ftirComparison";
+import {LAYOUT_KEYS,checkStoredLayout} from "./ftirLayout";
 
 export type StoredPin=PinnedSpectrum & {file:File};
 export const MAX_SESSION_RAW=32*1024*1024;
 export const MAX_SESSION_FILE=45*1024*1024;
 const MAX_RAW=16*1024*1024;
 const schema="vitrifit-ftir-session-v1";
-const settingValues={encoding:["utf-8","utf-8-sig","ascii"],delimiter:[",",";","\t"],decimal_mark:[".",","],axis_unit:["cm-1","um"],signal_type:["absorbance","transmittance_fraction","transmittance_percent"]};
+const settingValues={encoding:["utf-8","utf-8-sig","ascii"],delimiter:[",",";","\t","whitespace"],decimal_mark:[".",","],axis_unit:["cm-1","um"],signal_type:["absorbance","transmittance_fraction","transmittance_percent"]};
 function obj(v:unknown,keys:string[]):Record<string,unknown>{
   if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))throw Error("Invalid FTIR session structure.");
   return v as Record<string,unknown>;
 }
 function settings(v:unknown):SpectrumSettings{
-  const s=obj(v,[...Object.keys(settingValues),"header_rows"]);
+  // Six required keys (pre-CL-35 sessions have exactly these) plus canonical CL-35 opt-ins only.
+  if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Invalid FTIR session structure.");
+  const required=[...Object.keys(settingValues),"header_rows"];
+  const keys=Object.keys(v);
+  if(required.some(k=>!Object.hasOwn(v,k))||keys.some(k=>!required.includes(k)&&!(LAYOUT_KEYS as readonly string[]).includes(k)))
+    throw Error("Invalid FTIR session structure.");
+  const s=v as Record<string,unknown>;
   for(const [k,values] of Object.entries(settingValues))if(typeof s[k]!=="string"||!values.includes(s[k] as string))throw Error("Invalid session import settings.");
   if(typeof s.header_rows!=="string"||!/^\d+$/.test(s.header_rows)||Number(s.header_rows)>1000)throw Error("Invalid session header rows.");
+  checkStoredLayout(s,s.delimiter as string);
   return {...s} as SpectrumSettings;
 }
 function digest(v:unknown):string{

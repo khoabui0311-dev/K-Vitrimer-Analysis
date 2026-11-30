@@ -64,3 +64,23 @@ Validation:
   For the helper smoke, compile `vitrifit2/web/src/ftirComparison.ts` to
   CommonJS in a temporary directory and pass that JS file to
   `node validation/js/ftir_comparison_smoke.cjs <compiled-file>`.
+
+## File layout options (CL-35)
+
+Real instrument text exports often need one of these. Each is **off by default** and must be
+switched on under "File layout options". Nothing is detected automatically, and rows inside the
+data are never skipped.
+
+| option | setting (API) | effect |
+|---|---|---|
+| Trailing delimiter | `trailing_delimiter: "ignore_one_empty"` | one **empty** cell after a final delimiter is ignored; a non-empty extra cell is still refused (not with whitespace) |
+| Footer lines | `footer_rows: N` | after blank lines at the very end, the last N lines are footer (echoed as `footer_lines`); a footer line that would parse as data produces a warning |
+| Column mapping | `columns: {column_count, axis, signal}` (1-based) | every data line must have exactly `column_count` cells; only the two mapped columns are parsed |
+| Whitespace columns | `delimiter: "whitespace"` | runs of ASCII spaces/tabs separate cells (a no-break space does not) |
+| Quoted cells | `quote: "double"` | one enclosing pair of double quotes per parsed cell; any other quote is refused |
+
+Compatibility: an option enters the echoed settings, the source token and saved sessions **only when
+switched on**. Requests and sessions without options are byte-identical to CX-35, and old sessions
+still open. Validation: `tests/test_cl35_ftir_layout_optins.py`, `tests/test_cl33_ftir_format_acceptance.py`,
+`node validation/js/ftir_layout_smoke.cjs <compiled-dir>` (compile `ftirLayout.ts`, `ftirSession.ts` and
+`ftirComparison.ts` to CommonJS first), optional `python -m validation.ftir_layout_browser`.
