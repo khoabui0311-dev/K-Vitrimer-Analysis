@@ -1,4 +1,5 @@
 """Optional real browser gate for FTIR ratio, overlay and exports."""
+import base64
 import json
 import os
 import socket
@@ -63,6 +64,31 @@ def main():
                 assert len(d.value.path().read_text().splitlines())==61
                 with page.expect_download() as d: page.get_by_role("button",name="Export overlay provenance JSON").click()
                 assert len(json.loads(d.value.path().read_text())["traces"])==2
+                with page.expect_download() as d: page.get_by_role("button",name="Save FTIR session").click()
+                saved=d.value.path().read_bytes()
+                parsed=json.loads(saved)
+                assert base64.b64decode(parsed["traces"][0]["raw_base64"])==spectrum(D(1))
+                assert base64.b64decode(parsed["traces"][1]["raw_base64"])==spectrum(D(2))
+                page.get_by_role("button",name="Remove trace_1").click()
+                page.get_by_text("Spectrum comparison (1/8)").wait_for()
+                def restore(data):
+                    page.get_by_label("Open saved FTIR session",exact=False).set_input_files(
+                        {"name":"session.json","mimeType":"application/json","buffer":data})
+                parsed["traces"][1]["source_token"]="0"*64
+                restore(json.dumps(parsed).encode())
+                page.get_by_text("do not match their recorded digests",exact=False).wait_for()
+                page.get_by_text("Spectrum comparison (1/8)").wait_for()
+                restore(saved)
+                page.get_by_text("Spectrum comparison (2/8)").wait_for()
+                page.get_by_role("button",name="Use trace_1 for analysis").click()
+                for name,value in zip(("Anchor first","Anchor last","Band first","Band last",
+                    "Reference anchor first","Reference anchor last","Reference band first","Reference band last"),(4,10,5,9,17,23,18,22)):
+                    page.get_by_label(name,exact=True).fill(str(value))
+                page.get_by_label("Relative tie tolerance",exact=False).fill("0");choose("Ratio quantity","area")
+                page.get_by_role("button",name="Calculate target/reference ratio").click()
+                page.get_by_text("Target/reference area ratio:",exact=False).wait_for()
+                with page.expect_download() as d: page.get_by_role("button",name="Download exact ratio JSON").click()
+                assert json.loads(d.value.path().read_text())["result"]["ratio"]["exact"]=="3/2"
                 choose("Signal","transmittance_percent")
                 load("incompatible.csv",D(1))
                 page.get_by_role("button",name="Pin spectrum for comparison").click()
@@ -73,7 +99,7 @@ def main():
                 browser.close()
         finally:
             proc.terminate();proc.wait(timeout=10)
-    print("PASS browser: FTIR reference ratio, overlay persistence, mismatch refusal, CSV/JSON export")
+    print("PASS browser: FTIR reference ratio, overlay persistence, mismatch refusal, CSV/JSON export, session restore and tamper refusal")
 
 
 if __name__=="__main__":main()

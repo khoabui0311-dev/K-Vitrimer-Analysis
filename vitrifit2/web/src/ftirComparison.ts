@@ -4,7 +4,7 @@ export type SpectrumSettings={encoding:string;delimiter:string;decimal_mark:stri
 export type PinnedSpectrum={id:string;label:string;settings:SpectrumSettings;preview:SpectrumPreview};
 export const MAX_OVERLAY_TRACES=8;
 export const MAX_OVERLAY_POINTS=80000;
-export function pinSpectrum(pins:PinnedSpectrum[],item:PinnedSpectrum):PinnedSpectrum[]{
+export function pinSpectrum<T extends PinnedSpectrum>(pins:T[],item:T):T[]{
   if(pins.some(p=>p.preview.source_token===item.preview.source_token))throw Error("This source and settings are already pinned.");
   if(pins.length>=MAX_OVERLAY_TRACES)throw Error("Overlay is limited to eight spectra.");
   if(pins.some(p=>p.settings.axis_unit!==item.settings.axis_unit||p.settings.signal_type!==item.settings.signal_type))

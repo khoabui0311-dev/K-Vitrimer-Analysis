@@ -4,7 +4,9 @@ import type {Data} from "plotly.js";
 import {api,errorMessage} from "./api";
 
 import {pinSpectrum,overlayCsv,safePlotLabel} from "./ftirComparison";
-import type {PinnedSpectrum,SpectrumSettings as Settings,SpectrumPreview as Preview} from "./ftirComparison";
+import {saveSession,openSession} from "./ftirSession";
+import type {StoredPin} from "./ftirSession";
+import type {SpectrumSettings as Settings,SpectrumPreview as Preview} from "./ftirComparison";
 
 type Exact={exact:string;float:number|null};
 type Result={raw_sha256:string;result:{peak_row:number;feature:string;peak_wavenumber_cm_inv:Exact;peak_height:Exact;
@@ -24,7 +26,7 @@ export default function FtirWorkspace(){
   const [file,setFile]=useState<File|null>(null),[cfg,setCfg]=useState<Settings>({encoding:"",delimiter:"",decimal_mark:"",header_rows:"",axis_unit:"",signal_type:""});
   const [preview,setPreview]=useState<Preview|null>(null),[result,setResult]=useState<Result|null>(null);
   const [rows,setRows]=useState(["","","",""]),[tolerance,setTolerance]=useState("");
-  const [pinned,setPinned]=useState<PinnedSpectrum[]>([]),nextId=useRef(1);
+  const [pinned,setPinned]=useState<StoredPin[]>([]),nextId=useRef(1),rawInput=useRef<HTMLInputElement>(null);
   const [reference,setReference]=useState(["","","",""]),[quantity,setQuantity]=useState("");
   const [ratio,setRatio]=useState<RatioResult|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -32,8 +34,10 @@ export default function FtirWorkspace(){
   function change(k:keyof Settings,v:string){setCfg(s=>({...s,[k]:v}));reset();}
   function form(){
     if(!file||Object.values(cfg).some(v=>v==="")||!/^\d+$/.test(cfg.header_rows)) throw Error("Choose a file and declare all import settings.");
-    const data=new FormData();data.append("file",file);
-    data.append("settings",JSON.stringify({...cfg,header_rows:Number(cfg.header_rows)}));return data;
+    return sourceForm(file,cfg);
+  }
+  function sourceForm(raw:File,settings:Settings){
+    const data=new FormData();data.append("file",raw);data.append("settings",JSON.stringify({...settings,header_rows:Number(settings.header_rows)}));return data;
   }
   async function load(){
     reset();setBusy(true);
@@ -64,10 +68,19 @@ export default function FtirWorkspace(){
     setError("");
     if(!preview||!file)return;
     try{
-      const item={id:"trace_"+nextId.current,label:safePlotLabel(file.name),settings:{...cfg},preview};
+      const item={id:"trace_"+nextId.current,label:safePlotLabel(file.name),settings:{...cfg},preview,file};
       setPinned(pinSpectrum(pinned,item));nextId.current++;
     }catch(e){setError(errorMessage(e));}
   }
+  async function save(){
+    setBusy(true);setError("");
+    try{downloadBlob(await saveSession(pinned),"vitrifit-ftir-session.json","application/json");}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
+  }
+  async function restore(session:File){
+    setBusy(true);setError("");
+    try{const restored=await openSession(session,(raw,cfg)=>api<Preview>("/ftir/preview","POST",sourceForm(raw,cfg)));setPinned(restored);nextId.current=restored.length+1;}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
+  }
+  function reopen(p:StoredPin){reset();if(rawInput.current)rawInput.current.value="";setFile(p.file);setCfg({...p.settings});setPreview(p.preview);}
   function download(){if(result)downloadBlob(JSON.stringify(result,null,2),"vitrifit-ftir-band.json","application/json");}
 
   const select=(name:keyof Settings,label:string,values:string[])=><label className="field">{label}<select value={cfg[name]} disabled={busy} onChange={e=>change(name,e.target.value)}><option value="">Choose</option>{choices(values)}</select></label>;
@@ -87,10 +100,11 @@ export default function FtirWorkspace(){
   }
   return <section className="panel"><h2>FTIR · Experimental band analysis</h2>
     <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text only, no automatic conversion or chemical assignment.</p>
-    <label className="field">Spectrum file<input type="file" accept=".csv,.txt,.tsv,.dat" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
+    <label className="field">Spectrum file<input ref={rawInput} type="file" accept=".csv,.txt,.tsv,.dat" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
     <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
       <label className="field">Header rows<input type="number" min="0" step="1" value={cfg.header_rows} disabled={busy} onChange={e=>change("header_rows",e.target.value)}/></label>
       {select("axis_unit","Axis unit",["cm-1","um"])}{select("signal_type","Signal",["absorbance","transmittance_fraction","transmittance_percent"])}</div>
+    {file&&<p className="hint">Active source: {safePlotLabel(file.name)}</p>}
     <button disabled={busy||!file} onClick={load}>Load raw spectrum</button>
     {error&&<p className="warning">{error}</p>}
     {preview&&<>
@@ -125,8 +139,11 @@ export default function FtirWorkspace(){
       <button className="subtle" onClick={()=>downloadBlob(JSON.stringify(ratio,null,2),"vitrifit-ftir-ratio.json","application/json")}>Download exact ratio JSON</button></>}
     <div className="panel"><h3>Spectrum comparison ({pinned.length}/8)</h3>
       <p className="hint">Load a spectrum with its own settings, then pin it. Pinned raw traces stay in this session when loading a different file. Only identical declared axis and signal units are allowed. No resampling, normalization or baseline subtraction is applied to this overlay. Exported points are binary64 display values, not the original raw file.</p>
+      <p className="hint">Session files contain original research data. Store them privately. Opening a session replaces pinned traces only after all sources are verified; it does not restore analysis results or write to the library.</p>
+      <button disabled={busy||!pinned.length} onClick={save}>Save FTIR session</button>
+      <label className="field">Open saved FTIR session (replace pinned traces)<input type="file" accept=".json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void restore(f);}}/></label>
       {pinned.length>0&&<>
-        <table><thead><tr><th>Trace</th><th>Source</th><th>Points</th><th>Action</th></tr></thead><tbody>{pinned.map(p=><tr key={p.id}><td>{p.id}</td><td title={p.preview.raw_sha256}>{p.label}</td><td>{p.preview.point_count}</td><td><button disabled={busy} className="subtle" onClick={()=>setPinned(a=>a.filter(x=>x.id!==p.id))}>Remove {p.id}</button></td></tr>)}</tbody></table>
+        <table><thead><tr><th>Trace</th><th>Source</th><th>Points</th><th>Action</th></tr></thead><tbody>{pinned.map(p=><tr key={p.id}><td>{p.id}</td><td title={p.preview.raw_sha256}>{p.label}</td><td>{p.preview.point_count}</td><td><button disabled={busy} className="subtle" onClick={()=>setPinned(a=>a.filter(x=>x.id!==p.id))}>Remove {p.id}</button> <button disabled={busy} className="subtle" onClick={()=>reopen(p)}>Use {p.id} for analysis</button></td></tr>)}</tbody></table>
         <Plot data={pinned.map(p=>({x:p.preview.axis,y:p.preview.signal,type:"scatter",mode:"lines",name:p.id+" · "+p.label,line:{width:2}}))} layout={{autosize:true,height:500,paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{family:"Arial",size:14,color:"#111"},margin:{l:80,r:25,t:25,b:70},xaxis:{title:{text:pinned[0].settings.axis_unit==="cm-1"?"Wavenumber (cm⁻¹)":"Wavelength (µm)"},autorange:pinned[0].settings.axis_unit==="cm-1"?"reversed":true,showline:true,linecolor:"#111",mirror:true},yaxis:{title:{text:pinned[0].settings.signal_type},showline:true,linecolor:"#111",mirror:true},showlegend:true}} config={{displaylogo:false,toImageButtonOptions:{format:"svg",filename:"vitrifit-ftir-overlay",width:1200,height:800,scale:1}}} useResizeHandler style={{width:"100%"}}/>
         <button className="subtle" onClick={()=>downloadBlob(overlayCsv(pinned),"vitrifit-ftir-overlay-display.csv","text/csv")}>Export display points CSV</button>{" "}
         <button className="subtle" onClick={()=>downloadBlob(JSON.stringify({schema:"ftir-overlay-display-v1",traces:pinned.map(p=>({id:p.id,label:p.label,settings:p.settings,raw_sha256:p.preview.raw_sha256,source_token:p.preview.source_token,point_count:p.preview.point_count,axis_orientation:p.preview.axis_orientation,import_warnings:p.preview.import_warnings}))},null,2),"vitrifit-ftir-overlay-provenance.json","application/json")}>Export overlay provenance JSON</button>
