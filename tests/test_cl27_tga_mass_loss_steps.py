@@ -10,6 +10,7 @@ import csv
 import hashlib
 import json
 import pathlib
+import sys
 from fractions import Fraction as F
 
 import pytest
@@ -27,7 +28,8 @@ SHA = {
 
 
 def load(name):
-    raw = (FIX / name).read_bytes()
+    # Golden hashes are of the LF bytes; a Windows checkout may convert to CRLF (core.autocrlf).
+    raw = (FIX / name).read_bytes().replace(b"\r\n", b"\n")
     if name in SHA:
         assert hashlib.sha256(raw).hexdigest() == SHA[name]
     rows = list(csv.DictReader(raw.decode().splitlines()))
@@ -86,6 +88,14 @@ def test_gas_switch_window_refused():
                             temperature_unit="C", mass_unit="mg", reference_mass_mg="10")
     refused(r, "gas_changes")
     assert r["row"] == 16
+
+
+def test_crlf_checkout_gives_same_golden_bytes(tmp_path, monkeypatch):
+    for name in SHA:
+        (tmp_path / name).write_bytes((FIX / name).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(sys.modules[__name__], "FIX", tmp_path)
+    for name in SHA:
+        load(name)                                   # SHA assertion inside
 
 
 def test_refusal_provenance_is_cl27():
