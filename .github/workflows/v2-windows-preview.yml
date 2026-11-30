@@ -1,0 +1,80 @@
+name: VitriFit 2 Windows offline preview
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/v2-windows-beta-installer']
+    paths:
+      - 'desktop_v2/**'
+      - '.github/workflows/v2-windows-preview.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-preview:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --only-binary=:all: -r requirements-build.txt -r requirements-v2.txt
+          python -m pip check
+      - name: Build React interface
+        working-directory: vitrifit2/web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Build standalone bundle
+        run: |
+          python -m PyInstaller --noconfirm desktop_v2/VitriFit2.spec
+          python -m pip freeze | Set-Content dist/dependencies.txt
+          Get-Content vitrifit2/web/package-lock.json | Set-Content dist/web-package-lock.json
+          git rev-parse HEAD | Set-Content dist/source-commit.txt
+      - name: Test bundled HTTP server without Python on child PATH
+        run: python desktop_v2/smoke.py --report dist/portable-smoke.json -- (Resolve-Path dist/VitriFit2/VitriFit2.exe)
+      - name: Compile per-user installer
+        run: |
+          .\.github\scripts\install_inno.ps1
+          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.30 desktop_v2/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+      - name: Test install, application and uninstall (hosted runner only)
+        run: |
+          if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Clean hosted runner required' }
+          $target = Join-Path $env:RUNNER_TEMP 'VitriFit 2 installer test'
+          if (Test-Path $target) { throw 'Test directory already exists' }
+          $setup = (Resolve-Path 'dist/VitriFit2_Preview_Setup_x64.exe').Path
+          $process = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="' + $target + '"')) -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Installer exit failure' }
+          try {
+            python desktop_v2/smoke.py --report dist/installed-smoke.json -- (Join-Path $target 'VitriFit2.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Installed executable smoke failed' }
+          } finally {
+            $uninstaller = Join-Path $target 'unins000.exe'
+            if (-not (Test-Path $uninstaller)) { throw 'Uninstaller missing' }
+            $uninstall = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw 'Uninstall failed' }
+          }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  VitriFit2_Preview_Setup_x64.exe" | Set-Content dist/VitriFit2_Preview_Setup_x64.exe.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitriFit2-Windows-Preview-x64
+          if-no-files-found: error
+          path: |
+            dist/VitriFit2_Preview_Setup_x64.exe
+            dist/VitriFit2_Preview_Setup_x64.exe.sha256
+            dist/portable-smoke.json
+            dist/installed-smoke.json
+            dist/dependencies.txt
+            dist/web-package-lock.json
+            dist/source-commit.txt
