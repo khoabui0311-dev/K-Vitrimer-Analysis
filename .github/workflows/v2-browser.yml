@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - "vitrifit2/web/**"
+      - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
   pull_request:
     paths:
       - "vitrifit2/web/**"
+      - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
@@ -27,3 +29,4 @@ jobs:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      - run: npm run test:ftir

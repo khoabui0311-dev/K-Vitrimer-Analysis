@@ -64,3 +64,24 @@ Validation:
   For the helper smoke, compile `vitrifit2/web/src/ftirComparison.ts` to
   CommonJS in a temporary directory and pass that JS file to
   `node validation/js/ftir_comparison_smoke.cjs <compiled-file>`.
+
+## CX-35 / CX-36: portable comparison session and packaging gate
+
+Save FTIR session downloads a private JSON file containing the pinned raw
+bytes and explicit import settings (1–8 spectra, 16 MiB per spectrum,
+32 MiB total raw, 45 MiB session input). Open saved FTIR session reparses
+each raw file using the local API and replaces the pinned group only when
+all SHA-256 digests, settings-bound tokens and overlay limits agree.
+Use a restored trace for analysis; selection/results are not restored.
+Trace IDs are regenerated on reopen. This is a portable file, not a
+specimen-library record. The digests detect inconsistency, not authenticity
+or confidentiality: keep the session private, as it contains raw data.
+
+Run `npm run test:ftir` from vitrifit2/web to compile and execute both
+TypeScript helper smoke tests without new dependencies. Both browser-build
+CI and Windows preview CI run this gate. The Windows workflow for
+codex/v2-windows-ftir-gate additionally tests both the portable and installed
+executables with exact band and height/area ratios, raw SHA, physical
+line evidence, changed-byte refusal, TGA, local-only networking and
+project persistence. The artifact is a preview candidate, not a release
+or a claim of compatibility with all managed PCs.

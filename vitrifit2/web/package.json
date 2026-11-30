@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test:ftir": "node ../../validation/js/run_ftir_smokes.cjs",
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {

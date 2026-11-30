@@ -1,5 +1,6 @@
 """Test the actual bundled server from a foreign cwd with no Python/Node on child PATH."""
 import argparse
+import hashlib
 from fractions import Fraction
 import json
 import ntpath
@@ -81,6 +82,31 @@ def test(command, report):
                 band=post("band",dict(source_token=preview["source_token"],anchors=[0,4],band=[0,4],relative_tolerance="0"))
                 assert band["result"]["peak_height"]["exact"]=="1/50"
                 assert band["result"]["signed_area"]["exact"]=="1/25"
+                # Independent oracle: flat baseline + two triangular bands.
+                # Target height=0.6, area=0.6; reference height=0.4, area=0.4.
+                # Both ratios are 3/2. Check original physical-line provenance.
+                raw = b"axis,signal\r\n100,0.1\r\n101,0.1\r\n102,0.7\r\n103,0.1\r\n104,0.1\r\n105,0.1\r\n106,0.5\r\n107,0.1\r\n108,0.1\r\n"
+                cfg["header_rows"] = 1
+                preview = post("preview")
+                assert preview["raw_sha256"] == hashlib.sha256(raw).hexdigest()
+                assert preview["physical_lines"] == list(range(2, 11))
+                ratio_request = dict(source_token=preview["source_token"],
+                    target={"anchors":[0,4],"band":[0,4]},
+                    reference={"anchors":[5,8],"band":[5,8]},
+                    relative_tolerance="0", quantity="height")
+                # Reference triangle has one nonzero sample and 1-unit spacing,
+                # so areas are height * 1 (target .6, reference .4).
+                for quantity in ("height", "area"):
+                    ratio_request["quantity"] = quantity
+                    response = post("ratio", ratio_request)
+                    assert response["result"]["ratio"]["exact"] == "3/2"
+                    assert response["physical_lines"]["target"]["peak"] == 4
+                    assert response["physical_lines"]["reference"]["peak"] == 8
+                refusal = client.post("/api/ftir/ratio",
+                    files={"file": ("synthetic.csv", raw+b"\r\n")},
+                    data={"settings": json.dumps(cfg), "selection": json.dumps(ratio_request)})
+                assert refusal.status_code == 422
+                assert "changed since preview" in refusal.text
                 # Re-run the exact TGA max-DTG acceptance on both the portable and
                 # installed executable. The file includes an unmapped time column.
                 masses=[100,100,100,100,100,99,95,70,55,52,51]
@@ -119,7 +145,7 @@ def test(command, report):
                 assert len(projects)==1 and projects[0]["id"]==pid
                 assert len(client.get(f"/api/projects/{pid}/samples").raise_for_status().json())==1
             finally: stop(proc)
-    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact result","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
+    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact band and height/area ratios, raw SHA and stale-byte refusal","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
     print("PASS executable/server smoke")
 
 

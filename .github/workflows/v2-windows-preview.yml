@@ -2,11 +2,12 @@ name: VitriFit 2 Windows offline preview
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview']
+    branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview', 'codex/v2-windows-ftir-gate']
     paths:
       - 'desktop_v2/**'
       - 'vitrifit2/**'
       - 'requirements*.txt'
+      - 'validation/js/**'
       - '.github/scripts/install_inno.ps1'
       - '.github/workflows/v2-windows-preview.yml'
 permissions:
@@ -42,6 +43,9 @@ jobs:
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
           npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Web build failed' }
+          npm run test:ftir
+          if ($LASTEXITCODE -ne 0) { throw 'FTIR helper tests failed' }
       - name: Build standalone bundle
         run: |
           python -m PyInstaller --noconfirm desktop_v2/VitriFit2.spec
@@ -57,7 +61,7 @@ jobs:
       - name: Compile per-user installer
         run: |
           .\.github\scripts\install_inno.ps1
-          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.33 desktop_v2/installer.iss
+          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.36 desktop_v2/installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Test install, application and uninstall (hosted runner only)
         run: |
