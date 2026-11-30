@@ -25,6 +25,7 @@ from .kinetic_prediction import prediction_catalog, predict_saved_kinetics, pred
 from .kinetic_windows import compare_saved_windows, windows_csv
 from .parameter_trends import saved_parameter_trends, parameter_trends_csv
 from .observed_crossings import saved_crossing_comparison, crossing_csv
+from .observed_kinetics import observed_kinetics_catalog, observed_kinetics, observed_kinetics_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
@@ -499,6 +500,32 @@ def export_relaxation_crossings(comparison_id: str, threshold: str = "one_over_e
     report = saved_crossing_comparison(store, comparison_id, threshold)
     return Response(crossing_csv(report).encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="vitrifit-relaxation-crossings.csv"',
+                             "Cache-Control": "no-store"})
+
+
+class ObservedKineticsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sample_id: str
+    threshold: str
+    windows: list = Field(min_length=1, max_length=6)
+    confirmed_comparable: StrictBool
+
+
+@app.get("/api/comparisons/{comparison_id}/observed-kinetics-catalog")
+def observed_threshold_catalog(comparison_id: str, store: VitriFitStore = Depends(get_store)):
+    return JSONResponse(observed_kinetics_catalog(store, comparison_id), headers={"Cache-Control":"no-store"})
+
+
+@app.post("/api/comparisons/{comparison_id}/observed-kinetics")
+def observed_threshold_kinetics(comparison_id: str, req: ObservedKineticsRequest, store: VitriFitStore = Depends(get_store)):
+    return JSONResponse(observed_kinetics(store, comparison_id, **req.model_dump()), headers={"Cache-Control":"no-store"})
+
+
+@app.post("/api/comparisons/{comparison_id}/observed-kinetics.csv")
+def export_observed_threshold_kinetics(comparison_id: str, req: ObservedKineticsRequest, store: VitriFitStore = Depends(get_store)):
+    report = observed_kinetics(store, comparison_id, **req.model_dump())
+    return Response(observed_kinetics_csv(report).encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="vitrifit-observed-kinetics.csv"',
                              "Cache-Control": "no-store"})
 
 
