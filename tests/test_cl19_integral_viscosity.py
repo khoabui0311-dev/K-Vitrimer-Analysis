@@ -1,4 +1,5 @@
 """CL-19 synthetic tests for the isolated integral-viscosity core (no data, no network)."""
+import json
 import math
 from fractions import Fraction as F
 
@@ -14,6 +15,8 @@ from vitrifit2.integral_viscosity import (
 )
 
 KW = dict(modulus_unit="Pa", modulus_kind="shear")
+PL = dict(plateau_modulus=0.0, plateau_evidence="synthetic: fitted plateau = 0")
+Q = "zero_shear_viscosity"
 
 
 def mx(g, tau):
@@ -25,7 +28,7 @@ def kww(g, tau, beta):
 
 
 def eta(*c, **over):
-    return integral_viscosity(list(c), **{**KW, **over})
+    return integral_viscosity(list(c), **{**KW, **PL, **over})
 
 
 def test_single_maxwell_is_g_times_tau():
@@ -72,6 +75,15 @@ def test_mixed_components_are_the_sum_of_their_integrals():
 
 @pytest.mark.parametrize("comps, over, match", [
     ([mx(1, 1)], dict(plateau_modulus=1e-9), "plateau"),
+    ([mx(1, 1)], dict(plateau_modulus=None), "real number"),
+    ([mx(1, 1)], dict(plateau_modulus=-1), ">= 0"),
+    ([mx(1, 1)], dict(plateau_evidence=""), "plateau_evidence"),
+    ([mx(1, 1)], dict(plateau_evidence=None), "plateau_evidence"),
+    ([mx(1, 1)], dict(modulus_unit=[]), "modulus_unit"),
+    ([mx(1, 1)], dict(modulus_kind={}), "modulus_kind"),
+    ([mx(10**400, 1)], {}, "representable"),
+    ([mx(1e308, 1), mx(1e308, 1)], {}, "overflows"),
+    ([mx(1, 1e308), mx(1, 1e308)], {}, "overflows"),
     ([mx(1, 1)], dict(modulus_unit="kPa"), "modulus_unit"),
     ([mx(1, 1)], dict(modulus_kind="bulk"), "modulus_kind"),
     ([], {}, "components"),
@@ -93,7 +105,7 @@ def test_mixed_components_are_the_sum_of_their_integrals():
 ])
 def test_refusals(comps, over, match):
     with pytest.raises(ViscosityError, match=match):
-        integral_viscosity(comps, **{**KW, **over})
+        integral_viscosity(comps, **{**KW, **PL, **over})
 
 
 def test_modulus_kind_is_echoed_not_converted():
@@ -101,6 +113,7 @@ def test_modulus_kind_is_echoed_not_converted():
     b = eta(mx(3.0e6, 10.0), modulus_kind="shear")
     assert a["viscosity_pa_s"] == b["viscosity_pa_s"] == 3.0e7          # no E = 3G applied
     assert a["modulus_kind"] == "tensile"
+    assert a["quantity"] == "tensile_type_integral_viscosity" and b["quantity"] == "zero_shear_viscosity"
 
 
 def test_observed_window_integral_hand_arithmetic_and_flags():
@@ -133,7 +146,7 @@ def test_threshold_temperature_matches_the_analytic_root():
     temps = [140.0, 150.0, 160.0, 170.0, 180.0]
     etas = _arrhenius(ea, eta0, temps)
     thr = math.sqrt(etas[0] * etas[1])                   # geometric mean: root inside the window, between 140 and 150
-    r = viscosity_threshold_temperature(temps, etas, threshold_pa_s=thr)
+    r = viscosity_threshold_temperature(temps, etas, quantity=Q, threshold_pa_s=thr)
     analytic_k = ea / (GAS_CONSTANT_J_MOL_K * math.log(thr / eta0))
     assert r["threshold_temperature_k"] == pytest.approx(analytic_k, rel=1e-12)
     assert r["activation_energy_kj_mol"] == pytest.approx(100.0, rel=1e-12)
@@ -145,8 +158,8 @@ def test_threshold_extrapolation_is_refused_unless_enabled_and_then_flagged():
     temps = [140.0, 150.0, 160.0, 170.0]
     etas = _arrhenius(100_000.0, 1.0e-9, temps)
     with pytest.raises(ViscosityError, match="outside the measured window"):
-        viscosity_threshold_temperature(temps, etas, threshold_pa_s=1.0e12)
-    r = viscosity_threshold_temperature(temps, etas, threshold_pa_s=1.0e12, allow_extrapolation=True)
+        viscosity_threshold_temperature(temps, etas, quantity=Q, threshold_pa_s=1.0e12)
+    r = viscosity_threshold_temperature(temps, etas, quantity=Q, threshold_pa_s=1.0e12, allow_extrapolation=True)
     assert r["extrapolated"] is True and r["threshold_temperature_c"] < 140.0
     analytic_k = 100_000.0 / (GAS_CONSTANT_J_MOL_K * math.log(1.0e12 / 1.0e-9))
     assert r["threshold_temperature_k"] == pytest.approx(analytic_k, rel=1e-12)
@@ -165,9 +178,92 @@ def test_threshold_extrapolation_is_refused_unless_enabled_and_then_flagged():
 ])
 def test_threshold_refusals(temps, etas, thr, match):
     with pytest.raises(ViscosityError, match=match):
-        viscosity_threshold_temperature(temps, etas, threshold_pa_s=thr)
+        viscosity_threshold_temperature(temps, etas, quantity=Q, threshold_pa_s=thr)
 
 
 def test_threshold_extrapolation_flag_must_be_bool():
     with pytest.raises(ViscosityError, match="bool"):
-        viscosity_threshold_temperature([140, 150, 160], [1e4, 1e3, 1e2], threshold_pa_s=1e3, allow_extrapolation=1)
+        viscosity_threshold_temperature([140, 150, 160], [1e4, 1e3, 1e2], quantity=Q, threshold_pa_s=1e3, allow_extrapolation=1)
+
+
+# ---- CL-19B: Codex QA-CL19 blockers (7273562557) -------------------------------------------------
+
+def strict(result):
+    return json.dumps(result, allow_nan=False)           # raises on NaN / inf
+
+
+def test_observed_integral_ratio_overflow_gives_null_and_warning_not_inf():
+    r = observed_window_integral([0, 1, 2], [1e-308, 1, 1e308], **KW)
+    assert r["last_over_first"] is None and any("overflows" in w for w in r["warnings"])
+    assert json.loads(strict(r))["last_over_first"] is None
+    r = observed_window_integral([0, 1, 2], [0.0, 1, 2], **KW)
+    assert r["last_over_first"] is None and any("not positive" in w for w in r["warnings"])
+    r = observed_window_integral([0, 1, 2], [4.0, 2, 1], **KW)
+    assert r["last_over_first"] == 0.25 and r["warnings"] == []
+
+
+def test_observed_integral_overflowing_area_is_a_typed_refusal():
+    with pytest.raises(ViscosityError, match="overflow|not finite"):
+        observed_window_integral([0, 1e308, 1.5e308], [1e308, 1e308, -1e308], **KW)
+
+
+def test_every_successful_result_is_strict_json_safe():
+    strict(eta(mx(1e3, 10.0), kww(2e3, 4.0, 0.5)))
+    strict(observed_window_integral([0, 1, 2, 4], [8, 4, 2, 1], **KW))
+    temps = [140.0, 150.0, 160.0, 170.0]
+    strict(viscosity_threshold_temperature(temps, _arrhenius(1e5, 1e-9, temps), quantity=Q,
+                                           threshold_pa_s=1e5, allow_extrapolation=True))
+
+
+BOUNDARY_T = [40, 67, 100, 150, 210]
+BOUNDARY_ETA = [math.exp(-2 + 6410 / (t + 273.15)) for t in BOUNDARY_T]
+
+
+@pytest.mark.parametrize("i", [0, len(BOUNDARY_T) - 1])
+def test_threshold_exactly_at_an_endpoint_is_inside_the_window(i):
+    r = viscosity_threshold_temperature(BOUNDARY_T, BOUNDARY_ETA, quantity=Q, threshold_pa_s=BOUNDARY_ETA[i])
+    assert r["extrapolated"] is False
+    assert r["threshold_temperature_c"] == pytest.approx(BOUNDARY_T[i], abs=1e-9)
+
+
+@pytest.mark.parametrize("thr", [BOUNDARY_ETA[0] * 1.001, BOUNDARY_ETA[-1] * 0.999])
+def test_threshold_slightly_beyond_an_endpoint_is_still_extrapolation(thr):
+    # beyond the cold end (larger eta) and beyond the hot end (smaller eta): both refused
+    with pytest.raises(ViscosityError, match="outside the measured window"):
+        viscosity_threshold_temperature(BOUNDARY_T, BOUNDARY_ETA, quantity=Q, threshold_pa_s=thr)
+
+
+def test_quantity_labels_and_kind_guard_before_threshold_use():
+    temps = [140.0, 150.0, 160.0]
+    shear = [eta(mx(1.0e6 * 10 ** i, 100.0)) for i in range(3)][::-1]
+    tens = [eta(mx(1.0e6 * 10 ** i, 100.0), modulus_kind="tensile") for i in range(3)][::-1]
+    ok = viscosity_threshold_temperature(temps, shear, quantity="zero_shear_viscosity", threshold_pa_s=1e9)
+    assert ok["quantity"] == "zero_shear_viscosity"
+    ok = viscosity_threshold_temperature(temps, tens, quantity="tensile_type_integral_viscosity", threshold_pa_s=1e9)
+    assert ok["quantity"] == "tensile_type_integral_viscosity"
+    with pytest.raises(ViscosityError, match="never mixed or converted"):
+        viscosity_threshold_temperature(temps, tens, quantity="zero_shear_viscosity", threshold_pa_s=1e9)
+    with pytest.raises(ViscosityError, match="never mixed or converted"):
+        viscosity_threshold_temperature(temps, [shear[0], tens[1], shear[2]], quantity="zero_shear_viscosity",
+                                        threshold_pa_s=1e9)
+    for bad in (None, "shear", "viscosity"):
+        with pytest.raises(ViscosityError, match="quantity must be"):
+            viscosity_threshold_temperature(temps, shear, quantity=bad, threshold_pa_s=1e9)
+    with pytest.raises(TypeError):                         # the quantity argument has no default
+        viscosity_threshold_temperature(temps, shear, threshold_pa_s=1e9)
+
+
+def test_plateau_modulus_and_evidence_have_no_default():
+    with pytest.raises(TypeError):
+        integral_viscosity([mx(1.0, 1.0)], **KW)
+    with pytest.raises(TypeError):
+        integral_viscosity([mx(1.0, 1.0)], plateau_modulus=0.0, **KW)
+    r = eta(mx(1.0, 1.0))
+    assert r["plateau_modulus"] == 0.0 and r["plateau_evidence"] == "synthetic: fitted plateau = 0"
+
+
+def test_replicate_temperatures_are_refused_and_must_be_averaged_explicitly():
+    with pytest.raises(ViscosityError, match="average replicates"):
+        viscosity_threshold_temperature([140, 150, 150, 160], [1e4, 1e3, 1.1e3, 1e2], quantity=Q, threshold_pa_s=1e3)
+    avg = [1e4, (1e3 + 1.1e3) / 2, 1e2]
+    assert viscosity_threshold_temperature([140, 150, 160], avg, quantity=Q, threshold_pa_s=1e3)["n_points"] == 3

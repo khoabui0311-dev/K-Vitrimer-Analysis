@@ -31,6 +31,32 @@ For a liquid-like relaxation modulus (G(∞) = 0): **η = ∫₀^∞ G(t) dt**.
   `allow_extrapolation=True`, and then it is flagged. No uncertainty interval is claimed; replicates must be averaged
   explicitly beforehand.
 
+## CL-19B changes (answering QA-CL19, 7273562557)
+
+- **Typed refusals only.** Overflow in any accumulation, integers too large for a float, and a non-string unit/kind raise
+  `ViscosityError`; no `OverflowError`/`TypeError` escapes. Every returned scalar is checked finite, so
+  `json.dumps(result, allow_nan=False)` always works. `last_over_first` is `null` with a warning when the first modulus
+  is not positive or the ratio overflows.
+- **Plateau evidence is required.** `plateau_modulus` and `plateau_evidence` (1–200 characters naming where the zero
+  plateau comes from) have no default; a missing plateau is never assumed to be zero.
+- **Distinct quantities.** A shear modulus gives `zero_shear_viscosity`; a tensile modulus gives
+  `tensile_type_integral_viscosity`. `viscosity_threshold_temperature` has a required `quantity` argument and refuses
+  any result dict whose quantity differs (no mixing, no E = 3G). Plain-number inputs are the caller's explicit assertion.
+- **Threshold root.** Computed in centred form `1/T = mean(1/T) + (ln η_v − mean(ln η)) / slope`. A root within 1e-9 of
+  the window width (in 1/T) of an endpoint is accepted as that endpoint (flag `endpoint_within_rounding`); a root beyond
+  that is still extrapolation and is refused unless opted in. Tested at both endpoints and just beyond both.
+- **Replicates.** Duplicate temperatures refuse; the caller averages explicitly (and decides how) beforehand.
+- **Raw integration is never a bound** (restated): the trapezoid is descriptive, head and tail are unobserved.
+
+## Requirements for any future runtime bridge (not implemented here)
+
+- A saved fit's reference modulus is a *conditional* value at the reference time, so the loading-origin amplitude G(0)
+  must be recovered from it: for a zero plateau and a single normalized kernel F(t), **G0 = G_ref / F(t_ref)**; for
+  mixtures use each model's own normalized component. `G_ref` must not be used as `G0` when `t_ref > 0`. Unrepresentable
+  or missing evidence refuses.
+- Zero-shear viscosity only from a shear modulus; tensile-type integrals stay a separate quantity. No Tv promotion
+  without the owner's convention.
+
 ## Open decisions (Khoa / Codex)
 
 - Which η definition the lab calls Tv: integral viscosity vs Maxwell-equivalent `G·τ`; the threshold value (1e12 Pa·s
