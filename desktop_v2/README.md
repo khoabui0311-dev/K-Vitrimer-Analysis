@@ -33,3 +33,20 @@ python -m desktop_v2.smoke --report source-report.json -- /absolute/python /abso
 ```
 Requires free local port 8000. Use only a disposable test library for tests.
 The smoke is not a complete browser/feature or OS-level offline test.
+
+## CX-33 integrated preview
+
+This isolated branch combines the independently reviewed CX-30B installer,
+CX-32 TGA workspace (which already includes CX-29 FTIR), and the exact
+Claude CL-30 generated web lock file. Both frontend build workflows use
+`npm ci`; the uploaded lock must match the committed file byte for byte.
+The portable and installed executable smoke now both exercise mapped TGA
+multipart import, max-DTG tangent onset, DTG plot coordinates, and tampered
+source rejection, alongside the FTIR and persistent-library checks.
+
+The Python dependency set still resolves at build time and is recorded, not
+fully pinned; no new external spectral packages are added in this candidate.
+No production release or migration. Source smoke and clean Linux lock build
+do not replace the required Windows portable/install/uninstall CI. Synthetic
+validation only; the newest TGA browser path and real instrument files still
+need acceptance testing.

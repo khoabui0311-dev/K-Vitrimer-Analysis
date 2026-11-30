@@ -1,5 +1,6 @@
 """Test the actual bundled server from a foreign cwd with no Python/Node on child PATH."""
 import argparse
+from fractions import Fraction
 import json
 import ntpath
 import os
@@ -80,6 +81,34 @@ def test(command, report):
                 band=post("band",dict(source_token=preview["source_token"],anchors=[0,4],band=[0,4],relative_tolerance="0"))
                 assert band["result"]["peak_height"]["exact"]=="1/50"
                 assert band["result"]["signed_area"]["exact"]=="1/25"
+                # Re-run the exact TGA max-DTG acceptance on both the portable and
+                # installed executable. The file includes an unmapped time column.
+                masses=[100,100,100,100,100,99,95,70,55,52,51]
+                tga_raw=("time;gas;temperature;weight\n"+"\n".join(
+                    f"{i};N2;{273+i*10},15;{m}" for i,m in enumerate(masses))+"\n").encode()
+                tga_cfg=dict(encoding="utf-8",delimiter=";",decimal_mark=",",header_rows=1,
+                    temperature_unit="K",mass_unit="percent",reference_mass_mg="10",gas_mode="column",gas="",
+                    columns=dict(column_count=4,temperature=3,mass=4,gas=2))
+                def tga_post(path,selection=None,raw=tga_raw):
+                    form={"settings":json.dumps(tga_cfg)}
+                    if selection is not None: form["selection"]=json.dumps(selection)
+                    return client.post("/api/tga/"+path,files={"file":("synthetic-tga.csv",raw)},data=form)
+                tga_preview=tga_post("preview").raise_for_status().json()
+                assert tga_preview["temperature_c"]==list(range(0,101,10))
+                assert tga_preview["physical_lines"]==list(range(2,13))
+                request=dict(source_token=tga_preview["source_token"],method="max_dtg_onset",
+                    baseline=[0,3],dtg_window=[4,10],relative_tolerance="0",bounds_policy="after_baseline_end_before_peak")
+                tga=tga_post("analyze",request).raise_for_status().json()
+                result=tga["result"]
+                assert result["definition_id"]=="tga_onset_tangent_at_max_dtg_v1"
+                assert Fraction(result["onset_temperature_c"])==55 and Fraction(result["dtg_at_peak"])==-2
+                assert result["peak_row"]==7 and result["dtg_unit"]=="percent per C"
+                assert tga["selected_physical_line_bounds"]==[[2,5],[6,12]]
+                plots={t["name"]:t for t in tga["plot"]}
+                assert plots["Tangent at observed DTG minimum"]["x"]==[55,70]
+                assert plots["Tangent at observed DTG minimum"]["y"]==[100,70]
+                assert plots["DTG minimum"]["y"]==[-2]
+                assert tga_post("analyze",request,raw=tga_raw+b"\n").status_code==422
                 assert not (root/"must-not-be-used").exists()
                 assert client.get("/api/health",headers={"Origin":"https://example.invalid"}).status_code==403
             finally: stop(proc)
@@ -90,7 +119,7 @@ def test(command, report):
                 assert len(projects)==1 and projects[0]["id"]==pid
                 assert len(client.get(f"/api/projects/{pid}/samples").raise_for_status().json())==1
             finally: stop(proc)
-    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact result","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
+    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact result","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
     print("PASS executable/server smoke")
 
 

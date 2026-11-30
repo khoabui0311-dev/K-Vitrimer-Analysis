@@ -50,6 +50,7 @@ from .actuation_stability import (stability_source, build_stability_series, save
                                   list_stability_series, get_stability_series, stability_series_csv)
 from .sample_api import router as sample_router
 from .ftir_workspace import router as ftir_router
+from .tga_workspace import router as tga_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
 MAX_UPLOAD = 50 * 1024 * 1024
@@ -1049,6 +1050,7 @@ def export_saved_publication(figure_id: str, fmt: str = "tiff",
 
 app.include_router(sample_router)
 app.include_router(ftir_router)
+app.include_router(tga_router)
 
 # In production, serve the prebuilt React interface from the same origin.
 # In development, Vite proxies /api to the localhost backend.

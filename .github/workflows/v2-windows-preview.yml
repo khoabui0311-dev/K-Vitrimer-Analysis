@@ -2,9 +2,12 @@ name: VitriFit 2 Windows offline preview
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/v2-windows-beta-installer']
+    branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview']
     paths:
       - 'desktop_v2/**'
+      - 'vitrifit2/**'
+      - 'requirements*.txt'
+      - '.github/scripts/install_inno.ps1'
       - '.github/workflows/v2-windows-preview.yml'
 permissions:
   contents: read
@@ -36,8 +39,8 @@ jobs:
       - name: Build React interface
         working-directory: vitrifit2/web
         run: |
-          npm install --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
           npm run build
       - name: Build standalone bundle
         run: |
@@ -45,7 +48,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
           python -m pip freeze | Set-Content dist/dependencies.txt
           if ($LASTEXITCODE -ne 0) { throw 'Dependency manifest failed' }
-          Get-Content vitrifit2/web/package-lock.json | Set-Content dist/web-package-lock.json
+          Copy-Item vitrifit2/web/package-lock.json dist/web-package-lock.json
+          if ((Get-FileHash vitrifit2/web/package-lock.json).Hash -ne (Get-FileHash dist/web-package-lock.json).Hash) { throw 'Web lock copy mismatch' }
           git rev-parse HEAD | Set-Content dist/source-commit.txt
           if ($LASTEXITCODE -ne 0) { throw 'Source manifest failed' }
       - name: Test bundled HTTP server without Python on child PATH
@@ -53,7 +57,7 @@ jobs:
       - name: Compile per-user installer
         run: |
           .\.github\scripts\install_inno.ps1
-          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.30 desktop_v2/installer.iss
+          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.33 desktop_v2/installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Test install, application and uninstall (hosted runner only)
         run: |
