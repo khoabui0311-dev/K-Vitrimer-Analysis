@@ -168,3 +168,129 @@ def test_probe_adapter_uses_the_declared_signal_type():
     raw, probe = _probe(("w,T\n" + pct).encode(), signal_type="transmittance_percent")
     r = analyze_probe_band(raw, probe, anchors=[0, 6], band=[1, 5], relative_tolerance=TOL)
     assert r["feature"] == "dip" and exact(r["peak_height"]) == 25
+
+
+# --- CL-17B (QA-CL15/17 7273704993): uniform bounds, typed refusals, finite JSON ---
+
+import json  # noqa: E402
+
+from vitrifit2.ftir_band_analysis import MAX_EXPONENT, _fmt  # noqa: E402
+
+PLAIN = dict(anchors=[0, 4], band=[0, 4], axis_unit="cm-1", signal_type="absorbance",
+             relative_tolerance="0")
+PX = [1000, 1001, 1002, 1003, 1004]
+
+
+def direct(y, **over):
+    return analyze_band(PX, y, **{**PLAIN, **over})
+
+
+@pytest.mark.parametrize("digit", ["١", "۱", "१", "１", "\U0001d7cf"])
+def test_non_ascii_digits_are_refused(digit):
+    with pytest.raises(FtirBandError, match="ASCII"):
+        direct(["0", "0", digit, "0", "0"])
+    with pytest.raises(FtirBandError, match="ASCII"):
+        direct(["0", "0", "1", "0", "0"], relative_tolerance=digit)
+
+
+TOO_BIG = ["1e31", Decimal("1e31"), 10 ** 31, F(10 ** 31), Decimal("1e400"), 10 ** 400,
+           "-1e31", F(-(10 ** 400))]
+TOO_SMALL = ["1e-31", Decimal("1e-31"), F(1, 10 ** 31), Decimal("1e-400"), F(1, 10 ** 400)]
+
+
+@pytest.mark.parametrize("value", TOO_BIG + TOO_SMALL, ids=repr)
+def test_same_magnitude_bound_for_every_numeric_type(value):
+    with pytest.raises(FtirBandError, match="out of range"):
+        direct([0, 0, value, 0, 0])
+    with pytest.raises(FtirBandError, match="out of range"):
+        analyze_band([1000, 1001, value, 1003, 1004], [0, 0, 1, 0, 0], **PLAIN)  # axis too
+
+
+@pytest.mark.parametrize("value", ["1e30", Decimal("9.9e30"), 10 ** 30, F(10 ** 30),
+                                   "1e-30", Decimal("1e-30"), F(1, 10 ** 30)], ids=repr)
+def test_boundary_magnitudes_are_accepted_with_finite_nonzero_floats(value):
+    r = direct([0, 0, value, 0, 0])
+    assert exact(r["peak_height"]) == F(value) if not isinstance(value, str) else F(Decimal(value))
+    assert r["peak_height"]["float"] != 0.0 and r["warnings"] == []
+    json.dumps(r, allow_nan=False)
+
+
+def test_huge_fraction_denominator_and_long_decimal_are_refused():
+    with pytest.raises(FtirBandError, match="out of range"):
+        direct([0, 0, F(3 ** 400, 3 ** 400 + 1), 0, 0])
+    with pytest.raises(FtirBandError, match="significant digits"):
+        direct([0, 0, Decimal("1." + "1" * 80), 0, 0])
+
+
+@pytest.mark.parametrize("field,value", [
+    ("axis_unit", []), ("axis_unit", None), ("axis_unit", 1), ("axis_unit", b"cm-1"),
+    ("signal_type", []), ("signal_type", None), ("signal_type", {"absorbance": 1}),
+    ("relative_tolerance", []), ("relative_tolerance", None), ("relative_tolerance", 1e-9),
+    ("anchors", "0,4"), ("band", None), ("anchors", [0.0, 4]),
+])
+def test_bad_metadata_types_raise_typed_refusals(field, value):
+    with pytest.raises(FtirBandError):
+        direct([0, 0, 1, 0, 0], **{field: value})
+
+
+@pytest.mark.parametrize("labels", [
+    [1, 2, 3, 4, object()], [1, 2, 3, 4, "5"], [1, 2, 3, 4, 5.0], [1, 2, 3, 4, True],
+    [0, 1, 2, 3, 4], [-1, 2, 3, 4, 5], [1, 2, 2, 3, 4], [5, 4, 3, 2, 1], [1, 2, 3, 4],
+    "12345", None.__class__,
+])
+def test_row_labels_must_be_increasing_physical_line_numbers(labels):
+    with pytest.raises(FtirBandError, match="row_labels"):
+        direct([0, 0, 1, 0, 0], row_labels=labels)
+
+
+def test_valid_row_labels_are_echoed_and_json_safe():
+    r = direct([0, 0, 1, 0, 0], row_labels=[3, 4, 7, 8, 12])
+    assert r["row_labels"] == {"peak": 7, "anchors": [3, 12]}
+    json.dumps(r, allow_nan=False)
+
+
+def test_fmt_never_projects_a_nonzero_exact_value_to_zero_or_infinity():
+    w = []
+    assert _fmt(F(1, 10 ** 400), "tiny", w)["float"] is None
+    assert _fmt(F(10 ** 400), "huge", w)["float"] is None
+    assert _fmt(F(-(10 ** 400)), "neg", w)["float"] is None
+    assert [m.split(":")[0] for m in w] == ["tiny", "huge", "neg"]
+    ok = _fmt(F(0), "zero", w)
+    assert ok == {"exact": "0", "float": 0.0} and len(w) == 3
+    assert _fmt(F(1, 3), "third", w)["exact"] == "1/3" and len(w) == 3
+
+
+def test_exponent_constant_is_the_documented_bound():
+    assert MAX_EXPONENT == 30
+
+
+def test_transmittance_range_is_checked_over_the_whole_spectrum_conservatively():
+    y = ["0.9", "0.9", "0.8", "0.65", "0.8", "0.9", "1.2"]  # out-of-range row OUTSIDE anchors/band
+    with pytest.raises(FtirBandError, match="outside 0..1"):
+        analyze_band(X, y, anchors=[0, 5], band=[1, 4], signal_type="transmittance_fraction",
+                     axis_unit="cm^-1", relative_tolerance=TOL)
+
+
+@pytest.mark.parametrize("raw", [12, 10 ** 12, "1000,0.1\n", None, memoryview(b"1000,0.1\n")])
+def test_probe_adapter_checks_raw_type_before_hashing(raw):
+    _, probe = _probe()
+    with pytest.raises(FtirBandError, match="raw must be bytes"):
+        analyze_probe_band(raw, probe, anchors=[0, 6], band=[1, 5], relative_tolerance=TOL)
+
+
+def test_probe_adapter_refuses_oversized_raw_before_hashing(monkeypatch):
+    import vitrifit2.ftir_band_analysis as mod
+    raw, probe = _probe()
+    monkeypatch.setattr(mod, "MAX_RAW_BYTES", len(raw) - 1)
+    called = []
+    monkeypatch.setattr(mod, "verify_ftir_probe", lambda *a: called.append(1) or True)
+    with pytest.raises(FtirBandError, match="exceeds"):
+        analyze_probe_band(raw, probe, anchors=[0, 6], band=[1, 5], relative_tolerance=TOL)
+    assert called == []
+
+
+def test_probe_adapter_result_is_strict_json_with_algorithm_version():
+    raw, probe = _probe()
+    r = analyze_probe_band(raw, probe, anchors=[0, 6], band=[1, 5], relative_tolerance=TOL)
+    assert r["algorithm_version"] == ALGORITHM_VERSION == "cl17-band-2" and r["warnings"] == []
+    json.dumps(r, allow_nan=False)
