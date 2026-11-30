@@ -558,6 +558,8 @@ export default function App() {
           tab==="Reliability"?"Inspect optimizer evidence, residuals, uncertainty and controlled window sensitivity":
           tab==="Advanced Relaxation"?"Explore TTS master curve candidates and regularized relaxation spectra":
           tab==="Multi-panel Studio"?"Compose publication-ready panels from pinned fits and advanced relaxation sessions":
+          tab==="FTIR"?"Inspect and analyse spectral bands with explicit source settings":
+          tab==="TGA"?"Review mass-loss intervals, measured DTG minima and extrapolated onsets":
           tab==="Comparison"?"Compare samples at matching temperatures and across kinetic windows":
           tab==="Material Matrix"?"Compare material properties across saved specimen analyses":
           tab==="LCE Actuation"?"Review thermomechanical length cycles and thermal stability":
