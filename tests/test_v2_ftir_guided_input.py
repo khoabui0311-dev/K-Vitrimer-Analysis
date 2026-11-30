@@ -46,6 +46,28 @@ def test_ftir_guided_input():
         q = post("preview",source=utf,settings=cfg).raise_for_status().json()
         assert any("also decode as UTF-8" in w for w in q["import_warnings"])
         assert q["source_token"] != p["source_token"]
+        # Footer even without NPOINTS and under the former 5x median threshold.
+        synthetic = b"FIRSTX;100,0\nLASTX;95,0\nDELTAX;-1,0\nXYDATA\n" + b"\n".join(
+            f"{i};0,{i%10}".encode() for i in range(100,94,-1))
+        ok = post("suggest",source=synthetic).raise_for_status().json()
+        assert ok["point_count"]==6 and ok["first_axis"]==100 and ok["last_axis"]==95
+        assert not any("disagrees" in w for w in ok["warnings"])
+        for tail in (b"\n94,9;0,1",b"\n91;0,1"):
+            bad = post("suggest",source=synthetic+tail).raise_for_status().json()
+            assert bad["point_count"]==7
+            assert any("LASTX disagrees" in w for w in bad["warnings"])
+            assert any("DELTAX disagrees" in w for w in bad["warnings"])
+            q=post("preview",source=synthetic+tail,settings={**bad["settings"],"axis_unit":"cm-1","signal_type":"absorbance"}).raise_for_status().json()
+            assert q["point_count"]==7 and any("LASTX disagrees" in w for w in q["import_warnings"])
+        no_last = synthetic.replace(b"LASTX;95,0\n",b"")+b"\n94;0,1"
+        bad=post("suggest",source=no_last).raise_for_status().json()
+        assert any("no usable LASTX" in w for w in bad["warnings"])
+        duplicate=synthetic.replace(b"FIRSTX;100,0",b"FIRSTX;100,0\nFIRSTX;101,0")
+        assert any("FIRSTX is repeated" in w for w in post("suggest",source=duplicate).raise_for_status().json()["warnings"])
+        invalid=synthetic.replace(b"DELTAX;-1,0",b"DELTAX;0")
+        assert any("DELTAX is not valid" in w for w in post("suggest",source=invalid).raise_for_status().json()["warnings"])
+        mismatched=synthetic.replace(b"FIRSTX;100,0",b"FIRSTX;101,0")
+        assert any("FIRSTX disagrees" in w for w in post("suggest",source=mismatched).raise_for_status().json()["warnings"])
     print("PASS FTIR strict Windows-1252, explicit XYDATA suggestion, footer diagnostics, raw binding")
 
 

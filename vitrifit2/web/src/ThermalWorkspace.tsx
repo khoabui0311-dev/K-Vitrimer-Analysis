@@ -31,11 +31,11 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   // Stored-but-not-yet-plotted upload kept apart from the confirmed trace so a retry does not re-upload.
   const [uploaded,setUploaded]=useState<{token:number;file_id:string}|null>(null);
   const [guided,setGuided]=useState(false);
-  const [info,setInfo]=useState<{kind:string;sheets:string[]}|null>(null);
+  const [info,setInfo]=useState<{kind:string;sheets:string[];encoding_ambiguous?:boolean}|null>(null);
   const [sheet,setSheet]=useState(""),[delimiter,setDelimiter]=useState(","),[decimal,setDecimal]=useState(".");
   const [encoding,setEncoding]=useState("");
   const [first,setFirst]=useState(""),[last,setLast]=useState(""),[previewFrom,setPreviewFrom]=useState("1");
-  const [table,setTable]=useState<{last_row:number;column_count:number;preview:{row:number;cells:string[]}[]}|null>(null);
+  const [table,setTable]=useState<{last_row:number;column_count:number;preview:{row:number;cells:string[]}[];warnings?:string[]}|null>(null);
   const [cols,setCols]=useState({temperature_c:"",a:"",b:""});
   const [modulusUnit,setModulusUnit]=useState("Pa");
   const [heatUnit,setHeatUnit]=useState("mW");
@@ -99,7 +99,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     await run(async()=>{
       setTable(null);setInfo(null);invalidate();setLoadedToken(null);
       const data=new FormData();data.append("file",file);
-      const res=await api<{file_id:string;kind:string;sheets:string[];encodings:string[]}>(base+"/files","POST",data);
+      const res=await api<{file_id:string;kind:string;sheets:string[];encodings:string[];encoding_ambiguous:boolean}>(base+"/files","POST",data);
       const enc=res.kind===".csv"?(res.encodings?.[0]??"utf-8-sig"):"";setEncoding(enc);
       setUploaded({token:selToken,file_id:res.file_id});setInfo(res);
       setSheet(res.sheets.length===1?res.sheets[0]:"");
@@ -232,6 +232,8 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         <label className="field">Preview from row<input type="number" min="1" max="50000" value={previewFrom} disabled={busy} onChange={e=>setPreviewFrom(e.target.value)}/></label>
         <button className="subtle" disabled={busy||!uploaded||(info.kind!==".csv"&&!sheet)} onClick={inspectRows}>Preview rows</button>
       </div>
+      {info.encoding_ambiguous&&<p className="warning">Several encodings decode this non-ASCII file. Compare the preview with your original instrument export before confirming.</p>}
+      {table?.warnings?.map((warning,i)=><p key={i} className="warning">{warning}</p>)}
       {table&&<><p className="hint">Last physical row: {table.last_row} · {table.column_count} columns. Scroll horizontally to inspect. Select only numeric data rows, ignoring headers/units. First/last row buttons below can select the interval directly. <button className="subtle" onClick={()=>setPreviewFrom(String(Math.max(1,table.last_row-11)))}>Jump to end row</button> then Preview rows.</p>
         <div className="preview-table"><table className="results"><thead><tr><th>Row</th>{Array.from({length:table.column_count},(_,i)=><th key={i}>Column {i+1}</th>)}</tr></thead><tbody>{table.preview.map(r=><tr key={r.row}><th>{r.row} <button className="subtle" disabled={busy} aria-label={"First data row "+r.row} onClick={()=>setFirst(String(r.row))}>Start</button> <button className="subtle" disabled={busy} aria-label={"Last data row "+r.row} onClick={()=>setLast(String(r.row))}>End</button></th>{Array.from({length:table.column_count},(_,i)=><td key={i}>{r.cells[i]??""}</td>)}</tr>)}</tbody></table></div></>}
       <div className="controls"><label className="field">First data row<input type="number" min="1" max="50000" value={first} onChange={e=>setFirst(e.target.value)}/></label>

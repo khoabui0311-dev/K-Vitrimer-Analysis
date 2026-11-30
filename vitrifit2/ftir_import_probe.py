@@ -322,6 +322,9 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         else:
             warnings.append("Bytes also decode as UTF-8; verify the declared Windows-1252 encoding.")
     if any(_xy_marker(line) for line in header_lines):
+        # Diagnostics only: compare declared metadata with the raw axis, never
+        # change any source point or infer the physical unit.
+        warnings.extend(_xy_axis_diagnostics(header_lines, points, decimal_mark))
         # A diagnostic, not a uniform-spacing requirement or a row exclusion.
         counts = [int(m.group(1)) for line in header_lines
                   if (m := re.fullmatch(r"\s*NPOINTS\s*[,;:=\t ]\s*([0-9]{1,9})\s*", line, re.I))]
@@ -404,6 +407,51 @@ def _xy_marker(line: str) -> bool:
     return bool(re.match(r"^\s*XYDATA(?:\s|[;,:=]|$)", line, re.I))
 
 
+def _xy_axis_diagnostics(header_lines, points, decimal_mark):
+    """Warn on explicit instrument metadata discrepancies, never remove rows.
+
+    Endpoint tolerance: max(1e-6 raw axis units, 1e-6 relative).
+    Step tolerance: max(1e-6 raw axis units, 0.1% of declared DELTAX).
+    Float comparison describes a diagnostic, not a validated instrument spec.
+    """
+    entries = {key: [] for key in ("FIRSTX", "LASTX", "DELTAX")}
+    for line in header_lines:
+        match = re.fullmatch(r"\s*(FIRSTX|LASTX|DELTAX)\s*[,;:=\t ]\s*(.*?)\s*", line, re.I)
+        if match:
+            entries[match[1].upper()].append(match[2])
+    result = []
+    pattern = _number_pattern(decimal_mark)
+    values = {}
+    for key, candidates in entries.items():
+        if not candidates:
+            continue
+        if len(candidates) != 1:
+            result.append(f"XYDATA {key} is repeated; cannot check that metadata field.")
+            continue
+        try:
+            _, value = _parse_cell(candidates[0], decimal_mark=decimal_mark,
+                                   pattern=pattern, line_number=0, column=key)
+            if (key == "DELTAX" and value == 0) or (key != "DELTAX" and value <= 0):
+                raise FtirImportError("Invalid axis metadata")
+        except FtirImportError:
+            result.append(f"XYDATA {key} is not valid under the declared number format; cannot check it.")
+            continue
+        values[key] = value
+    for key, point in (("FIRSTX", points[0]), ("LASTX", points[-1])):
+        if key in values and abs(point.axis-values[key]) > max(1e-6, 1e-6*abs(values[key])):
+            result.append(f"XYDATA {key} disagrees with observed axis at physical line {point.line_number} (tolerance 1 ppm or 1e-6 axis units, whichever is larger). Check header/footer; no points removed.")
+    if "DELTAX" in values:
+        expected = values["DELTAX"]
+        tolerance = max(1e-6, 0.001*abs(expected))
+        mismatch = [p.line_number for a,p in zip(points, points[1:])
+                    if abs((p.axis-a.axis)-expected) > tolerance]
+        if mismatch:
+            result.append(f"XYDATA DELTAX disagrees with {len(mismatch)} observed step(s), first ending at physical line {mismatch[0]} (tolerance 0.1% or 1e-6 axis units, whichever is larger). Check numeric footer or spacing; no points removed.")
+    if "LASTX" not in values:
+        result.append("XYDATA has no usable LASTX metadata; confirm the observed last axis value and data extent. No endpoint inferred.")
+    return result
+
+
 def suggest_xydata_settings(raw: bytes) -> dict:
     """Propose a two-column XYDATA layout only; never import or assign units."""
     if not raw or len(raw) > MAX_RAW_BYTES or b"\x00" in raw:
@@ -465,4 +513,5 @@ def suggest_xydata_settings(raw: bytes) -> dict:
         warnings.append("Rows after the first contiguous numeric block are proposed as footer; confirm this does not omit data.")
     return {"settings": cfg, "point_count": len(probe.points),
             "first_line": probe.points[0].line_number, "last_line": probe.points[-1].line_number,
+            "first_axis": probe.points[0].axis, "last_axis": probe.points[-1].axis,
             "warnings": warnings}

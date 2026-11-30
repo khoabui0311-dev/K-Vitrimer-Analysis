@@ -109,3 +109,16 @@ Synthetic API acceptance: `PYTHONPATH=. python tests/test_v2_ftir_explicit_layou
 includes mapped session roundtrip and invalid mapping refusals. Quotes,
 arbitrary whitespace separation, and automatic trailing delimiter handling
 remain out of scope in this increment.
+
+## CX-42: raw-axis metadata diagnostics
+
+When the header contains XYDATA, explicit FIRSTX/LASTX are compared against
+the first/last observed raw axis (tolerance max(1e-6 raw axis units, 1 ppm
+of the declared value)); signed DELTAX is compared against each observed
+step (tolerance max(1e-6 raw axis units, 0.1% of the declared step)).
+Metadata use the declared decimal mark. Repeated, invalid or unavailable
+LASTX fields cannot establish the endpoint. The suggested layout displays
+both observed endpoints and warns about discrepancies; these are
+diagnostics, not conformity criteria. No rows are excluded, re-scaled or
+assigned physical units from metadata. Numeric footer lines that agree
+with metadata may still go undetected: the user must inspect the source.

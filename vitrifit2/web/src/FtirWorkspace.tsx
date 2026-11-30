@@ -8,7 +8,7 @@ import {saveSession,openSession} from "./ftirSession";
 import type {StoredPin} from "./ftirSession";
 import type {SpectrumSettings as Settings,SpectrumPreview as Preview} from "./ftirComparison";
 
-type Suggestion={settings:Omit<Settings,"axis_unit"|"signal_type"|"header_rows">&{header_rows:number};point_count:number;first_line:number;last_line:number;warnings:string[]};
+type Suggestion={settings:Omit<Settings,"axis_unit"|"signal_type"|"header_rows">&{header_rows:number};point_count:number;first_line:number;last_line:number;first_axis:number;last_axis:number;warnings:string[]};
 type Exact={exact:string;float:number|null};
 type Result={raw_sha256:string;result:{peak_row:number;feature:string;peak_wavenumber_cm_inv:Exact;peak_height:Exact;
   signed_area:Exact;has_negative_residual:boolean;warnings:string[];caveats:string[];row_labels:{peak:number}};
@@ -116,6 +116,7 @@ export default function FtirWorkspace(){
     <button className="subtle" disabled={busy||!file} onClick={suggest}>Suggest XYDATA file settings</button>
     {suggestion&&<div className="panel">
       <strong>Proposed import — {suggestion.point_count} points, physical lines {suggestion.first_line}–{suggestion.last_line}</strong>
+      <p className="hint">Observed first and last axis values: {suggestion.first_axis} → {suggestion.last_axis} (source values, units not inferred).</p>
       <p className="hint">{suggestion.settings.encoding} · {suggestion.settings.delimiter==="\t"?"Tab":suggestion.settings.delimiter} separator · decimal {suggestion.settings.decimal_mark} · {suggestion.settings.header_rows} header / {suggestion.settings.layout?.footer_rows??0} footer rows. Review before applying; axis unit and signal remain unset.</p>
       {suggestion.warnings.map((w,i)=><p className="warning" key={i}>{w}</p>)}
       <button disabled={busy} onClick={applySuggestion}>Apply proposed settings</button>

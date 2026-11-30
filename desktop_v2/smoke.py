@@ -117,6 +117,10 @@ def test(command, report):
                 ir=client.post("/api/ftir/preview",files=ir_files,data={"settings":json.dumps(ir_cfg)}).raise_for_status().json()
                 assert ir["axis"]==[100,99,98] and ir["physical_lines"]==[3,4,5]
                 assert ir["raw_sha256"]==hashlib.sha256(ir_raw).hexdigest()
+                # Explicit metadata checks detect a numeric-looking footer without removing it.
+                metadata_raw=b"FIRSTX;100,0\nLASTX;98,0\nDELTAX;-1,0\nXYDATA\n100;0,1\n99;0,7\n98;0,1\n97,9;0,1\n"
+                q=client.post("/api/ftir/suggest",files={"file":("synthetic-footer.csv",metadata_raw)}).raise_for_status().json()
+                assert q["point_count"]==4 and any("LASTX disagrees" in w for w in q["warnings"]) and any("DELTAX disagrees" in w for w in q["warnings"])
                 # Native DMA/DSC workbook through the installed server, not a core mock.
                 from io import BytesIO
                 from openpyxl import Workbook
@@ -136,6 +140,15 @@ def test(command, report):
                     trace=client.post(base+"/trace",json={"file_id":up["file_id"],"columns":columns,"reversal_threshold_c":5,
                         "layout":{"kind":".xlsx","sheet":"Heating","first_row":3,"last_row":12,"delimiter":",","decimal_mark":"."}}).raise_for_status().json()
                     assert trace["trace"]["temperature_c"]==list(range(20,30)) and trace["csv_line"]==list(range(3,13))
+                    thermal_raw=("\r\nTempérature;signal;loss\r\n"+"\r\n".join(f"{20+i};{100-i},1;{10+i},2" for i in range(10))+"\r\n").encode("cp1252")
+                    up=client.post(base+"/files",files={"file":("synthetic-thermal.csv",thermal_raw)}).raise_for_status().json()
+                    assert up["encodings"]==["windows-1252"]
+                    inspect=client.post(base+"/inspect",json={"file_id":up["file_id"],"sheet":None,"delimiter":";","encoding":"windows-1252"}).raise_for_status().json()
+                    assert inspect["preview"][0]["row"]==1 and inspect["preview"][0]["cells"]==[]
+                    trace=client.post(base+"/trace",json={"file_id":up["file_id"],"columns":columns,"reversal_threshold_c":5,
+                        "layout":{"kind":".csv","sheet":None,"first_row":3,"last_row":12,"delimiter":";","decimal_mark":",","encoding":"windows-1252"}}).raise_for_status().json()
+                    assert trace["trace"]["temperature_c"]==list(range(20,30)) and trace["csv_line"]==list(range(3,13))
+                    assert client.get(f"/api/v2/files/{up['file_id']}/raw").raise_for_status().content==thermal_raw
                 # Re-run the exact TGA max-DTG acceptance on both the portable and
                 # installed executable. The file includes an unmapped time column.
                 masses=[100,100,100,100,100,99,95,70,55,52,51]
@@ -174,7 +187,7 @@ def test(command, report):
                 assert len(projects)==1 and projects[0]["id"]==pid
                 assert len(client.get(f"/api/projects/{pid}/samples").raise_for_status().json())==1
             finally: stop(proc)
-    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact band and height/area ratios, raw SHA and stale-byte refusal","FTIR Windows-1252 XYDATA guided import","DMA and DSC native workbook trace","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
+    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact band and height/area ratios, raw SHA and stale-byte refusal","FTIR Windows-1252 XYDATA guided import and metadata diagnostics","DMA and DSC native workbook and Windows-1252 traces","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
     print("PASS executable/server smoke")
 
 

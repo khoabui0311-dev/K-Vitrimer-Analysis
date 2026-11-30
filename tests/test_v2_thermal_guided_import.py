@@ -70,7 +70,7 @@ def _run_thermal_guided_import():
         encoded=("\r\n\r\nInstrument;Température\r\nT;q\r\n"+"\r\n".join(
             f"{t};{str(round(1+0.5/(1+math.exp(-(t-70)/4)),6)).replace('.',',')}" for t in range(20,121))+"\r\n").encode("cp1252")
         up=c.post(base+"/files",files={"file":("synthetic-encoded.csv",encoded)}).raise_for_status().json()
-        assert up["encodings"]==["windows-1252"]
+        assert up["encodings"]==["windows-1252"] and not up["encoding_ambiguous"]
         fid=up["file_id"]
         inspect={"file_id":fid,"sheet":None,"delimiter":";","from_row":1,"encoding":"windows-1252"}
         prev=c.post(base+"/inspect",json=inspect).raise_for_status().json()
@@ -93,6 +93,13 @@ def _run_thermal_guided_import():
         blank_utf=b"\n\nT,q\n20,1\n21,2\n22,3\n"
         up=c.post(base+"/files",files={"file":("blank-first.csv",blank_utf)}).raise_for_status().json()
         assert up["encodings"]==["utf-8-sig","windows-1252"]
+        assert not up["encoding_ambiguous"]
+        utf8 = encoded.decode("cp1252").encode("utf-8")
+        up=c.post(base+"/files",files={"file":("synthetic-utf8.csv",utf8)}).raise_for_status().json()
+        assert up["encoding_ambiguous"]
+        prev=c.post(base+"/inspect",json={**inspect,"file_id":up["file_id"]}).raise_for_status().json()
+        assert any("also decodes as UTF-8" in w for w in prev["warnings"])
+        assert not c.post(base+"/inspect",json={**inspect,"file_id":up["file_id"],"encoding":"utf-8-sig"}).raise_for_status().json()["warnings"]
         # Legacy CSV mapping remains intact with no layout.
         raw=b"T,q\n20,1\n21,1.1\n22,1.2\n23,1.3\n24,1.4\n"
         fid=c.post(base+"/files",files={"file":("legacy.csv",raw)}).raise_for_status().json()["file_id"]

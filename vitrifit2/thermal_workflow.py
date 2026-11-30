@@ -302,10 +302,11 @@ def attach_thermal_workspace_file(store, measurement_id, filename, raw_bytes):
                 continue
         if not encodings:
             raise ValueError("A nonempty UTF-8 or Windows-1252 text file is required")
+    encoding_ambiguous = len(encodings) > 1 and any(b >= 128 for b in raw_bytes)
     file_id = attach_measurement_file(store, measurement_id, filename, raw_bytes,
                                       {"adapter": "thermal_workspace_csv" if kind==".csv" else "thermal_workspace_excel"})
     return {"file_id": file_id, "sha256": hashlib.sha256(raw_bytes).hexdigest(),
-            "byte_count": len(raw_bytes), "filename": filename, "kind": kind, "sheets": sheets, "encodings": encodings}
+            "byte_count": len(raw_bytes), "filename": filename, "kind": kind, "sheets": sheets, "encodings": encodings, "encoding_ambiguous": encoding_ambiguous}
 
 
 def _file_for(store, measurement_id, file_id):
@@ -328,7 +329,15 @@ def inspect_thermal_workspace_file(store, measurement_id, file_id, *, sheet, del
     def cell(v):
         if v is None: return ""
         return str(v)[:200]
-    return {"kind":kind,"sheet":sheet,"source_sha256":rec["sha256"],
+    warnings = []
+    if kind == ".csv" and encoding == "windows-1252" and any(b >= 128 for b in raw):
+        try:
+            _decode_thermal_text(raw, "utf-8-sig")
+        except ValueError:
+            pass
+        else:
+            warnings.append("This file also decodes as UTF-8; verify Windows-1252 selection against the original instrument export.")
+    return {"kind":kind,"sheet":sheet,"source_sha256":rec["sha256"],"warnings":warnings,
             "last_row":table[-1][0],"column_count":max(len(r) for _,r in table),
             "preview":[{"row":n,"cells":[cell(v) for v in r]} for n,r in table if from_row<=n<from_row+12]}
 
