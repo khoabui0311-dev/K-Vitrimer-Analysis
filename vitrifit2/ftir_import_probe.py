@@ -1,6 +1,7 @@
 """CL-15: isolated FTIR text import probe (proposal, not integrated runtime).
 
-Parses a two-column FTIR spectrum text file (axis, signal) under settings
+Parses a two-column FTIR spectrum text file (axis, signal), or an explicit
+column layout and footer count, under settings
 that the caller must declare explicitly. Nothing is guessed:
 
 * delimiter (``,`` ``;`` or tab) and decimal mark (``.`` or ``,``) are
@@ -51,6 +52,8 @@ MIN_POINTS = 2
 # not scientific limits and can be revised by the owner).
 MAX_RAW_BYTES = 16 * 1024 * 1024
 MAX_HEADER_ROWS = 1000
+MAX_FOOTER_ROWS = 1000
+MAX_COLUMNS = 64
 MAX_DATA_ROWS = 200_000
 MAX_CELL_CHARS = 64
 
@@ -182,7 +185,7 @@ def _require_choice(name: str, value, allowed) -> None:
 
 def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
                     decimal_mark: str, header_rows: int, axis_unit: str,
-                    signal_type: str) -> FtirProbeResult:
+                    signal_type: str, layout: dict | None = None) -> FtirProbeResult:
     """Parse FTIR text bytes under fully explicit settings (no defaults)."""
     if not isinstance(raw, (bytes, bytearray)):
         raise FtirImportError("raw input must be bytes")
@@ -202,6 +205,19 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
             f"header_rows must be a non-negative integer; got {header_rows!r}")
     if header_rows > MAX_HEADER_ROWS:
         raise FtirImportError(f"header_rows must be at most {MAX_HEADER_ROWS}")
+    # Optional explicit physical-row and column mapping. The legacy format
+    # remains exactly two columns with no footer.
+    footer_rows, width, axis_col, signal_col = 0, 2, 1, 2
+    if layout is not None:
+        keys = {"footer_rows", "column_count", "axis_column", "signal_column"}
+        if type(layout) is not dict or set(layout) != keys or any(type(v) is not int for v in layout.values()):
+            raise FtirImportError("layout requires exactly four integer settings")
+        footer_rows, width, axis_col, signal_col = (layout[k] for k in
+            ("footer_rows", "column_count", "axis_column", "signal_column"))
+        if not 0 <= footer_rows <= MAX_FOOTER_ROWS:
+            raise FtirImportError("footer_rows must be between 0 and 1000")
+        if not 2 <= width <= MAX_COLUMNS or not 1 <= axis_col <= width or not 1 <= signal_col <= width or axis_col == signal_col:
+            raise FtirImportError("layout requires distinct axis and signal columns within declared width 2–64")
     if delimiter == decimal_mark:
         raise FtirImportError(
             "delimiter and decimal mark are both ',': ambiguous locale, refused")
@@ -231,6 +247,12 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         body.pop()
         trailing_blank += 1
 
+    # Count footer rows from the last nonblank physical line. Only trailing
+    # blanks and explicitly declared footer rows are excluded.
+    if footer_rows:
+        if len(body) - footer_rows < MIN_POINTS:
+            raise FtirImportError("footer_rows would leave fewer than two data rows")
+        body = body[:-footer_rows]
     if len(body) > MAX_DATA_ROWS:
         raise FtirImportError(f"more than {MAX_DATA_ROWS} data rows")
     pattern = _number_pattern(decimal_mark)
@@ -241,12 +263,14 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         line_number = header_rows + offset + 1
         if line.strip() == "":
             raise FtirImportError(f"line {line_number}: blank line inside data")
-        cells = line.split(delimiter)
-        if len(cells) != 2:
+        if layout is not None and '"' in line:
+            raise FtirImportError(f"line {line_number}: quoted fields are not supported in explicit layout")
+        cells = line.split(delimiter, width)
+        if len(cells) != width:
             raise FtirImportError(
-                f"line {line_number}: expected exactly 2 cells separated by "
+                f"line {line_number}: expected exactly {width} cells separated by "
                 f"{DELIMITERS[delimiter]}, found {len(cells)}")
-        axis_raw, signal_raw = (c.strip(" ") for c in cells)
+        axis_raw, signal_raw = (cells[i-1].strip(" ") for i in (axis_col, signal_col))
         if delimiter != "\t":
             axis_raw, signal_raw = axis_raw.strip("\t"), signal_raw.strip("\t")
         a_dec, a_val = _parse_cell(axis_raw, decimal_mark=decimal_mark,
@@ -307,6 +331,8 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
         "axis_unit": axis_unit,
         "signal_type": signal_type,
     }
+    if layout is not None:
+        settings["layout"] = dict(layout)
     return FtirProbeResult(
         method=METHOD,
         raw_sha256=hashlib.sha256(raw).hexdigest(),
@@ -346,7 +372,7 @@ def verify_ftir_probe(raw: bytes, result: FtirProbeResult) -> bool:
             delimiter=_SETTING_KEYS["delimiter"][s["delimiter"]],
             decimal_mark=_SETTING_KEYS["decimal_mark"][s["decimal_mark"]],
             header_rows=s["header_rows"], axis_unit=s["axis_unit"],
-            signal_type=s["signal_type"])
+            signal_type=s["signal_type"], layout=s.get("layout"))
         recorded = result.as_dict()
     except (FtirImportError, KeyError, TypeError, AttributeError):
         return False

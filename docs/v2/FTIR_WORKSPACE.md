@@ -85,3 +85,27 @@ executables with exact band and height/area ratios, raw SHA, physical
 line evidence, changed-byte refusal, TGA, local-only networking and
 project persistence. The artifact is a preview candidate, not a release
 or a claim of compatibility with all managed PCs.
+
+## CX-37: explicit instrument text layout
+
+For an export with additional columns or a metadata footer, enable Explicit
+file layout and declare the exact physical data-row column count (2–64),
+one-based distinct axis and signal columns, and number of footer rows (0–1000).
+Footer rows are counted backwards from the last nonblank physical line,
+after the existing trailing-blank rule. Header and footer lines are never
+interpreted; selected numeric cells retain existing decimal validation,
+while unmapped cells are not analyzed. Every retained row must match the
+declared width, and interior blank rows and quoted fields are refused.
+No automatic footer, column, locale or unit inference is performed.
+The entire original file, including ignored columns and footer, remains
+in the raw SHA. Layout settings are bound to the source token and validated
+when restoring sessions. Legacy six-key settings and tokens remain unchanged
+when layout is off. Explicit identity mapping intentionally has a distinct
+token. The user must verify that the declared header/footer counts and
+column mapping correspond to their experiment.
+
+Synthetic API acceptance: `PYTHONPATH=. python tests/test_v2_ftir_explicit_layout.py`
+(or `pytest tests/test_v2_ftir_explicit_layout.py`); `npm run test:ftir`
+includes mapped session roundtrip and invalid mapping refusals. Quotes,
+arbitrary whitespace separation, and automatic trailing delimiter handling
+remain out of scope in this increment.

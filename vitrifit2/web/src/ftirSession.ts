@@ -12,7 +12,15 @@ function obj(v:unknown,keys:string[]):Record<string,unknown>{
   return v as Record<string,unknown>;
 }
 function settings(v:unknown):SpectrumSettings{
-  const s=obj(v,[...Object.keys(settingValues),"header_rows"]);
+  const hasLayout=!!v&&typeof v==="object"&&Object.hasOwn(v,"layout");
+  const s=obj(v,[...Object.keys(settingValues),"header_rows",...(hasLayout?["layout"]:[])]);
+  if(hasLayout){
+    const l=obj(s.layout,["footer_rows","column_count","axis_column","signal_column"]);
+    const valid=(x:unknown,min:number,max:number)=>typeof x==="number"&&Number.isInteger(x)&&x>=min&&x<=max;
+    if(!valid(l.footer_rows,0,1000)||!valid(l.column_count,2,64)||
+      !valid(l.axis_column,1,Number(l.column_count))||!valid(l.signal_column,1,Number(l.column_count))||l.axis_column===l.signal_column)
+      throw Error("Invalid session column layout.");
+  }
   for(const [k,values] of Object.entries(settingValues))if(typeof s[k]!=="string"||!values.includes(s[k] as string))throw Error("Invalid session import settings.");
   if(typeof s.header_rows!=="string"||!/^\d+$/.test(s.header_rows)||Number(s.header_rows)>1000)throw Error("Invalid session header rows.");
   return {...s} as SpectrumSettings;

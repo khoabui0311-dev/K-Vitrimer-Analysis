@@ -39,5 +39,17 @@ const session=s=>new File([JSON.stringify(s)],"session.json");
   const mismatched=structuredClone(saved);mismatched.traces[1].settings.signal_type="transmittance_percent";
   const p=await preview(files[1],mismatched.traces[1].settings);mismatched.traces[1].source_token=p.source_token;
   await assert.rejects(openSession(session(mismatched),preview),/identical declared/);
+  const mapped={...cfg,layout:{footer_rows:2,column_count:4,axis_column:3,signal_column:2}};
+  const mappedPin={...pins[0],settings:mapped,preview:await preview(files[0],mapped)};
+  const savedMapped=JSON.parse(await saveSession([mappedPin]));
+  const reopened=await openSession(session(savedMapped),preview);
+  assert.deepEqual(reopened[0].settings,mapped);
+  for(const layout of [{...mapped.layout,axis_column:2},{...mapped.layout,footer_rows:-1},
+    {...mapped.layout,column_count:65},{...mapped.layout,footer_rows:"2"},{...mapped.layout,extra:1},null]){
+    const bad=structuredClone(savedMapped);bad.traces[0].settings.layout=layout;
+    await assert.rejects(openSession(session(bad),preview),/layout|structure/);
+  }
+  const changed=structuredClone(savedMapped);changed.traces[0].settings.layout.footer_rows=1;
+  await assert.rejects(openSession(session(changed),preview),/digests/);
   console.log("FTIR session roundtrip, byte/digest, strict schema, overlay guards: PASS");
 })().catch(e=>{console.error(e);process.exitCode=1;});

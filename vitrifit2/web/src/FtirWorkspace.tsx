@@ -31,7 +31,7 @@ export default function FtirWorkspace(){
   const [ratio,setRatio]=useState<RatioResult|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   function reset(){setPreview(null);setResult(null);setRatio(null);setRows(["","","",""]);setReference(["","","",""]);setError("");}
-  function change(k:keyof Settings,v:string){setCfg(s=>({...s,[k]:v}));reset();}
+  function change(k:keyof Omit<Settings,"layout">,v:string){setCfg(s=>({...s,[k]:v}));reset();}
   function form(){
     if(!file||Object.values(cfg).some(v=>v==="")||!/^\d+$/.test(cfg.header_rows)) throw Error("Choose a file and declare all import settings.");
     return sourceForm(file,cfg);
@@ -83,7 +83,7 @@ export default function FtirWorkspace(){
   function reopen(p:StoredPin){reset();if(rawInput.current)rawInput.current.value="";setFile(p.file);setCfg({...p.settings});setPreview(p.preview);}
   function download(){if(result)downloadBlob(JSON.stringify(result,null,2),"vitrifit-ftir-band.json","application/json");}
 
-  const select=(name:keyof Settings,label:string,values:string[])=><label className="field">{label}<select value={cfg[name]} disabled={busy} onChange={e=>change(name,e.target.value)}><option value="">Choose</option>{choices(values)}</select></label>;
+  const select=(name:keyof Omit<Settings,"layout">,label:string,values:string[])=><label className="field">{label}<select value={cfg[name]} disabled={busy} onChange={e=>change(name,e.target.value)}><option value="">Choose</option>{choices(values)}</select></label>;
   const display=(v:Exact)=>v.float===null?v.exact:`${v.float.toPrecision(7)} (exact: ${v.exact})`;
   const traces:Data[]=preview?[{x:preview.axis,y:preview.signal,customdata:preview.physical_lines.map((line,i)=>[i,line]),type:"scattergl",mode:"lines",name:"Raw spectrum",hovertemplate:"%{x}, %{y}<br>Row %{customdata[0]}, physical line %{customdata[1]}<extra></extra>"}]:[];
   if(preview&&result){
@@ -99,11 +99,22 @@ export default function FtirWorkspace(){
     }
   }
   return <section className="panel"><h2>FTIR · Experimental band analysis</h2>
-    <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text only, no automatic conversion or chemical assignment.</p>
+    <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text or an explicitly mapped multi-column export. No automatic conversion or chemical assignment.</p>
     <label className="field">Spectrum file<input ref={rawInput} type="file" accept=".csv,.txt,.tsv,.dat" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
     <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
       <label className="field">Header rows<input type="number" min="0" step="1" value={cfg.header_rows} disabled={busy} onChange={e=>change("header_rows",e.target.value)}/></label>
       {select("axis_unit","Axis unit",["cm-1","um"])}{select("signal_type","Signal",["absorbance","transmittance_fraction","transmittance_percent"])}</div>
+    <label><input type="checkbox" checked={!!cfg.layout} disabled={busy} onChange={e=>{
+      const enabled=e.target.checked;
+      setCfg(s=>{const {layout,...base}=s;return enabled?{...base,layout:{footer_rows:0,column_count:2,axis_column:1,signal_column:2}}:base;});reset();
+    }}/> Explicit file layout</label>
+    {cfg.layout&&<div className="controls">
+      {([["footer_rows","Footer rows",0,1000],["column_count","Column count",2,64],["axis_column","Axis column (1-based)",1,64],["signal_column","Signal column (1-based)",1,64]] as const).map(([k,label,min,max])=>
+        <label className="field" key={k}>{label}<input type="number" min={min} max={max} step="1" value={Number.isNaN(cfg.layout![k])?"":cfg.layout![k]} disabled={busy} onChange={e=>{
+          const value=e.target.valueAsNumber;setCfg(s=>({...s,layout:{...s.layout!,[k]:value}}));reset();
+        }}/></label>)}
+      <p className="hint">Count footer rows from the last nonblank line. Every data row must have the declared width. Only the selected axis and signal columns are read; other columns are not analyzed.</p>
+    </div>}
     {file&&<p className="hint">Active source: {safePlotLabel(file.name)}</p>}
     <button disabled={busy||!file} onClick={load}>Load raw spectrum</button>
     {error&&<p className="warning">{error}</p>}

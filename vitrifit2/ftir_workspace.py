@@ -15,6 +15,14 @@ from .ftir_band_ratio import band_ratio
 router = APIRouter(prefix="/api/ftir", tags=["FTIR experimental"])
 
 
+class Layout(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    footer_rows: StrictInt = Field(ge=0, le=1000)
+    column_count: StrictInt = Field(ge=2, le=64)
+    axis_column: StrictInt = Field(ge=1, le=64)
+    signal_column: StrictInt = Field(ge=1, le=64)
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     encoding: Literal["utf-8", "utf-8-sig", "ascii"]
@@ -23,6 +31,7 @@ class Settings(BaseModel):
     header_rows: StrictInt = Field(ge=0, le=1000)
     axis_unit: Literal["cm-1", "um"]
     signal_type: Literal["absorbance", "transmittance_fraction", "transmittance_percent"]
+    layout: Layout | None = None
 
 
 class BandSettings(BaseModel):
@@ -54,13 +63,14 @@ def read_source(file, settings):
     except ValidationError:
         raise ValueError("Declare all FTIR import settings explicitly; invalid or extra settings") from None
     raw = file.file.read(MAX_RAW_BYTES + 1)
-    probe = parse_ftir_text(raw, **cfg.model_dump())
+    declared = cfg.model_dump(exclude_none=True)
+    probe = parse_ftir_text(raw, **declared)
     # Domain-separate and bind settings to the exact bytes used for preview.
-    encoded = json.dumps(cfg.model_dump(), sort_keys=True, separators=(",", ":")).encode()
+    encoded = json.dumps(declared, sort_keys=True, separators=(",", ":")).encode()
     token = hashlib.sha256(b"ftir-workspace-v1\0" + bytes.fromhex(probe.raw_sha256) + encoded).hexdigest()
     evidence = {"schema": "ftir-workspace-v1", "source_token": token,
                 "raw_sha256": probe.raw_sha256, "raw_byte_length": probe.raw_byte_length,
-                "settings": cfg.model_dump(), "import_method": probe.method,
+                "settings": declared, "import_method": probe.method,
                 "axis_orientation": probe.axis_orientation,
                 "point_count": len(probe.points), "import_warnings": list(probe.warnings)}
     return raw, probe, evidence

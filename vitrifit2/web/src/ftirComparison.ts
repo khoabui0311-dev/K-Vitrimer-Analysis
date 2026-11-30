@@ -1,6 +1,7 @@
 export type SpectrumPreview={source_token:string;raw_sha256:string;point_count:number;axis_orientation:string;
   axis:number[];signal:number[];physical_lines:number[];import_warnings:string[]};
-export type SpectrumSettings={encoding:string;delimiter:string;decimal_mark:string;header_rows:string;axis_unit:string;signal_type:string};
+export type SpectrumLayout={footer_rows:number;column_count:number;axis_column:number;signal_column:number};
+export type SpectrumSettings={encoding:string;delimiter:string;decimal_mark:string;header_rows:string;axis_unit:string;signal_type:string;layout?:SpectrumLayout};
 export type PinnedSpectrum={id:string;label:string;settings:SpectrumSettings;preview:SpectrumPreview};
 export const MAX_OVERLAY_TRACES=8;
 export const MAX_OVERLAY_POINTS=80000;
