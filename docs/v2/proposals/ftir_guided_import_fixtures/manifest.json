@@ -1,0 +1,88 @@
+{
+  "generator": "CL-35B proposal (synthetic only)",
+  "oracle": {
+    "axis_unit": "cm-1",
+    "signal_type": "absorbance",
+    "n_points": 37,
+    "first": [
+      "4000",
+      "0,05"
+    ],
+    "last": [
+      "400",
+      "0,05"
+    ],
+    "band": {
+      "center_cm-1": 1700,
+      "height_above_baseline": "0.6",
+      "baseline": "0.05",
+      "triangle_half_width_cm-1": 100
+    }
+  },
+  "line_endings": "LF",
+  "files": {
+    "synthetic_xydata_utf8_semicolon_comma.csv": {
+      "encoding": "utf-8",
+      "sha256": "6ddf69dc123ebc584741ef2ecc9b2babe6ee9479951623582099c2071295fec4",
+      "bytes": 777,
+      "xydata_marker_line": 17,
+      "data_first_line": 18,
+      "data_last_line": 54,
+      "explicit_settings_that_should_work": {
+        "delimiter": ";",
+        "decimal_mark": ",",
+        "header_rows": 17,
+        "axis_unit": "cm-1",
+        "signal_type": "absorbance",
+        "layout": {
+          "footer_rows": 8,
+          "column_count": 2,
+          "axis_column": 1,
+          "signal_column": 2
+        }
+      }
+    },
+    "synthetic_xydata_cp1252_accented.csv": {
+      "encoding": "windows-1252",
+      "sha256": "48a980a9307ea749f143d02066d9964f1ebf5287880bb860f14bae918cce8adb",
+      "bytes": 661,
+      "xydata_marker_line": 9,
+      "data_first_line": 10,
+      "data_last_line": 46,
+      "explicit_settings_that_should_work": {
+        "delimiter": ";",
+        "decimal_mark": ",",
+        "header_rows": 9,
+        "axis_unit": "cm-1",
+        "signal_type": "absorbance",
+        "layout": {
+          "footer_rows": 4,
+          "column_count": 2,
+          "axis_column": 1,
+          "signal_column": 2
+        }
+      }
+    },
+    "synthetic_xydata_short_header_numeric_footer.csv": {
+      "encoding": "utf-8",
+      "sha256": "9e80e73a139c6d2c2315d663d4d9ba34eb2654f2d4adf0fdd2c2e5751491a1a8",
+      "bytes": 464,
+      "xydata_marker_line": 4,
+      "data_first_line": 5,
+      "data_last_line": 41,
+      "explicit_settings_that_should_work": {
+        "delimiter": ";",
+        "decimal_mark": ",",
+        "header_rows": 4,
+        "axis_unit": "cm-1",
+        "signal_type": "absorbance",
+        "layout": {
+          "footer_rows": 4,
+          "column_count": 2,
+          "axis_column": 1,
+          "signal_column": 2
+        }
+      }
+    }
+  }
+}
