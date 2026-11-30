@@ -8,6 +8,7 @@ import {saveSession,openSession} from "./ftirSession";
 import type {StoredPin} from "./ftirSession";
 import type {SpectrumSettings as Settings,SpectrumPreview as Preview} from "./ftirComparison";
 
+type Suggestion={settings:Omit<Settings,"axis_unit"|"signal_type"|"header_rows">&{header_rows:number};point_count:number;first_line:number;last_line:number;warnings:string[]};
 type Exact={exact:string;float:number|null};
 type Result={raw_sha256:string;result:{peak_row:number;feature:string;peak_wavenumber_cm_inv:Exact;peak_height:Exact;
   signed_area:Exact;has_negative_residual:boolean;warnings:string[];caveats:string[];row_labels:{peak:number}};
@@ -30,7 +31,8 @@ export default function FtirWorkspace(){
   const [reference,setReference]=useState(["","","",""]),[quantity,setQuantity]=useState("");
   const [ratio,setRatio]=useState<RatioResult|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
-  function reset(){setPreview(null);setResult(null);setRatio(null);setRows(["","","",""]);setReference(["","","",""]);setError("");}
+  const [suggestion,setSuggestion]=useState<Suggestion|null>(null);
+  function reset(){setSuggestion(null);setPreview(null);setResult(null);setRatio(null);setRows(["","","",""]);setReference(["","","",""]);setError("");}
   function change(k:keyof Omit<Settings,"layout">,v:string){setCfg(s=>({...s,[k]:v}));reset();}
   function form(){
     if(!file||Object.values(cfg).some(v=>v==="")||!/^\d+$/.test(cfg.header_rows)) throw Error("Choose a file and declare all import settings.");
@@ -38,6 +40,16 @@ export default function FtirWorkspace(){
   }
   function sourceForm(raw:File,settings:Settings){
     const data=new FormData();data.append("file",raw);data.append("settings",JSON.stringify({...settings,header_rows:Number(settings.header_rows)}));return data;
+  }
+  async function suggest(){
+    if(!file)return;reset();setBusy(true);
+    try{const data=new FormData();data.append("file",file);setSuggestion(await api<Suggestion>("/ftir/suggest","POST",data));}
+    catch(e){setError(errorMessage(e));}finally{setBusy(false);}
+  }
+  function applySuggestion(){
+    if(!suggestion)return;
+    const {header_rows,...settings}=suggestion.settings;
+    setCfg({...settings,header_rows:String(header_rows),axis_unit:"",signal_type:""});reset();
   }
   async function load(){
     reset();setBusy(true);
@@ -101,7 +113,14 @@ export default function FtirWorkspace(){
   return <section className="panel"><h2>FTIR · Experimental band analysis</h2>
     <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text or an explicitly mapped multi-column export. No automatic conversion or chemical assignment.</p>
     <label className="field">Spectrum file<input ref={rawInput} type="file" accept=".csv,.txt,.tsv,.dat" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
-    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
+    <button className="subtle" disabled={busy||!file} onClick={suggest}>Suggest XYDATA file settings</button>
+    {suggestion&&<div className="panel">
+      <strong>Proposed import — {suggestion.point_count} points, physical lines {suggestion.first_line}–{suggestion.last_line}</strong>
+      <p className="hint">{suggestion.settings.encoding} · {suggestion.settings.delimiter==="\t"?"Tab":suggestion.settings.delimiter} separator · decimal {suggestion.settings.decimal_mark} · {suggestion.settings.header_rows} header / {suggestion.settings.layout?.footer_rows??0} footer rows. Review before applying; axis unit and signal remain unset.</p>
+      {suggestion.warnings.map((w,i)=><p className="warning" key={i}>{w}</p>)}
+      <button disabled={busy} onClick={applySuggestion}>Apply proposed settings</button>
+    </div>}
+    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii","windows-1252"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
       <label className="field">Header rows<input type="number" min="0" step="1" value={cfg.header_rows} disabled={busy} onChange={e=>change("header_rows",e.target.value)}/></label>
       {select("axis_unit","Axis unit",["cm-1","um"])}{select("signal_type","Signal",["absorbance","transmittance_fraction","transmittance_percent"])}</div>
     <label><input type="checkbox" checked={!!cfg.layout} disabled={busy} onChange={e=>{

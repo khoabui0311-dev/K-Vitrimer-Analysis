@@ -107,6 +107,35 @@ def test(command, report):
                     data={"settings": json.dumps(cfg), "selection": json.dumps(ratio_request)})
                 assert refusal.status_code == 422
                 assert "changed since preview" in refusal.text
+                # Guided JASCO-style export with single-byte metadata and a footer.
+                ir_raw = "Instrument;Équipement\r\nXYDATA\r\n100;0,1\r\n99;0,7\r\n98;0,1\r\nEND\r\n".encode("cp1252")
+                ir_files = {"file": ("synthetic-ir.csv", ir_raw)}
+                proposed = client.post("/api/ftir/suggest",files=ir_files).raise_for_status().json()
+                assert proposed["settings"]["encoding"]=="windows-1252"
+                assert proposed["settings"]["layout"]["footer_rows"]==1
+                ir_cfg={**proposed["settings"],"axis_unit":"cm-1","signal_type":"absorbance"}
+                ir=client.post("/api/ftir/preview",files=ir_files,data={"settings":json.dumps(ir_cfg)}).raise_for_status().json()
+                assert ir["axis"]==[100,99,98] and ir["physical_lines"]==[3,4,5]
+                assert ir["raw_sha256"]==hashlib.sha256(ir_raw).hexdigest()
+                # Native DMA/DSC workbook through the installed server, not a core mock.
+                from io import BytesIO
+                from openpyxl import Workbook
+                sample=client.get(f"/api/projects/{pid}/samples").raise_for_status().json()[0]["id"]
+                specimen=client.post(f"/api/v2/samples/{sample}/specimens",json={"label":"Synthetic"}).raise_for_status().json()["id"]
+                for technique,method,columns in (
+                    ("DMA","temperature_ramp",{"temperature_c":"1","storage_modulus":"2","loss_modulus":"3"}),
+                    ("DSC","calorimetry",{"temperature_c":"1","heat_flow":"2"})):
+                    mid=client.post(f"/api/v2/specimens/{specimen}/measurements",json={"technique":technique,"method":method}).raise_for_status().json()["id"]
+                    base=f"/api/v2/measurements/{mid}/thermal/workspace"
+                    wb=Workbook();ws=wb.active;ws.title="Heating"
+                    ws.append(["T","Signal","Loss"]);ws.append(["C","MPa","MPa"])
+                    for i in range(10): ws.append([20+i,100-i,10+i])
+                    buffer=BytesIO();wb.save(buffer);workbook_raw=buffer.getvalue()
+                    up=client.post(base+"/files",files={"file":("synthetic.xlsx",workbook_raw)}).raise_for_status().json()
+                    assert up["sha256"]==hashlib.sha256(workbook_raw).hexdigest()
+                    trace=client.post(base+"/trace",json={"file_id":up["file_id"],"columns":columns,"reversal_threshold_c":5,
+                        "layout":{"kind":".xlsx","sheet":"Heating","first_row":3,"last_row":12,"delimiter":",","decimal_mark":"."}}).raise_for_status().json()
+                    assert trace["trace"]["temperature_c"]==list(range(20,30)) and trace["csv_line"]==list(range(3,13))
                 # Re-run the exact TGA max-DTG acceptance on both the portable and
                 # installed executable. The file includes an unmapped time column.
                 masses=[100,100,100,100,100,99,95,70,55,52,51]
@@ -145,7 +174,7 @@ def test(command, report):
                 assert len(projects)==1 and projects[0]["id"]==pid
                 assert len(client.get(f"/api/projects/{pid}/samples").raise_for_status().json())==1
             finally: stop(proc)
-    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact band and height/area ratios, raw SHA and stale-byte refusal","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
+    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact band and height/area ratios, raw SHA and stale-byte refusal","FTIR Windows-1252 XYDATA guided import","DMA and DSC native workbook trace","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
     print("PASS executable/server smoke")
 
 

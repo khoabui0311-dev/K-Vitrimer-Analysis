@@ -45,7 +45,7 @@ DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab"}
 DECIMAL_MARKS = {".": "dot", ",": "comma"}
 AXIS_UNITS = ("cm-1", "um")
 SIGNAL_TYPES = ("absorbance", "transmittance_fraction", "transmittance_percent")
-ENCODINGS = ("utf-8", "utf-8-sig", "ascii")
+ENCODINGS = ("utf-8", "utf-8-sig", "ascii", "windows-1252")
 MIN_POINTS = 2
 
 # Input-size bounds (resource guards checked before decoding/parsing; they are
@@ -262,7 +262,7 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
     for offset, line in enumerate(body):
         line_number = header_rows + offset + 1
         if line.strip() == "":
-            raise FtirImportError(f"line {line_number}: blank line inside data")
+            raise FtirImportError(f"line {line_number}: blank line inside data; if the spectrum has a footer, declare footer rows explicitly")
         if layout is not None and '"' in line:
             raise FtirImportError(f"line {line_number}: quoted fields are not supported in explicit layout")
         cells = line.split(delimiter, width)
@@ -314,6 +314,25 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
                 "decimals but collide as floats; refused")
 
     warnings: list[str] = []
+    if encoding == "windows-1252" and any(b >= 128 for b in raw):
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        else:
+            warnings.append("Bytes also decode as UTF-8; verify the declared Windows-1252 encoding.")
+    if any(_xy_marker(line) for line in header_lines):
+        # A diagnostic, not a uniform-spacing requirement or a row exclusion.
+        counts = [int(m.group(1)) for line in header_lines
+                  if (m := re.fullmatch(r"\s*NPOINTS\s*[,;:=\t ]\s*([0-9]{1,9})\s*", line, re.I))]
+        if len(counts) == 1 and counts[0] != len(points):
+            warnings.append(f"XYDATA NPOINTS declares {counts[0]} points but {len(points)} were read; check header/footer.")
+        if len(points) >= 6:
+            from statistics import median
+            steps = [abs(points[i].axis - points[i-1].axis) for i in range(1, len(points))]
+            typical = median(steps[:-1])
+            if typical > 0 and steps[-1] / typical > 5:
+                warnings.append("Final XYDATA axis step exceeds 5× the median preceding step; check for a numeric footer. No points removed.")
     if signal_type in _NOMINAL_RANGE:
         lo, hi = _NOMINAL_RANGE[signal_type]
         outside = [p.line_number for p, s in zip(points, signal_decimals)
@@ -379,3 +398,71 @@ def verify_ftir_probe(raw: bytes, result: FtirProbeResult) -> bool:
     if not all(isinstance(p, FtirPoint) for p in result.points):
         return False
     return again.as_dict() == recorded
+
+
+def _xy_marker(line: str) -> bool:
+    return bool(re.match(r"^\s*XYDATA(?:\s|[;,:=]|$)", line, re.I))
+
+
+def suggest_xydata_settings(raw: bytes) -> dict:
+    """Propose a two-column XYDATA layout only; never import or assign units."""
+    if not raw or len(raw) > MAX_RAW_BYTES or b"\x00" in raw:
+        raise FtirImportError("Empty, oversized or non-text spectrum.")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        encoding = "utf-8-sig"
+    else:
+        try:
+            raw.decode("utf-8")
+            encoding = "utf-8"
+        except UnicodeDecodeError:
+            encoding = "windows-1252"
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        raise FtirImportError("Cannot suggest a supported text encoding; choose settings manually.") from exc
+    if "\r" in text.replace("\r\n", ""):
+        raise FtirImportError("Bare carriage returns are unsupported.")
+    lines = text.replace("\r\n", "\n").split("\n")
+    while lines and not lines[-1].strip():
+        lines.pop()
+    markers = [i for i, line in enumerate(lines) if _xy_marker(line)]
+    if len(markers) != 1 or markers[0] >= MAX_HEADER_ROWS:
+        raise FtirImportError("No unique XYDATA header found; enter import settings manually.")
+    first = markers[0] + 1
+    candidates = []
+    for delimiter in DELIMITERS:
+        for decimal in DECIMAL_MARKS:
+            if delimiter == decimal:
+                continue
+            pattern = _number_pattern(decimal)
+            n = 0
+            for line in lines[first:]:
+                cells = line.split(delimiter, 2)
+                if len(cells) != 2 or any(not pattern.fullmatch(c.strip()) for c in cells):
+                    break
+                n += 1
+            footer = len(lines) - first - n
+            if not MIN_POINTS <= n <= MAX_DATA_ROWS or footer > MAX_FOOTER_ROWS:
+                continue
+            layout = dict(footer_rows=footer, column_count=2, axis_column=1, signal_column=2)
+            cfg = dict(encoding=encoding, delimiter=delimiter, decimal_mark=decimal, header_rows=first, layout=layout)
+            try:
+                # Probe numeric/axis validity only. These placeholders are never returned.
+                probe = parse_ftir_text(raw, **cfg, axis_unit="cm-1", signal_type="absorbance")
+            except FtirImportError:
+                continue
+            candidates.append((n, cfg, probe))
+    if not candidates:
+        raise FtirImportError("No valid contiguous two-column XYDATA block; enter settings manually.")
+    longest = max(n for n, _, _ in candidates)
+    best = [(cfg, probe) for n, cfg, probe in candidates if n == longest]
+    if len(best) != 1:
+        # Integer-only decimal marks are equivalent, but no silent ambiguity.
+        raise FtirImportError("More than one valid XYDATA layout; specify delimiter and decimal mark manually.")
+    cfg, probe = best[0]
+    warnings = list(probe.warnings)
+    if cfg["layout"]["footer_rows"]:
+        warnings.append("Rows after the first contiguous numeric block are proposed as footer; confirm this does not omit data.")
+    return {"settings": cfg, "point_count": len(probe.points),
+            "first_line": probe.points[0].line_number, "last_line": probe.points[-1].line_number,
+            "warnings": warnings}

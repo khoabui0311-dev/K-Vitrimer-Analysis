@@ -6,7 +6,7 @@ export const MAX_SESSION_RAW=32*1024*1024;
 export const MAX_SESSION_FILE=45*1024*1024;
 const MAX_RAW=16*1024*1024;
 const schema="vitrifit-ftir-session-v1";
-const settingValues={encoding:["utf-8","utf-8-sig","ascii"],delimiter:[",",";","\t"],decimal_mark:[".",","],axis_unit:["cm-1","um"],signal_type:["absorbance","transmittance_fraction","transmittance_percent"]};
+const settingValues={encoding:["utf-8","utf-8-sig","ascii","windows-1252"],delimiter:[",",";","\t"],decimal_mark:[".",","],axis_unit:["cm-1","um"],signal_type:["absorbance","transmittance_fraction","transmittance_percent"]};
 function obj(v:unknown,keys:string[]):Record<string,unknown>{
   if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))throw Error("Invalid FTIR session structure.");
   return v as Record<string,unknown>;

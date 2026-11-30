@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, File, Form, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
-from .ftir_import_probe import MAX_RAW_BYTES, parse_ftir_text
+from .ftir_import_probe import MAX_RAW_BYTES, parse_ftir_text, suggest_xydata_settings
 from .ftir_band_analysis import analyze_probe_band
 from .ftir_band_ratio import band_ratio
 
@@ -25,7 +25,7 @@ class Layout(BaseModel):
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    encoding: Literal["utf-8", "utf-8-sig", "ascii"]
+    encoding: Literal["utf-8", "utf-8-sig", "ascii", "windows-1252"]
     delimiter: Literal[",", ";", "\t"]
     decimal_mark: Literal[".", ","]
     header_rows: StrictInt = Field(ge=0, le=1000)
@@ -74,6 +74,11 @@ def read_source(file, settings):
                 "axis_orientation": probe.axis_orientation,
                 "point_count": len(probe.points), "import_warnings": list(probe.warnings)}
     return raw, probe, evidence
+
+
+@router.post("/suggest")
+def suggest(file: UploadFile = File(...)):
+    return suggest_xydata_settings(file.file.read(MAX_RAW_BYTES + 1))
 
 
 @router.post("/preview")

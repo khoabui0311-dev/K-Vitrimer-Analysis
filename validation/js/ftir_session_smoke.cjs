@@ -51,5 +51,11 @@ const session=s=>new File([JSON.stringify(s)],"session.json");
   }
   const changed=structuredClone(savedMapped);changed.traces[0].settings.layout.footer_rows=1;
   await assert.rejects(openSession(session(changed),preview),/digests/);
+  const legacyEncoding={...cfg,encoding:"windows-1252"};
+  const legacyFile=new File([Buffer.from([0xc9,10,51,44,48,10,50,44,49,10,49,44,48,10])],"encoded.csv");
+  const encodedPin={...pins[0],file:legacyFile,settings:legacyEncoding,preview:await preview(legacyFile,legacyEncoding)};
+  const encodedRestored=await openSession(new File([await saveSession([encodedPin])],"session.json"),preview);
+  assert.deepEqual(encodedRestored[0].settings,legacyEncoding);
+  assert.deepEqual(Buffer.from(await encodedRestored[0].file.arrayBuffer()),Buffer.from(await legacyFile.arrayBuffer()));
   console.log("FTIR session roundtrip, byte/digest, strict schema, overlay guards: PASS");
 })().catch(e=>{console.error(e);process.exitCode=1;});
