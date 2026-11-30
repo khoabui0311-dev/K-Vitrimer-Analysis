@@ -323,3 +323,63 @@ def test_module_imports_only_stdlib_and_cl14_core():
     src = pathlib.Path(mod.__file__).read_text(encoding="utf-8")
     assert "import tga_onset_core" in src
     assert "smooth" not in src.split('"""', 2)[2].replace('"smoothing": "none"', "")
+
+
+# ------------------------------------------------- CL-18B: malformed selectors (QA-CL18 7273976363)
+
+class _AmbiguousTruth:
+    """Array-like whose equality has no single truth value (like a NumPy array)."""
+    __hash__ = None
+
+    def __eq__(self, other):
+        raise ValueError("The truth value of an array with more than one element is ambiguous")
+
+
+MALFORMED = [[], {}, set(), (), None, 1, 1.5, b"C", [[]], {"a": 1}, frozenset(), _AmbiguousTruth()]
+
+
+@pytest.mark.parametrize("bad", MALFORMED, ids=lambda v: type(v).__name__)
+def test_malformed_onset_bounds_is_a_structured_refusal(bad):
+    refused(run(onset_bounds=bad), "onset_bounds_required")
+
+
+@pytest.mark.parametrize("bad", MALFORMED, ids=lambda v: type(v).__name__)
+def test_malformed_inherited_units_are_structured_refusals(bad):
+    refused(run(temperature_unit=bad), "temperature_unit_required")
+    refused(run(mass_unit=bad), "mass_unit_required")
+    two = tga_onset_two_window(T, MASS, GAS, baseline_rows=(0, 11), loss_rows=(12, 15),
+                               temperature_unit=bad, mass_unit="mg")
+    assert two["valid"] is False and two["code"] == "temperature_unit_required"
+    two = tga_onset_two_window(T, MASS, GAS, baseline_rows=(0, 11), loss_rows=(12, 15),
+                               temperature_unit="C", mass_unit=bad)
+    assert two["valid"] is False and two["code"] == "mass_unit_required"
+
+
+def test_required_policy_still_has_no_default_and_valid_selectors_still_work():
+    with pytest.raises(TypeError):
+        tga_onset_at_max_dtg(T, MASS, GAS, baseline_rows=(0, 11), dtg_window_rows=(12, 21),
+                             temperature_unit="C", mass_unit="mg", tie_relative_tolerance="1e-9")
+    refused(run(onset_bounds="whatever"), "onset_bounds_required")
+    assert run(onset_bounds=CX15)["valid"] and run(onset_bounds=CL11V3)["valid"]
+
+
+def test_fraction_outputs_serialise_to_exact_text_only():
+    from fractions import Fraction
+    from vitrifit2.tga_onset_core import to_jsonable
+    import json
+    r = to_jsonable(run())
+    text = json.dumps(r, allow_nan=False)           # strict JSON, no float leaked
+    assert r["onset_temperature_c"] == "75700/213"
+    assert Fraction(r["onset_temperature_c"]) == F(75700, 213)
+    assert not any(isinstance(v, float) for v in _walk(r))
+
+
+def _walk(v):
+    if isinstance(v, dict):
+        for x in v.values():
+            yield from _walk(x)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            yield from _walk(x)
+    else:
+        yield v

@@ -111,7 +111,7 @@ def tga_onset_at_max_dtg(
     to rescale the data.
     """
     try:
-        if onset_bounds not in ONSET_BOUNDS:
+        if not isinstance(onset_bounds, str) or onset_bounds not in ONSET_BOUNDS:
             raise core._Refusal(
                 "onset_bounds_required",
                 f"onset_bounds must be declared as one of {tuple(ONSET_BOUNDS)}, got {onset_bounds!r}",

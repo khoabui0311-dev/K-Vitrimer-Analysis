@@ -147,7 +147,7 @@ def _window(rows: Any, size: int, minimum: int, what: str) -> tuple[int, int]:
 
 
 def _temperatures_c(temperature: Sequence[Any], unit: Any) -> tuple[list[Fraction], dict[str, str]]:
-    if unit not in TEMPERATURE_UNITS:
+    if not isinstance(unit, str) or unit not in TEMPERATURE_UNITS:
         raise _Refusal("temperature_unit_required", f"temperature unit must be declared as one of {TEMPERATURE_UNITS}, got {unit!r}")
     t = _series(temperature, "temperature")
     if unit == "K":
@@ -169,7 +169,7 @@ def _temperatures_c(temperature: Sequence[Any], unit: Any) -> tuple[list[Fractio
 
 
 def _mass(mass: Sequence[Any], unit: Any, percent_reference_mg: Any) -> tuple[list[Fraction], dict[str, str]]:
-    if unit not in MASS_UNITS:
+    if not isinstance(unit, str) or unit not in MASS_UNITS:
         raise _Refusal("mass_unit_required", f"mass unit must be declared as one of {MASS_UNITS}, got {unit!r}")
     y = _series(mass, "mass")
     if any(v < 0 for v in y):
