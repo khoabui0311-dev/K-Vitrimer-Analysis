@@ -87,3 +87,8 @@ def test_full_allowed_point_count():
 def test_extreme_normalization_range_rejected():
     with pytest.raises(ValueError,match="normalization exceeds numerical range"):
         solver.solve_spectrum([0,1,2],[1e-300,1e308,1e-300],10,.01,False)
+
+
+def test_tail_decision_provenance_and_runtime_roundtrip():
+    from validation.spectrum_tail_smoke import main
+    main()

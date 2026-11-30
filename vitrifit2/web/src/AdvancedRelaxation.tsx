@@ -20,6 +20,8 @@ type TTS = Base & {schema:"v2-tts-1"; settings:{normalization:string; reference_
   reference_tau_s:number; shift_method:string; overlap_method:string};
   curves:TTSCurve[]; overlaps:Pair[]};
 type Spectrum = Base & {schema:"v2-spectrum-1"; settings:{alpha:number;modes:number;subtract_tail:boolean;solver?:string};
+  tail_provenance?:{status:"disabled"|"ignored_above_90_percent"|"applied_heuristic"; point_count:number;
+    measured_fraction_of_first:number; applied_fraction_of_first:number; heuristic_limit_fraction:number; slow_modal_weight_fraction:number|null};
   solver_diagnostics?:{solver:string;relative_kkt_violation:number;kkt_tolerance:number;objective_normalized:number};
   tau_s:number[]; modal_weights_mpa:number[]; within_observed_time_window:boolean[];
   time_s:number[]; observed_mpa:number[]; reconstructed_mpa:number[]; residual_mpa:number[];
@@ -78,8 +80,14 @@ function SpectrumResult({r}:{r:Spectrum}) {
   return <>
     <div className="stats"><div><strong>{pct(r.relative_rmse)}</strong><small>RMSE / first observed modulus</small></div>
       <div><strong>{fmt(r.weighted_geometric_tau_s)} s</strong><small>Modal-weighted geometric τ</small></div>
-      <div><strong>{fmt(r.estimated_plateau_mpa)} MPa</strong><small>Estimated tail offset</small></div></div>
+      <div><strong>{fmt(r.estimated_plateau_mpa)} MPa</strong><small>Applied heuristic tail offset</small></div></div>
     <p className="hint">α = {r.settings.alpha}; {r.settings.modes} bins; tail subtraction: {r.settings.subtract_tail?"heuristic enabled":"off"}.</p>
+    {r.tail_provenance?<div>
+      <p className="hint">Mean of the last {r.tail_provenance.point_count} retained points: {pct(r.tail_provenance.measured_fraction_of_first)} of first measured modulus. Applied offset: {pct(r.tail_provenance.applied_fraction_of_first)}.</p>
+      <p className={r.tail_provenance.status==="ignored_above_90_percent"?"warning":"hint"}>{r.tail_provenance.status==="ignored_above_90_percent"?"Strong residual modulus: the requested tail heuristic was ignored because the measured tail exceeds 90% of the first modulus. Slow decaying modes may be representing a persistent plateau.":r.tail_provenance.status==="disabled"?"Tail subtraction disabled; zero offset is a modeling choice.":"Tail heuristic applied; the measured tail is not necessarily an equilibrium plateau."}</p>
+      <p className="hint">Modal weight at τ beyond the last observed time: {pct(r.tail_provenance.slow_modal_weight_fraction)} (not viscosity fraction).</p>
+    </div>:<p className="hint">Historical session: tail decision diagnostics were not recorded. Create a new spectrum for these diagnostics.</p>}
+    <p className="warning">A zero applied offset does not establish complete relaxation or finite zero-shear viscosity. Do not infer Tv from this spectrum.</p>
     {r.solver_diagnostics?<p className="hint">Solver: augmented nonnegative least squares · relative numerical optimality violation {fmt(r.solver_diagnostics.relative_kkt_violation)} (limit {fmt(r.solver_diagnostics.kkt_tolerance)}). This checks optimization, not physical model validity.</p>:<p className="hint">Historical saved spectrum (legacy solver; numerical optimality diagnostics were not recorded). Reopen without recalculating, or save a new analysis to compare.</p>}
     <h3>Discrete relaxation spectrum</h3>
     {plot([{x:r.tau_s,y:r.modal_weights_mpa,type:"bar",name:"Modal weights",
@@ -190,7 +198,8 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
         <ul className="hint">{session.report.limitations.map(v=><li key={v}>{v}</li>)}</ul>
         <div className="controls"><button className="subtle" onClick={download}>Download full JSON</button>
           <a href={"/api/advanced-relaxation/"+session.id+"/csv?section=points"} download>Measured points CSV</a>
-          <a href={"/api/advanced-relaxation/"+session.id+"/csv?section="+(session.kind==="tts"?"overlap":"weights")} download>{session.kind==="tts"?"Overlap CSV":"Modal weights CSV"}</a></div>
+          <a href={"/api/advanced-relaxation/"+session.id+"/csv?section="+(session.kind==="tts"?"overlap":"weights")} download>{session.kind==="tts"?"Overlap CSV":"Modal weights CSV"}</a>
+          {session.kind==="spectrum"&&<a href={"/api/advanced-relaxation/"+session.id+"/csv?section=diagnostics"} download>Tail diagnostics CSV</a>}</div>
       </>}
     </section>
   </div>;

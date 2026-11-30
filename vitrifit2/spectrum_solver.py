@@ -72,9 +72,21 @@ def solve_spectrum(t, g, modes, alpha, subtract_tail):
             raise ValueError("Spectrum normalization exceeds numerical range")
         # Same tail heuristic as legacy: mean of final 5%, ignored above 90%
         # of the first observation. Form the mean in normalized units.
-        tail_fraction = float(np.mean(normalized[-max(1, len(g)//20):])) if subtract_tail else 0.
-        if tail_fraction > .9:
-            tail_fraction = 0.
+        tail_count = max(1, len(g)//20)
+        # Divide before summing to avoid overflow in the finite mean.
+        measured_tail_fraction = float(np.mean(normalized[-tail_count:]))
+        if not math.isfinite(measured_tail_fraction):
+            measured_tail_fraction = float(np.sum(normalized[-tail_count:] / tail_count))
+        if not math.isfinite(measured_tail_fraction):
+            raise ValueError("Spectrum tail diagnostic exceeds numerical range")
+        if not subtract_tail:
+            tail_status = "disabled"
+        elif measured_tail_fraction > .9:
+            tail_status = "ignored_above_90_percent"
+        else:
+            tail_status = "applied_heuristic"
+        # Keep the existing estimator and threshold; expose its decision.
+        tail_fraction = measured_tail_fraction if tail_status == "applied_heuristic" else 0.
         amplitude = float(g[0]) * (1. - tail_fraction)
         plateau = float(g[0]) * tail_fraction
         target = (normalized - tail_fraction) / (1. - tail_fraction)
@@ -95,4 +107,8 @@ def solve_spectrum(t, g, modes, alpha, subtract_tail):
         raise ValueError("Spectrum reconstruction exceeds numerical range")
     return {"tau_s": tau, "weights": weights_mpa, "reconstruction": reconstruction,
             "estimated_plateau": plateau, "relative_rmse": relative_rmse,
-            "diagnostics": diagnostics}
+            "diagnostics": diagnostics,
+            "tail_provenance": {"status": tail_status, "point_count": tail_count,
+                                "measured_fraction_of_first": measured_tail_fraction,
+                                "applied_fraction_of_first": tail_fraction,
+                                "heuristic_limit_fraction": .9}}

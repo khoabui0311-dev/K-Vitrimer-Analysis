@@ -82,3 +82,21 @@ CSV tables. SQLite backups include both sessions and source associations.
 This is an additive prototype, not a replacement for v1 or its publication
 figure formats. Publication-quality export and master-curve spectrum
 inversion require further validation.
+
+### Tail-decision provenance (CX-28)
+
+New saved spectra record the mean of the final max(1, floor(n/20)) retained
+observations as a fraction of the first retained modulus, the number of those
+points, the actual applied fraction, and the heuristic decision. A requested
+tail offset strictly above 90% is **ignored** by the existing estimator; the
+spectrum then assigns the residual response to decaying modes. At 90% the
+heuristic is applied. Disabled subtraction is a separate decision. Neither a
+zero offset nor a good reconstruction establishes zero equilibrium modulus.
+The fraction of modal weight in bins beyond the last observed elapsed time
+is descriptive, not an integral-viscosity fraction. No inference of viscosity
+or Tv is implemented. Existing numerical fit convention is retained.
+
+The saved JSON and new Tail diagnostics CSV expose the recorded decision.
+Historical sessions lacking these fields remain readable, explicitly report
+that provenance was not recorded, and are not recalculated or modified.
+Run `python -m validation.spectrum_tail_smoke` for synthetic checks.

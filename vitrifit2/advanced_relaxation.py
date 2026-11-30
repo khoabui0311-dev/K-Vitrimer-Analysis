@@ -221,6 +221,8 @@ def build_spectrum(store, run_id, modes=50, alpha=0.1, subtract_tail=False):
                                "method": "nonnegative ridge on discrete exponential weights",
                                "solver": SOLVER_ID},
                   "solver_diagnostics": solved["diagnostics"],
+                  "tail_provenance": {**solved["tail_provenance"],
+                                      "slow_modal_weight_fraction": float(np.sum(weights[tau > t.max()]/total)) if total > 0 else None},
                   "tau_s": tau, "modal_weights_mpa": weights, "time_s": t,
                   "observed_mpa": g, "reconstructed_mpa": reconstruction,
                   "retained_row_indices": indices, "residual_mpa": residual,
@@ -232,6 +234,7 @@ def build_spectrum(store, run_id, modes=50, alpha=0.1, subtract_tail=False):
                   "limitations": ["Discrete modal weights (MPa), not density per log-time bin.",
                                   "Regularized inverse problem; peaks and out-of-window bins are not proof of distinct molecular processes.",
                                   "Tail subtraction, if selected, is a heuristic, not proof of equilibrium; alpha and grid choice influence the distribution.",
+                                  "A zero applied tail offset is not evidence of zero equilibrium modulus. This spectrum and its geometric mean do not establish finite zero-shear viscosity or Tv.",
                                   "Ridge uses the unscaled observation-count loss; identical alpha is not directly comparable across unequal sampling density or point count.",
                                   "Uses measured absolute modulus and original elapsed time, independent of the saved fit parameters."]})
 
@@ -256,6 +259,18 @@ def advanced_csv(session, section):
     elif session["kind"] == "spectrum" and section == "weights":
         writer.writerow(["tau_s", "modal_weight_mpa", "within_observed_time_window"])
         writer.writerows(zip(report["tau_s"], report["modal_weights_mpa"], report["within_observed_time_window"]))
+    elif session["kind"] == "spectrum" and section == "diagnostics":
+        writer.writerow(["metric", "value"])
+        provenance = report.get("tail_provenance")
+        if provenance is None:
+            writer.writerow(["status", "not_recorded_in_historical_session"])
+        else:
+            for key in ("status", "point_count", "measured_fraction_of_first",
+                        "applied_fraction_of_first", "heuristic_limit_fraction",
+                        "slow_modal_weight_fraction"):
+                writer.writerow([key, provenance[key]])
+        writer.writerow(["estimated_plateau_mpa", report["estimated_plateau_mpa"]])
+        writer.writerow(["interpretation", "Applied offset is not proof of equilibrium modulus or finite viscosity"])
     elif session["kind"] == "spectrum" and section == "points":
         writer.writerow(["raw_row_index", "time_s", "observed_mpa", "reconstructed_mpa", "residual_mpa"])
         writer.writerows(zip(report["retained_row_indices"], report["time_s"], report["observed_mpa"], report["reconstructed_mpa"], report["residual_mpa"]))
