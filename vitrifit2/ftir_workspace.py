@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from .ftir_import_probe import MAX_RAW_BYTES, parse_ftir_text
 from .ftir_band_analysis import analyze_probe_band
+from .ftir_band_ratio import band_ratio
 
 router = APIRouter(prefix="/api/ftir", tags=["FTIR experimental"])
 
@@ -30,6 +31,21 @@ class BandSettings(BaseModel):
     anchors: list[StrictInt] = Field(min_length=2, max_length=2)
     band: list[StrictInt] = Field(min_length=2, max_length=2)
     relative_tolerance: str = Field(min_length=1, max_length=64)
+
+
+class BandRange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    anchors: list[StrictInt] = Field(min_length=2, max_length=2)
+    band: list[StrictInt] = Field(min_length=2, max_length=2)
+
+
+class RatioSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    target: BandRange
+    reference: BandRange
+    relative_tolerance: str = Field(min_length=1, max_length=64)
+    quantity: Literal["height", "area"]
 
 
 def read_source(file, settings):
@@ -71,3 +87,27 @@ def band(file: UploadFile = File(...), settings: str = Form(...), selection: str
                                 relative_tolerance=chosen.relative_tolerance)
     return {**evidence, "selection": chosen.model_dump(), "result": result,
             "band_physical_lines": [p.line_number for p in probe.points[chosen.band[0]:chosen.band[1]+1]]}
+
+@router.post("/ratio")
+def ratio(file: UploadFile = File(...), settings: str = Form(...), selection: str = Form(...)):
+    """Reparse the original bytes; ratios never use caller-supplied band results."""
+    try:
+        chosen = RatioSettings.model_validate_json(selection)
+    except ValidationError:
+        raise ValueError("Specify bound token, two band ranges, tolerance and quantity") from None
+    _, probe, evidence = read_source(file, settings)
+    if chosen.source_token != evidence["source_token"]:
+        raise ValueError("Source/settings changed since preview; reload before analysis")
+    result = band_ratio(
+        [p.axis_decimal for p in probe.points], [p.signal_decimal for p in probe.points],
+        target=chosen.target.model_dump(), reference=chosen.reference.model_dump(),
+        signal_type=probe.settings["signal_type"], axis_unit=probe.settings["axis_unit"],
+        relative_tolerance=chosen.relative_tolerance, quantity=chosen.quantity)
+    lines = {}
+    for name, spec in (("target", chosen.target), ("reference", chosen.reference)):
+        lines[name] = {
+            "peak": probe.points[result[name]["peak_row"]].line_number,
+            "anchors": [probe.points[i].line_number for i in spec.anchors],
+            "band": [probe.points[i].line_number for i in range(spec.band[0], spec.band[1] + 1)],
+        }
+    return {**evidence, "selection": chosen.model_dump(), "result": result, "physical_lines": lines}

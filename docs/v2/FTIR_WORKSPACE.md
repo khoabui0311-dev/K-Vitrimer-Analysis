@@ -38,3 +38,29 @@ Validation:
   CHROMIUM_EXECUTABLE if needed.
 - Later: library attachment/versioning, overlay, CL-24 band ratio/conversion
   and publication exports require separate integration and validation.
+
+## CX-34: comparison and internal reference
+
+- Load each spectrum with explicit settings, then pin it to the session
+  comparison (up to 8 traces / 80,000 total display points). Each keeps
+  its own source token, SHA-256, original row order and physical lines.
+  Different grids may be displayed together without interpolation; different
+  axis or signal units are refused. No automatic normalization or smoothing.
+- Export display-point CSV (binary64 values; **not raw bytes**) and separate
+  provenance JSON. The overlay uses a black-on-white SVG vector line plot;
+  use the camera icon to export. This is a display figure, not an integration
+  into the legacy publication composer. Pinned traces are temporary, not
+  durable sample-library records.
+- For absorbance wavenumber data, select target anchors/band as usual, then
+  choose non-overlapping reference anchors/band and height or signed-area
+  ratio. The server reparses the original upload and binds the selection
+  to its token, using unchanged CL-24 ratio core d0bfd5e. Exact JSON includes
+  both quantities and peak physical lines. No automatic chemical assignment,
+  conversion time-series UI, transmittance conversion or stability claim.
+- Synthetic gates: `python -m validation.ftir_comparison_smoke` (8 exact
+  analyses and 11 refusals), existing FTIR smoke (18 successes/76 refusals),
+  TypeScript + Vite and JS helper smoke. Optional real-browser test:
+  `python -m validation.ftir_comparison_browser` (requires Chromium/Playwright).
+  For the helper smoke, compile `vitrifit2/web/src/ftirComparison.ts` to
+  CommonJS in a temporary directory and pass that JS file to
+  `node validation/js/ftir_comparison_smoke.cjs <compiled-file>`.
