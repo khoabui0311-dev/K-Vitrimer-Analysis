@@ -1,6 +1,7 @@
 """Test the actual bundled server from a foreign cwd with no Python/Node on child PATH."""
 import argparse
 import json
+import ntpath
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,20 @@ import tempfile
 import time
 
 import httpx
+
+
+def child_environment(source, windows):
+    """Strip developer runtime variables; Windows keys are case-insensitive."""
+    omit = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "VITRIFIT2_DATA_DIR"}
+    if windows:
+        omit.add("PATH")
+    env = {k: v for k, v in source.items() if k.upper() not in omit}
+    if windows:
+        win = next((v for k, v in source.items() if k.upper() == "SYSTEMROOT"), None)
+        if not win:
+            raise RuntimeError("Windows SystemRoot is required for the clean-PATH gate")
+        env["PATH"] = ";".join((ntpath.join(win, "System32"), win))
+    return env
 
 
 def test(command, report):
@@ -24,12 +39,7 @@ def test(command, report):
         work=root/"unrelated cwd"
         work.mkdir()
         log=root/"server.log"
-        env=os.environ.copy()
-        for key in ("PYTHONPATH","PYTHONHOME","VIRTUAL_ENV"):
-            env.pop(key,None)
-        if os.name=="nt":
-            win=env["SystemRoot"]
-            env["PATH"]=os.pathsep.join([str(Path(win)/"System32"),win])
+        env=child_environment(os.environ, os.name=="nt")
         env["VITRIFIT2_DATA_DIR"]=str(root/"must-not-be-used")
         def launch():
             with log.open("ab") as out:
@@ -44,7 +54,7 @@ def test(command, report):
                     if r.status_code==200 and r.json().get("application")=="VitriFit 2.0": return
                 except httpx.HTTPError: pass
                 time.sleep(.25)
-            raise RuntimeError("server timeout")
+            raise RuntimeError(f"server timeout: {log.read_text(errors='replace')[-6000:]}")
         def stop(proc):
             if proc.poll() is None:
                 proc.terminate()
