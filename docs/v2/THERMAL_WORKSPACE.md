@@ -160,3 +160,14 @@ preview page preserves selections. Column examples are taken from visible
 rows inside the selected interval (not inferred headers or units).
 The CL-37 real Chromium gate is integrated in browser CI, including a
 regression check for page navigation and explicit mapping.
+
+## CX-47: saved-window exports and source context
+Preview around selected start shows up to six preceding physical rows and
+the beginning of the data interval. Column options include read-only examples
+from source rows before start; no header, unit or mapping is inferred.
+Export saved observations CSV uses the immutable analysis's native point
+order, exact round-trip binary64 text (including -0), record ID, source hash,
+zero-based observation index and one-based source physical row. DMA moduli
+are in Pa; DSC heat flow retains the declared unit. It is not a raw file
+export, and figure units/scales cannot affect it. DSC also exports SVG
+through the plot toolbar.

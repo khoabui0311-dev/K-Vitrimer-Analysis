@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import Plot from "react-plotly.js";
 import {errorMessage} from "./api";
 import {thermalRequest} from "./thermalRoutes";
+import {thermalSavedCsv} from "./thermalExport";
 import {DMA_UNITS,DmaUnit,DmaScale,modulusDisplay} from "./dmaFigure";
 import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,reusableUpload,verdictFor,configFromRecord,keepParent,saveBody} from "./thermalBinding";
 
@@ -213,9 +214,23 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     ?[{x:xs,y:trace.trace.storage_modulus,name:"E′ (raw column)",type:"scattergl",mode:"markers",marker:{size:3}},
       {x:xs,y:trace.trace.loss_modulus,name:"E″ (raw column)",type:"scattergl",mode:"markers",marker:{size:3}}]
     :[{x:xs,y:trace.trace.heat_flow,name:"Heat flow (raw column)",type:"scattergl",mode:"markers",marker:{size:3}}];
+  function downloadSavedCsv(){
+    if(!active)return;
+    try{
+      const url=URL.createObjectURL(new Blob([thermalSavedCsv(active)],{type:"text/csv;charset=utf-8"}));
+      const a=document.createElement("a");a.href=url;a.download="vitrifit-thermal-"+active.analysis_id+".csv";a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){setError(errorMessage(e));}
+  }
+  function columnExample(i:number){
+    if(!table)return "";
+    const header=first?table.preview.filter(r=>r.row<Number(first)&&r.cells[i]?.trim()).slice(-2).map(r=>"row "+r.row+": "+r.cells[i]).join(" / "):"";
+    const data=table.preview.filter(r=>(!first||r.row>=Number(first))&&(!last||r.row<=Number(last))).map(r=>r.cells[i]).filter(Boolean).slice(0,3).join(" / ");
+    return [header? "Above start: "+header:"",data?"Visible: "+data:""].filter(Boolean).join(" · ").slice(0,140);
+  }
   const columnField=(key:keyof typeof cols,label:string)=><label className="field">{label}{guided?" number":""}
     {guided&&table?<select value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}>
-      <option value="">Choose column</option>{Array.from({length:table.column_count},(_,i)=><option key={i} value={String(i+1)}>Column {i+1} · {table.preview.filter(r=>(!first||r.row>=Number(first))&&(!last||r.row<=Number(last))).map(r=>r.cells[i]).filter(Boolean).slice(0,3).join(" / ").slice(0,100)}</option>)}
+      <option value="">Choose column</option>{Array.from({length:table.column_count},(_,i)=><option key={i} value={String(i+1)}>Column {i+1}{columnExample(i)?" · "+columnExample(i):""}</option>)}
     </select>:<input value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}/>}</label>;
   const r=active?.results;
   const storageFigure=dma&&r?modulusDisplay(r.storage_modulus_pa,figureUnit,figureScale):null;
@@ -250,6 +265,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         <div className="controls">
           <button className="subtle" disabled={busy||!uploaded} onClick={()=>inspectRows("1")}>Preview first rows</button>
           <button className="subtle" disabled={busy||!uploaded} onClick={()=>inspectRows(String(Math.max(1,table.last_row-11)))}>Preview last rows</button>
+          <button className="subtle" disabled={busy||!uploaded||!first||!Number.isInteger(Number(first))||Number(first)<1||Number(first)>table.last_row} onClick={()=>inspectRows(String(Math.max(1,Number(first)-6)))}>Preview around selected start</button>
           <button className="subtle" disabled={busy||!uploaded||shownFrom<=1} onClick={()=>inspectRows(String(Math.max(1,shownFrom-12)))}>Previous 12 rows</button>
           <button className="subtle" disabled={busy||!uploaded||shownFrom+12>table.last_row} onClick={()=>inspectRows(String(shownFrom+12))}>Next 12 rows</button>
         </div><p className="hint">Selected data interval: {first||"start not chosen"} – {last||"end not chosen"}. Preview navigation does not change the selected rows, columns or units.</p>
@@ -259,7 +275,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     </div>}
     {(!guided||info||bound?.layout)&&<><h3>Step 2 · Confirm data columns and plot</h3>
     <div className="controls">
-      {guided&&<p className="hint">Map using one-based column numbers. Dropdown examples come from visible selected rows; check the original header for units. The temperature column must be in °C.</p>}
+      {guided&&<p className="hint">Map using one-based column numbers. Dropdown examples show visible source rows above the selected start and inside the data interval. These are not inferred headers or units. The temperature column must be in °C.</p>}
       {columnField("temperature_c","Temperature column")}
       {columnField("a",dma?"E′ column":"Heat-flow column")}
       {dma&&columnField("b","E″ column")}
@@ -356,10 +372,11 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         <Plot data={[{x:r.temperature_c,y:r.heat_flow,name:"Heat flow",type:"scatter",mode:"lines"}] as any}
           layout={{autosize:true,margin:{l:75,r:20,t:20,b:65},xaxis:{title:{text:"Temperature (°C)"}},
             yaxis:{title:{text:"Heat flow ("+r.heat_flow_unit+")"}}} as any}
-          useResizeHandler style={{width:"100%",height:340}} config={{responsive:true,displaylogo:false}}/>
+          useResizeHandler style={{width:"100%",height:340}} config={{responsive:true,displaylogo:false,toImageButtonOptions:{format:"svg",filename:"vitrifit-dsc-"+active.analysis_id,width:1200,height:800,scale:1}}}/>
       </>}
       <p className="warning">{String(r.warning)}</p>
-      <div className="controls"><button className="subtle" disabled={busy} onClick={verify}>Verify against original file</button>
+      <p className="hint">CSV exports the saved window in file order with source row and SHA-256. DMA is in Pa (tan δ dimensionless); DSC retains its declared heat-flow unit. Figure display settings never affect CSV.</p>
+      <div className="controls"><button className="subtle" disabled={busy} onClick={downloadSavedCsv}>Export saved observations CSV</button><button className="subtle" disabled={busy} onClick={verify}>Verify against original file</button>
         <button className="subtle" disabled={busy||technique!==(active.method==="temperature_ramp"?"DMA":"DSC")} onClick={()=>reanalyzeFrom(active)}>Start a revision from this record</button></div>
       {verdictFor(verdict,active.analysis_id)&&<p className="hint">{verdictFor(verdict,active.analysis_id)}</p>}
     </div>}
