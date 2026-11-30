@@ -40,28 +40,53 @@ in another terminal, and open http://127.0.0.1:5173.
   Override with VITRIFIT2_DATA_DIR if needed.
 - Use the **Download complete local-library backup** link in the Library tab.
   The resulting ZIP contains vitrifit.sqlite3, raw_blobs/<SHA256> and manifest.json.
-- To restore a backup: stop both v1 and v2 local services, make a separate
-  copy of the existing target directory, then extract the ZIP into the target
-  directory. Start the app again and verify the project and experiment list.
+- Before restoring, use **Verify backup integrity (optional)** in Sample
+  Profile, select the ZIP and click **Verify ZIP**. This read-only check
+  validates the archive structure, referenced raw-file hashes and SQLite
+  integrity; it does not restore anything. A failed verification is a stop
+  condition, not permission to repair or ignore a corrupt file.
+- Manual recovery (no restore wizard): stop the local services, preserve
+  the original workspace unchanged, and extract the *verified, unchanged* ZIP
+  into a **new, empty** recovery directory. Never extract over an existing
+  workspace or merge two databases. Set VITRIFIT2_DATA_DIR to the recovery
+  directory before starting v2. Check projects, original files, saved
+  analyses, revisions and figure exports before adopting the recovery copy.
+  To return to the original workspace, stop v2 and restore its previous
+  VITRIFIT2_DATA_DIR setting.
+- The library ZIP covers persistent library records and their raw blobs;
+  it is not a backup of all transient UI state. For FTIR, separately use
+  **Save FTIR session** (pinned original bytes and settings), retain the
+  raw input files and **Download exact result JSON**. Reopening the session
+  reparses the spectra; analysis selections and results are not restored.
+  For TGA, retain the original input and **Download exact result JSON**;
+  TGA is currently stateless, not a stored library analysis.
+- Do not share backup ZIPs or FTIR sessions publicly: they contain raw
+  data. Integrity verification does not authenticate or encrypt them.
 - Keep independent offline backups, especially before upgrading the software.
 - Editing a curve produces masks and revisions, never destructive changes to
   the original uploaded file. A new edit flags earlier fitting runs as stale.
 - Inputs are subject to current parser limitations: CSV/TXT/XLS/XLSX, wide
   relaxation time/modulus data (canonical seconds/MPa/°C). Genuine legacy BIFF XLS
-  workbooks are supported with xlrd; renamed/invalid XLS files are rejected. DMA, DSC and tensile import are not yet available in v2.
+  workbooks are supported with xlrd; renamed/invalid XLS files are rejected.
+  The Sample Profile and guided DMA/DSC workspaces have their own explicit
+  import settings and file/row-selection limitations. Do not assume every
+  modality handles the same formats.
 
 ## Current feature status
 
-Implemented on branch: projects/samples/experiments, immutable uploaded files,
-import preview with warnings, native XLS support, independent curve trimming, undo/redo, auto trim proposal, revision-pinned
-Maxwell/KWW/Prony fitting, saved runs, fixed-temperature & kinetic comparisons,
-per-sample kinetic windows, style presets, saved figure-project records, and
-local database backup.
+Implemented on the current Preview 50 runtime: persistent projects,
+samples, specimens, immutable uploads and revision-pinned relaxation fits;
+saved comparisons, presets and Figure Studio compositions/templates;
+saved guided DMA/DSC window analyses, actuation/stability reports, legacy
+thermal and tensile workflows; separate FTIR and TGA candidate workspaces.
+A Windows installer preview is available through the branch CI, subject
+to the exact artifact's test results.
 
-Still incomplete: browser UI acceptance testing with real instrument files,
-publication render parity in the new UI, image-diff regression specimens,
-multi-panel export, fitting uncertainty expansion, desktop installer packaging,
-and additional DMA/DSC/tensile modules.
+Still incomplete: representative instrument-file acceptance, full v1
+publication parity, a safe guided-thermal adapter for Figure Studio
+(legacy analysis IDs and guided-window records must remain distinct),
+integrated FTIR/TGA persistence and a restore wizard. See
+[CX-51 backup and publication acceptance](CX51_BACKUP_ACCEPTANCE.md).
 
 Do not replace v1 for production publication work until the parity matrix
 in PUBLICATION_PARITY.md is checked.
