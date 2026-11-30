@@ -273,6 +273,8 @@ def _draw(ax,panel,sources,style):
     if kind in MATERIAL_KINDS:
         selected,data=sources
         names=_labels(selected,temperatures=False)
+        names=[f"{name} · {src['window']['direction']}" if "workspace_analysis_id" in src else name
+               for name,src in zip(names,selected)]
         for i,(x,y,label) in enumerate(zip(data["xs"],data["ys"],names)):
             _series(ax,x,y,label,i,style)
         ax.set_xlabel(data["xlabel"]); ax.set_ylabel(data["ylabel"])

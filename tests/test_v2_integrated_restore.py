@@ -23,7 +23,7 @@ from vitrifit2.actuation_stability import (
 )
 from vitrifit2.backup_verify import verify_backup_bytes
 from vitrifit2.figure_composer import render_composition
-from vitrifit2.material_publication import list_material_sources, load_material_source
+from vitrifit2.material_publication import WORKSPACE_SOURCE_PREFIX, list_material_sources, load_material_source
 from vitrifit2.persistence import VitriFitStore
 from vitrifit2.science import fit_saved_curve
 from fastapi.testclient import TestClient
@@ -163,12 +163,25 @@ class IntegratedRestoreTest(unittest.TestCase):
                 **stability_draft)
             self.assertAlmostEqual(stability["entries"][1]["retention_pct"], 50.0)
 
-            # Current publication adapter intentionally only lists legacy analyses.
-            # Do not silently reinterpret guided-window IDs or conflate definitions.
+            # Legacy matrix catalog remains unchanged. Bare guided IDs cannot
+            # be reinterpreted as legacy IDs; the composer uses tagged references.
             self.assertEqual([r["analysis_id"] for r in list_material_sources(source)], [legacy_id])
             for unavailable in (thermal, first, child, guided_dsc):
                 with self.assertRaises(KeyError):
                     load_material_source(source, unavailable["analysis_id"])
+
+            guided_catalog = list_material_sources(source, include_workspace=True)
+            guided_ids = [WORKSPACE_SOURCE_PREFIX + v["analysis_id"] for v in (thermal, first, child, guided_dsc)]
+            self.assertEqual({r["analysis_id"] for r in guided_catalog}, {legacy_id, *guided_ids})
+            guided_design = {"columns": 2, "panels": [
+                {"kind": "dma_storage", "measurement_analysis_ids": [guided_ids[2]]},
+                {"kind": "dsc_heat_flow", "measurement_analysis_ids": [guided_ids[3]]}],
+                "style": {"pub_relfont_family": "DejaVu Sans"}}
+            guided_png, _, guided_frozen, guided_provenance = render_composition(source, guided_design)
+            guided_figure = source.save_figure_composition("Pinned guided windows", guided_frozen, guided_provenance)
+            self.assertEqual(guided_provenance["panels"][0]["sources"][0]["physical_rows"], list(range(15,96)))
+            self.assertEqual(guided_provenance["panels"][0]["sources"][0]["parent_id"], first["analysis_id"])
+            self.assertEqual(guided_provenance["panels"][1]["sources"][0]["config"]["layout"]["sheet"], "Heating")
 
             # Real saved relaxation fits, comparison, notes and publication layout.
             times = np.geomspace(.02, 200, 80)
@@ -252,6 +265,11 @@ class IntegratedRestoreTest(unittest.TestCase):
             self.assertEqual(restored.get_analysis(fit_id), fit)
             self.assertEqual(restored.get_curve_revision(curve_id, revision), source.get_curve_revision(curve_id, revision))
             self.assertEqual(restored.get_figure_composition(saved_figure["id"]), saved_figure)
+            self.assertEqual(restored.get_figure_composition(guided_figure["id"]), guided_figure)
+            again_png, _, _, again_provenance = render_composition(restored, guided_figure["design"])
+            self.assertEqual(again_provenance, guided_provenance)
+            with Image.open(io.BytesIO(guided_png)) as a, Image.open(io.BytesIO(again_png)) as b:
+                np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
             restored_png, _, _, restored_provenance = render_composition(restored, saved_figure["design"])
             self.assertEqual(restored_provenance, provenance)
             with Image.open(io.BytesIO(png)) as a, Image.open(io.BytesIO(restored_png)) as b:
@@ -263,11 +281,19 @@ class IntegratedRestoreTest(unittest.TestCase):
                     self.assertEqual(saved_export.status_code, 200, saved_export.text[:200])
                     with Image.open(io.BytesIO(png)) as a, Image.open(io.BytesIO(saved_export.content)) as b:
                         np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
+                    guided_export = client.get("/api/figure-compositions/"+guided_figure["id"]+"/export?fmt=png")
+                    self.assertEqual(guided_export.status_code, 200)
+                    with Image.open(io.BytesIO(guided_png)) as a, Image.open(io.BytesIO(guided_export.content)) as b:
+                        np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
             finally:
                 app.dependency_overrides.clear()
                 app.dependency_overrides.update(old_overrides)
             with restored._db() as db:
                 self.assertEqual(list(db.execute("PRAGMA foreign_key_check")), [])
+                self.assertEqual({r[0] for r in db.execute(
+                    "SELECT analysis_id FROM figure_composition_thermal_windows WHERE figure_id=?",
+                    (guided_figure["id"],))}, {child["analysis_id"], guided_dsc["analysis_id"]})
+                self.assertEqual(db.execute("SELECT count(*) FROM figure_composition_measurements").fetchone()[0], 1)
             self.assertEqual(verify_backup_bytes(restored.export_backup_bytes())["status"], "verified")
 
             # Corrupt only a synthetic restored raw blob; all dependent reads must fail closed.
@@ -288,6 +314,8 @@ class IntegratedRestoreTest(unittest.TestCase):
                 with self.assertRaises(IOError):
                     get_thermal_workspace_analysis(restored, saved["analysis_id"])
             self.assertEqual(get_thermal_workspace_analysis(restored,guided_dsc["analysis_id"]),guided_dsc)
+            with self.assertRaises(IOError):
+                render_composition(restored, guided_figure["design"])
             # Original source is untouched by restoring/corrupting the independent copy.
             self.assertEqual(get_measurement_file(source,dma_file["file_id"]), dma_raw)
             self.assertEqual(verify_backup_bytes(source.export_backup_bytes())["status"],"verified")

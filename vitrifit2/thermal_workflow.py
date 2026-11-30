@@ -116,6 +116,11 @@ def _ensure_workspace_schema(store):
             results_json TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS figure_composition_thermal_windows (
+            figure_id TEXT NOT NULL REFERENCES figure_compositions(id),
+            analysis_id TEXT NOT NULL REFERENCES v2_thermal_workspace_analyses(id),
+            PRIMARY KEY(figure_id, analysis_id)
+        );
         CREATE INDEX IF NOT EXISTS idx_v2_thermal_ws_measurement
             ON v2_thermal_workspace_analyses(measurement_id);
         CREATE TRIGGER IF NOT EXISTS v2_thermal_ws_no_update

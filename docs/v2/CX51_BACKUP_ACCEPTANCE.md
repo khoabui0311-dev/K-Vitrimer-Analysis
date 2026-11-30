@@ -33,7 +33,10 @@ API, verifies it read-only, and recovers into a new temporary directory.
   dependent reads/render/export; preserve unrelated records and the
   untouched original workspace.
 
-## Known product boundaries
+## Known product boundaries at CX-51
+
+CX-52 extends the integrated recovery test to cover tagged guided windows; see
+[CX-52 guided thermal publication](CX52_GUIDED_PUBLICATION.md).
 
 - Library ZIP verification does not perform restore; [local recovery
   instructions](LOCAL_START.md#data-safety) require a new, empty directory.

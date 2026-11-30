@@ -6,7 +6,8 @@ type Run = {id:string;curve_id:string;sample_id:string;sample_name:string;projec
 type Preset = {id:string;name:string;settings:Record<string,unknown>};
 type Source = {id:string;name:string;kind:"tts"|"spectrum";created_at:string};
 type MaterialSource={analysis_id:string;measurement_id:string;technique:"DMA"|"DSC"|"Tensile";
-  sample_id:string;sample_name:string;project_name:string;specimen_label:string;source_filename:string;algorithm_version:string};
+  sample_id:string;sample_name:string;project_name:string;specimen_label:string;source_filename:string;algorithm_version:string;
+  workspace_analysis_id?:string;label?:string|null;sheet?:string|null;window?:{row_start:number;row_end:number;direction:string}};
 type Kind = "relaxation"|"kinetics"|"tts"|"shift_factors"|"spectrum"|"reconstruction"|
   "dma_storage"|"dma_loss"|"dma_tan_delta"|"dsc_heat_flow"|"tensile_engineering"|"tensile_true";
 type Panel = {kind:Kind;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
@@ -77,13 +78,17 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
       {panel.legend&&<label className="field">Legend position<select value={panel.legend_position||"best"} onChange={e=>update({legend_position:e.target.value})}>
         {["best","upper left","upper right","lower left","lower right","below"].map(v=><option key={v}>{v}</option>)}</select></label>}
     </div>
-    <p className="hint">{selected.length} selected. {fit?"Select saved fit revisions. Filter does not discard hidden selections.":material?"Select saved specimen analyses (supported thermal_csv_v1/tensile_csv_v1 schema). Filter does not discard hidden selections.":"Choose saved Advanced Relaxation sessions. Incompatible overlays will be rejected; use separate panels instead."}</p>
+    <p className="hint">{selected.length} selected. {fit?"Select saved fit revisions. Filter does not discard hidden selections.":material?"Choose one saved analysis per measurement in each panel. Guided windows preserve their selected rows and scan direction; use separate panels for additional windows from the same measurement. Filtering keeps selections.":"Choose saved Advanced Relaxation sessions. Incompatible overlays will be rejected; use separate panels instead."}</p>
     <div className="composer-source">
       {fit?shown.map(r=><label className="profile-analysis-row" key={r.id}><input type="checkbox" checked={selected.includes(r.id)}
         disabled={!selected.includes(r.id)&&selected.length>=40} onChange={e=>toggle(r.id,e.target.checked)}/>{label(r)}</label>):material?
         matchingMaterials.filter(m=>!filter||m.sample_id===filter).map(m=><label className="profile-analysis-row" key={m.analysis_id}>
-          <input type="checkbox" checked={selected.includes(m.analysis_id)} disabled={!selected.includes(m.analysis_id)&&selected.length>=20}
-            onChange={e=>toggle(m.analysis_id,e.target.checked)}/>{m.project_name} / {m.sample_name} · {m.specimen_label} · {m.source_filename} · {m.analysis_id.slice(0,6)}</label>):
+          <input type="checkbox" checked={selected.includes(m.analysis_id)} disabled={!selected.includes(m.analysis_id)&&(selected.length>=20||
+            matchingMaterials.some(other=>other.measurement_id===m.measurement_id&&selected.includes(other.analysis_id)))}
+            onChange={e=>toggle(m.analysis_id,e.target.checked)}/>{m.project_name} / {m.sample_name} · {m.specimen_label} · {m.source_filename}
+          {m.workspace_analysis_id&&m.window?<> · Guided {m.window.direction} · observations {m.window.row_start}–{m.window.row_end} (0-based)
+            {m.sheet?" · sheet "+m.sheet:""}{m.label?" · "+m.label:""} · {m.workspace_analysis_id.slice(0,6)}</>:
+            <> · Legacy · {m.analysis_id.slice(0,6)}</>}</label>):
         sessions.filter(s=>s.kind===sessionKind).map(s=><label className="profile-analysis-row" key={s.id}><input type="checkbox" checked={selected.includes(s.id)}
           disabled={!selected.includes(s.id)&&selected.length>=6} onChange={e=>toggle(s.id,e.target.checked)}/>{s.name} · {new Date(s.created_at).toLocaleString()} · {s.id.slice(0,6)}</label>)}
       {fit&&!shown.length&&<p className="hint">No saved fits in this selection.</p>}
@@ -192,7 +197,7 @@ export default function FigureComposer({runs,presets}:{runs:Run[];presets:Preset
   const overLimit=Boolean(saved&&rasterTooLarge(saved.design.style,fmt,dpi));
   return <div className="profile-stack">
     <section className="card"><div className="card-head"><h2>Multi-panel publication studio</h2><span className="tag">ACS/RSC dimensions</span></div>
-      <p className="muted">Compose up to six independent panels from saved DMA, DSC, tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Existing Figure Studio projects stay unchanged.</p>
+      <p className="muted">Compose up to six independent panels from saved DMA/DSC windows, legacy thermal and tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Existing Figure Studio projects stay unchanged.</p>
       <fieldset disabled={busy} className="composer-fields">
         <div className="controls"><label className="field">Figure project name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder="Figure 4 — relaxation mechanisms"/></label>
           <label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>reopen(e.target.value)}>

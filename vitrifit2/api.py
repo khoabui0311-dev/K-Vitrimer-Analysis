@@ -923,7 +923,7 @@ def stability_export(series_id: str,fmt: str,store: VitriFitStore = Depends(get_
 
 @app.get("/api/figure-compositions/material-sources")
 def list_composition_material_sources(store: VitriFitStore = Depends(get_store)):
-    return list_material_sources(store)
+    return list_material_sources(store, include_workspace=True)
 
 
 @app.get("/api/figure-compositions")
@@ -933,14 +933,20 @@ def list_figure_compositions(store: VitriFitStore = Depends(get_store)):
 
 @app.post("/api/figure-compositions/preview")
 def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
-    content, mime, _, _ = render_composition(store, req.model_dump(), "png", 300, preview=True)
+    try:
+        content, mime, _, _ = render_composition(store, req.model_dump(), "png", 300, preview=True)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/figure-compositions", status_code=201)
 def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
     # Validate the full render before storing anything; save frozen design and provenance.
-    _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
+    try:
+        _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return store.save_figure_composition(req.name, design, manifest)
 
 
@@ -955,7 +961,10 @@ def export_composition(figure_id: str, fmt: str = "tiff", dpi: int = 300, inline
     saved = store.get_figure_composition(figure_id)
     if inline and fmt != "png":
         raise ValueError("Inline preview requires PNG")
-    content, mime, _, _ = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+    try:
+        content, mime, _, _ = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     disposition = "inline" if inline else "attachment"
     return Response(content, media_type=mime,
                     headers={"Cache-Control": "no-store", "Content-Disposition":

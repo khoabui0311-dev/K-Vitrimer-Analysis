@@ -591,6 +591,11 @@ class VitriFitStore:
         """Freeze a validated composition and retain foreign-key provenance."""
         if not name.strip():
             raise ValueError("Figure project name is required")
+        from .material_publication import WORKSPACE_SOURCE_PREFIX
+        from .thermal_workflow import _ensure_workspace_schema
+        refs = sorted(set(provenance.get("measurement_analysis_ids", [])))
+        if any(ref.startswith(WORKSPACE_SOURCE_PREFIX) for ref in refs):
+            _ensure_workspace_schema(self)
         key, timestamp = _id(), _now()
         with self._db() as db:
             db.execute("INSERT INTO figure_compositions VALUES (?,?,?,?,?)",
@@ -599,8 +604,12 @@ class VitriFitStore:
                 db.execute("INSERT INTO figure_composition_runs VALUES (?,?)", (key, run_id))
             for session_id in sorted(set(provenance["session_ids"])):
                 db.execute("INSERT INTO figure_composition_sessions VALUES (?,?)", (key, session_id))
-            for analysis_id in sorted(set(provenance.get("measurement_analysis_ids", []))):
-                db.execute("INSERT INTO figure_composition_measurements VALUES (?,?)", (key, analysis_id))
+            for analysis_id in refs:
+                if analysis_id.startswith(WORKSPACE_SOURCE_PREFIX):
+                    db.execute("INSERT INTO figure_composition_thermal_windows VALUES (?,?)",
+                               (key, analysis_id[len(WORKSPACE_SOURCE_PREFIX):]))
+                else:
+                    db.execute("INSERT INTO figure_composition_measurements VALUES (?,?)", (key, analysis_id))
         return self.get_figure_composition(key)
 
     def get_figure_composition(self, key: str) -> dict:

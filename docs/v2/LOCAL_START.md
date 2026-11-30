@@ -74,19 +74,20 @@ in another terminal, and open http://127.0.0.1:5173.
 
 ## Current feature status
 
-Implemented on the current Preview 50 runtime: persistent projects,
+Implemented on the Preview 52 candidate runtime: persistent projects,
 samples, specimens, immutable uploads and revision-pinned relaxation fits;
-saved comparisons, presets and Figure Studio compositions/templates;
+saved comparisons, presets and Multi-panel Studio compositions/templates
+(including explicitly pinned guided thermal windows);
 saved guided DMA/DSC window analyses, actuation/stability reports, legacy
 thermal and tensile workflows; separate FTIR and TGA candidate workspaces.
 A Windows installer preview is available through the branch CI, subject
 to the exact artifact's test results.
 
 Still incomplete: representative instrument-file acceptance, full v1
-publication parity, a safe guided-thermal adapter for Figure Studio
-(legacy analysis IDs and guided-window records must remain distinct),
+publication parity, guided thermal quantitative Material Matrix integration,
 integrated FTIR/TGA persistence and a restore wizard. See
-[CX-51 backup and publication acceptance](CX51_BACKUP_ACCEPTANCE.md).
+[CX-51 backup and publication acceptance](CX51_BACKUP_ACCEPTANCE.md) and
+[CX-52 guided thermal publication](CX52_GUIDED_PUBLICATION.md).
 
 Do not replace v1 for production publication work until the parity matrix
 in PUBLICATION_PARITY.md is checked.
