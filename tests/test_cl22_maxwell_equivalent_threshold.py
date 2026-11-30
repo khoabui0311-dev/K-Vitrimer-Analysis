@@ -11,7 +11,12 @@ import math
 import pytest
 
 from vitrifit2.integral_viscosity import ViscosityError, integral_viscosity, viscosity_threshold_temperature
-from vitrifit2.maxwell_equivalent_threshold import QUANTITY_LABEL, maxwell_equivalent_threshold
+from vitrifit2.maxwell_equivalent_threshold import (
+    QUANTITY_LABEL,
+    TENSILE_QUANTITY_LABEL,
+    MaxwellEquivalentError,
+    maxwell_equivalent_threshold,
+)
 
 R = 8.314462618
 E = 90e3
@@ -23,8 +28,9 @@ def taus(t0=150.0, tau0=1.0e6, e=E, temps=T_C):
     return [tau0 * math.exp(e / R * (1 / (t + 273.15) - 1 / (t0 + 273.15))) for t in temps]
 
 
-KW = dict(moduli=G_MPA, modulus_unit="MPa", modulus_kind="shear", time_unit="s", source_model="Maxwell",
-          threshold_pa_s=1e12)
+KW = dict(moduli=G_MPA, modulus_unit="MPa", modulus_kind="shear", modulus_source="loading_origin_amplitude",
+          tensile_to_shear=None, complete_relaxation_assumed=True, time_unit="s", source_model="Maxwell",
+          threshold_pa_s=1e12, allow_extrapolation=False, glass_transition_c=None)
 
 
 def run(temps=T_C, tau=None, **over):
@@ -157,7 +163,76 @@ def test_tensile_kind_is_echoed_and_not_converted():
     s = run()
     t = run(modulus_kind="tensile")
     assert t["modulus_kind"] == "tensile" and t["threshold_temperature_c"] == s["threshold_temperature_c"]
-    assert t["quantity"] == QUANTITY_LABEL                                   # never "zero_shear_viscosity"
+    assert t["quantity"] == TENSILE_QUANTITY_LABEL != s["quantity"] == QUANTITY_LABEL   # never "zero_shear_viscosity"
+    assert t["modulus_basis"]["effective_kind"] == "tensile"
+
+
+# ---- CL-22B: owner conventions 7275269041 -----------------------------------------
+
+def code(**over):
+    with pytest.raises(MaxwellEquivalentError) as exc:
+        run(**over)
+    return exc.value.code
+
+
+def test_owner_fixture_tensile_3mpa_e_over_3_equals_direct_shear_1mpa():
+    shear = run()                                                            # G = 1 MPa, tau(150 C) = 1e6 s
+    tensile = run(moduli=3.0, modulus_kind="tensile", tensile_to_shear="isotropic_incompressible_E_over_3")
+    shear_pa = run(moduli=1.0e6, modulus_unit="Pa")
+    for r in (shear, tensile, shear_pa):
+        assert r["threshold_temperature_c"] == pytest.approx(150.0, abs=1e-9)
+        assert r["quantity"] == QUANTITY_LABEL
+        assert r["per_temperature"][2]["log10_tau_target_s"] == pytest.approx(6.0, abs=1e-12)
+    assert tensile["modulus_basis"]["effective_kind"] == "shear"
+    assert tensile["per_temperature"][0]["modulus_pa"] == pytest.approx(1.0e6, rel=1e-15)
+    assert any("E/3" in w for w in tensile["warnings"])
+
+
+def test_tensile_without_conversion_is_not_the_shear_result():
+    t = run(moduli=3.0, modulus_kind="tensile")
+    assert t["quantity"] == TENSILE_QUANTITY_LABEL
+    # E*tau is 3x larger at every T, so eta falls to 1e12 Pa s only at a HIGHER temperature (~169 C):
+    # labelling tensile E*tau as shear would overstate Tv by ~19 C here.
+    assert t["threshold_temperature_c"] > 150.0 + 15.0
+
+
+def test_double_conversion_and_bad_conversion_refused():
+    assert code(tensile_to_shear="isotropic_incompressible_E_over_3") == "double_conversion"
+    assert code(modulus_kind="tensile", tensile_to_shear="E/3") == "invalid_conversion"
+    assert code(modulus_kind="tensile", tensile_to_shear=True) == "invalid_conversion"
+
+
+@pytest.mark.parametrize("flag", [False, None, 1, "yes"])
+def test_complete_relaxation_must_be_explicitly_true(flag):
+    assert code(complete_relaxation_assumed=flag) == "complete_relaxation_not_assumed"
+
+
+@pytest.mark.parametrize("src", [None, "G_ref", "storage"])
+def test_modulus_source_required(src):
+    assert code(modulus_source=src) == "invalid_modulus_source"
+
+
+def test_storage_modulus_proxy_labelled():
+    r = run(modulus_source="declared_storage_modulus_proxy")
+    assert "PROXY" in r["modulus_basis"]["source_description"]
+    assert any("proxy" in w for w in r["warnings"])
+    assert r["threshold_temperature_c"] == pytest.approx(150.0, abs=1e-9)
+
+
+def test_tg_and_distance():
+    assert run()["tg_check"] == "not_declared" and run()["distance_outside_window_c"] == 0.0
+    r = run(glass_transition_c=160.0)
+    assert r["tg_check"] == "below_tg" and any("below the declared Tg" in w for w in r["warnings"])
+    e = run(temps=[160.0, 165.0, 170.0], tau=taus(temps=[160.0, 165.0, 170.0]), allow_extrapolation=True)
+    assert e["distance_outside_window_c"] == pytest.approx(10.0, abs=1e-6)
+    assert code(glass_transition_c="60") == "refused"
+
+
+def test_every_refusal_is_typed():
+    assert code(time_unit="min") == "refused"
+    assert code(allow_extrapolation=None) == "invalid_flag"
+    assert code(source_model="Single_KWW") == "refused"
+    assert code(threshold_pa_s=1e30) == "refused"
 
 
 def test_result_is_strict_json_deterministic_and_inputs_untouched():
