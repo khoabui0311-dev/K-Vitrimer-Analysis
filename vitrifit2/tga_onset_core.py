@@ -53,6 +53,14 @@ MAX_ABS_DECIMAL_EXPONENT = 400
 # stricter interval for the max-DTG onset (after baseline end, before the peak);
 # whether the two-window onset should follow it is an open owner decision.
 ONSET_BOUNDS_RULE = "lowest baseline-window T <= onset <= highest loss-window T"
+# CL-21: explicit, separately labelled bounds policies for the two-window onset.
+# ``None`` (the default) keeps the CL-14 behaviour byte-for-byte: results made without
+# a declared policy are LEGACY and are never reinterpreted.
+LEGACY_TWO_WINDOW_BOUNDS = "legacy_baseline_start_to_loss_end"
+TWO_WINDOW_BOUNDS = {
+    LEGACY_TWO_WINDOW_BOUNDS: ONSET_BOUNDS_RULE,
+    "after_baseline_end_to_loss_end": "highest baseline-window T < onset <= highest loss-window T",
+}
 
 
 class _Refusal(Exception):
@@ -250,9 +258,22 @@ def tga_onset_two_window(
     temperature_unit: str,
     mass_unit: str,
     percent_reference_mg: Any = None,
+    onset_bounds: Any = None,
 ) -> dict[str, Any]:
-    """Extrapolated onset ``tga_onset_tangent_intersection_v1``."""
+    """Extrapolated onset ``tga_onset_tangent_intersection_v1``.
+
+    ``onset_bounds`` (CL-21, optional): ``None`` keeps the legacy interval
+    (reported as ``bounds_policy`` = ``legacy_baseline_start_to_loss_end``);
+    ``"after_baseline_end_to_loss_end"`` is the conservative interval
+    ``T(baseline end) < onset <= T(loss end)``. The two are separate labelled
+    policies; neither is a standard and a result never changes policy silently.
+    """
     try:
+        if onset_bounds is not None and (not isinstance(onset_bounds, str) or onset_bounds not in TWO_WINDOW_BOUNDS):
+            raise _Refusal(
+                "onset_bounds_invalid",
+                f"onset_bounds must be omitted (legacy) or one of {tuple(TWO_WINDOW_BOUNDS)}, got {onset_bounds!r}",
+            )
         t, tinfo = _temperatures_c(temperature, temperature_unit)
         y, basis = _mass(mass, mass_unit, percent_reference_mg)
         if len(t) != len(y):
@@ -271,12 +292,20 @@ def tga_onset_two_window(
         if not m2 < m1:
             raise _Refusal("loss_tangent_not_steeper", f"loss tangent not steeper than baseline ({m1} vs {m2})")
         onset = (loss["intercept"] - base["intercept"]) / (m1 - m2)
-        lo, hi = t[a], t[d]
-        if not lo <= onset <= hi:
+        policy = LEGACY_TWO_WINDOW_BOUNDS if onset_bounds is None else onset_bounds
+        if policy == LEGACY_TWO_WINDOW_BOUNDS:
+            lo, hi = t[a], t[d]
+            inside = lo <= onset <= hi
+        else:
+            lo, hi = t[b], t[d]
+            inside = lo < onset <= hi
+        if not inside:
             raise _Refusal(
                 "onset_outside_windows",
-                f"tangents intersect at {onset} C, outside [{lo}, {hi}] C",
+                f"tangents intersect at {onset} C, outside {TWO_WINDOW_BOUNDS[policy]} with bounds "
+                f"{'[' if policy == LEGACY_TWO_WINDOW_BOUNDS else '('}{lo}, {hi}] C",
                 onset_candidate_c=onset,
+                bounds_policy=policy,
             )
     except _Refusal as exc:
         return _refused(ONSET_DEFINITION_ID, exc)
@@ -290,7 +319,8 @@ def tga_onset_two_window(
         "baseline_fit": base,
         "loss_fit": loss,
         "slope_unit": f"{mass_unit} per C",
-        "bounds_rule": ONSET_BOUNDS_RULE,
+        "bounds_rule": TWO_WINDOW_BOUNDS[policy],
+        "bounds_policy": policy,
         "bounds_c": (lo, hi),
         "gas": atmosphere,
         "temperature": tinfo,
