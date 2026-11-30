@@ -2,7 +2,7 @@ name: VitriFit 2 Windows offline preview
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview', 'codex/v2-windows-ftir-gate', 'codex/ftir-guided-input', 'codex/v2-preview-42', 'codex/v2-preview-44', 'codex/v2-preview-47', 'codex/v2-preview-48']
+    branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview', 'codex/v2-windows-ftir-gate', 'codex/ftir-guided-input', 'codex/v2-preview-42', 'codex/v2-preview-44', 'codex/v2-preview-47', 'codex/v2-preview-48', 'codex/v2-preview-49']
     paths:
       - 'desktop_v2/**'
       - 'vitrifit2/**'
@@ -61,7 +61,7 @@ jobs:
       - name: Compile per-user installer
         run: |
           .\.github\scripts\install_inno.ps1
-          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.48 desktop_v2/installer.iss
+          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.49 desktop_v2/installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Test install, application and uninstall (hosted runner only)
         run: |

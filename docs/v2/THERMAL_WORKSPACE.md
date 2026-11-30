@@ -182,3 +182,15 @@ after switching from MPa to GPa, changing scale and hiding E″. The standalone
 FTIR band and comparison/session browser gates run alongside the thermal
 gate. Workspace file labels distinguish legacy-import files from guided
 workspace records; sidebar selectors appear only where relevant.
+
+## CX-49: direct entry and truthful measurement conditions
+Choose the physical specimen first, then click New DMA measurement or New
+DSC measurement. Exactly one measurement is created and its fresh workspace
+opens, with a sample/specimen/measurement breadcrumb. These quick buttons
+send no assumed conditions. The generic creation form retains optional
+explicit JSON conditions for any technique, starts empty, and clears its
+condition draft after successful generic creation or context changes.
+Previously the example values could be stored as real conditions without
+confirmation. Existing records are deliberately not rewritten; users should
+check historical metadata against their actual experiment. The optional
+backup verification card is below the workspace.

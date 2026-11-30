@@ -243,10 +243,75 @@ def main():
                 ws().get_by_role("combobox", name="Modulus unit").select_option("MPa")
                 ws().get_by_role("button", name="Store file and plot").click()
                 plotted()
+                # F  quick creation opens the correct fresh workspace and never assumes conditions.
+                def profile_measurements():
+                    with urlopen(BASE + f"/api/v2/samples/{sid}/profile", timeout=10) as response:
+                        profile = json.loads(response.read())
+                    return {m["measurement_id"]: m for m in profile["specimens"][0]["measurements"]}
+                open_measurement("DMA · temperature_ramp")
+                initial = profile_measurements()
+                for tech, method, button in (
+                    ("DMA", "temperature_ramp", "New DMA measurement (temperature ramp)"),
+                    ("DSC", "calorimetry", "New DSC measurement (calorimetry)"),
+                ):
+                    prior = profile_measurements()
+                    page.get_by_role("button", name=button, exact=True).click()
+                    page.get_by_text(f"{tech} measurement created", exact=False).wait_for(timeout=15000)
+                    after = profile_measurements()
+                    created_ids = set(after) - set(prior)
+                    assert len(created_ids)==1 and set(prior).issubset(after)
+                    created=after[created_ids.pop()]
+                    assert (created["technique"],created["method"],created["conditions"])==(tech,method,{})
+                    newest = page.locator("button.profile-measurement.selected")
+                    assert f"{tech} · {method}" in newest.inner_text()
+                    assert "Temperature not supplied" in newest.inner_text()
+                    crumb = page.get_by_label("Location")
+                    assert f"Synthetic sample › Synthetic specimen › {tech} · {method}" in crumb.inner_text()
+                    ws().get_by_role("button", name="Inspect & map file (Excel / text)").wait_for(timeout=10000)
+                    assert ws().locator("summary", has_text="saved workspace record").count()==0
+                    backup = page.locator("summary", has_text="Verify backup integrity").bounding_box()
+                    assert backup["y"] > ws().bounding_box()["y"], "backup card should be below the workspace"
+                # G  generic creation: default empty, explicitly entered conditions preserved, then reset.
+                technique=page.get_by_role("combobox",name="Technique",exact=True)
+                create=page.get_by_role("button",name="Create measurement",exact=True)
+                fields=page.get_by_label("Conditions JSON")
+                technique.select_option("Rheology")
+                page.locator("summary",has_text="Measurement conditions (advanced)").click()
+                assert fields.input_value()=="{}"
+                # Reject malformed or non-object input without creating a measurement.
+                prior=profile_measurements()
+                fields.fill("[]")
+                create.click()
+                page.get_by_text("Conditions must be an object",exact=True).wait_for()
+                assert profile_measurements()==prior
+                explicit={"temperature_c":80,"frequency_hz":1,"geometry_id":"plate-8mm"}
+                fields.fill(json.dumps(explicit))
+                create.click()
+                page.get_by_text("Measurement created.",exact=True).wait_for(timeout=15000)
+                after=profile_measurements()
+                new_ids=set(after)-set(prior)
+                assert len(new_ids)==1
+                created=after[new_ids.pop()]
+                assert created["conditions"]==explicit and created["technique"]=="Rheology"
+                assert fields.input_value()=="{}"
+                # Switching context also empties the draft. Generic DSC has no fabricated metadata.
+                fields.fill('{"temperature_c":999}')
+                technique.select_option("DSC")
+                assert fields.input_value()=="{}"
+                prior=profile_measurements()
+                create.click()
+                page.get_by_text("Measurement created.",exact=True).wait_for(timeout=15000)
+                after=profile_measurements()
+                new_ids=set(after)-set(prior)
+                assert len(new_ids)==1
+                created=after[new_ids.pop()]
+                assert (created["technique"],created["method"],created["conditions"])==("DSC","calorimetry",{})
+                # No existing measurement metadata or original-file references were modified.
+                assert all(after[k]==v for k,v in initial.items())
                 browser.close()
         finally:
             proc.terminate(); proc.wait(timeout=10)
-    print("PASS browser: thermal workspace CP1252 guided import, stale/decode refusal, verify + revision restore, DSC xlsx, legacy CSV")
+    print("PASS browser: thermal workspace CP1252 guided import, stale/decode refusal, verify + revision restore, DSC xlsx, legacy CSV, one-click DMA/DSC entry, explicit/default metadata")
 
 
 if __name__ == "__main__":

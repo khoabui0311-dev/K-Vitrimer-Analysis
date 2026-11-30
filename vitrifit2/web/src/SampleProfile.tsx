@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
 import ThermalWorkspace from "./ThermalWorkspace";
@@ -46,7 +46,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
   const [measurementId,setMeasurementId]=useState("");
   const [technique,setTechnique]=useState("Rheology");
   const [method,setMethod]=useState("amplitude_sweep");
-  const [conditions,setConditions]=useState('{"temperature_c":40,"frequency_hz":1,"geometry_id":"plate-8mm","material_state_id":"annealed"}');
+  const [conditions,setConditions]=useState("{}");
   const [file,setFile]=useState<File|null>(null);
   const [columns,setColumns]=useState<Record<string,string>>({});
   const [frequencyUnit,setFrequencyUnit]=useState("Hz");
@@ -74,7 +74,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
     return p;
   }
   useEffect(()=>{
-    setProfile(null);setSpecimenId("");setMeasurementId("");setAnalyses([]);setActive(null);
+    setProfile(null);setSpecimenId("");setMeasurementId("");setAnalyses([]);setActive(null);setConditions("{}");
     if(sampleId) refresh().catch(e=>setError(errorMessage(e)));
   },[sampleId]);
   useEffect(()=>{
@@ -107,19 +107,34 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
     if(!label?.trim())return;
     await execute(async()=>{
       const created=await request<{id:string}>("/samples/"+sampleId+"/specimens","POST",{label});
-      await refresh();setSpecimenId(created.id);setNotice("Specimen created.");
+      await refresh();setSpecimenId(created.id);setMeasurementId("");setConditions("{}");setNotice("Specimen created.");
     });
   }
   async function addMeasurement(){
     if(!specimenId)return;
     await execute(async()=>{
-      const parsed=JSON.parse(conditions);
+      const parsed=JSON.parse(conditions.trim()||"{}");
       if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error("Conditions must be an object");
       const created=await request<{id:string}>("/specimens/"+specimenId+"/measurements","POST",
         {technique,method,conditions:parsed});
-      await refresh();setMeasurementId(created.id);setNotice("Measurement created.");
+      await refresh();setConditions("{}");setMeasurementId(created.id);setNotice("Measurement created.");
     });
   }
+  /** One-click DMA/DSC entry: same endpoint, fixed technique/method, NO assumed conditions. */
+  async function quickMeasurement(t:"DMA"|"DSC"){
+    if(!specimenId)return;
+    await execute(async()=>{
+      const created=await request<{id:string}>("/specimens/"+specimenId+"/measurements","POST",
+        {technique:t,method:t==="DMA"?"temperature_ramp":"calorimetry",conditions:{}});
+      await refresh();setMeasurementId(created.id);setNotice(t+" measurement created. Import its file in the workspace below.");
+    });
+  }
+  const workspaceRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!measurementId)return;
+    const timer=window.setTimeout(()=>workspaceRef.current?.scrollIntoView({block:"start",behavior:"smooth"}),0);
+    return ()=>window.clearTimeout(timer);
+  },[measurementId]);
   async function importCsv(){
     if(!measurementId||!file)return;
     await execute(async()=>{
@@ -195,39 +210,33 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
   return <div className="profile-stack">
     {error&&<div className="error">{error}</div>}
     {notice&&<p className="ok-text" role="status">{notice}</p>}
-    <details className="card"><summary>Verify backup integrity (optional)</summary>
-      <p className="muted">Checks a VitriFit ZIP without restoring files or changing the current workspace.</p>
-      <div className="controls">
-        <label className="field">Backup ZIP<input type="file" accept=".zip,application/zip"
-          onChange={e=>{setBackupFile(e.target.files?.[0]||null);setBackupReport(null);}}/></label>
-        <button className="subtle" disabled={!backupFile||busy} onClick={verifyBackup}>Verify ZIP</button>
-      </div>
-      {backupReport&&<p className="ok-text" role="status">Verified: {String(backupReport.raw_blob_count)} raw blobs,
-        {" "}{String(backupReport.database_integrity)} SQLite integrity.
-        No restore performed.</p>}
-    </details>
     <section className="card">
       <div className="card-head"><h2>{profile?.name||"Loading sample..."}</h2>
         <button className="subtle" disabled={busy} onClick={addSpecimen}>+ New specimen</button></div>
       <p className="muted">Sample → physical specimen → measurement → immutable raw file → analysis.</p>
       <div className="profile-techniques">{["DMA","DSC","Rheology","Tensile"].map(t=>
         <div key={t}><strong>{t}</strong><small>{profile?.techniques[t]?.length||0} measurements</small></div>)}</div>
-      <label className="field">Specimen<select aria-label="Specimen" value={specimenId} disabled={busy} onChange={e=>{setSpecimenId(e.target.value);setMeasurementId("");}}>
+      <label className="field">Specimen<select aria-label="Specimen" value={specimenId} disabled={busy} onChange={e=>{setSpecimenId(e.target.value);setMeasurementId("");setConditions("{}");}}>
         <option value="">Choose specimen</option>{profile?.specimens.map(s=>
           <option key={s.specimen_id} value={s.specimen_id}>{s.label}</option>)}</select></label>
+      {specimenId?<div className="controls">
+        <button className="primary" disabled={busy} onClick={()=>quickMeasurement("DMA")}>New DMA measurement (temperature ramp)</button>
+        <button className="primary" disabled={busy} onClick={()=>quickMeasurement("DSC")}>New DSC measurement (calorimetry)</button>
+      <p className="hint">Quick entry starts with no assumed measurement conditions. To record conditions, use the generic form below.</p></div>:<p className="hint">Choose a specimen (or create one with “+ New specimen”) to add DMA, DSC, rheology or tensile measurements.</p>}
     </section>
     {specimenId&&<section className="card">
-      <h2>Create measurement</h2><div className="controls">
-        <label className="field">Technique<select aria-label="Technique" value={technique} disabled={busy} onChange={e=>{setTechnique(e.target.value);
+      <h2>Create measurement with optional conditions</h2><div className="controls">
+        <label className="field">Technique<select aria-label="Technique" value={technique} disabled={busy} onChange={e=>{setTechnique(e.target.value);setConditions("{}");
           setMethod(e.target.value==="Rheology"?"amplitude_sweep":e.target.value==="DMA"?"temperature_ramp":e.target.value==="DSC"?"calorimetry":"tensile_test");}}>
           {["Rheology","DMA","DSC","Tensile"].map(t=><option key={t}>{t}</option>)}</select></label>
-        <label className="field">Method<select value={method} onChange={e=>setMethod(e.target.value)}>
+        <label className="field">Method<select value={method} disabled={busy} onChange={e=>{setMethod(e.target.value);setConditions("{}");}}>
           {(technique==="Rheology"?["amplitude_sweep","frequency_sweep","stress_relaxation"]:
             technique==="DMA"?["temperature_ramp"]:
             technique==="DSC"?["calorimetry"]:["tensile_test"]).map(m=><option key={m}>{m}</option>)}</select></label>
       </div>
-      <details><summary>Measurement conditions (advanced)</summary><label className="field">Conditions JSON
-        <textarea rows={3} value={conditions} onChange={e=>setConditions(e.target.value)}/></label></details>
+      <details><summary>Measurement conditions (advanced){conditions.trim()&&conditions.trim()!=="{}"?" · draft entered":""}</summary>
+        <p className="hint">Optional. Enter only known experimental conditions as a JSON object; an empty object means not recorded. Draft conditions reset after generic creation or changing specimen, technique or method.</p>
+        <label className="field">Conditions JSON<textarea rows={3} value={conditions} disabled={busy} onChange={e=>setConditions(e.target.value)}/></label></details>
       <button className="primary" disabled={busy} onClick={addMeasurement}>Create measurement</button>
       <h2 style={{marginTop:20}}>Saved measurements</h2>
       <div className="run-list">{profile?.specimens.find(s=>s.specimen_id===specimenId)?.measurements.map(m=>
@@ -237,8 +246,9 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
           <small>{m.conditions.temperature_c==null?"Temperature not supplied":String(m.conditions.temperature_c)+" °C"} · {m.files.length} legacy-import file{m.files.length===1?"":"s"}</small>
         </button>)}</div>
     </section>}
+    <div ref={workspaceRef}>{selected&&<p className="hint" aria-label="Location">{profile?.name} › {profile?.specimens.find(s=>s.specimen_id===specimenId)?.label} › {selected.technique} · {selected.method}</p>}
     {selected&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
-      <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}
+      <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}</div>
     {selected&&<section className="card">
       <h2>{selected.method} · Original files and legacy analyses</h2>
       {!((selected.technique==="Rheology"&&["amplitude_sweep","frequency_sweep"].includes(selected.method))||
@@ -371,5 +381,16 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
           <pre className="profile-json">{JSON.stringify(active,null,2)}</pre></details>
       </div>}
     </section>}
+    <details className="card"><summary>Verify backup integrity (optional)</summary>
+      <p className="muted">Checks a VitriFit ZIP without restoring files or changing the current workspace.</p>
+      <div className="controls">
+        <label className="field">Backup ZIP<input type="file" accept=".zip,application/zip"
+          onChange={e=>{setBackupFile(e.target.files?.[0]||null);setBackupReport(null);}}/></label>
+        <button className="subtle" disabled={!backupFile||busy} onClick={verifyBackup}>Verify ZIP</button>
+      </div>
+      {backupReport&&<p className="ok-text" role="status">Verified: {String(backupReport.raw_blob_count)} raw blobs,
+        {" "}{String(backupReport.database_integrity)} SQLite integrity.
+        No restore performed.</p>}
+    </details>
   </div>;
 }
