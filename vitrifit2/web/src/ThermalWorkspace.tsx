@@ -80,7 +80,11 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   useEffect(()=>{let live=true;
     thermalRequest<Saved[]>("history",measurementId).then(h=>{if(live)setHistory(h);}).catch(e=>{if(live)setError(errorMessage(e));});
     return()=>{live=false;};},[measurementId]);
-  function showRecord(record:Saved|null){setActive(record);setVerdict(null);}
+  function showRecord(record:Saved|null){
+    setActive(record);setVerdict(null);
+    // Display default only: the figure starts in the record's declared source unit (saved values stay in Pa).
+    const u=record?.config?.modulus_unit;if(u&&u in DMA_UNITS)setFigureUnit(u as DmaUnit);
+  }
   function invalidate(){
     setTrace(null);setBound(null);setSelection(null);setWindow(null);setGlassy(null);setTransition(null);
     setUseOnset(false);showRecord(null);

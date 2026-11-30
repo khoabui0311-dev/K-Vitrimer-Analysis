@@ -94,7 +94,7 @@ def main():
                     page.goto(BASE)
                     page.get_by_role("combobox", name="Project").select_option(label="Synthetic project")
                     page.get_by_role("combobox", name="Sample").select_option(label="Synthetic sample")
-                    page.get_by_role("button", name="Sample Profile", exact=True).click()
+                    page.get_by_role("button", name="DMA · DSC · Rheology · Tensile", exact=True).click()
                     page.get_by_role("combobox", name="Specimen").select_option(label="Synthetic specimen")
                     page.get_by_role("button", name=label).click()
                     ws().wait_for(timeout=15000)

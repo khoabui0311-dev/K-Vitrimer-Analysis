@@ -234,7 +234,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
         <button className={"profile-measurement "+(measurementId===m.measurement_id?"selected":"")}
           key={m.measurement_id} disabled={busy} onClick={()=>setMeasurementId(m.measurement_id)}>
           <strong>{m.technique} · {m.method}</strong>
-          <small>{m.conditions.temperature_c==null?"Temperature not supplied":String(m.conditions.temperature_c)+" °C"} · {m.files.length} raw files</small>
+          <small>{m.conditions.temperature_c==null?"Temperature not supplied":String(m.conditions.temperature_c)+" °C"} · {m.files.length} legacy-import file{m.files.length===1?"":"s"}</small>
         </button>)}</div>
     </section>}
     {selected&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
@@ -277,8 +277,8 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
         </fieldset>
         <button className="primary" disabled={!file||busy} onClick={importCsv}>Import, analyze and save</button>
         </details></>}
-      <h2 style={{marginTop:22}}>Original measurement files ({selected.files.length})</h2>
-      {selected.files.length===0&&<p className="muted">No original files attached yet.</p>}
+      <h2 style={{marginTop:22}}>Legacy CSV import files ({selected.files.length})</h2>
+      {selected.files.length===0&&<p className="muted">No files from the legacy CSV import.{(selected.technique==="DMA"||selected.technique==="DSC")?" Files used in the workspace above are kept with its saved records (see “saved workspace records”).":""}</p>}
       {selected.files.map(original=><div className="profile-raw-file" key={original.file_id}>
         <span><strong>{original.filename}</strong><small>SHA-256: {original.sha256}</small></span>
         <a href={"/api/v2/files/"+encodeURIComponent(original.file_id)+"/raw"}

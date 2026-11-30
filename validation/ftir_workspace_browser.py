@@ -32,7 +32,7 @@ def main():
                 browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE","/usr/bin/chromium"),args=["--no-sandbox"])
                 page=browser.new_page(viewport={"width":1440,"height":1000})
                 page.goto(base)
-                page.get_by_role("button",name="FTIR",exact=True).click()
+                page.get_by_role("button",name="IR / FTIR",exact=True).click()
                 page.get_by_label("Spectrum file").set_input_files({"name":"synthetic.csv","mimeType":"text/csv","buffer":b"axis,abs\n100,0.1\n101,0.12\n102,0.14\n103,0.14\n104,0.14\n"})
                 for label,value in (("Encoding","utf-8"),("Delimiter",","),("Decimal mark","."),("Axis unit","cm-1"),("Signal","absorbance")):
                     page.get_by_role("combobox",name=label,exact=True).select_option(value)
@@ -40,7 +40,7 @@ def main():
                 page.get_by_role("button",name="Load raw spectrum").click()
                 page.get_by_text("5 points ·",exact=False).wait_for()
                 for label,value in (("Anchor first","0"),("Anchor last","4"),("Band first","0"),("Band last","4")):
-                    page.get_by_label(label).fill(value)
+                    page.get_by_label(label,exact=True).fill(value)
                 page.get_by_label("Relative tie tolerance",exact=False).fill("0")
                 page.get_by_role("button",name="Analyze selected band").click()
                 page.get_by_text("Observed wavenumber:",exact=False).wait_for()

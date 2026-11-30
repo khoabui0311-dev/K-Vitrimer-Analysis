@@ -133,7 +133,7 @@ export default function FtirWorkspace(){
     <label><input type="checkbox" checked={!!cfg.layout} disabled={busy} onChange={e=>{
       const enabled=e.target.checked;
       setCfg(s=>{const {layout,...base}=s;return enabled?{...base,layout:{footer_rows:0,column_count:2,axis_column:1,signal_column:2}}:base;});reset();
-    }}/> Explicit file layout</label>
+    }}/> Explicit file layout</label><br/>
     {cfg.layout&&<div className="controls">
       {([["footer_rows","Footer rows",0,1000],["column_count","Column count",2,64],["axis_column","Axis column (1-based)",1,64],["signal_column","Signal column (1-based)",1,64]] as const).map(([k,label,min,max])=>
         <label className="field" key={k}>{label}<input type="number" min={min} max={max} step="1" value={Number.isNaN(cfg.layout![k])?"":cfg.layout![k]} disabled={busy} onChange={e=>{

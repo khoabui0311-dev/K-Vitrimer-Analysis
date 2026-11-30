@@ -10,7 +10,7 @@
 .section-label.space-top{margin-top:35px}.nav{width:100%;padding:11px 13px;border:0;border-radius:8px;background:transparent;text-align:left;color:#536781;font-size:13px;margin-bottom:3px}
 .nav:hover{background:#f2f6fc}.nav.active{background:#eaf2fd;color:#1d4d8f;font-weight:700}
 .sidebar .field{margin:15px 0 7px}.sidebar-hint{font-size:11px;color:#8492a6;line-height:1.65;border-top:1px solid #edf0f4;margin-top:24px;padding-top:16px}
-.main{min-width:0;max-width:1550px;width:100%;padding:35px clamp(20px,4vw,65px);margin:auto}
+.main{min-width:0;max-width:1550px;width:100%;padding:35px clamp(20px,4vw,65px);margin:0 auto;align-self:start}
 .eyebrow{font-size:10px;font-weight:800;letter-spacing:.14em;color:#71849c;margin:0 0 9px}
 h1{font-size:27px;line-height:1.2;margin:0 0 8px;letter-spacing:-.025em}h2{font-size:16px;margin:0 0 15px}
 .lead{margin:0 0 26px;font-size:13px;color:#68798e}.card{background:#fff;border:1px solid #e0e6ed;border-radius:13px;padding:24px;box-shadow:0 6px 25px rgba(34,53,88,.035)}
