@@ -95,7 +95,10 @@ def main():
                     page.goto(BASE)
                     page.get_by_role("combobox", name="Project").select_option(label="Synthetic project")
                     page.get_by_role("combobox", name="Sample").select_option(label="Synthetic sample")
-                    page.get_by_role("button", name="Sample Profile", exact=True).click()
+                    page.get_by_role("button", name="DMA · DSC · Rheology · Tensile", exact=True).click()
+                    assert page.get_by_role("heading", level=1).inner_text()=="DMA · DSC · Rheology · Tensile"
+                    assert page.get_by_role("combobox", name="Experiment", exact=True).count()==0
+                    assert page.get_by_role("combobox", name="Curve", exact=True).count()==0
                     page.get_by_role("combobox", name="Specimen").select_option(label="Synthetic specimen")
                     page.get_by_role("button", name=label).click()
                     ws().wait_for(timeout=15000)
@@ -158,14 +161,22 @@ def main():
                 ws().get_by_role("button", name="First data row 5", exact=True).wait_for(timeout=15000)
                 assert ws().get_by_text("Source settings", exact=False).count()==0
                 save_heating("CSV lines 5–105")
-                # Display conversion must not affect export.
-                ws().get_by_role("combobox",name="Figure modulus unit").select_option("MPa")
+                # The default reflects the declared source unit. Exercise a genuine change.
+                unit=ws().get_by_role("combobox",name="Figure modulus unit")
+                assert unit.input_value()=="MPa"
+                with page.expect_download() as downloaded:
+                    ws().get_by_role("button",name="Export saved observations CSV").click()
+                original_csv=downloaded.value.path().read_bytes()
+                unit.select_option("GPa")
+                assert unit.input_value()=="GPa"
                 ws().get_by_role("combobox",name="Modulus axis").select_option("linear")
                 ws().get_by_role("checkbox",name="Show E″").uncheck()
                 with page.expect_download() as downloaded:
                     ws().get_by_role("button",name="Export saved observations CSV").click()
+                assert downloaded.value.path().read_bytes()==original_csv
                 with downloaded.value.path().open(newline="",encoding="utf-8") as f:
                     exported=list(csv.DictReader(f))
+                assert [int(r["observation_index_0based"]) for r in exported]==list(range(101))
                 assert len(exported)==101 and exported[0]["source_physical_row_1based"]=="5"
                 assert exported[-1]["source_physical_row_1based"]=="105"
                 assert float(exported[0]["storage_modulus_pa"])==1e9
@@ -213,6 +224,15 @@ def main():
                 assert len(exported)==101 and exported[0]["source_physical_row_1based"]=="3"
                 assert exported[-1]["source_physical_row_1based"]=="103"
                 assert all(row["heat_flow_unit"]=="mW" for row in exported)
+                # Confirm the saved DSC figure's toolbar downloads actual SVG.
+                saved_plot=ws().locator(".profile-analysis .js-plotly-plot")
+                saved_plot.hover()
+                with page.expect_download() as downloaded:
+                    saved_plot.locator('.modebar-btn[data-title="Download plot"]').click()
+                assert downloaded.value.suggested_filename.startswith("vitrifit-dsc-")
+                assert downloaded.value.suggested_filename.endswith(".svg")
+                svg=downloaded.value.path().read_text(encoding="utf-8")
+                assert "<svg" in svg and "Heat flow (mW)" in svg and "Temperature" in svg
                 # E
                 open_measurement("DMA · temperature_ramp")
                 ws().get_by_label("CSV file / Excel workbook").set_input_files(

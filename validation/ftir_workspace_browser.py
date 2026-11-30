@@ -14,6 +14,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         port=8000
         with socket.socket() as check:
+            check.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
             check.bind(("127.0.0.1",port))
         # Local middleware permits this Host header; no remote access.
         base=f"http://127.0.0.1:{port}"
@@ -29,10 +30,12 @@ def main():
             else: raise AssertionError("server not ready")
             # Use the production origin without bypassing localhost middleware.
             with sync_playwright() as p:
-                browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE","/usr/bin/chromium"),args=["--no-sandbox"])
+                opts={"args":["--no-sandbox"]}
+                if os.environ.get("CHROMIUM_EXECUTABLE"): opts["executable_path"]=os.environ["CHROMIUM_EXECUTABLE"]
+                browser=p.chromium.launch(**opts)
                 page=browser.new_page(viewport={"width":1440,"height":1000})
                 page.goto(base)
-                page.get_by_role("button",name="FTIR",exact=True).click()
+                page.get_by_role("button",name="IR / FTIR",exact=True).click()
                 page.get_by_label("Spectrum file").set_input_files({"name":"synthetic.csv","mimeType":"text/csv","buffer":b"axis,abs\n100,0.1\n101,0.12\n102,0.14\n103,0.14\n104,0.14\n"})
                 for label,value in (("Encoding","utf-8"),("Delimiter",","),("Decimal mark","."),("Axis unit","cm-1"),("Signal","absorbance")):
                     page.get_by_role("combobox",name=label,exact=True).select_option(value)
@@ -40,7 +43,7 @@ def main():
                 page.get_by_role("button",name="Load raw spectrum").click()
                 page.get_by_text("5 points ·",exact=False).wait_for()
                 for label,value in (("Anchor first","0"),("Anchor last","4"),("Band first","0"),("Band last","4")):
-                    page.get_by_label(label).fill(value)
+                    page.get_by_label(label,exact=True).fill(value)
                 page.get_by_label("Relative tie tolerance",exact=False).fill("0")
                 page.get_by_role("button",name="Analyze selected band").click()
                 page.get_by_text("Observed wavenumber:",exact=False).wait_for()

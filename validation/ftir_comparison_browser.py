@@ -22,7 +22,9 @@ def spectrum(scale):
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
-        with socket.socket() as check: check.bind(("127.0.0.1",8000))
+        with socket.socket() as check:
+            check.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            check.bind(("127.0.0.1",8000))
         base="http://127.0.0.1:8000"
         proc=subprocess.Popen([sys.executable,"-m","uvicorn","vitrifit2.api:app","--host","127.0.0.1","--port","8000"],
             env={**os.environ,"VITRIFIT2_DATA_DIR":tmp},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -36,7 +38,7 @@ def main():
                 if os.environ.get("CHROMIUM_EXECUTABLE"): opts["executable_path"]=os.environ["CHROMIUM_EXECUTABLE"]
                 browser=p.chromium.launch(**opts)
                 page=browser.new_page(viewport={"width":1440,"height":1000},accept_downloads=True)
-                page.goto(base);page.get_by_role("button",name="FTIR",exact=True).click()
+                page.goto(base);page.get_by_role("button",name="IR / FTIR",exact=True).click()
                 def choose(label,value): page.get_by_role("combobox",name=label,exact=True).select_option(value)
                 def load(name,scale):
                     page.get_by_label("Spectrum file").set_input_files({"name":name,"mimeType":"text/csv","buffer":spectrum(scale)})
@@ -60,9 +62,9 @@ def main():
                 assert page.get_by_text("Target/reference area ratio:",exact=False).count()==0
                 page.get_by_role("button",name="Pin spectrum for comparison").click()
                 page.get_by_text("Spectrum comparison (2/8)").wait_for()
-                with page.expect_download() as d: page.get_by_role("button",name="Export display points CSV").click()
+                with page.expect_download() as d: page.get_by_role("button",name="Export unshifted points CSV").click()
                 assert len(d.value.path().read_text().splitlines())==61
-                with page.expect_download() as d: page.get_by_role("button",name="Export overlay provenance JSON").click()
+                with page.expect_download() as d: page.get_by_role("button",name="Export unshifted provenance JSON").click()
                 assert len(json.loads(d.value.path().read_text())["traces"])==2
                 with page.expect_download() as d: page.get_by_role("button",name="Save FTIR session").click()
                 saved=d.value.path().read_bytes()

@@ -49,6 +49,10 @@ const navGroups:{title:string;items:{tab:Tab;label?:string}[]}[]=[
   {title:"Other measurements",items:[{tab:"FTIR",label:"IR / FTIR"},{tab:"TGA"},{tab:"LCE Actuation"}]},
   {title:"Results & figures",items:[{tab:"Material Matrix"},{tab:"Figure Studio"},{tab:"Multi-panel Studio"}]}
 ];
+/** Visible name of a page: the same text in the sidebar, the page heading and the accessible name. */
+const pageLabel=(t:Tab)=>navGroups.flatMap(g=>g.items).find(i=>i.tab===t)?.label??t;
+/** Sidebar Experiment/Curve selectors belong to the relaxation-curve pages only (state is kept when hidden). */
+const usesCurveSelectors=(t:Tab)=>!["Sample Profile","Notes","FTIR","TGA","LCE Actuation"].includes(t);
 const initialStyle: Record<string, unknown> = {
   pub_preset: "ACS/RSC Single-Column (85 x 75 mm)", pub_w: 8.5, pub_h: 7.5,
   pub_relfont_family: "Arial", pub_rel_lbl_sz: 12, pub_rel_num_sz: 10,
@@ -542,22 +546,23 @@ export default function App() {
           <option value="">Choose sample</option>{samples.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}
         </select></label>
         <button className="subtle" disabled={busy||!projectId} onClick={addSample}>+ Add sample</button>
+        {usesCurveSelectors(tab)&&<>
         <label className="field">Experiment<select aria-label="Experiment" value={experimentId} disabled={busy||!sampleId} onChange={e=>setExperimentId(e.target.value)}>
           <option value="">Choose experiment</option>{experiments.map(e=><option value={e.id} key={e.id}>{e.original_filename}</option>)}
         </select></label>
         <label className="field">Curve<select aria-label="Curve" value={curveId} disabled={busy||!experimentId} onChange={e=>setCurveId(e.target.value)}>
           <option value="">Choose curve</option>{curves.map(c=><option value={c.id} key={c.id}>{c.temperature_c}°C · {c.source_curve_id}</option>)}
-        </select></label>
+        </select></label></>}
         <div className="nav-groups">{navGroups.map(group=><div key={group.title} className="nav-group">
           <p className="section-label">{group.title}</p>
           {group.items.map(({tab:t,label})=><button key={t} className={"nav "+(tab===t?"active":"")}
-            onClick={()=>{setTab(t);setError("");}} aria-label={t} aria-current={tab===t?"page":undefined}>{label??t}</button>)}
+            onClick={()=>{setTab(t);setError("");}} aria-current={tab===t?"page":undefined}>{label??t}</button>)}
         </div>)}</div>
         <p className="sidebar-hint">Your original file, processing revisions, fits and figure configurations are saved locally.</p>
       </aside>
 
       <main className="main">
-        <p className="eyebrow">SCIENTIFIC DATA WORKSPACE</p><h1>{tab}</h1>
+        <p className="eyebrow">SCIENTIFIC DATA WORKSPACE</p><h1>{pageLabel(tab)}</h1>
         <p className="lead">{tab==="Library"?"Manage persistent scientific records":
           tab==="Sample Profile"?"Specimen-centred DMA, DSC, rheology and tensile records with traceable raw data":
           tab==="Notes"?"Record specimen history and analysis decisions":

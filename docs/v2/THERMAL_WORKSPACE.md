@@ -171,3 +171,14 @@ zero-based observation index and one-based source physical row. DMA moduli
 are in Pa; DSC heat flow retains the declared unit. It is not a raw file
 export, and figure units/scales cannot affect it. DSC also exports SVG
 through the plot toolbar.
+
+## CX-48: owner-preview interface integration
+The CSV column formerly called `data_row_0based` in preview 47 is now
+`observation_index_0based`, to distinguish its parsed observation index
+from `source_physical_row_1based`. Values, order and units are unchanged.
+DMA saved figures initially use the source's declared modulus unit, but
+export remains SI. Browser acceptance compares the complete CSV before and
+after switching from MPa to GPa, changing scale and hiding E″. The standalone
+FTIR band and comparison/session browser gates run alongside the thermal
+gate. Workspace file labels distinguish legacy-import files from guided
+workspace records; sidebar selectors appear only where relevant.

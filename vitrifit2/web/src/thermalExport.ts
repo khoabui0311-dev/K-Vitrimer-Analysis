@@ -19,7 +19,7 @@ export function thermalSavedCsv(record:ThermalRecord):string{
   });
   const unit=r.heat_flow_unit;
   if(!dma&&(typeof unit!=="string"||!["mW","W","W/g","mW/mg"].includes(unit)))throw Error("Invalid saved DSC unit.");
-  const lines=["analysis_id,source_sha256,window_direction,data_row_0based,source_physical_row_1based,temperature_c,"+(dma?"storage_modulus_pa,loss_modulus_pa,tan_delta":"heat_flow,heat_flow_unit")];
+  const lines=["analysis_id,source_sha256,window_direction,observation_index_0based,source_physical_row_1based,temperature_c,"+(dma?"storage_modulus_pa,loss_modulus_pa,tan_delta":"heat_flow,heat_flow_unit")];
   for(let i=0;i<n;i++){
     const [row,physical]=arrays.map(v=>v[i]);
     if(!Number.isSafeInteger(row)||row<0||!Number.isSafeInteger(physical)||physical<1)throw Error("Invalid saved thermal row provenance.");
