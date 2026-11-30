@@ -70,6 +70,14 @@ def test_ftir_guided_input():
             bad = post("suggest",source=rounded+b"\n800,00;0,1").raise_for_status().json()
             assert bad["point_count"] == 201 and any("DELTAX disagrees" in w for w in bad["warnings"])
             assert any("LASTX disagrees" in w for w in bad["warnings"])
+        # Without DELTAX the coarse endpoint could conceal a close numeric footer.
+        coarse=b"FIRSTX;100,0\nLASTX;98,0\nXYDATA\n100,0;0,1\n99,0;0,7\n98,0;0,1\n97,9;0,1\n"
+        q=post("suggest",source=coarse).raise_for_status().json()
+        assert q["point_count"]==4 and any("LASTX" in w and "ambiguous at printed precision" in w for w in q["warnings"])
+        v=post("preview",source=coarse,settings={**q["settings"],"axis_unit":"cm-1","signal_type":"absorbance"}).raise_for_status().json()
+        assert v["axis"]==[100,99,98,97.9] and any("ambiguous at printed precision" in w for w in v["import_warnings"])
+        q=post("suggest",source=coarse.rsplit(b"97,9;0,1",1)[0]).raise_for_status().json()
+        assert not any("ambiguous at printed precision" in w for w in q["warnings"])
         no_last = synthetic.replace(b"LASTX;95,00\n",b"")+b"\n94;0,1"
         bad=post("suggest",source=no_last).raise_for_status().json()
         assert any("no usable LASTX" in w for w in bad["warnings"])

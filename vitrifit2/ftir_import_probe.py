@@ -449,8 +449,14 @@ def _xy_axis_diagnostics(header_lines, points, decimal_mark):
         rounding[key] = half_quantum(decimal_value)
     axis_rounding = [half_quantum(Decimal(p.axis_decimal)) for p in points]
     for key, point, uncertainty in (("FIRSTX", points[0], axis_rounding[0]), ("LASTX", points[-1], axis_rounding[-1])):
-        if key in values and abs(point.axis-values[key]) > max(1e-6, 1e-6*abs(values[key])) + uncertainty + rounding[key]:
+        if key not in values:
+            continue
+        difference = abs(point.axis-values[key])
+        base = max(1e-6, 1e-6*abs(values[key]))
+        if difference > base + uncertainty + rounding[key]:
             result.append(f"XYDATA {key} disagrees with observed axis at physical line {point.line_number} (tolerance 1 ppm or 1e-6 axis units, whichever is larger, plus printed rounding allowance). Check header/footer; no points removed.")
+        elif difference > base:
+            result.append(f"XYDATA {key} differs from the observed axis at physical line {point.line_number}, but is ambiguous at printed precision. Confirm the data extent; no points removed.")
     if "DELTAX" in values:
         expected = values["DELTAX"]
         tolerance = max(1e-6, 0.001*abs(expected))

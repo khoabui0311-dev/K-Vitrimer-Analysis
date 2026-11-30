@@ -148,3 +148,8 @@ or band calculations. Reopening resets the view to unshifted. The default
 CX-45: offset table values are rounded to eight significant digits for readability;
 figure exports retain full floating-point precision, including signed zero in CSV.
 Labels replace angle brackets, ampersands and control characters with underscores.
+
+CX-46 distinguishes an endpoint mismatch outside the full rounding allowance
+from an endpoint difference absorbed by printed precision alone. The latter
+is reported as ambiguous, including when DELTAX is absent. Neither diagnostic
+drops or modifies points.

@@ -152,3 +152,11 @@ value that underflows during display conversion appears as a marked gap (count
 reported). Changing display settings never changes stored SI points, row binding
 or any peak/onset calculation. Plot settings are local to the workspace and
 not part of the saved analysis.
+
+## CX-46: quicker guided import
+Use Preview first/last rows, Previous/Next 12 rows, or enter a physical row to
+inspect any page. Start and End explicitly select the data interval; changing
+preview page preserves selections. Column examples are taken from visible
+rows inside the selected interval (not inferred headers or units).
+The CL-37 real Chromium gate is integrated in browser CI, including a
+regression check for page navigation and explicit mapping.

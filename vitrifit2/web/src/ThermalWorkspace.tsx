@@ -38,6 +38,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const [encoding,setEncoding]=useState("");
   const [first,setFirst]=useState(""),[last,setLast]=useState(""),[previewFrom,setPreviewFrom]=useState("1");
   const [table,setTable]=useState<{last_row:number;column_count:number;preview:{row:number;cells:string[]}[];warnings?:string[]}|null>(null);
+  const [shownFrom,setShownFrom]=useState(1);
   const [cols,setCols]=useState({temperature_c:"",a:"",b:""});
   const [modulusUnit,setModulusUnit]=useState("Pa");
   const [heatUnit,setHeatUnit]=useState("mW");
@@ -101,7 +102,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   async function inspectFile(){
     if(!file||selToken===null)return;
     await run(async()=>{
-      setTable(null);setInfo(null);invalidate();setLoadedToken(null);
+      setTable(null);setInfo(null);setPreviewFrom("1");setShownFrom(1);invalidate();setLoadedToken(null);
       const data=new FormData();data.append("file",file);
       const res=await thermalRequest<{file_id:string;kind:string;sheets:string[];encodings:string[];encoding_ambiguous:boolean}>("files",measurementId,data);
       const enc=res.kind===".csv"?(res.encodings?.[0]??"utf-8-sig"):"";setEncoding(enc);
@@ -116,10 +117,14 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       }
     });
   }
-  async function inspectRows(){
+  async function inspectRows(start=previewFrom){
     if(!info||!uploaded)return;
-    await run(async()=>{setTable(null);
-      setTable(await thermalRequest("inspect",measurementId,{file_id:uploaded.file_id,sheet:sheet||null,delimiter,from_row:Number(previewFrom),...(encoding?{encoding}:{})}));
+    await run(async()=>{
+      const row=Number(start);
+      if(!Number.isInteger(row)||row<1||row>50000)throw Error("Enter a whole preview row between 1 and 50,000.");
+      setPreviewFrom(String(row));setTable(null);
+      setTable(await thermalRequest("inspect",measurementId,{file_id:uploaded.file_id,sheet:sheet||null,delimiter,from_row:row,...(encoding?{encoding}:{})}));
+      setShownFrom(row);
     });
   }
   const validMapping=!!cols.temperature_c&&!!cols.a&&(!dma||!!cols.b)&&new Set(Object.values(columns())).size===Object.keys(columns()).length&&(threshold>0)&&
@@ -210,7 +215,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     :[{x:xs,y:trace.trace.heat_flow,name:"Heat flow (raw column)",type:"scattergl",mode:"markers",marker:{size:3}}];
   const columnField=(key:keyof typeof cols,label:string)=><label className="field">{label}{guided?" number":""}
     {guided&&table?<select value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}>
-      <option value="">Choose column</option>{Array.from({length:table.column_count},(_,i)=><option key={i} value={String(i+1)}>Column {i+1} · {table.preview.slice(0,3).map(r=>r.cells[i]).filter(Boolean).join(" / ").slice(0,100)}</option>)}
+      <option value="">Choose column</option>{Array.from({length:table.column_count},(_,i)=><option key={i} value={String(i+1)}>Column {i+1} · {table.preview.filter(r=>(!first||r.row>=Number(first))&&(!last||r.row<=Number(last))).map(r=>r.cells[i]).filter(Boolean).slice(0,3).join(" / ").slice(0,100)}</option>)}
     </select>:<input value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}/>}</label>;
   const r=active?.results;
   const storageFigure=dma&&r?modulusDisplay(r.storage_modulus_pa,figureUnit,figureScale):null;
@@ -237,18 +242,24 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         <label className="field">Separator<select value={delimiter} disabled={busy} onChange={e=>{setDelimiter(e.target.value);setTable(null);setFirst("");setLast("");}}><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option></select></label>
         <label className="field">Decimal mark<select value={decimal} disabled={busy} onChange={e=>setDecimal(e.target.value)}><option value=".">Dot</option><option value=",">Comma</option></select></label></>}
         <label className="field">Preview from row<input type="number" min="1" max="50000" value={previewFrom} disabled={busy} onChange={e=>setPreviewFrom(e.target.value)}/></label>
-        <button className="subtle" disabled={busy||!uploaded||(info.kind!==".csv"&&!sheet)} onClick={inspectRows}>Preview rows</button>
+        <button className="subtle" disabled={busy||!uploaded||(info.kind!==".csv"&&!sheet)} onClick={()=>inspectRows()}>Preview rows</button>
       </div>
       {info.encoding_ambiguous&&<p className="warning">Several encodings decode this non-ASCII file. Compare the preview with your original instrument export before confirming.</p>}
       {table?.warnings?.map((warning,i)=><p key={i} className="warning">{warning}</p>)}
-      {table&&<><p className="hint">Last physical row: {table.last_row} · {table.column_count} columns. Scroll horizontally to inspect. Select only numeric data rows, ignoring headers/units. First/last row buttons below can select the interval directly. <button className="subtle" onClick={()=>setPreviewFrom(String(Math.max(1,table.last_row-11)))}>Jump to end row</button> then Preview rows.</p>
-        <div className="preview-table"><table className="results"><thead><tr><th>Row</th>{Array.from({length:table.column_count},(_,i)=><th key={i}>Column {i+1}</th>)}</tr></thead><tbody>{table.preview.map(r=><tr key={r.row}><th>{r.row} <button className="subtle" disabled={busy} aria-label={"First data row "+r.row} onClick={()=>setFirst(String(r.row))}>Start</button> <button className="subtle" disabled={busy} aria-label={"Last data row "+r.row} onClick={()=>setLast(String(r.row))}>End</button></th>{Array.from({length:table.column_count},(_,i)=><td key={i}>{r.cells[i]??""}</td>)}</tr>)}</tbody></table></div></>}
-      <div className="controls"><label className="field">First data row<input type="number" min="1" max="50000" value={first} onChange={e=>setFirst(e.target.value)}/></label>
-      <label className="field">Last data row<input type="number" min="2" max="50000" value={last} onChange={e=>setLast(e.target.value)}/></label></div></>}
+      {table&&<><p className="hint">Last physical row: {table.last_row} · {table.column_count} columns. {table.preview.length?<>Showing rows {table.preview[0].row}–{table.preview[table.preview.length-1].row}.</>:"No rows at this position."} Select only numeric data rows using Start/End, then confirm columns and units.</p>
+        <div className="controls">
+          <button className="subtle" disabled={busy||!uploaded} onClick={()=>inspectRows("1")}>Preview first rows</button>
+          <button className="subtle" disabled={busy||!uploaded} onClick={()=>inspectRows(String(Math.max(1,table.last_row-11)))}>Preview last rows</button>
+          <button className="subtle" disabled={busy||!uploaded||shownFrom<=1} onClick={()=>inspectRows(String(Math.max(1,shownFrom-12)))}>Previous 12 rows</button>
+          <button className="subtle" disabled={busy||!uploaded||shownFrom+12>table.last_row} onClick={()=>inspectRows(String(shownFrom+12))}>Next 12 rows</button>
+        </div><p className="hint">Selected data interval: {first||"start not chosen"} – {last||"end not chosen"}. Preview navigation does not change the selected rows, columns or units.</p>
+        <div className="preview-table"><table className="results"><thead><tr><th>Row</th>{Array.from({length:table.column_count},(_,i)=><th key={i}>Column {i+1}</th>)}</tr></thead><tbody>{table.preview.map(r=><tr key={r.row} className={((first&&r.row===Number(first))||(last&&r.row===Number(last))||(first&&last&&r.row>=Number(first)&&r.row<=Number(last)))?"selected-row":undefined}><th>{r.row} <button className="subtle" disabled={busy} aria-label={"First data row "+r.row} onClick={()=>setFirst(String(r.row))}>Start</button> <button className="subtle" disabled={busy} aria-label={"Last data row "+r.row} onClick={()=>setLast(String(r.row))}>End</button></th>{Array.from({length:table.column_count},(_,i)=><td key={i}>{r.cells[i]??""}</td>)}</tr>)}</tbody></table></div></>}
+      <div className="controls"><label className="field">First data row<input type="number" min="1" max="50000" value={first} disabled={busy} onChange={e=>setFirst(e.target.value)}/></label>
+      <label className="field">Last data row<input type="number" min="2" max="50000" value={last} disabled={busy} onChange={e=>setLast(e.target.value)}/></label></div></>}
     </div>}
     {(!guided||info||bound?.layout)&&<><h3>Step 2 · Confirm data columns and plot</h3>
     <div className="controls">
-      {guided&&<p className="hint">Map using one-based column numbers from the preview. Units must match the source. The temperature column must be in °C.</p>}
+      {guided&&<p className="hint">Map using one-based column numbers. Dropdown examples come from visible selected rows; check the original header for units. The temperature column must be in °C.</p>}
       {columnField("temperature_c","Temperature column")}
       {columnField("a",dma?"E′ column":"Heat-flow column")}
       {dma&&columnField("b","E″ column")}
@@ -324,9 +335,9 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
           <label className="figure-check"><input type="checkbox" checked={showLoss} onChange={e=>setShowLoss(e.target.checked)}/>Show E″</label>
         </div>
         <p className="hint">Display settings only. E′ and E″ use the left axis; tan δ is dimensionless on the right. Use the figure toolbar to download SVG. The saved analysis and peak results are unchanged.</p>
-        {hiddenFigure>0&&<p className="warning">{hiddenFigure} modulus value(s) cannot be displayed in this unit/scale and appear as gaps; saved points are unchanged. Try Pa or a linear axis.</p>}
+        {hiddenFigure>0&&<p className="warning">{hiddenFigure} modulus value(s) cannot be displayed in this unit/scale and appear as gaps; saved points are unchanged. Use linear to show zero; use Pa if display conversion underflows.</p>}
         <Plot data={[{x:r.temperature_c,y:storageFigure?.y,name:"E′",type:"scatter",mode:"lines",connectgaps:false,line:{color:"#1766a7",width:2.5}},
-          ...(showLoss?[{x:r.temperature_c,y:lossFigure?.y,name:"E″",type:"scatter",mode:"lines",connectgaps:false,line:{color:"#1766a7",dash:"dot",width:2}}]:[]),
+          ...(showLoss?[{x:r.temperature_c,y:lossFigure?.y,name:"E″",type:"scatter",mode:"lines",connectgaps:false,line:{color:"#387c74",dash:"dot",width:2}}]:[]),
           {x:r.temperature_c,y:r.tan_delta,name:"tan δ",type:"scatter",mode:"lines",yaxis:"y2",line:{color:"#a44824",dash:"dash",width:2.5}}] as any}
           layout={{autosize:true,margin:{l:80,r:80,t:25,b:70},legend:{orientation:"h"},
             paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{family:"Arial",size:14,color:"#111"},
