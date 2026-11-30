@@ -30,6 +30,10 @@ Rules:
   flagged even when allowed.
 * ``threshold_pa_s`` is required (1e12 Pa s is only a literature convention).
   Extrapolation beyond the measured window is opt-in and flagged (CL-19 rule).
+* CL-25B (owner conventions, #6 7275269041): explicit ``modulus_source`` (relaxation-fit
+  reference or a labelled storage-modulus PROXY at the loading origin), explicit opt-in
+  ``tensile_to_shear`` (E/3, isotropic incompressible, tensile only, never applied twice),
+  declared Tg (or explicit None) with a below-Tg warning, distance outside the window.
 * Per-row ln residuals to the fitted Arrhenius line are reported so curvature
   (non-Arrhenius behaviour) is visible; no WLF/VFT alternative is fitted.
 """
@@ -50,7 +54,16 @@ from .integral_viscosity import (
 )
 
 METHOD = "integral_viscosity_threshold_series_v1"
-ALGORITHM_VERSION = "cl25-series-1"
+ALGORITHM_VERSION = "cl25-series-2"
+MODULUS_SOURCES = {
+    "relaxation_fit_reference": "relaxation modulus G_ref at t_ref; loading-origin G0 = G_ref / F(t_ref) (CL-20)",
+    "declared_storage_modulus_proxy": (
+        "user-declared rubbery storage modulus used as the loading-origin amplitude (PROXY, not a "
+        "measured G(0); t_ref = 0, no back-extrapolation)"),
+}
+TENSILE_TO_SHEAR = {
+    "isotropic_incompressible_E_over_3": "G = E / 3 (explicitly confirmed isotropic incompressible assumption)",
+}
 ROW_KEYS = frozenset({"temperature_c", "model", "params", "reference_time_s", "reference_modulus"})
 MIN_ROWS = 3
 
@@ -63,12 +76,19 @@ class ThresholdSeriesError(ViscosityError):
         self.code = code
 
 
-def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, time_unit: str,
-                                 min_reference_shape, threshold_pa_s, allow_mixed_models,
-                                 allow_extrapolation) -> dict:
+def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, modulus_source: str,
+                                 tensile_to_shear, time_unit: str, min_reference_shape, threshold_pa_s,
+                                 allow_mixed_models, allow_extrapolation, glass_transition_c) -> dict:
     """Integral-viscosity threshold temperature from per-temperature saved fits.
 
     Every keyword is required; refusals raise :class:`ThresholdSeriesError`.
+
+    ``modulus_source``: ``relaxation_fit_reference`` (CL-20 loading-origin recovery) or
+    ``declared_storage_modulus_proxy`` (labelled proxy; every row needs ``reference_time_s == 0``).
+    ``tensile_to_shear``: ``None`` (no conversion; tensile stays a tensile-type quantity) or
+    ``"isotropic_incompressible_E_over_3"``, allowed only for ``modulus_kind="tensile"``; a shear
+    modulus is never converted again. ``glass_transition_c``: a declared Tg in C, or ``None`` meaning
+    not declared (the Tg check is then reported as not performed).
     """
     if not isinstance(allow_mixed_models, bool):
         raise ThresholdSeriesError("invalid_flag", "allow_mixed_models must be True or False (explicit)")
@@ -78,6 +98,25 @@ def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, 
         _unit(modulus_unit, modulus_kind)
     except ViscosityError as exc:
         raise ThresholdSeriesError("invalid_modulus_declaration", str(exc)) from exc
+    if not isinstance(modulus_source, str) or modulus_source not in MODULUS_SOURCES:
+        raise ThresholdSeriesError("invalid_modulus_source", f"modulus_source must be one of {sorted(MODULUS_SOURCES)}")
+    if tensile_to_shear is not None:
+        if not isinstance(tensile_to_shear, str) or tensile_to_shear not in TENSILE_TO_SHEAR:
+            raise ThresholdSeriesError("invalid_conversion", f"tensile_to_shear must be None or one of {sorted(TENSILE_TO_SHEAR)}")
+        if modulus_kind != "tensile":
+            raise ThresholdSeriesError(
+                "double_conversion", "tensile_to_shear applies only to a tensile modulus; a shear modulus is never converted")
+    effective_kind = "shear" if tensile_to_shear else modulus_kind
+    divisor = 3.0 if tensile_to_shear else 1.0
+    if glass_transition_c is not None:
+        try:
+            tg = _num(glass_transition_c, "glass_transition_c")
+        except ViscosityError as exc:
+            raise ThresholdSeriesError("invalid_tg", str(exc)) from exc
+        if tg + KELVIN_OFFSET <= 0:
+            raise ThresholdSeriesError("invalid_tg", "glass_transition_c is at or below absolute zero")
+    else:
+        tg = None
     if time_unit != "s":
         raise ThresholdSeriesError("invalid_time_unit", "time_unit must be 's' (no implicit conversion)")
     if threshold_pa_s is None:
@@ -94,12 +133,18 @@ def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, 
         model = row["model"]
         if not isinstance(model, str) or model not in MODEL_PARAMS:
             raise ThresholdSeriesError("unknown_model", f"row {i}: model must be one of {sorted(MODEL_PARAMS)}")
+        if modulus_source == "declared_storage_modulus_proxy" and (
+                isinstance(row["reference_time_s"], bool) or row["reference_time_s"] != 0):
+            raise ThresholdSeriesError(
+                "proxy_requires_origin", f"row {i}: a storage-modulus proxy is a loading-origin amplitude; "
+                "reference_time_s must be 0")
         try:
             t_c = _num(row["temperature_c"], f"row {i} temperature_c")
+            declared = _num(row["reference_modulus"], f"row {i} reference_modulus", positive=True)
             res = viscosity_from_fit(
                 model, row["params"], reference_time_s=row["reference_time_s"],
-                reference_modulus=row["reference_modulus"], modulus_unit=modulus_unit,
-                modulus_kind=modulus_kind, time_unit=time_unit, min_reference_shape=min_reference_shape)
+                reference_modulus=declared / divisor, modulus_unit=modulus_unit,
+                modulus_kind=effective_kind, time_unit=time_unit, min_reference_shape=min_reference_shape)
         except (MaxwellFitError, ViscosityError) as exc:
             raise ThresholdSeriesError("row_refused", f"row {i}: {exc}") from exc
         visc = res["viscosity"]
@@ -110,6 +155,7 @@ def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, 
             "index": i,
             "temperature_c": t_c,
             "model": model,
+            "declared_modulus": declared,
             "loading_origin_modulus": res["fit"]["loading_origin_modulus"],
             "shape_at_reference": res["fit"]["shape_at_reference"],
             "viscosity_pa_s": visc["viscosity_pa_s"],
@@ -121,7 +167,7 @@ def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, 
             "mixed_models", f"model forms differ between temperatures ({sorted(set(models))}); "
             "set allow_mixed_models=True only as an explicit choice")
 
-    quantity = QUANTITY[modulus_kind]
+    quantity = QUANTITY[effective_kind]
     try:
         # Result dicts (not bare numbers) so CL-19 re-checks the quantity of every row.
         thr = viscosity_threshold_temperature(temps, etas, quantity=quantity, threshold_pa_s=threshold_pa_s,
@@ -136,8 +182,21 @@ def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, 
     warnings = []
     if mixed:
         warnings.append("model form changes between temperatures; tau definitions differ across rows")
+    lo_c, hi_c = thr["window_c"]
+    tv_c = thr["threshold_temperature_c"]
+    distance = max(0.0, lo_c - tv_c, tv_c - hi_c)
     if thr["extrapolated"]:
-        warnings.append("threshold temperature lies outside the measured window (extrapolated)")
+        warnings.append(f"threshold temperature lies {distance:.3g} C outside the measured window (extrapolated)")
+    if tg is None:
+        tg_check = "not_declared"
+    else:
+        tg_check = "below_tg" if tv_c < tg else "at_or_above_tg"
+        if tv_c < tg:
+            warnings.append("threshold temperature is below the declared Tg: a mathematical root only")
+    if modulus_source == "declared_storage_modulus_proxy":
+        warnings.append("loading-origin amplitude is a declared storage-modulus proxy, not a measured G(0)")
+    if tensile_to_shear:
+        warnings.append("shear modulus obtained as E/3 under an explicitly confirmed isotropic incompressible assumption")
     return {
         "method": METHOD,
         "algorithm_version": ALGORITHM_VERSION,
@@ -145,6 +204,17 @@ def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, 
         "quantity": quantity,
         "modulus_unit": modulus_unit,
         "modulus_kind": modulus_kind,
+        "modulus_basis": {
+            "source": modulus_source,
+            "source_description": MODULUS_SOURCES[modulus_source],
+            "declared_kind": modulus_kind,
+            "tensile_to_shear": tensile_to_shear,
+            "conversion_description": TENSILE_TO_SHEAR.get(tensile_to_shear) if tensile_to_shear else None,
+            "effective_kind": effective_kind,
+        },
+        "distance_outside_window_c": distance,
+        "glass_transition_c": tg,
+        "tg_check": tg_check,
         "models": models,
         "mixed_models": mixed,
         "rows": out_rows,
@@ -156,6 +226,6 @@ def integral_threshold_from_fits(rows, *, modulus_unit: str, modulus_kind: str, 
             "Integral viscosity from loading-origin components; not the Maxwell-equivalent G*tau (CL-22).",
             "Each eta is model-derived; the zero plateau is a property of the fitted model form.",
             "Arrhenius line only; residuals expose curvature but no WLF/VFT alternative is fitted.",
-            "Which viscosity defines the lab's Tv is an open owner decision.",
+            "The 1e12 Pa s threshold is a conventional hypothetical crossover, not proof of a physical transition.",
         ],
     }

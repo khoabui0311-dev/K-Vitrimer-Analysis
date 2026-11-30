@@ -43,8 +43,9 @@ def kww_rows(beta=0.5, t_ref=50.0, temps=TEMPS):
     return rows
 
 
-KW = dict(modulus_unit="Pa", modulus_kind="shear", time_unit="s", min_reference_shape=0.01,
-          threshold_pa_s=1.0e12, allow_mixed_models=False, allow_extrapolation=False)
+KW = dict(modulus_unit="Pa", modulus_kind="shear", modulus_source="relaxation_fit_reference",
+          tensile_to_shear=None, time_unit="s", min_reference_shape=0.01, threshold_pa_s=1.0e12,
+          allow_mixed_models=False, allow_extrapolation=False, glass_transition_c=None)
 
 
 def run(rows, **over):
@@ -106,7 +107,7 @@ def test_differs_from_maxwell_equivalent_g_tau():
     assert integral["threshold"]["threshold_temperature_c"] - me["threshold_temperature_c"] > 10.0
 
 
-def test_tensile_quantity_echoed_and_mpa():
+def test_tensile_quantity_echoed_and_mpa_without_conversion():
     rows = maxwell_rows()
     for row in rows:
         row["reference_modulus"] = 1.0                  # 1 MPa
@@ -214,6 +215,112 @@ def test_below_absolute_zero_refused():
     rows = maxwell_rows()
     rows[0]["temperature_c"] = -300.0
     assert code(rows) == "threshold_refused"
+
+
+# ---- CL-25B: owner conventions 7275269041 -------------------------------------------
+
+def tau_series(tau_root, g_pa, beta=None, temps=TEMPS, unit_scale=1.0):
+    """tau(T) Arrhenius with Ea 90 kJ/mol, equal to tau_root at 150 C."""
+    rows = []
+    for t in temps:
+        tau = tau_root * math.exp(EA / R * (1.0 / (t + 273.15) - 1.0 / T_ROOT_K))
+        model, params = ("Maxwell", [tau]) if beta is None else ("Single_KWW", [tau, beta])
+        rows.append({"temperature_c": t, "model": model, "params": params,
+                     "reference_time_s": 0.0, "reference_modulus": g_pa / unit_scale})
+    return rows
+
+
+def test_owner_fixture_tensile_3mpa_e_over_3_equals_direct_shear_1mpa():
+    # E'_p = 3 MPa, explicit isotropic incompressible E/3 -> G = 1 MPa -> Maxwell tau_target = 1e6 s.
+    tensile = run(tau_series(1.0e6, 3.0e6, unit_scale=1e6), modulus_unit="MPa", modulus_kind="tensile",
+                  tensile_to_shear="isotropic_incompressible_E_over_3")
+    shear = run(tau_series(1.0e6, 1.0e6, unit_scale=1e6), modulus_unit="MPa")
+    shear_pa = run(tau_series(1.0e6, 1.0e6))
+    for r in (tensile, shear, shear_pa):
+        assert r["quantity"] == "zero_shear_viscosity"
+        assert r["threshold"]["threshold_temperature_c"] == pytest.approx(150.0, abs=1e-9)
+    assert tensile["modulus_basis"]["effective_kind"] == "shear"
+    assert tensile["rows"][0]["loading_origin_modulus"] == pytest.approx(1.0, rel=1e-15)   # MPa
+    assert any("E/3" in w for w in tensile["warnings"])
+    assert shear["modulus_basis"]["tensile_to_shear"] is None
+
+
+def test_owner_fixture_kww_half_reaches_threshold_at_half_tau():
+    # beta = 0.5: integral time = 2 tau, so tau = 5e5 s reaches 1e12 Pa s with G = 1 MPa.
+    r = run(tau_series(5.0e5, 1.0e6, beta=0.5))
+    assert r["threshold"]["threshold_temperature_c"] == pytest.approx(150.0, abs=1e-9)
+    maxwell_same_tau = run(tau_series(5.0e5, 1.0e6), allow_extrapolation=True)
+    assert maxwell_same_tau["threshold"]["threshold_temperature_c"] < 150.0 - 1.0
+
+
+def test_kww_beta_one_is_maxwell():
+    a = run(tau_series(1.0e6, 1.0e6, beta=1.0))
+    b = run(tau_series(1.0e6, 1.0e6))
+    for ra, rb in zip(a["rows"], b["rows"]):
+        assert ra["viscosity_pa_s"] == pytest.approx(rb["viscosity_pa_s"], rel=1e-15)
+    assert a["threshold"]["threshold_temperature_c"] == pytest.approx(
+        b["threshold"]["threshold_temperature_c"], abs=1e-12)
+
+
+def test_closed_form_root_and_independent_brentq():
+    from scipy.optimize import brentq
+
+    rows = kww_rows(t_ref=2000.0)
+    rows[1]["params"] = [rows[1]["params"][0] * 1.3, 0.5]        # some scatter
+    r = run(rows)
+    m, b = r["threshold"]["slope_k"], r["threshold"]["intercept_ln_pa_s"]
+    tv_k = m / (math.log(1.0e12) - b)                              # owner formula
+    assert r["threshold"]["threshold_temperature_k"] == pytest.approx(tv_k, rel=1e-13)
+    root = brentq(lambda tk: b + m / tk - math.log(1.0e12), 300.0, 600.0, xtol=1e-13)
+    assert r["threshold"]["threshold_temperature_k"] == pytest.approx(root, abs=1e-9)
+
+
+def test_double_conversion_and_bad_conversion_refused():
+    assert code(maxwell_rows(), tensile_to_shear="isotropic_incompressible_E_over_3") == "double_conversion"
+    assert code(maxwell_rows(), modulus_kind="tensile", tensile_to_shear="E/3") == "invalid_conversion"
+    assert code(maxwell_rows(), modulus_kind="tensile", tensile_to_shear=True) == "invalid_conversion"
+
+
+def test_storage_modulus_proxy_labelled_and_origin_only():
+    r = run(maxwell_rows(), modulus_source="declared_storage_modulus_proxy")
+    assert r["modulus_basis"]["source"] == "declared_storage_modulus_proxy"
+    assert "PROXY" in r["modulus_basis"]["source_description"]
+    assert any("proxy" in w for w in r["warnings"])
+    assert r["threshold"]["threshold_temperature_c"] == pytest.approx(150.0, abs=1e-9)
+    assert code(kww_rows(), modulus_source="declared_storage_modulus_proxy") == "proxy_requires_origin"
+    rows = maxwell_rows()
+    rows[0]["reference_time_s"] = False
+    assert code(rows, modulus_source="declared_storage_modulus_proxy") == "proxy_requires_origin"
+
+
+@pytest.mark.parametrize("src", [None, "storage", "relaxation"])
+def test_modulus_source_required(src):
+    assert code(maxwell_rows(), modulus_source=src) == "invalid_modulus_source"
+
+
+def test_tg_check():
+    assert run(maxwell_rows())["tg_check"] == "not_declared"
+    above = run(maxwell_rows(), glass_transition_c=60.0)
+    assert above["tg_check"] == "at_or_above_tg" and above["glass_transition_c"] == 60.0
+    below = run(maxwell_rows(), glass_transition_c=160.0)
+    assert below["tg_check"] == "below_tg"
+    assert any("below the declared Tg" in w for w in below["warnings"])
+    for bad in ("60", math.nan, True, -400.0):
+        assert code(maxwell_rows(), glass_transition_c=bad) == "invalid_tg"
+
+
+def test_distance_outside_window():
+    assert run(maxwell_rows())["distance_outside_window_c"] == 0.0
+    r = run(maxwell_rows([160.0, 165.0, 170.0]), allow_extrapolation=True)
+    assert r["distance_outside_window_c"] == pytest.approx(10.0, abs=1e-6)
+    assert any("10 C outside" in w for w in r["warnings"])
+
+
+def test_positive_plateau_gives_no_finite_tv():
+    # No model form here carries a plateau; a caller-supplied eta or plateau field is rejected outright.
+    rows = maxwell_rows()
+    rows[0]["plateau_modulus"] = 1.0e5
+    assert code(rows) == "invalid_row"
 
 
 def test_module_imports_stdlib_and_cl19_cl20_only():
