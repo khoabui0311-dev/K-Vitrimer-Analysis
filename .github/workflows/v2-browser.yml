@@ -7,6 +7,8 @@ on:
       - "validation/thermal_workspace_browser.py"
       - "validation/ftir_workspace_browser.py"
       - "validation/ftir_comparison_browser.py"
+      - "validation/ftir_guided_browser.py"
+      - "validation/tga_workspace_browser.py"
       - "requirements*.txt"
       - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
@@ -17,6 +19,8 @@ on:
       - "validation/thermal_workspace_browser.py"
       - "validation/ftir_workspace_browser.py"
       - "validation/ftir_comparison_browser.py"
+      - "validation/ftir_guided_browser.py"
+      - "validation/tga_workspace_browser.py"
       - "requirements*.txt"
       - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
@@ -59,3 +63,9 @@ jobs:
       - name: Exercise real FTIR comparison and session restore
         working-directory: .
         run: python -m validation.ftir_comparison_browser
+      - name: Exercise FTIR guided instrument text import
+        working-directory: .
+        run: python -m validation.ftir_guided_browser
+      - name: Exercise real TGA workspace
+        working-directory: .
+        run: python -m validation.tga_workspace_browser

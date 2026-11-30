@@ -27,7 +27,7 @@ class ColumnMapping(BaseModel):
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    encoding: Literal["utf-8", "utf-8-sig", "ascii"]
+    encoding: Literal["utf-8", "utf-8-sig", "ascii", "windows-1252"]
     delimiter: Literal[",", ";", "\t"]
     decimal_mark: Literal[".", ","]
     header_rows: StrictInt = Field(ge=0, le=1000)
@@ -105,8 +105,14 @@ def read_source(file, settings):
     raw = file.file.read(MAX_BYTES+1)
     if not raw or len(raw)>MAX_BYTES:
         raise ValueError("TGA input must contain 1 byte to 2 MiB")
+    # Do not let a single-byte decoder reinterpret UTF-16 or a declared UTF-8 BOM.
+    # No encoding is inferred or silently substituted; its exact label is in the token.
+    if b"\x00" in raw or raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise ValueError("UTF-16/NUL bytes are not supported for TGA text")
+    if cfg.encoding == "windows-1252" and raw.startswith(b"\xef\xbb\xbf"):
+        raise ValueError("UTF-8 BOM found; choose UTF-8 with BOM")
     try:
-        text = raw.decode(cfg.encoding)
+        text = raw.decode(cfg.encoding, errors="strict")
     except UnicodeError:
         raise ValueError("Cannot decode under the declared encoding") from None
     rows = text.splitlines()
