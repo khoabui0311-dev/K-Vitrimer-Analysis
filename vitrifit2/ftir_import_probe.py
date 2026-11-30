@@ -412,6 +412,8 @@ def _xy_axis_diagnostics(header_lines, points, decimal_mark):
 
     Endpoint tolerance: max(1e-6 raw axis units, 1e-6 relative).
     Step tolerance: max(1e-6 raw axis units, 0.1% of declared DELTAX).
+    Add half a printed decimal quantum per participating value, assuming
+    nearest rounding. Coarse printing can make a discrepancy ambiguous.
     Float comparison describes a diagnostic, not a validated instrument spec.
     """
     entries = {key: [] for key in ("FIRSTX", "LASTX", "DELTAX")}
@@ -422,6 +424,13 @@ def _xy_axis_diagnostics(header_lines, points, decimal_mark):
     result = []
     pattern = _number_pattern(decimal_mark)
     values = {}
+    rounding = {}
+
+    def half_quantum(value: Decimal) -> float:
+        # Nonzero, finite binary64 metadata/axes have a bounded positive
+        # exponent; Decimal preserves trailing zeros and scientific notation.
+        return float(Decimal(5).scaleb(value.as_tuple().exponent - 1))
+
     for key, candidates in entries.items():
         if not candidates:
             continue
@@ -429,7 +438,7 @@ def _xy_axis_diagnostics(header_lines, points, decimal_mark):
             result.append(f"XYDATA {key} is repeated; cannot check that metadata field.")
             continue
         try:
-            _, value = _parse_cell(candidates[0], decimal_mark=decimal_mark,
+            decimal_value, value = _parse_cell(candidates[0], decimal_mark=decimal_mark,
                                    pattern=pattern, line_number=0, column=key)
             if (key == "DELTAX" and value == 0) or (key != "DELTAX" and value <= 0):
                 raise FtirImportError("Invalid axis metadata")
@@ -437,16 +446,18 @@ def _xy_axis_diagnostics(header_lines, points, decimal_mark):
             result.append(f"XYDATA {key} is not valid under the declared number format; cannot check it.")
             continue
         values[key] = value
-    for key, point in (("FIRSTX", points[0]), ("LASTX", points[-1])):
-        if key in values and abs(point.axis-values[key]) > max(1e-6, 1e-6*abs(values[key])):
-            result.append(f"XYDATA {key} disagrees with observed axis at physical line {point.line_number} (tolerance 1 ppm or 1e-6 axis units, whichever is larger). Check header/footer; no points removed.")
+        rounding[key] = half_quantum(decimal_value)
+    axis_rounding = [half_quantum(Decimal(p.axis_decimal)) for p in points]
+    for key, point, uncertainty in (("FIRSTX", points[0], axis_rounding[0]), ("LASTX", points[-1], axis_rounding[-1])):
+        if key in values and abs(point.axis-values[key]) > max(1e-6, 1e-6*abs(values[key])) + uncertainty + rounding[key]:
+            result.append(f"XYDATA {key} disagrees with observed axis at physical line {point.line_number} (tolerance 1 ppm or 1e-6 axis units, whichever is larger, plus printed rounding allowance). Check header/footer; no points removed.")
     if "DELTAX" in values:
         expected = values["DELTAX"]
         tolerance = max(1e-6, 0.001*abs(expected))
-        mismatch = [p.line_number for a,p in zip(points, points[1:])
-                    if abs((p.axis-a.axis)-expected) > tolerance]
+        mismatch = [p.line_number for i, (a,p) in enumerate(zip(points, points[1:]))
+                    if abs((p.axis-a.axis)-expected) > tolerance + rounding["DELTAX"] + axis_rounding[i] + axis_rounding[i+1]]
         if mismatch:
-            result.append(f"XYDATA DELTAX disagrees with {len(mismatch)} observed step(s), first ending at physical line {mismatch[0]} (tolerance 0.1% or 1e-6 axis units, whichever is larger). Check numeric footer or spacing; no points removed.")
+            result.append(f"XYDATA DELTAX disagrees with {len(mismatch)} observed step(s), first ending at physical line {mismatch[0]} (tolerance 0.1% or 1e-6 axis units, whichever is larger, plus printed rounding allowance). Check numeric footer or spacing; no points removed.")
     if "LASTX" not in values:
         result.append("XYDATA has no usable LASTX metadata; confirm the observed last axis value and data extent. No endpoint inferred.")
     return result

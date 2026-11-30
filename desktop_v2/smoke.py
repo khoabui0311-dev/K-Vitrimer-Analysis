@@ -118,7 +118,7 @@ def test(command, report):
                 assert ir["axis"]==[100,99,98] and ir["physical_lines"]==[3,4,5]
                 assert ir["raw_sha256"]==hashlib.sha256(ir_raw).hexdigest()
                 # Explicit metadata checks detect a numeric-looking footer without removing it.
-                metadata_raw=b"FIRSTX;100,0\nLASTX;98,0\nDELTAX;-1,0\nXYDATA\n100;0,1\n99;0,7\n98;0,1\n97,9;0,1\n"
+                metadata_raw=b"FIRSTX;100,00\nLASTX;98,00\nDELTAX;-1,00\nXYDATA\n100,00;0,1\n99,00;0,7\n98,00;0,1\n97,9;0,1\n"
                 q=client.post("/api/ftir/suggest",files={"file":("synthetic-footer.csv",metadata_raw)}).raise_for_status().json()
                 assert q["point_count"]==4 and any("LASTX disagrees" in w for w in q["warnings"]) and any("DELTAX disagrees" in w for w in q["warnings"])
                 # Native DMA/DSC workbook through the installed server, not a core mock.

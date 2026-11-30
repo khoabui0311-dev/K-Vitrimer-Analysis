@@ -35,3 +35,7 @@ const rows=offsetOverlayCsv(shifted).trim().split("\r\n");
 assert.equal(rows.length,7);assert.deepEqual(rows[4].split(",").slice(-3),["0.1","0.5","0.6"]);
 assert.equal(rows[4].split(",")[2],b.preview.source_token);assert(!rows.join("").includes("unsafe"));
 console.log("PASS: display offset and reorder preserve raw provenance, finite guards, distinct figure CSV");
+
+const signed=make(5);signed.preview.signal=[-0,0,-0];
+assert.equal(overlayCsv([signed]).split("\r\n")[1].split(",").at(-1),"-0");
+assert.deepEqual(offsetOverlayCsv(overlayView([signed],0)).split("\r\n")[1].split(",").slice(-3),["-0","0","-0"]);

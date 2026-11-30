@@ -116,6 +116,10 @@ When the header contains XYDATA, explicit FIRSTX/LASTX are compared against
 the first/last observed raw axis (tolerance max(1e-6 raw axis units, 1 ppm
 of the declared value)); signed DELTAX is compared against each observed
 step (tolerance max(1e-6 raw axis units, 0.1% of the declared step)).
+CX-45 adds half the last printed decimal quantum of each participating
+coordinate and metadata value to these tolerances, assuming nearest rounding.
+Coarsely printed values can make discrepancies ambiguous. XFACTOR and other
+metadata scaling are not applied; the comparison is against the raw axis.
 Metadata use the declared decimal mark. Repeated, invalid or unavailable
 LASTX fields cannot establish the endpoint. The suggested layout displays
 both observed endpoints and warns about discrepancies; these are
@@ -140,3 +144,7 @@ exports remain available. The plot camera exports SVG. Session v1 saves labels
 and order with the original bytes; it does not persist the display offset
 or band calculations. Reopening resets the view to unshifted. The default
 0.2-unit step is a display convenience, not a scientific normalization.
+
+CX-45: offset table values are rounded to eight significant digits for readability;
+figure exports retain full floating-point precision, including signed zero in CSV.
+Labels replace angle brackets, ampersands and control characters with underscores.

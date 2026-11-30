@@ -47,8 +47,8 @@ def test_ftir_guided_input():
         assert any("also decode as UTF-8" in w for w in q["import_warnings"])
         assert q["source_token"] != p["source_token"]
         # Footer even without NPOINTS and under the former 5x median threshold.
-        synthetic = b"FIRSTX;100,0\nLASTX;95,0\nDELTAX;-1,0\nXYDATA\n" + b"\n".join(
-            f"{i};0,{i%10}".encode() for i in range(100,94,-1))
+        synthetic = b"FIRSTX;100,00\nLASTX;95,00\nDELTAX;-1,00\nXYDATA\n" + b"\n".join(
+            f"{i},00;0,{i%10}".encode() for i in range(100,94,-1))
         ok = post("suggest",source=synthetic).raise_for_status().json()
         assert ok["point_count"]==6 and ok["first_axis"]==100 and ok["last_axis"]==95
         assert not any("disagrees" in w for w in ok["warnings"])
@@ -59,14 +59,25 @@ def test_ftir_guided_input():
             assert any("DELTAX disagrees" in w for w in bad["warnings"])
             q=post("preview",source=synthetic+tail,settings={**bad["settings"],"axis_unit":"cm-1","signal_type":"absorbance"}).raise_for_status().json()
             assert q["point_count"]==7 and any("LASTX disagrees" in w for w in q["import_warnings"])
-        no_last = synthetic.replace(b"LASTX;95,0\n",b"")+b"\n94;0,1"
+        # Realistic rounded instrument coordinates and independently rounded metadata.
+        for digits in (1, 2):
+            axis = [1000 - i * 0.964233 for i in range(200)]
+            rounded = ("FIRSTX;1000,00\nLASTX;" + f"{axis[-1]:.2f}".replace(".", ",")
+                       + "\nDELTAX;-0,96\nXYDATA\n"
+                       + "\n".join(f"{v:.{digits}f}".replace(".", ",") + ";0,1" for v in axis)).encode()
+            ok = post("suggest",source=rounded).raise_for_status().json()
+            assert ok["point_count"] == 200 and not any("disagrees" in w for w in ok["warnings"])
+            bad = post("suggest",source=rounded+b"\n800,00;0,1").raise_for_status().json()
+            assert bad["point_count"] == 201 and any("DELTAX disagrees" in w for w in bad["warnings"])
+            assert any("LASTX disagrees" in w for w in bad["warnings"])
+        no_last = synthetic.replace(b"LASTX;95,00\n",b"")+b"\n94;0,1"
         bad=post("suggest",source=no_last).raise_for_status().json()
         assert any("no usable LASTX" in w for w in bad["warnings"])
-        duplicate=synthetic.replace(b"FIRSTX;100,0",b"FIRSTX;100,0\nFIRSTX;101,0")
+        duplicate=synthetic.replace(b"FIRSTX;100,00",b"FIRSTX;100,00\nFIRSTX;101,0")
         assert any("FIRSTX is repeated" in w for w in post("suggest",source=duplicate).raise_for_status().json()["warnings"])
-        invalid=synthetic.replace(b"DELTAX;-1,0",b"DELTAX;0")
+        invalid=synthetic.replace(b"DELTAX;-1,00",b"DELTAX;0")
         assert any("DELTAX is not valid" in w for w in post("suggest",source=invalid).raise_for_status().json()["warnings"])
-        mismatched=synthetic.replace(b"FIRSTX;100,0",b"FIRSTX;101,0")
+        mismatched=synthetic.replace(b"FIRSTX;100,00",b"FIRSTX;101,0")
         assert any("FIRSTX disagrees" in w for w in post("suggest",source=mismatched).raise_for_status().json()["warnings"])
     print("PASS FTIR strict Windows-1252, explicit XYDATA suggestion, footer diagnostics, raw binding")
 

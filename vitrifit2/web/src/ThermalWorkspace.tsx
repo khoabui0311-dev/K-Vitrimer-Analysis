@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import Plot from "react-plotly.js";
 import {errorMessage} from "./api";
 import {thermalRequest} from "./thermalRoutes";
+import {DMA_UNITS,DmaUnit,DmaScale,modulusDisplay} from "./dmaFigure";
 import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,reusableUpload,verdictFor,configFromRecord,keepParent,saveBody} from "./thermalBinding";
 
 type Direction="heating"|"cooling";
@@ -59,6 +60,9 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const [verdict,setVerdict]=useState<Verdict|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [figureUnit,setFigureUnit]=useState<DmaUnit>("Pa");
+  const [figureScale,setFigureScale]=useState<DmaScale>("log");
+  const [showLoss,setShowLoss]=useState(true);
   const columns=():Record<string,string>=>dma?{temperature_c:cols.temperature_c,storage_modulus:cols.a,loss_modulus:cols.b}
     :{temperature_c:cols.temperature_c,heat_flow:cols.a};
   const form=(file_id:string):SourceConfig=>({file_id,columns:columns(),reversal_threshold_c:threshold,
@@ -209,6 +213,9 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       <option value="">Choose column</option>{Array.from({length:table.column_count},(_,i)=><option key={i} value={String(i+1)}>Column {i+1} · {table.preview.slice(0,3).map(r=>r.cells[i]).filter(Boolean).join(" / ").slice(0,100)}</option>)}
     </select>:<input value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}/>}</label>;
   const r=active?.results;
+  const storageFigure=dma&&r?modulusDisplay(r.storage_modulus_pa,figureUnit,figureScale):null;
+  const lossFigure=dma&&r?modulusDisplay(r.loss_modulus_pa,figureUnit,figureScale):null;
+  const hiddenFigure=(storageFigure?.hidden??0)+(showLoss?(lossFigure?.hidden??0):0);
   return <section className="card" aria-label="Thermal analysis workspace">
     <div className="card-head"><h2>{technique} workspace</h2><span className="tag">thermal_workspace_v1</span></div>
     <p className="muted">1. Choose file and map columns. 2. Plot and select a heating or cooling window. 3. Analyze and save.
@@ -309,13 +316,24 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
           R² {num((r.storage_modulus_onset as Onset).glassy.r_squared,4)} / {num((r.storage_modulus_onset as Onset).transition.r_squared,4)}</p>}
         {r.storage_modulus_onset&&!(r.storage_modulus_onset as Onset).valid&&<p className="warning">No onset reported: {(r.storage_modulus_onset as Onset).reason}</p>}
         {r.storage_modulus_onset&&<p className="hint">{(r.storage_modulus_onset as Onset).caveat}</p>}
-        <Plot data={[{x:r.temperature_c,y:r.storage_modulus_pa,name:"E′",type:"scatter",mode:"lines"},
-          {x:r.temperature_c,y:r.loss_modulus_pa,name:"E″",type:"scatter",mode:"lines"},
-          {x:r.temperature_c,y:r.tan_delta,name:"tan δ",type:"scatter",mode:"lines",yaxis:"y2"}] as any}
-          layout={{autosize:true,margin:{l:75,r:60,t:20,b:65},legend:{orientation:"h"},
-            xaxis:{title:{text:"Temperature (°C)"}},yaxis:{title:{text:"Modulus (Pa)"},type:"log"},
-            yaxis2:{title:{text:"tan δ"},overlaying:"y",side:"right"}} as any}
-          useResizeHandler style={{width:"100%",height:340}} config={{responsive:true,displaylogo:false}}/>
+        <div className="controls">
+          <label className="field">Figure modulus unit<select value={figureUnit} onChange={e=>setFigureUnit(e.target.value as DmaUnit)}>
+            {Object.keys(DMA_UNITS).map(u=><option key={u}>{u}</option>)}</select></label>
+          <label className="field">Modulus axis<select value={figureScale} onChange={e=>setFigureScale(e.target.value as DmaScale)}>
+            <option value="log">Logarithmic</option><option value="linear">Linear</option></select></label>
+          <label className="figure-check"><input type="checkbox" checked={showLoss} onChange={e=>setShowLoss(e.target.checked)}/>Show E″</label>
+        </div>
+        <p className="hint">Display settings only. E′ and E″ use the left axis; tan δ is dimensionless on the right. Use the figure toolbar to download SVG. The saved analysis and peak results are unchanged.</p>
+        {hiddenFigure>0&&<p className="warning">{hiddenFigure} modulus value(s) cannot be displayed in this unit/scale and appear as gaps; saved points are unchanged. Try Pa or a linear axis.</p>}
+        <Plot data={[{x:r.temperature_c,y:storageFigure?.y,name:"E′",type:"scatter",mode:"lines",connectgaps:false,line:{color:"#1766a7",width:2.5}},
+          ...(showLoss?[{x:r.temperature_c,y:lossFigure?.y,name:"E″",type:"scatter",mode:"lines",connectgaps:false,line:{color:"#1766a7",dash:"dot",width:2}}]:[]),
+          {x:r.temperature_c,y:r.tan_delta,name:"tan δ",type:"scatter",mode:"lines",yaxis:"y2",line:{color:"#a44824",dash:"dash",width:2.5}}] as any}
+          layout={{autosize:true,margin:{l:80,r:80,t:25,b:70},legend:{orientation:"h"},
+            paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{family:"Arial",size:14,color:"#111"},
+            xaxis:{title:{text:"Temperature (°C)"},showline:true,linecolor:"#111",ticks:"outside"},
+            yaxis:{title:{text:"Modulus ("+figureUnit+")"},type:figureScale,showline:true,linecolor:"#1766a7",ticks:"outside"},
+            yaxis2:{title:{text:"tan δ"},overlaying:"y",side:"right",type:"linear",showgrid:false,showline:true,linecolor:"#a44824",ticks:"outside"}} as any}
+          useResizeHandler style={{width:"100%",height:420}} config={{responsive:true,displaylogo:false,toImageButtonOptions:{format:"svg",filename:"vitrifit-dma-"+active.analysis_id,width:1200,height:800,scale:1}}}/>
       </>:<>
         <p className="muted">Largest |dQ/dT| in this window at {num(r.max_abs_heat_flow_slope.temperature_c)} °C (row {r.max_abs_heat_flow_slope.row_index}) — not a Tg.
           Heat-flow sign convention: {r.heat_flow_sign_convention}.</p>

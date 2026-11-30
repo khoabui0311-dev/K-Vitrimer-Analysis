@@ -142,3 +142,13 @@ the JavaScript smoke exercises the same helper and common api() prefix
 with multipart, JSON and GET requests. These complement, not replace, the
 real-browser acceptance gate. No analysis algorithms or stored records
 are changed by this route fix.
+
+## CX-45: DMA publication display
+
+Saved window plots offer Pa/kPa/MPa/GPa, linear/log modulus axes, optional E″,
+and SVG export from the plot toolbar. Tan δ remains dimensionless on its own
+linear right axis. Any nonpositive modulus value on a log axis or positive
+value that underflows during display conversion appears as a marked gap (count
+reported). Changing display settings never changes stored SI points, row binding
+or any peak/onset calculation. Plot settings are local to the workspace and
+not part of the saved analysis.

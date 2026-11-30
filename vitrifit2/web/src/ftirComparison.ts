@@ -14,10 +14,11 @@ export function pinSpectrum<T extends PinnedSpectrum>(pins:T[],item:T):T[]{
     throw Error("Overlay exceeds 80,000 display points. No automatic downsampling is performed.");
   return [...pins,item];
 }
+const csvCell=(v:string|number)=>Object.is(v,-0)?"-0":String(v);
 export function overlayCsv(pins:PinnedSpectrum[]):string{
   const lines=["trace_id,source_sha256,source_token,axis_unit,signal_type,data_row,physical_line,axis_display,signal_display"];
   for(const p of pins) for(let i=0;i<p.preview.point_count;i++)
-    lines.push([p.id,p.preview.raw_sha256,p.preview.source_token,p.settings.axis_unit,p.settings.signal_type,i,p.preview.physical_lines[i],p.preview.axis[i],p.preview.signal[i]].join(","));
+    lines.push([p.id,p.preview.raw_sha256,p.preview.source_token,p.settings.axis_unit,p.settings.signal_type,i,p.preview.physical_lines[i],p.preview.axis[i],p.preview.signal[i]].map(csvCell).join(","));
   return lines.join("\r\n")+"\r\n";
 }
 export function safePlotLabel(label:string):string{
@@ -45,6 +46,6 @@ export function overlayView(pins:PinnedSpectrum[],step:number):OverlayView[]{
 export function offsetOverlayCsv(view:OverlayView[]):string{
   const lines=["trace_id,source_sha256,source_token,axis_unit,signal_type,data_row,physical_line,axis_display,signal_unshifted,vertical_offset,signal_shifted"];
   for(const {pin:p,offset,signal} of view)for(let i=0;i<p.preview.point_count;i++)
-    lines.push([p.id,p.preview.raw_sha256,p.preview.source_token,p.settings.axis_unit,p.settings.signal_type,i,p.preview.physical_lines[i],p.preview.axis[i],p.preview.signal[i],offset,signal[i]].join(","));
+    lines.push([p.id,p.preview.raw_sha256,p.preview.source_token,p.settings.axis_unit,p.settings.signal_type,i,p.preview.physical_lines[i],p.preview.axis[i],p.preview.signal[i],offset,signal[i]].map(csvCell).join(","));
   return lines.join("\r\n")+"\r\n";
 }
