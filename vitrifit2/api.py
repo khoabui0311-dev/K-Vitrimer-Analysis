@@ -24,6 +24,7 @@ from .kinetic_plot_export import kinetic_plot_csv
 from .kinetic_prediction import prediction_catalog, predict_saved_kinetics, prediction_csv
 from .kinetic_windows import compare_saved_windows, windows_csv
 from .parameter_trends import saved_parameter_trends, parameter_trends_csv
+from .observed_crossings import saved_crossing_comparison, crossing_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
@@ -484,6 +485,20 @@ def export_parameter_trends(comparison_id: str, store: VitriFitStore = Depends(g
     report = saved_parameter_trends(store, comparison_id)
     return Response(parameter_trends_csv(report).encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="vitrifit-parameter-trends.csv"',
+                             "Cache-Control": "no-store"})
+
+
+@app.get("/api/comparisons/{comparison_id}/relaxation-crossings")
+def relaxation_crossings(comparison_id: str, threshold: str = "one_over_e", store: VitriFitStore = Depends(get_store)):
+    return JSONResponse(saved_crossing_comparison(store, comparison_id, threshold),
+                        headers={"Cache-Control":"no-store"})
+
+
+@app.get("/api/comparisons/{comparison_id}/relaxation-crossings.csv")
+def export_relaxation_crossings(comparison_id: str, threshold: str = "one_over_e", store: VitriFitStore = Depends(get_store)):
+    report = saved_crossing_comparison(store, comparison_id, threshold)
+    return Response(crossing_csv(report).encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="vitrifit-relaxation-crossings.csv"',
                              "Cache-Control": "no-store"})
 
 
