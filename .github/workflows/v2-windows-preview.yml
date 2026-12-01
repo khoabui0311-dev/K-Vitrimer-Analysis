@@ -2,7 +2,7 @@ name: VitriFit 2 Windows offline preview
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview', 'codex/v2-windows-ftir-gate', 'codex/ftir-guided-input', 'codex/v2-preview-42', 'codex/v2-preview-44', 'codex/v2-preview-47', 'codex/v2-preview-48', 'codex/v2-preview-49', 'codex/v2-preview-50', 'codex/v2-preview-52', 'codex/v2-preview-53']
+    branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview', 'codex/v2-windows-ftir-gate', 'codex/ftir-guided-input', 'codex/v2-preview-42', 'codex/v2-preview-44', 'codex/v2-preview-47', 'codex/v2-preview-48', 'codex/v2-preview-49', 'codex/v2-preview-50', 'codex/v2-preview-52', 'codex/v2-preview-53', 'codex/v2-preview-54']
     paths:
       - 'desktop_v2/**'
       - 'vitrifit2/**'
@@ -39,7 +39,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
           python -m pip check
       - name: Check clean-PATH environment logic
-        run: python -m unittest desktop_v2.test_smoke_environment desktop_v2.test_desktop_host
+        run: python -m unittest desktop_v2.test_smoke_environment desktop_v2.test_desktop_host desktop_v2.test_native_smoke
       - name: Build React interface
         working-directory: vitrifit2/web
         run: |
@@ -82,7 +82,7 @@ jobs:
       - name: Compile per-user installer
         run: |
           .\.github\scripts\install_inno.ps1
-          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.53 desktop_v2/installer.iss
+          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.54 desktop_v2/installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Test install, application and uninstall (hosted runner only)
         run: |
@@ -120,3 +120,12 @@ jobs:
             dist/native-installed-smoke.json
             dist/web-package-lock.json
             dist/source-commit.txt
+      - name: Preserve native-gate diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VitriFit2-Windows-Native-Diagnostics
+          if-no-files-found: ignore
+          path: |
+            dist/native-portable-smoke.json
+            dist/native-installed-smoke.json

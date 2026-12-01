@@ -49,7 +49,45 @@ internal sealed class DesktopForm : Form
         Text = "Starting VitriFit 2.0…", Dock = DockStyle.Fill,
         TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 13)
     };
-    private bool resourcesDisposed;
+    private bool resourcesDisposed, webInitialized;
+    private CoreWebView2Environment? smokeEnvironment;
+    private readonly TaskCompletionSource<string> browserExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private string smokeStage = "startup";
+    private readonly List<string> smokeEvents = new();
+
+    // Diagnostic files are CI-only and contain synthetic test events, not user data.
+    private void Stage(string name)
+    {
+        if (smokeReport is null) return;
+        smokeStage = name;
+        Note("stage: " + name);
+    }
+
+    private void Note(string message)
+    {
+        if (smokeReport is null) return;
+        smokeEvents.Add(message);
+        if (smokeEvents.Count > 64) smokeEvents.RemoveAt(0);
+        // Keep a checkpoint even if WebView2 hangs before it can emit a final report.
+        string checkpoint = smokeReport + ".progress.json";
+        File.WriteAllText(checkpoint + ".tmp",
+            JsonSerializer.Serialize(new { stage = smokeStage, events = smokeEvents }));
+        File.Move(checkpoint + ".tmp", checkpoint, overwrite: true);
+    }
+
+    private async Task ReleaseSmokeProfileAsync()
+    {
+        // The smoke environment owns a unique temporary profile. Keep pumping the
+        // UI message loop until WebView2 releases its files. Never wait for a
+        // shared production profile, which might be used by another process.
+        if (!webInitialized || web.IsDisposed) return;
+        web.Dispose();
+        string exitKind = await browserExited.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        GC.KeepAlive(smokeEnvironment);
+        Note("browser process exited: " + exitKind);
+        if (exitKind != "Normal")
+            throw new InvalidOperationException("WebView2 browser process exit: " + exitKind);
+    }
     public int ExitCode { get; private set; }
 
     internal DesktopForm(string? dataDir, string? smokeReport)
@@ -84,15 +122,25 @@ internal sealed class DesktopForm : Form
         try
         {
             // No downloads, installers, admin prompts or silent browser fallback.
+            Stage("runtime");
             var runtime = CoreWebView2Environment.GetAvailableBrowserVersionString();
             if (string.IsNullOrWhiteSpace(runtime))
                 throw new InvalidOperationException("Microsoft WebView2 Runtime is unavailable.");
             string profile = smokeReport is null
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VitriFit2-Preview", "webview")
                 : Path.Combine(Path.GetDirectoryName(smokeReport)!, "webview-test-profile");
-            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+            Stage("create-environment");
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: profile)
+                .WaitAsync(TimeSpan.FromSeconds(60), lifetime.Token);
+            if (smokeReport is not null)
+            {
+                smokeEnvironment = env;
+                env.BrowserProcessExited += (_, e) => browserExited.TrySetResult(e.BrowserProcessExitKind.ToString());
+            }
             lifetime.Token.ThrowIfCancellationRequested();
-            await web.EnsureCoreWebView2Async(env);
+            Stage("initialize-webview");
+            await web.EnsureCoreWebView2Async(env).WaitAsync(TimeSpan.FromSeconds(60), lifetime.Token);
+            webInitialized = true;
             lifetime.Token.ThrowIfCancellationRequested();
             var core = web.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
@@ -100,11 +148,23 @@ internal sealed class DesktopForm : Form
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.IsWebMessageEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;
-            core.NavigationStarting += (_, e) => e.Cancel = !IsLocal(e.Uri);
+            core.NavigationStarting += (_, e) =>
+            {
+                e.Cancel = !IsLocal(e.Uri);
+                Note($"navigation: {e.Uri}; cancelled={e.Cancel}; userInitiated={e.IsUserInitiated}");
+            };
             core.FrameNavigationStarting += (_, e) => e.Cancel = !IsLocal(e.Uri);
             core.NewWindowRequested += (_, e) => e.Handled = true;
-            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+            core.PermissionRequested += (_, e) =>
+            {
+                e.State = CoreWebView2PermissionState.Deny;
+                Note("permission denied: " + e.PermissionKind);
+            };
             if (smokeReport is null) core.DownloadStarting += OnUserDownload;
+            else
+                // Avoid runner-specific missing Downloads folders. Downloads still
+                // travel through the real WebView2 DownloadStarting/StateChanged path.
+                core.Profile.DefaultDownloadFolderPath = Path.GetDirectoryName(smokeReport)!;
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, e) =>
@@ -113,19 +173,39 @@ internal sealed class DesktopForm : Form
                     e.Response = env.CreateWebResourceResponse(null, 403, "Blocked by VitriFit desktop", "");
             };
 
+            Stage("backend-ready");
             string exe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "VitriFit2.exe"));
             await backend.StartAsync(exe, dataDir, lifetime.Token);
             lifetime.Token.ThrowIfCancellationRequested();
+            Stage("navigate-app");
             var nav = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            core.NavigationCompleted += (_, e) => nav.TrySetResult(e.IsSuccess);
-            core.Navigate(LocalUrl);
-            if (!await nav.Task.WaitAsync(TimeSpan.FromSeconds(45), lifetime.Token))
-                throw new InvalidOperationException("Could not load the VitriFit interface.");
+            EventHandler<CoreWebView2NavigationCompletedEventArgs> completed = (_, e) =>
+            {
+                Note($"navigation completed: success={e.IsSuccess}; status={e.WebErrorStatus}");
+                if (e.IsSuccess) nav.TrySetResult(true);
+                else nav.TrySetException(new InvalidOperationException("Navigation failed: " + e.WebErrorStatus));
+            };
+            core.NavigationCompleted += completed;
+            try
+            {
+                core.Navigate(LocalUrl);
+                await nav.Task.WaitAsync(TimeSpan.FromSeconds(45), lifetime.Token);
+            }
+            finally { core.NavigationCompleted -= completed; }
             status.Visible = false;
             web.BringToFront();
             if (smokeReport is not null)
             {
-                await RunSmokeAsync(core, runtime);
+                await RunSmokeAsync(core);
+                Stage("release-webview-profile");
+                await ReleaseSmokeProfileAsync();
+                File.WriteAllText(smokeReport, JsonSerializer.Serialize(new
+                {
+                    ok = true, runtime,
+                    backup = Path.Combine(Path.GetDirectoryName(smokeReport)!, "desktop-backup.zip"),
+                    blob = Path.Combine(Path.GetDirectoryName(smokeReport)!, "desktop-probe.json"),
+                    mounted = true, project = true, navigationRefused = true, events = smokeEvents
+                }));
                 Close();
             }
             else
@@ -140,7 +220,17 @@ internal sealed class DesktopForm : Form
         {
             ExitCode = 1;
             if (smokeReport is not null)
-                File.WriteAllText(smokeReport, JsonSerializer.Serialize(new { ok = false, error = ex.Message }));
+            {
+                string failedStage = smokeStage;
+                string? cleanupError = null;
+                try { await ReleaseSmokeProfileAsync(); }
+                catch (Exception cleanup) { cleanupError = cleanup.Message; }
+                File.WriteAllText(smokeReport, JsonSerializer.Serialize(new
+                {
+                    ok = false, stage = failedStage, error = ex.Message,
+                    errorType = ex.GetType().Name, cleanupError, events = smokeEvents
+                }));
+            }
             else if (!lifetime.IsCancellationRequested)
                 MessageBox.Show(this, ex.Message + "\n\nIf WebView2 is unavailable or restricted, use VitriFit 2 Preview (browser compatibility mode) from Start Menu. Your existing library is unchanged.",
                     "VitriFit 2 — cannot start", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -174,53 +264,46 @@ internal sealed class DesktopForm : Form
         }));
     }
 
-    private async Task RunSmokeAsync(CoreWebView2 core, string runtime)
+    private async Task RunSmokeAsync(CoreWebView2 core)
     {
         // Explicit CI-only mode, disposable library only, no production JS bridge.
+        Stage("mount-react");
         bool mounted = false;
         for (int i = 0; i < 80; i++)
         {
-            string ok = await core.ExecuteScriptAsync("Boolean(document.querySelector('button') && document.body.innerText.includes('Library'))");
+            string ok = await ScriptAsync(core, "Boolean(document.querySelector('button') && document.body.innerText.includes('Library'))");
             if (ok == "true") { mounted = true; break; }
             await Task.Delay(250, lifetime.Token);
         }
         if (!mounted) throw new InvalidOperationException("React UI did not mount in WebView2.");
-        string create = await core.ExecuteScriptAsync("""
+        Stage("create-project");
+        // Await the actual response instead of starting an unobserved JS promise.
+        string created = await EvaluateSmokeAsync(core, """
             (async () => {
                 const r = await fetch('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'},
                     body:JSON.stringify({name:'Synthetic desktop smoke'})});
-                return r.status === 201 || r.ok;
+                if (!r.ok) throw new Error('Project POST status '+r.status);
+                const list = await fetch('/api/projects');
+                if (!list.ok) throw new Error('Project GET status '+list.status);
+                return (await list.json()).some(x=>x.name==='Synthetic desktop smoke');
             })()
-            """);
-        // ExecuteScriptAsync does not await JS promises. Poll through the DOM via
-        // a separate async state flag, then exercise the real backup download.
-        _ = create;
-        await core.ExecuteScriptAsync("""
-            window.__desktopSmokeProject = false;
-            fetch('/api/projects').then(r=>r.json()).then(rows=>{
-                window.__desktopSmokeProject = rows.some(x=>x.name==='Synthetic desktop smoke');
-            });
-            """);
-        bool found = false;
-        for (int i = 0; i < 60; i++)
-        {
-            if (await core.ExecuteScriptAsync("window.__desktopSmokeProject === true") == "true") { found = true; break; }
-            await core.ExecuteScriptAsync("fetch('/api/projects').then(r=>r.json()).then(rows=>{window.__desktopSmokeProject=rows.some(x=>x.name==='Synthetic desktop smoke')});");
-            await Task.Delay(250, lifetime.Token);
-        }
-        if (!found) throw new InvalidOperationException("Local project creation failed inside the desktop window.");
+            """, false);
+        if (created != "true") throw new InvalidOperationException("Local project creation failed inside the desktop window.");
+        Stage("download-backup");
         var backup = Path.Combine(Path.GetDirectoryName(smokeReport!)!, "desktop-backup.zip");
         await TestDownloadAsync(core, backup, """
             (()=>{const a=document.querySelector('a[href="/api/backup"]'); if(!a)return false; a.click(); return true})()
             """);
         // FTIR/TGA and publication exports also use browser-created blobs.
+        Stage("download-blob");
         var blob = Path.Combine(Path.GetDirectoryName(smokeReport!)!, "desktop-probe.json");
         await TestDownloadAsync(core, blob, """
             (()=>{const u=URL.createObjectURL(new Blob(['{"synthetic":true}'],{type:'application/json'}));
-              const a=document.createElement('a');a.href=u;a.download='desktop-probe.json';a.click();
-              setTimeout(()=>URL.revokeObjectURL(u),3000);return true})()
+              const a=document.createElement('a');a.href=u;a.download='desktop-probe.json';document.body.appendChild(a);a.click();a.remove();
+              setTimeout(()=>URL.revokeObjectURL(u),60000);return true})()
             """);
         // Block even a different loopback hostname. No external site is contacted.
+        Stage("refuse-nonlocal-navigation");
         var refused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         EventHandler<CoreWebView2NavigationStartingEventArgs> probe = (_, e) =>
         {
@@ -234,33 +317,81 @@ internal sealed class DesktopForm : Form
                 throw new InvalidOperationException("Non-approved origin was not refused.");
         }
         finally { core.NavigationStarting -= probe; }
-        File.WriteAllText(smokeReport!, JsonSerializer.Serialize(new { ok = true, runtime, backup, blob, mounted, project = found, navigationRefused = true }));
+
+    }
+
+    private Task<string> ScriptAsync(CoreWebView2 core, string script) =>
+        core.ExecuteScriptAsync(script).WaitAsync(TimeSpan.FromSeconds(10), lifetime.Token);
+
+    private async Task<string> EvaluateSmokeAsync(CoreWebView2 core, string expression, bool userGesture)
+    {
+        // CI only: model a user-initiated click so Chromium's automatic-download
+        // permission policy is NOT weakened to make a scripted download pass.
+        var parameters = JsonSerializer.Serialize(new
+        {
+            expression, awaitPromise = true, returnByValue = true, userGesture
+        });
+        string raw = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", parameters)
+            .WaitAsync(TimeSpan.FromSeconds(20), lifetime.Token);
+        using var doc = JsonDocument.Parse(raw);
+        if (doc.RootElement.TryGetProperty("exceptionDetails", out var error))
+            throw new InvalidOperationException("Smoke script failed: " + error.GetRawText());
+        return doc.RootElement.GetProperty("result").GetProperty("value").GetRawText();
     }
 
     private async Task TestDownloadAsync(CoreWebView2 core, string path, string script)
     {
         var downloaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CoreWebView2DownloadOperation? operation = null;
+        EventHandler<object>? stateChanged = null;
         EventHandler<CoreWebView2DownloadStartingEventArgs> accept = (_, e) =>
         {
-            e.ResultFilePath = path;
             e.Handled = true; // CI only: no user dialog.
-            var op = e.DownloadOperation;
-            void Check()
+            if (operation is not null)
             {
-                if (op.State == CoreWebView2DownloadState.Completed) downloaded.TrySetResult(true);
-                if (op.State == CoreWebView2DownloadState.Interrupted) downloaded.TrySetResult(false);
+                e.Cancel = true;
+                downloaded.TrySetException(new InvalidOperationException("Unexpected second download."));
+                return;
             }
-            op.StateChanged += (_, _) => Check();
-            Check();
+            try
+            {
+                e.ResultFilePath = path;
+                operation = e.DownloadOperation;
+                Note("download started: " + operation.Uri);
+                void Check()
+                {
+                    if (operation.State == CoreWebView2DownloadState.Completed)
+                        downloaded.TrySetResult(true);
+                    if (operation.State == CoreWebView2DownloadState.Interrupted)
+                        downloaded.TrySetException(new InvalidOperationException("Download interrupted: " + operation.InterruptReason));
+                }
+                stateChanged = (_, _) => Check();
+                operation.StateChanged += stateChanged;
+                Check();
+            }
+            catch (Exception ex) { e.Cancel = true; downloaded.TrySetException(ex); }
         };
         core.DownloadStarting += accept;
         try
         {
-            string clicked = await core.ExecuteScriptAsync(script);
-            if (clicked != "true" || !await downloaded.Task.WaitAsync(TimeSpan.FromSeconds(45), lifetime.Token))
-                throw new InvalidOperationException("WebView2 download failed: " + Path.GetFileName(path));
+            string clicked = await EvaluateSmokeAsync(core, script, true);
+            if (clicked != "true")
+                throw new InvalidOperationException("Download link was not clicked: " + Path.GetFileName(path));
+            Note("download trigger returned true");
+            await downloaded.Task.WaitAsync(TimeSpan.FromSeconds(45), lifetime.Token);
+            Note("download completed: " + Path.GetFileName(path));
         }
-        finally { core.DownloadStarting -= accept; }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException(operation is null
+                ? "No DownloadStarting event for " + Path.GetFileName(path)
+                : $"Download did not finish: {operation.State}, {operation.InterruptReason}", ex);
+        }
+        finally
+        {
+            core.DownloadStarting -= accept;
+            if (operation is not null && stateChanged is not null) operation.StateChanged -= stateChanged;
+        }
     }
 
     protected override void Dispose(bool disposing)

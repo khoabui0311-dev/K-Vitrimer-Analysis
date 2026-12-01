@@ -85,3 +85,18 @@ interactive export behavior also need manual review on a managed PC.
 The embedded-renderer checks cannot be performed by the Linux source tests.
 
 See [local recovery instructions](../docs/v2/LOCAL_START.md#data-safety).
+
+## CX-54 native gate diagnostics and cleanup
+
+CX-53 compiled on Windows but its portable renderer check timed out, so it
+did not produce an accepted installer. CX-54 preserves every native and HTTP
+acceptance condition and records the last stage, navigation status, download
+start/interruption/completion, and shutdown evidence. CI uses a disposable
+download folder and an explicit synthetic user gesture for each download
+without relaxing production permissions or allowing unapproved navigation.
+The isolated WebView2 profile is released before the test host closes; the
+controller retries cleanup only for that temporary profile and verifies the
+backend stopped even on failure. Failure reports are uploaded separately
+from a successful installer. The exact new Windows run must pass before
+claiming a working native installer; managed-PC dialog acceptance is still
+manual. No scientific calculation or React layout changed.
