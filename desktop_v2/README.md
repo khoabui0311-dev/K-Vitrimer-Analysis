@@ -100,3 +100,16 @@ backend stopped even on failure. Failure reports are uploaded separately
 from a successful installer. The exact new Windows run must pass before
 claiming a working native installer; managed-PC dialog acceptance is still
 manual. No scientific calculation or React layout changed.
+
+
+## CX-55 trusted input for consecutive exports
+
+The exact CX-54 Windows run passed startup, React mount, project creation,
+backup download and cleanup on failure, but denied the second download
+(`MultipleAutomaticDownloads`). CX-55 keeps the same document, uses trusted
+mouse press/release events on the actual backup link and a visible synthetic
+blob-export button that exists only in smoke mode. The gate requires
+`isTrusted` for both clicks, sequential evidence in the renderer report,
+both actual download events and verified files. No permission is relaxed,
+no reload is used to sidestep the limit, no React layout or science changed.
+A new real Windows portable and installed gate is required before acceptance.

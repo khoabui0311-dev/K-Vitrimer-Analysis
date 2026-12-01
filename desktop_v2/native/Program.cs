@@ -287,21 +287,42 @@ internal sealed class DesktopForm : Form
                 if (!list.ok) throw new Error('Project GET status '+list.status);
                 return (await list.json()).some(x=>x.name==='Synthetic desktop smoke');
             })()
-            """, false);
+            """);
         if (created != "true") throw new InvalidOperationException("Local project creation failed inside the desktop window.");
+        // A single document and two distinct trusted input gestures. Do not
+        // reload the document or allow MultipleAutomaticDownloads in the host.
+        await ScriptAsync(core, "window.__vitrifitSmokeTrustedClicks = 0");
         Stage("download-backup");
         var backup = Path.Combine(Path.GetDirectoryName(smokeReport!)!, "desktop-backup.zip");
-        await TestDownloadAsync(core, backup, """
-            (()=>{const a=document.querySelector('a[href="/api/backup"]'); if(!a)return false; a.click(); return true})()
-            """);
-        // FTIR/TGA and publication exports also use browser-created blobs.
+        await TestDownloadAsync(core, backup, "a[href=\"/api/backup\"]", 1);
+
+        // Model the real export pattern: a trusted button click synchronously
+        // creates and activates a blob link. This button exists only in CI.
         Stage("download-blob");
-        var blob = Path.Combine(Path.GetDirectoryName(smokeReport!)!, "desktop-probe.json");
-        await TestDownloadAsync(core, blob, """
-            (()=>{const u=URL.createObjectURL(new Blob(['{"synthetic":true}'],{type:'application/json'}));
-              const a=document.createElement('a');a.href=u;a.download='desktop-probe.json';document.body.appendChild(a);a.click();a.remove();
-              setTimeout(()=>URL.revokeObjectURL(u),60000);return true})()
+        string added = await ScriptAsync(core, """
+            (() => {
+                const b=document.createElement('button');
+                b.id='vitrifit-native-smoke-export';
+                b.type='button';
+                b.textContent='Synthetic native export';
+                Object.assign(b.style,{position:'fixed',top:'8px',left:'8px',
+                  zIndex:'2147483647',padding:'12px',background:'#fff',color:'#000'});
+                b.addEventListener('click',()=>{
+                    const u=URL.createObjectURL(new Blob(['{"synthetic":true}'],{type:'application/json'}));
+                    const a=document.createElement('a');
+                    a.href=u;a.download='desktop-probe.json';
+                    document.body.appendChild(a);a.click();a.remove();
+                    setTimeout(()=>URL.revokeObjectURL(u),60000);
+                });
+                document.body.appendChild(b);
+                return true;
+            })()
             """);
+        if (added != "true")
+            throw new InvalidOperationException("Could not mount CI-only blob export control.");
+        var blob = Path.Combine(Path.GetDirectoryName(smokeReport!)!, "desktop-probe.json");
+        await TestDownloadAsync(core, blob, "#vitrifit-native-smoke-export", 2);
+        await ScriptAsync(core, "document.getElementById('vitrifit-native-smoke-export').remove()");
         // Block even a different loopback hostname. No external site is contacted.
         Stage("refuse-nonlocal-navigation");
         var refused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -323,13 +344,13 @@ internal sealed class DesktopForm : Form
     private Task<string> ScriptAsync(CoreWebView2 core, string script) =>
         core.ExecuteScriptAsync(script).WaitAsync(TimeSpan.FromSeconds(10), lifetime.Token);
 
-    private async Task<string> EvaluateSmokeAsync(CoreWebView2 core, string expression, bool userGesture)
+    private async Task<string> EvaluateSmokeAsync(CoreWebView2 core, string expression)
     {
-        // CI only: model a user-initiated click so Chromium's automatic-download
-        // permission policy is NOT weakened to make a scripted download pass.
+        // CI only: await DOM/API operations. Do not manufacture a user
+        // gesture with Runtime.evaluate; trusted input is dispatched separately.
         var parameters = JsonSerializer.Serialize(new
         {
-            expression, awaitPromise = true, returnByValue = true, userGesture
+            expression, awaitPromise = true, returnByValue = true
         });
         string raw = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", parameters)
             .WaitAsync(TimeSpan.FromSeconds(20), lifetime.Token);
@@ -339,7 +360,51 @@ internal sealed class DesktopForm : Form
         return doc.RootElement.GetProperty("result").GetProperty("value").GetRawText();
     }
 
-    private async Task TestDownloadAsync(CoreWebView2 core, string path, string script)
+    private async Task TrustedClickAsync(CoreWebView2 core, string selector, int expectedCount)
+    {
+        // Find an on-screen hit target in CSS viewport pixels. A trusted
+        // mouse event models actual user input, unlike JS .click() or
+        // Runtime.evaluate's userGesture flag. Assert the observed event's
+        // isTrusted and the same-document counter for each download.
+        string prepare = """
+            (() => {
+                const el=document.querySelector(SELECTOR);
+                if (!el) throw new Error('Missing download control');
+                if (window.__vitrifitSmokeTrustedClicks !== EXPECTED-1)
+                    throw new Error('Unexpected document or click count');
+                el.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+                const r=el.getBoundingClientRect();
+                const x=r.left+r.width/2,y=r.top+r.height/2;
+                const hit=document.elementFromPoint(x,y);
+                if (!hit || !el.contains(hit))
+                    throw new Error('Download control is not visible/hittable');
+                el.addEventListener('click',e=>{
+                    if (e.isTrusted) window.__vitrifitSmokeTrustedClicks++;
+                },{capture:true,once:true});
+                return {x,y};
+            })()
+            """
+            .Replace("SELECTOR", JsonSerializer.Serialize(selector))
+            .Replace("EXPECTED", expectedCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        string rect = await EvaluateSmokeAsync(core, prepare);
+        using var point = JsonDocument.Parse(rect);
+        double x = point.RootElement.GetProperty("x").GetDouble();
+        double y = point.RootElement.GetProperty("y").GetDouble();
+        async Task Dispatch(string type, string button, int buttons, int clickCount)
+        {
+            string args = JsonSerializer.Serialize(new { type, x, y, button, buttons, clickCount });
+            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", args)
+                .WaitAsync(TimeSpan.FromSeconds(10), lifetime.Token);
+        }
+        await Dispatch("mouseMoved", "none", 0, 0);
+        await Dispatch("mousePressed", "left", 1, 1);
+        await Dispatch("mouseReleased", "left", 0, 1);
+        string count = await ScriptAsync(core, "window.__vitrifitSmokeTrustedClicks");
+        if (count != expectedCount.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            throw new InvalidOperationException("Trusted download click not observed: " + selector + "; count=" + count);
+    }
+
+    private async Task TestDownloadAsync(CoreWebView2 core, string path, string selector, int expectedClickCount)
     {
         var downloaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         CoreWebView2DownloadOperation? operation = null;
@@ -374,10 +439,8 @@ internal sealed class DesktopForm : Form
         core.DownloadStarting += accept;
         try
         {
-            string clicked = await EvaluateSmokeAsync(core, script, true);
-            if (clicked != "true")
-                throw new InvalidOperationException("Download link was not clicked: " + Path.GetFileName(path));
-            Note("download trigger returned true");
+            await TrustedClickAsync(core, selector, expectedClickCount);
+            Note("trusted click: " + Path.GetFileName(path));
             await downloaded.Task.WaitAsync(TimeSpan.FromSeconds(45), lifetime.Token);
             Note("download completed: " + Path.GetFileName(path));
         }

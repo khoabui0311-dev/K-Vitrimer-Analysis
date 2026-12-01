@@ -69,11 +69,20 @@ def read_evidence(path):
         return {"read_error": str(exc)}
 
 
+def verify_trusted_download_clicks(evidence):
+    """Require evidence of both trusted gestures, in order, within the same smoke."""
+    events = evidence["events"]
+    expected = ["trusted click: desktop-backup.zip", "trusted click: desktop-probe.json"]
+    assert [event for event in events if event.startswith("trusted click: ")] == expected
+    assert "permission denied: MultipleAutomaticDownloads" not in events
+
+
 def verify_renderer(root, code):
     evidence = read_evidence(root / "renderer.json")
     if code != 0 or evidence is None or evidence.get("ok") is not True:
         raise RuntimeError(f"Native desktop smoke failed (exit {code}): {evidence}")
     assert evidence["mounted"] and evidence["project"] and evidence["runtime"] and evidence["navigationRefused"]
+    verify_trusted_download_clicks(evidence)
     blob = root / "desktop-probe.json"
     assert Path(evidence["blob"]) == blob and json.loads(blob.read_text(encoding="utf-8")) == {"synthetic": True}
     backup = root / "desktop-backup.zip"
@@ -146,6 +155,7 @@ def _run_test(executable, report):
     evidence = {"ok": True, "renderer": "Microsoft WebView2", "runtime": evidence["runtime"],
                 "native_window_mounted": True, "library_project_persisted": True,
                 "native_download": "verified backup ZIP and blob JSON",
+                "trusted_download_clicks": 2,
                 "unapproved_navigation_refused": True, "backend_stopped": True,
                 "test_profile_removed": True, "explicit_data_dir": True, "clean_child_path": True,
                 "events": evidence["events"]}

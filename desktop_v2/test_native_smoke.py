@@ -60,6 +60,15 @@ class NativeSmokeHarnessTests(unittest.TestCase):
             self.assertTrue(any("backend shutdown" in error for error in failure["errors"]))
             self.assertFalse(root.exists())
 
+    def test_trusted_download_evidence_required_in_order(self):
+        backup = "trusted click: desktop-backup.zip"
+        blob = "trusted click: desktop-probe.json"
+        smoke.verify_trusted_download_clicks({"events": ["stage: download-backup", backup, "stage: download-blob", blob]})
+        for bad in ([backup], [blob, backup], [backup, backup, blob],
+                    [backup, "permission denied: MultipleAutomaticDownloads", blob]):
+            with self.subTest(events=bad), self.assertRaises(AssertionError):
+                smoke.verify_trusted_download_clicks({"events": bad})
+
     def test_evidence_reader_does_not_mask_malformed_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "report.json"
