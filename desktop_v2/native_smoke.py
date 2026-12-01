@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+import traceback
 from zipfile import ZipFile
 
 from desktop_v2.smoke import child_environment
@@ -69,35 +70,90 @@ def read_evidence(path):
         return {"read_error": str(exc)}
 
 
+def require(condition, message):
+    """Acceptance checks remain enabled even when Python runs with -O."""
+    if not condition:
+        raise AssertionError(message)
+
+
 def verify_trusted_download_clicks(evidence):
     """Require evidence of both trusted gestures, in order, within the same smoke."""
     events = evidence["events"]
     expected = ["trusted click: desktop-backup.zip", "trusted click: desktop-probe.json"]
-    assert [event for event in events if event.startswith("trusted click: ")] == expected
-    assert "permission denied: MultipleAutomaticDownloads" not in events
+    actual = [event for event in events if event.startswith("trusted click: ")]
+    require(actual == expected, f"Trusted download clicks differ: {actual!r}")
+    require("permission denied: MultipleAutomaticDownloads" not in events,
+            "Renderer denied MultipleAutomaticDownloads")
+
+
+def verify_download_path(reported, expected, label):
+    """Compare canonical paths, not Windows 8.3/case or alternate spellings.
+
+    Require the named file to exist at the expected location. Do not look for
+    alternative downloads or accept a file with merely matching contents.
+    """
+    require(expected.is_file(), f"{label} missing at expected path: {expected}")
+    reported = Path(reported)
+    require(reported.is_absolute(), f"{label} reported a non-absolute path: {reported}")
+    require(reported.is_file(), f"{label} missing at reported path: {reported}")
+    actual_path = reported.resolve(strict=True)
+    expected_path = expected.resolve(strict=True)
+    require(actual_path == expected_path,
+            f"{label} path mismatch: reported {reported} ({actual_path}), "
+            f"expected {expected} ({expected_path})")
 
 
 def verify_renderer(root, code):
     evidence = read_evidence(root / "renderer.json")
     if code != 0 or evidence is None or evidence.get("ok") is not True:
         raise RuntimeError(f"Native desktop smoke failed (exit {code}): {evidence}")
-    assert evidence["mounted"] and evidence["project"] and evidence["runtime"] and evidence["navigationRefused"]
+    for key in ("mounted", "project", "navigationRefused"):
+        require(evidence.get(key) is True, f"Renderer did not confirm {key}: {evidence.get(key)!r}")
+    require(isinstance(evidence.get("runtime"), str) and bool(evidence["runtime"].strip()),
+            "Renderer did not report WebView2 runtime version")
     verify_trusted_download_clicks(evidence)
     blob = root / "desktop-probe.json"
-    assert Path(evidence["blob"]) == blob and json.loads(blob.read_text(encoding="utf-8")) == {"synthetic": True}
+    verify_download_path(evidence["blob"], blob, "Blob JSON")
+    try:
+        payload = json.loads(blob.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise AssertionError(f"Blob JSON unreadable: {exc}") from exc
+    require(isinstance(payload, dict) and set(payload) == {"synthetic"}
+            and payload["synthetic"] is True, f"Blob JSON content mismatch: {payload!r}")
     backup = root / "desktop-backup.zip"
-    assert Path(evidence["backup"]) == backup and backup.is_file()
+    verify_download_path(evidence["backup"], backup, "Backup ZIP")
     with ZipFile(backup) as archive:
-        assert {"manifest.json", "vitrifit.sqlite3"}.issubset(archive.namelist())
+        missing = {"manifest.json", "vitrifit.sqlite3"} - set(archive.namelist())
+        require(not missing, f"Backup ZIP missing members: {sorted(missing)}")
         snapshot = root / "snapshot.sqlite3"
         snapshot.write_bytes(archive.read("vitrifit.sqlite3"))
-    for db in (snapshot, root / "new library" / "vitrifit.sqlite3"):
+    for label, db in (("backup snapshot", snapshot),
+                      ("live library", root / "new library" / "vitrifit.sqlite3")):
+        require(db.is_file(), f"{label} database missing: {db}")
         # sqlite3's transaction context manager alone does not close the handle.
-        with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
-            assert conn.execute("SELECT name FROM projects").fetchall() == [("Synthetic desktop smoke",)]
-            assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert not (root / "must-not-be-used").exists()
+        with closing(sqlite3.connect(f"{db.resolve(strict=True).as_uri()}?mode=ro", uri=True)) as conn:
+            rows = conn.execute("SELECT name FROM projects").fetchall()
+            require(rows == [("Synthetic desktop smoke",)],
+                    f"{label} projects mismatch: {rows!r}")
+            integrity = conn.execute("PRAGMA integrity_check").fetchall()
+            require(integrity == [("ok",)], f"{label} integrity check: {integrity!r}")
+    require(not (root / "must-not-be-used").exists(),
+            "Inherited VITRIFIT2_DATA_DIR was used instead of the explicit test library")
     return evidence
+
+
+def disposable_file_evidence(root):
+    """Record only synthetic test-file metadata before cleanup, never scan real libraries."""
+    result = {}
+    for name in ("renderer.json", "desktop-probe.json", "desktop-backup.zip",
+                 "snapshot.sqlite3", "new library/vitrifit.sqlite3", "must-not-be-used"):
+        path = root / name
+        try:
+            result[name] = {"exists": path.exists(),
+                            "size_bytes": path.stat().st_size if path.is_file() else None}
+        except OSError as exc:
+            result[name] = {"stat_error": str(exc)}
+    return result
 
 
 def test(executable, report):
@@ -109,13 +165,16 @@ def test(executable, report):
 def _run_test(executable, report):
     assert_port_free()
     env = child_environment(os.environ, True)
-    root = Path(tempfile.mkdtemp(prefix="vitrifit-native-"))
+    # Windows TEMP can use an 8.3 alias (e.g. RUNNER~1), while .NET
+    # Path.GetFullPath can return the long spelling of the same directory.
+    root = Path(tempfile.mkdtemp(prefix="vitrifit-native-")).resolve(strict=True)
     data = root / "new library"
     work = root / "foreign cwd"
     result = root / "renderer.json"
     env["VITRIFIT2_DATA_DIR"] = str(root / "must-not-be-used")
     evidence = None
     errors = []
+    verification_traceback = None
     proc = None
     report = Path(report)
     try:
@@ -126,6 +185,7 @@ def _run_test(executable, report):
         evidence = verify_renderer(root, code)
     except Exception as exc:
         errors.append(f"{type(exc).__name__}: {exc}")
+        verification_traceback = traceback.format_exc()
     finally:
         if proc is not None:
             try:
@@ -141,21 +201,25 @@ def _run_test(executable, report):
         # Preserve evidence before removing the test profile and database.
         renderer = read_evidence(result)
         progress = read_evidence(root / "renderer.json.progress.json")
+        files = disposable_file_evidence(root)
         try:
             remove_test_profile(root / "webview-test-profile")
             shutil.rmtree(root)
         except Exception as exc:
             errors.append(f"disposable test directory cleanup: {exc}")
         if errors:
-            failure = {"ok": False, "errors": errors, "renderer": renderer, "progress": progress}
+            failure = {"ok": False, "errors": errors, "renderer": renderer,
+                       "progress": progress, "verification_traceback": verification_traceback,
+                       "test_root": str(root), "test_files": files}
             report.write_text(json.dumps(failure, indent=2), encoding="utf-8")
             print(json.dumps(failure, indent=2), flush=True)
             raise RuntimeError("Native desktop smoke failed: " + "; ".join(errors))
-    assert evidence is not None
+    require(evidence is not None, "Missing verified renderer evidence")
     evidence = {"ok": True, "renderer": "Microsoft WebView2", "runtime": evidence["runtime"],
                 "native_window_mounted": True, "library_project_persisted": True,
                 "native_download": "verified backup ZIP and blob JSON",
                 "trusted_download_clicks": 2,
+                "verified_test_files": files,
                 "unapproved_navigation_refused": True, "backend_stopped": True,
                 "test_profile_removed": True, "explicit_data_dir": True, "clean_child_path": True,
                 "events": evidence["events"]}

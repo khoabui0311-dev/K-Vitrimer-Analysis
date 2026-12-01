@@ -113,3 +113,21 @@ blob-export button that exists only in smoke mode. The gate requires
 both actual download events and verified files. No permission is relaxed,
 no reload is used to sidestep the limit, no React layout or science changed.
 A new real Windows portable and installed gate is required before acceptance.
+
+
+## CX-56 post-render verification diagnostics
+
+The CX-55 real Windows renderer succeeded: two trusted downloads completed,
+unapproved navigation was refused, and the WebView2 process exited normally.
+The independent Python file/library check still failed with a bare assertion.
+CX-56 canonicalizes the disposable directory and requires canonical reported
+paths to match the exact expected existing files. Windows TEMP can use an
+8.3 alias for the same path; that is a plausible cause, not yet confirmed.
+The gate retains both trusted download checks, exact JSON, ZIP members,
+project persistence, SQLite integrity and explicit library checks. Each
+condition has an actionable failure message and the report retains the
+original traceback and synthetic test-file existence/size information.
+A real store/backup fixture tests the verifier, with adverse cases and a
+Windows-only short-path alias check where supported. No production host,
+security policy, UI or scientific logic changed. Windows portable and
+installed gates must still pass before the installer is accepted.

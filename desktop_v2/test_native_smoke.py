@@ -1,11 +1,16 @@
 """Portable regressions for the Windows smoke harness, not a GUI substitute."""
+from contextlib import closing
 import json
+import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch, Mock
+from zipfile import ZipFile
 
 from desktop_v2 import native_smoke as smoke
+from vitrifit2.persistence import VitriFitStore
 
 
 class NativeSmokeHarnessTests(unittest.TestCase):
@@ -59,6 +64,8 @@ class NativeSmokeHarnessTests(unittest.TestCase):
             self.assertEqual(failure["renderer"]["stage"], "download-blob")
             self.assertTrue(any("backend shutdown" in error for error in failure["errors"]))
             self.assertFalse(root.exists())
+            self.assertIn("verify_renderer", failure["verification_traceback"])
+            self.assertTrue(failure["test_files"]["renderer.json"]["exists"])
 
     def test_trusted_download_evidence_required_in_order(self):
         backup = "trusted click: desktop-backup.zip"
@@ -68,6 +75,93 @@ class NativeSmokeHarnessTests(unittest.TestCase):
                     [backup, "permission denied: MultipleAutomaticDownloads", blob]):
             with self.subTest(events=bad), self.assertRaises(AssertionError):
                 smoke.verify_trusted_download_clicks({"events": bad})
+
+    def _fixture(self, root):
+        root = root.resolve(strict=True)
+        (root / "foreign cwd").mkdir()
+        store = VitriFitStore(root / "new library")
+        store.create_project("Synthetic desktop smoke")
+        (root / "desktop-backup.zip").write_bytes(store.export_backup_bytes())
+        (root / "desktop-probe.json").write_text('{"synthetic": true}', encoding="utf-8")
+        evidence = {"ok": True, "mounted": True, "project": True, "runtime": "synthetic-test-version",
+                    "navigationRefused": True,
+                    "backup": str(root / "foreign cwd" / ".." / "desktop-backup.zip"),
+                    "blob": str(root / "foreign cwd" / ".." / "desktop-probe.json"),
+                    "events": ["trusted click: desktop-backup.zip", "trusted click: desktop-probe.json"]}
+        (root / "renderer.json").write_text(json.dumps(evidence), encoding="utf-8")
+        return root, evidence
+
+    def test_real_store_backup_and_live_db_verify_with_canonical_aliases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, evidence = self._fixture(Path(tmp))
+            self.assertEqual(smoke.verify_renderer(root, 0), evidence)
+            files = smoke.disposable_file_evidence(root)
+            self.assertTrue(files["snapshot.sqlite3"]["exists"])
+            self.assertGreater(files["desktop-backup.zip"]["size_bytes"], 0)
+
+    @unittest.skipUnless(os.name == "nt", "Windows 8.3 path alias")
+    def test_windows_short_path_alias_if_available(self):
+        import ctypes
+        with tempfile.TemporaryDirectory(prefix="vitrifit long folder ") as tmp:
+            root, evidence = self._fixture(Path(tmp))
+            path = root / "desktop-probe.json"
+            buffer = ctypes.create_unicode_buffer(32768)
+            length = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, len(buffer))
+            if not length or length >= len(buffer) or buffer.value.lower() == str(path).lower():
+                self.skipTest("Short path aliases are not available on this volume")
+            smoke.verify_download_path(buffer.value, path, "Blob JSON")
+
+    def test_wrong_reported_path_is_rejected_even_for_identical_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, evidence = self._fixture(Path(tmp))
+            wrong = root / "wrong.json"
+            wrong.write_bytes((root / "desktop-probe.json").read_bytes())
+            evidence["blob"] = str(wrong)
+            (root / "renderer.json").write_text(json.dumps(evidence), encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "Blob JSON path mismatch"):
+                smoke.verify_renderer(root, 0)
+
+    def test_blob_content_and_missing_file_have_distinct_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._fixture(Path(tmp))
+            blob = root / "desktop-probe.json"
+            for bad in ('{"synthetic": false}', '{"synthetic": 1}', '{"synthetic":true,"extra":0}'):
+                blob.write_text(bad, encoding="utf-8")
+                with self.subTest(payload=bad), self.assertRaisesRegex(AssertionError, "Blob JSON content mismatch"):
+                    smoke.verify_renderer(root, 0)
+            blob.unlink()
+            with self.assertRaisesRegex(AssertionError, "Blob JSON missing at expected path"):
+                smoke.verify_renderer(root, 0)
+
+    def test_zip_members_and_snapshot_project_mismatch_are_distinguished(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._fixture(Path(tmp))
+            backup = root / "desktop-backup.zip"
+            with ZipFile(backup, "w") as archive:
+                archive.writestr("manifest.json", "{}")
+            with self.assertRaisesRegex(AssertionError, "Backup ZIP missing members"):
+                smoke.verify_renderer(root, 0)
+            wrong = VitriFitStore(root / "wrong library")
+            wrong.create_project("Different synthetic project")
+            backup.write_bytes(wrong.export_backup_bytes())
+            with self.assertRaisesRegex(AssertionError, "backup snapshot projects mismatch"):
+                smoke.verify_renderer(root, 0)
+
+    def test_live_project_mismatch_and_inherited_data_dir_are_diagnosed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._fixture(Path(tmp))
+            db = root / "new library" / "vitrifit.sqlite3"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("UPDATE projects SET name='Different synthetic project'")
+                conn.commit()
+            with self.assertRaisesRegex(AssertionError, "live library projects mismatch"):
+                smoke.verify_renderer(root, 0)
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("UPDATE projects SET name='Synthetic desktop smoke'")
+                conn.commit()
+            (root / "must-not-be-used").mkdir()
+            with self.assertRaisesRegex(AssertionError, "Inherited VITRIFIT2_DATA_DIR"):
+                smoke.verify_renderer(root, 0)
 
     def test_evidence_reader_does_not_mask_malformed_report(self):
         with tempfile.TemporaryDirectory() as tmp:
