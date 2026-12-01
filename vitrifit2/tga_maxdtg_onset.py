@@ -55,6 +55,10 @@ ALGORITHM_VERSION = "cl18-maxdtg-1"
 MIN_BASELINE_POINTS = core.MIN_ONSET_WINDOW_POINTS  # 4
 MIN_DTG_WINDOW_POINTS = core.MIN_DTG_WINDOW_POINTS  # 5
 
+# Owner decision (Khoa, 2026-12-01 06:31 Paris): conservative rule for new analyses. The argument stays
+# required (no silent default inside the function); a runtime/UI pre-selects this value.
+DEFAULT_POLICY_FOR_NEW_ANALYSES = "after_baseline_end_before_peak"
+
 ONSET_BOUNDS = {
     "after_baseline_end_before_peak": "T(baseline end) < onset < T(peak)  [CX-15 proposal]",
     "baseline_start_before_peak": "T(baseline start) <= onset < T(peak)  [CL-11 v3 packet]",

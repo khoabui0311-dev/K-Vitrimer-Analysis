@@ -57,6 +57,10 @@ ONSET_BOUNDS_RULE = "lowest baseline-window T <= onset <= highest loss-window T"
 # ``None`` (the default) keeps the CL-14 behaviour byte-for-byte: results made without
 # a declared policy are LEGACY and are never reinterpreted.
 LEGACY_TWO_WINDOW_BOUNDS = "legacy_baseline_start_to_loss_end"
+# Owner decision (Khoa, 2026-12-01 06:31 Paris): the conservative rule is the policy for NEW analyses.
+# This constant is what a runtime/UI should pre-select. The function default stays ``None`` (legacy) only so
+# that existing calls and stored results are never silently reinterpreted.
+DEFAULT_POLICY_FOR_NEW_ANALYSES = "after_baseline_end_to_loss_end"
 TWO_WINDOW_BOUNDS = {
     LEGACY_TWO_WINDOW_BOUNDS: ONSET_BOUNDS_RULE,
     "after_baseline_end_to_loss_end": "highest baseline-window T < onset <= highest loss-window T",

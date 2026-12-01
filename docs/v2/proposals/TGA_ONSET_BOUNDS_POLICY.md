@@ -12,3 +12,6 @@ PROPOSAL / PROTOTYPE on top of CL-18B (`427d459`). Nothing is wired into the API
 Rules kept: a result always echoes the policy that produced it; a result made without a declared policy is legacy and is never reinterpreted; a refusal reports `onset_candidate_c` and `bounds_policy`; the two-window onset has no defined peak, so its conservative upper bound is the loss window's last temperature; the max-DTG onset keeps `onset_bounds` required (no default).
 
 Compatibility: `onset_bounds` on `tga_onset_two_window` is optional and keyword-only; omitting it reproduces every CL-14 field and value, and adds only `bounds_policy`.
+
+## Owner decision (2026-12-01)
+Khoa chose the conservative rule for new analyses: `after_baseline_end_to_loss_end` (two-window) and `after_baseline_end_before_peak` (max-DTG). Both modules expose it as `DEFAULT_POLICY_FOR_NEW_ANALYSES` for a runtime/UI to pre-select. The functions themselves still do not change meaning silently: the two-window call without `onset_bounds` stays legacy and its result says so; the max-DTG argument stays required. Legacy remains available, separately labelled.
