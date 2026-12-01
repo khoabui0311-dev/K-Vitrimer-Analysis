@@ -107,6 +107,6 @@ def test_owner_approved_default_for_new_analyses_is_the_conservative_policy():
     from vitrifit2 import tga_maxdtg_onset as mx
     from vitrifit2 import tga_onset_core as core
     assert core.DEFAULT_POLICY_FOR_NEW_ANALYSES == CONSERVATIVE and CONSERVATIVE in core.TWO_WINDOW_BOUNDS
-    assert mx.DEFAULT_POLICY_FOR_NEW_ANALYSES == "after_baseline_end_before_peak" in mx.ONSET_BOUNDS or \
-        mx.DEFAULT_POLICY_FOR_NEW_ANALYSES in mx.ONSET_BOUNDS
+    assert mx.DEFAULT_POLICY_FOR_NEW_ANALYSES == "after_baseline_end_before_peak"
+    assert mx.DEFAULT_POLICY_FOR_NEW_ANALYSES in mx.ONSET_BOUNDS
     assert run()["bounds_policy"] == LEGACY_TWO_WINDOW_BOUNDS           # old calls are never reinterpreted
