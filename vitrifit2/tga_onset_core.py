@@ -51,12 +51,14 @@ MAX_ABS_DECIMAL_EXPONENT = 400
 
 # Validity rule for the two-window onset as frozen in CL-11 v2. CX-15 proposes a
 # stricter interval for the max-DTG onset (after baseline end, before the peak);
-# whether the two-window onset should follow it is an open owner decision.
+# new interactive analyses use the owner-approved conservative rule below.
 ONSET_BOUNDS_RULE = "lowest baseline-window T <= onset <= highest loss-window T"
 # CL-21: explicit, separately labelled bounds policies for the two-window onset.
 # ``None`` (the default) keeps the CL-14 behaviour byte-for-byte: results made without
 # a declared policy are LEGACY and are never reinterpreted.
 LEGACY_TWO_WINDOW_BOUNDS = "legacy_baseline_start_to_loss_end"
+# Owner decision CL-21: new analyses only; never change omitted legacy calls.
+DEFAULT_POLICY_FOR_NEW_ANALYSES = "after_baseline_end_to_loss_end"
 TWO_WINDOW_BOUNDS = {
     LEGACY_TWO_WINDOW_BOUNDS: ONSET_BOUNDS_RULE,
     "after_baseline_end_to_loss_end": "highest baseline-window T < onset <= highest loss-window T",

@@ -31,7 +31,7 @@ Validity (refusal, never a number):
   first/last interior row) propagates;
 * tangent slope s < 0 and s < baseline slope m1 (s == m1: parallel, refused);
 * the intersection must lie inside the interval chosen by the REQUIRED
-  ``onset_bounds`` argument (no default; the choice is an open owner decision):
+  ``onset_bounds`` argument (no implicit default; conservative preselection for new analyses is owner-approved):
     - ``"after_baseline_end_before_peak"`` (CX-15 proposal): T_b_end < onset < T_p
     - ``"baseline_start_before_peak"`` (CL-11 v3 packet): T_b_start <= onset < T_p
 
@@ -54,6 +54,9 @@ ALGORITHM_VERSION = "cl18-maxdtg-1"
 
 MIN_BASELINE_POINTS = core.MIN_ONSET_WINDOW_POINTS  # 4
 MIN_DTG_WINDOW_POINTS = core.MIN_DTG_WINDOW_POINTS  # 5
+
+# Owner decision CL-21: new analyses only; callers still declare a policy.
+DEFAULT_POLICY_FOR_NEW_ANALYSES = "after_baseline_end_before_peak"
 
 ONSET_BOUNDS = {
     "after_baseline_end_before_peak": "T(baseline end) < onset < T(peak)  [CX-15 proposal]",

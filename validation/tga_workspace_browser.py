@@ -8,7 +8,7 @@ through the real API paths (API-only tests cannot see a wrong UI path):
 
 A  CL-04-style mg/°C file with a gas column: three mass-loss windows -> exact 2 / 334/5 / 20 %
 B  mapped 5-column K/% export (time;gas;temperature;weight;note, decimal comma, trailing blank
-   lines): onset at maximum DTG loss refused without a bounds policy, then exact onset 55 °C,
+   lines): conservative preselection, explicit blank refused, then exact onset 55 °C,
    DTG -2 percent per C at 70 °C, DTG plot shown, exact JSON download
 C  changing a source setting after loading clears the preview (no stale result)
 D  explicit Windows-1252 accented metadata and gas labels; exact loss and byte provenance;
@@ -99,9 +99,12 @@ def main():
                 page.get_by_role("button", name="Load TGA trace").click()
                 page.get_by_text("11 observations", exact=False).wait_for(timeout=15000)
                 choose("Method", "max_dtg_onset")
+                policy = page.get_by_role("combobox", name="Onset bounds policy", exact=True)
+                assert policy.input_value() == "after_baseline_end_before_peak"
                 page.get_by_label("Baseline rows (first,last)").fill("0,3")
                 page.get_by_label("DTG window rows").fill("4,10")
                 page.get_by_label("Relative tie tolerance").fill("0")
+                choose("Onset bounds policy", "")
                 analyze()
                 assert any("Invalid" in w or "policy" in w.lower() for w in warnings()), warnings()   # no silent default policy
                 choose("Onset bounds policy", "after_baseline_end_before_peak")
@@ -116,6 +119,21 @@ def main():
                     page.get_by_role("button", name="Download exact result JSON").click()
                 payload = json.loads(open(d.value.path(), encoding="utf-8").read())
                 assert payload["result"]["onset_temperature_c"] == "55" and payload["result"]["peak_row"] == 7, payload["result"]
+                assert payload["selection"]["bounds_policy"] == "after_baseline_end_before_peak"
+                choose("Onset bounds policy", "baseline_start_before_peak")
+                assert page.get_by_text("Extrapolated onset:", exact=False).count() == 0
+                analyze()
+                page.get_by_text("Extrapolated onset:", exact=False).wait_for(timeout=15000)
+                assert "baseline_start_before_peak" in page.get_by_text("Extrapolated onset:", exact=False).inner_text()
+                choose("Method", "onset")
+                assert policy.input_value() == "after_baseline_end_to_loss_end"
+                choose("Onset bounds policy", "legacy_baseline_start_to_loss_end")
+                choose("Method", "max_dtg_onset")
+                assert policy.input_value() == "after_baseline_end_before_peak"
+                choose("Onset bounds policy", "baseline_start_before_peak")
+                page.get_by_role("button", name="Load TGA trace").click()
+                page.get_by_text("11 observations", exact=False).wait_for(timeout=15000)
+                assert policy.input_value() == "after_baseline_end_before_peak"
                 # C
                 choose("Temperature unit", "C")
                 assert page.get_by_text("Extrapolated onset:", exact=False).count() == 0

@@ -8,9 +8,11 @@ from fastapi import APIRouter, File, Form, UploadFile, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, TypeAdapter, ValidationError
 
 from .tga_onset_core import (_Refusal, _mass, _temperatures_c, exact_number,
-                             tga_dtg_three_point, tga_onset_two_window, to_jsonable)
+                             tga_dtg_three_point, tga_onset_two_window, to_jsonable,
+                             TWO_WINDOW_BOUNDS, DEFAULT_POLICY_FOR_NEW_ANALYSES as DEFAULT_TWO_WINDOW_POLICY)
 from .tga_mass_loss_steps import tga_mass_loss_steps
-from .tga_maxdtg_onset import tga_onset_at_max_dtg
+from .tga_maxdtg_onset import (tga_onset_at_max_dtg, ONSET_BOUNDS,
+                               DEFAULT_POLICY_FOR_NEW_ANALYSES as DEFAULT_MAX_DTG_POLICY)
 
 router = APIRouter(prefix="/api/tga", tags=["TGA experimental"])
 MAX_BYTES = 2 * 1024 * 1024
@@ -160,10 +162,33 @@ def read_source(file, settings):
     return cfg,t,m,gas,lines,evidence,xplot,yplot
 
 
+def onset_policy_choices():
+    """Recommendations for new UI analyses, never implicit API selection."""
+    return {
+        method: {
+            "default": default,
+            "options": [
+                {"id": policy, "label": labels[policy], "rule": rules[policy], "legacy": policy != default}
+                for policy in (default, *[key for key in rules if key != default])
+            ],
+        }
+        for method, default, rules, labels in (
+            ("onset", DEFAULT_TWO_WINDOW_POLICY, TWO_WINDOW_BOUNDS, {
+                "after_baseline_end_to_loss_end": "Conservative (default): after baseline end to loss end",
+                "legacy_baseline_start_to_loss_end": "Legacy: baseline start to loss end",
+            }),
+            ("max_dtg_onset", DEFAULT_MAX_DTG_POLICY, ONSET_BOUNDS, {
+                "after_baseline_end_before_peak": "Conservative (default): after baseline end, before peak",
+                "baseline_start_before_peak": "Legacy: baseline start to before peak",
+            }),
+        )
+    }
+
+
 @router.post("/preview")
 def preview(file: UploadFile=File(...),settings:str=Form(...)):
     cfg,t,m,gas,lines,evidence,xplot,yplot=read_source(file,settings)
-    return {**evidence,"temperature_c":xplot,"mass":yplot,"gas":gas,"physical_lines":lines}
+    return {**evidence,"temperature_c":xplot,"mass":yplot,"gas":gas,"physical_lines":lines,"onset_policies":onset_policy_choices()}
 
 
 @router.post("/analyze")

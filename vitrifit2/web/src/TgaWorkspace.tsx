@@ -3,7 +3,9 @@ import Plot from "react-plotly.js";
 import {api,errorMessage} from "./api";
 
 type Config={encoding:string;delimiter:string;decimal_mark:string;header_rows:string;temperature_unit:string;mass_unit:string;reference_mass_mg:string;gas_mode:string;gas:string};
-type Preview={source_token:string;raw_sha256:string;point_count:number;temperature_c:number[];mass:number[];gas:string[];physical_lines:number[]};
+type OnsetPolicy={default:string;options:{id:string;label:string;rule:string;legacy:boolean}[]};
+type Preview={source_token:string;raw_sha256:string;point_count:number;temperature_c:number[];mass:number[];gas:string[];physical_lines:number[];onset_policies:Record<"onset"|"max_dtg_onset",OnsetPolicy>};
+const onsetPolicies=(preview:Preview|null,method:string)=>preview&&(method==="onset"||method==="max_dtg_onset")?preview.onset_policies[method]:undefined;
 type Step={rows:number[];temperature_start_c:string;temperature_end_c:string;gas:string;loss_mg:string;loss_percent_of_reference:string;mass_end_percent_of_reference:string};
 type Overlay={name:string;axis:"mass"|"dtg";x:number[];y:number[];mode:"lines"|"markers";rows:number[]|null};
 type Result={plot:Overlay[];plot_warnings:string[];result:{definition_id:string;steps?:Step[];summary?:Record<string,string>;peak_temperature_c?:string;dtg_min?:string;dtg_at_peak?:string;onset_bounds?:string;dtg_unit?:string;onset_temperature_c?:string;bounds_policy?:string;warnings?:string[];caveats?:string[]}};
@@ -21,7 +23,7 @@ export default function TgaWorkspace(){
   const [method,setMethod]=useState("steps"),[window,setWindow]=useState(""),[loss,setLoss]=useState(""),[tol,setTol]=useState(""),[policy,setPolicy]=useState("");
   const [mapping,setMapping]=useState(false),[columns,setColumns]=useState({column_count:"",temperature:"",mass:"",gas:""});
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
-  function reset(){setPreview(null);setResult(null);setWindow("");setLoss("");setError("");}
+  function reset(){setPreview(null);setResult(null);setWindow("");setLoss("");setPolicy("");setError("");}
   function edit(k:keyof Config,v:string){setCfg(s=>({...s,[k]:v,...(k==="gas_mode"?{gas:""}:{})}));reset();}
   function form(){
     if(!file||Object.entries(cfg).some(([k,v])=>k!=="gas"&&!v)||!/^\d+$/.test(cfg.header_rows))throw Error("Declare all source settings.");
@@ -32,7 +34,7 @@ export default function TgaWorkspace(){
     })):null;
     const f=new FormData();f.append("file",file);f.append("settings",JSON.stringify({...cfg,header_rows:Number(cfg.header_rows),columns:mapped}));return f;
   }
-  async function load(){reset();setBusy(true);try{setPreview(await api<Preview>("/tga/preview","POST",form()));}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
+  async function load(){reset();setBusy(true);try{const next=await api<Preview>("/tga/preview","POST",form());setPreview(next);setPolicy(onsetPolicies(next,method)?.default??"");}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
   async function analyze(){
     setResult(null);setError("");setBusy(true);
     try{
@@ -56,10 +58,10 @@ export default function TgaWorkspace(){
     {preview&&<><p className="hint">{preview.point_count} observations · SHA-256 {preview.raw_sha256}</p>
       <Plot data={[{x:preview.temperature_c,y:preview.mass,customdata:preview.physical_lines.map((line,i)=>[i,line,preview.gas[i]]),type:"scattergl",mode:"lines",name:"TGA",hovertemplate:"%{x} °C · %{y}<br>Row %{customdata[0]}, line %{customdata[1]}<br>Gas %{customdata[2]}<extra></extra>"},...(result?.plot||[]).filter(t=>t.axis==="mass").map(t=>({x:t.x,y:t.y,type:"scatter" as const,mode:t.mode,name:t.name}))]} layout={{height:400,autosize:true,xaxis:{title:{text:"Temperature (°C)"}},yaxis:{title:{text:"Mass ("+cfg.mass_unit+")"}}}} useResizeHandler style={{width:"100%"}}/>
       <p className="hint">Hover to find file-order row indices. Each window must be one strictly increasing heating pass under one gas. Isothermal segments cannot lie within analysis windows. Overlays are approximate display projections of exact results.</p>
-      <label className="field">Method<select value={method} disabled={busy} onChange={e=>{setMethod(e.target.value);setWindow("");setLoss("");setPolicy("");setResult(null);}}><option value="steps">Mass loss intervals</option><option value="dtg">DTG fastest loss</option><option value="onset">Two-window onset</option><option value="max_dtg_onset">Onset at maximum DTG loss</option></select></label>
+      <label className="field">Method<select value={method} disabled={busy} onChange={e=>{setMethod(e.target.value);setWindow("");setLoss("");setPolicy(onsetPolicies(preview,e.target.value)?.default??"");setResult(null);setError("");}}><option value="steps">Mass loss intervals</option><option value="dtg">DTG fastest loss</option><option value="onset">Two-window onset</option><option value="max_dtg_onset">Onset at maximum DTG loss</option></select></label>
       <label className="field">{method==="steps"?"Windows (first,last; one per line)":(method==="onset"||method==="max_dtg_onset")?"Baseline rows (first,last)":"DTG window (first,last)"}<textarea value={window} disabled={busy} onChange={e=>{setWindow(e.target.value);setResult(null);}} placeholder="0,4"/></label>
       {(method==="dtg"||method==="max_dtg_onset")&&<label className="field">Relative tie tolerance<input value={tol} disabled={busy} onChange={e=>{setTol(e.target.value);setResult(null);}} placeholder="0.001"/></label>}
-      {(method==="onset"||method==="max_dtg_onset")&&<><label className="field">{method==="max_dtg_onset"?"DTG window rows":"Mass-loss fit rows"}<input value={loss} disabled={busy} onChange={e=>{setLoss(e.target.value);setResult(null);}}/></label><label className="field">Onset bounds policy<select value={policy} disabled={busy} onChange={e=>{setPolicy(e.target.value);setResult(null);}}><option value="">Choose</option>{method==="max_dtg_onset"?<><option value="after_baseline_end_before_peak">After baseline end, before peak</option><option value="baseline_start_before_peak">Baseline start to before peak</option></>:<><option value="after_baseline_end_to_loss_end">After baseline end to loss end</option><option value="legacy_baseline_start_to_loss_end">Legacy: baseline start to loss end</option></>}</select></label></>}
+      {(method==="onset"||method==="max_dtg_onset")&&<><label className="field">{method==="max_dtg_onset"?"DTG window rows":"Mass-loss fit rows"}<input value={loss} disabled={busy} onChange={e=>{setLoss(e.target.value);setResult(null);}}/></label><label className="field">Onset bounds policy<select value={policy} disabled={busy} onChange={e=>{setPolicy(e.target.value);setResult(null);}}><option value="">Choose</option>{onsetPolicies(preview,method)?.options.map(o=><option key={o.id} value={o.id}>{o.label}</option>)}</select></label><p className="hint">New analyses use conservative bounds. Legacy bounds require explicit selection; the chosen rule is preserved in the exact result.</p></>}
       <button disabled={busy} onClick={analyze}>Analyze selected window(s)</button>
     </>}
     {result&&<><h3>{result.result.definition_id}</h3>
