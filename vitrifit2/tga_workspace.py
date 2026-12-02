@@ -1,4 +1,6 @@
 """Stateless local TGA workspace: explicit import + raw-bound exact analysis."""
+import base64
+import binascii
 import hashlib
 import json
 import math
@@ -17,6 +19,8 @@ from .tga_maxdtg_onset import (tga_onset_at_max_dtg, ONSET_BOUNDS,
 router = APIRouter(prefix="/api/tga", tags=["TGA experimental"])
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 20_000
+SESSION_SCHEMA = "vitrifit-tga-session-v1"
+MAX_SESSION_BYTES = 3 * 1024 * 1024
 
 
 class ColumnMapping(BaseModel):
@@ -75,7 +79,20 @@ class MaxDTGOnset(Selection):
     bounds_policy: Literal["after_baseline_end_before_peak", "baseline_start_before_peak"]
 
 
-selection_adapter = TypeAdapter(Annotated[Union[Steps, DTG, Onset, MaxDTGOnset], Field(discriminator="method")])
+AnalysisSelection = Annotated[Union[Steps, DTG, Onset, MaxDTGOnset], Field(discriminator="method")]
+selection_adapter = TypeAdapter(AnalysisSelection)
+
+
+class PortableSession(BaseModel):
+    """Portable interchange only; contains no trusted calculated results."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_id: Literal["vitrifit-tga-session-v1"] = Field(alias="schema")
+    raw_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    raw_base64: str = Field(min_length=4, max_length=((MAX_BYTES + 2) // 3) * 4)
+    settings: Settings
+    selection: AnalysisSelection
+    definition_id: str = Field(min_length=1, max_length=128)
+    algorithm_version: str = Field(min_length=1, max_length=128)
 
 
 def exact_display(q):
@@ -93,6 +110,10 @@ def read_source(file, settings):
         cfg = Settings.model_validate_json(settings)
     except ValidationError:
         raise ValueError("Declare all TGA settings explicitly; invalid or extra settings") from None
+    return parse_source(file.file.read(MAX_BYTES+1), cfg)
+
+
+def parse_source(raw, cfg):
     if cfg.delimiter == cfg.decimal_mark:
         raise ValueError("Decimal mark and delimiter must differ")
     if (cfg.gas_mode == "constant" and not cfg.gas.strip()) or (cfg.gas_mode == "column" and cfg.gas):
@@ -104,7 +125,6 @@ def read_source(file, settings):
     indices = [columns.temperature, columns.mass] + ([columns.gas] if columns.gas is not None else [])
     if len(set(indices))!=len(indices) or max(indices)>columns.column_count:
         raise ValueError("Mapped columns must be distinct and within declared column count")
-    raw = file.file.read(MAX_BYTES+1)
     if not raw or len(raw)>MAX_BYTES:
         raise ValueError("TGA input must contain 1 byte to 2 MiB")
     # Do not let a single-byte decoder reinterpret UTF-16 or a declared UTF-8 BOM.
@@ -159,7 +179,7 @@ def read_source(file, settings):
     token=hashlib.sha256(b"tga-workspace-v2\0"+bytes.fromhex(digest)+canonical).hexdigest()
     evidence=dict(schema="tga-workspace-v2",source_token=token,raw_sha256=digest,
                   raw_byte_length=len(raw),settings=cfg.model_dump(),point_count=len(t))
-    return cfg,t,m,gas,lines,evidence,xplot,yplot
+    return cfg,t,m,gas,lines,evidence,xplot,yplot,raw
 
 
 def onset_policy_choices():
@@ -187,17 +207,25 @@ def onset_policy_choices():
 
 @router.post("/preview")
 def preview(file: UploadFile=File(...),settings:str=Form(...)):
-    cfg,t,m,gas,lines,evidence,xplot,yplot=read_source(file,settings)
+    cfg,t,m,gas,lines,evidence,xplot,yplot,_=read_source(file,settings)
     return {**evidence,"temperature_c":xplot,"mass":yplot,"gas":gas,"physical_lines":lines,"onset_policies":onset_policy_choices()}
+
+
+def parse_selection(selection):
+    try:
+        return selection_adapter.validate_json(selection)
+    except ValidationError:
+        raise ValueError("Invalid bound TGA method or row selections") from None
 
 
 @router.post("/analyze")
 def analyze(file: UploadFile=File(...),settings:str=Form(...),selection:str=Form(...)):
-    try:
-        sel=selection_adapter.validate_json(selection)
-    except ValidationError:
-        raise ValueError("Invalid bound TGA method or row selections") from None
-    cfg,t,m,gas,lines,evidence,_,_=read_source(file,settings)
+    sel = parse_selection(selection)
+    return analyze_source(read_source(file, settings), sel)
+
+
+def analyze_source(source, sel):
+    cfg,t,m,gas,lines,evidence,_,_,_=source
     if sel.source_token!=evidence["source_token"]:
         raise ValueError("Source or settings changed since preview; reload")
     common=dict(temperature_unit=cfg.temperature_unit,mass_unit=cfg.mass_unit)
@@ -222,6 +250,60 @@ def analyze(file: UploadFile=File(...),settings:str=Form(...),selection:str=Form
     plot, plot_warnings = analysis_plot(result,tc,m)
     return {**evidence,"plot":plot,"plot_warnings":plot_warnings,"selection":sel.model_dump(),"selected_physical_line_bounds":[[lines[a],lines[b]] for a,b in picks],
             "result":to_jsonable(result)}
+
+
+@router.post("/session/export")
+def export_session(file: UploadFile=File(...), settings: str=Form(...), selection: str=Form(...)):
+    """Export a successfully reproducible analysis, without saving it to the library."""
+    sel = parse_selection(selection)
+    source = read_source(file, settings)
+    result = analyze_source(source, sel)
+    return {
+        "schema": SESSION_SCHEMA,
+        "raw_sha256": result["raw_sha256"],
+        "raw_base64": base64.b64encode(source[-1]).decode("ascii"),
+        "settings": result["settings"],
+        "selection": result["selection"],
+        "definition_id": result["result"]["definition_id"],
+        "algorithm_version": result["result"]["algorithm_version"],
+    }
+
+
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate session JSON key")
+        result[key] = value
+    return result
+
+
+@router.post("/session/restore")
+def restore_session(file: UploadFile=File(...)):
+    """Reparse original bytes and rerun the recorded explicit selection."""
+    payload = file.file.read(MAX_SESSION_BYTES + 1)
+    if not payload or len(payload) > MAX_SESSION_BYTES:
+        raise ValueError("TGA session must contain 1 byte to 3 MiB")
+    try:
+        document = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_json_object)
+        session = PortableSession.model_validate(document)
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid or unsupported TGA session structure") from None
+    try:
+        raw = base64.b64decode(session.raw_base64, validate=True)
+    except (ValueError, binascii.Error):
+        raise ValueError("Invalid TGA session source encoding") from None
+    if not raw or len(raw)>MAX_BYTES or base64.b64encode(raw).decode("ascii") != session.raw_base64:
+        raise ValueError("Invalid TGA session source encoding or size")
+    if hashlib.sha256(raw).hexdigest() != session.raw_sha256:
+        raise ValueError("TGA session source digest mismatch")
+    # The independent source token also binds the canonical import settings.
+    # analyze_source validates the selection with the same science as live analysis.
+    replay = analyze_source(parse_source(raw, session.settings), session.selection)
+    if (replay["result"]["definition_id"] != session.definition_id or
+            replay["result"]["algorithm_version"] != session.algorithm_version):
+        raise ValueError("TGA session analysis definition or algorithm version differs; explicit reanalysis required")
+    return replay
 
 
 def analysis_plot(result, tc, mass):
