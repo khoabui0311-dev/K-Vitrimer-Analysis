@@ -48,6 +48,21 @@ def stop_on_host_disconnect(server, stream=None):
         server.should_exit = True
 
 
+def prepare_library(root):
+    """Complete cold SQLite initialization before declaring the backend ready.
+
+    Reuse the normal store initialization and project query. Do not retain a
+    connection, modify the schema contract, or print project records.
+    """
+    from vitrifit2.persistence import VitriFitStore
+
+    started = time.monotonic()
+    print("Preparing local library...", flush=True)
+    VitriFitStore(root).list_projects()
+    elapsed_ms = round((time.monotonic() - started) * 1000)
+    print(f"VITRIFIT_LIBRARY_READY elapsed_ms={elapsed_ms}", flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="VitriFit 2.0 Preview")
     parser.add_argument("--no-browser", action="store_true")
@@ -77,7 +92,15 @@ def main(argv=None):
     if not (UI_DIST / "index.html").is_file():
         print("Missing bundled web interface. Reinstall/extract the complete preview.", file=sys.stderr)
         return 3
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        # First-run CREATE TABLE/INDEX and the first read may be slow. The
+        # HTTP and native-host readiness signals must not precede this work.
+        prepare_library(root)
+    except Exception:
+        import traceback
+        print("Local library initialization failed; server not started.", file=sys.stderr, flush=True)
+        traceback.print_exc()
+        return 5
     print(f"VitriFit 2.0 Preview | {root}\nhttp://{HOST}:{PORT}\nCtrl+C or close this window to stop.", flush=True)
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, loop="asyncio",
                                           http="h11", ws="none", lifespan="on"))

@@ -131,3 +131,27 @@ A real store/backup fixture tests the verifier, with adverse cases and a
 Windows-only short-path alias check where supported. No production host,
 security policy, UI or scientific logic changed. Windows portable and
 installed gates must still pass before the installer is accepted.
+
+
+## CX-58 prepare the library before startup readiness
+
+CX-57 built a working portable host, but the installed HTTP smoke timed out
+at the first project-list request, after health and JavaScript succeeded.
+The SQLite store creates its tables lazily in the constructor, so cold
+first-run initialization may occur after the old readiness signal. This
+ordering issue is real; it is not proof of the Windows timeout's root cause.
+
+The standalone launcher now initializes the normal store and reads the project
+list before starting Uvicorn or emitting the native readiness token. It logs
+elapsed initialization time but no project names or records. A failed
+initialization exits explicitly, without reporting readiness. This changes
+neither the schema nor numerical calculations and does not cache a connection.
+
+The HTTP gate retains the 5-second request timeout and exact prior checks,
+requires the disposable SQLite file and a new initialization marker on each
+launch, logs request timings/statuses and preserves the synthetic server-log
+tail and traceback before deleting the test directory. Failure artifacts now
+include portable and installed HTTP reports as well as native reports. These
+are synthetic CI diagnostics, not user library logs. Actual Windows portable,
+installed and uninstall tests are still required; no acceptance is inferred
+from Linux source tests.

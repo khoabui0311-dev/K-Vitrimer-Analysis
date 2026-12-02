@@ -1,5 +1,6 @@
 """Test the actual bundled server from a foreign cwd with no Python/Node on child PATH."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 from fractions import Fraction
 import json
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 import httpx
 
@@ -30,12 +32,70 @@ def child_environment(source, windows):
     return env
 
 
+class SmokeTrace:
+    """Bounded diagnostic record for the disposable synthetic HTTP gate."""
+
+    def __init__(self):
+        self.phase = "preflight"
+        self.requests = []
+
+    def record(self, method, url, started, **outcome):
+        self.requests.append({"phase": self.phase, "method": method,
+                              "path": httpx.URL(url).path,
+                              "elapsed_ms": round((time.monotonic()-started)*1000),
+                              **outcome})
+
+
+class TimedClient(httpx.Client):
+    def __init__(self, trace, **kwargs):
+        self.trace = trace
+        super().__init__(**kwargs)
+
+    def request(self, method, url, *args, **kwargs):
+        started = time.monotonic()
+        try:
+            response = super().request(method, url, *args, **kwargs)
+        except Exception as exc:
+            self.trace.record(method, url, started, error=type(exc).__name__)
+            raise
+        self.trace.record(method, url, started, status=response.status_code)
+        return response
+
+
+@contextmanager
+def preserve_diagnostics(root, report, trace):
+    """Write failure evidence while the synthetic log still exists."""
+    try:
+        yield
+    except BaseException as exc:
+        log = root / "server.log"
+        try:
+            tail = log.read_text(encoding="utf-8", errors="replace")[-20000:]
+        except OSError as log_exc:
+            tail = f"Server log unavailable: {type(log_exc).__name__}"
+        payload = {"ok": False, "phase": trace.phase, "requests": trace.requests,
+                   "error": type(exc).__name__, "traceback": traceback.format_exc(),
+                   "server_log_tail": tail}
+        Path(report).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        raise
+
+
+def require_library_ready(data, log, expected_count=1):
+    if not (data / "vitrifit.sqlite3").is_file():
+        raise AssertionError("Server returned health before initializing the explicit library")
+    markers = re.findall(r"^VITRIFIT_LIBRARY_READY elapsed_ms=\d+$",
+                         log.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+    if len(markers) != expected_count:
+        raise AssertionError(f"Expected {expected_count} library readiness markers before health, found {len(markers)}")
+
+
 def test(command, report):
     with socket.socket() as s:
         if os.name != "nt":
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(("127.0.0.1",8000))
-    with tempfile.TemporaryDirectory() as tmp:
+    smoke_trace = SmokeTrace()
+    with tempfile.TemporaryDirectory() as tmp, preserve_diagnostics(Path(tmp), report, smoke_trace):
         root=Path(tmp)
         data=root/"test library"
         work=root/"unrelated cwd"
@@ -62,10 +122,13 @@ def test(command, report):
                 proc.terminate()
                 try: proc.wait(timeout=15)
                 except subprocess.TimeoutExpired: proc.kill();proc.wait(timeout=10)
-        with httpx.Client(base_url="http://127.0.0.1:8000",trust_env=False,timeout=5) as client:
+        with TimedClient(smoke_trace, base_url="http://127.0.0.1:8000",trust_env=False,timeout=5) as client:
+            smoke_trace.phase = "first_start"
             proc=launch()
             try:
                 wait(proc,client)
+                require_library_ready(data, log)
+                smoke_trace.phase = "first_start_checks"
                 html=client.get("/").raise_for_status().text
                 js=re.search(r'src="(/assets/[^"]+\.js)"',html)
                 assert js and len(client.get(js[1]).raise_for_status().content)>10000
@@ -180,14 +243,18 @@ def test(command, report):
                 assert not (root/"must-not-be-used").exists()
                 assert client.get("/api/health",headers={"Origin":"https://example.invalid"}).status_code==403
             finally: stop(proc)
+            smoke_trace.phase = "restart"
             proc=launch()
             try:
                 wait(proc,client)
+                require_library_ready(data, log, expected_count=2)
+                smoke_trace.phase = "restart_checks"
                 projects=client.get("/api/projects").raise_for_status().json()
                 assert len(projects)==1 and projects[0]["id"]==pid
                 assert len(client.get(f"/api/projects/{pid}/samples").raise_for_status().json())==1
             finally: stop(proc)
-    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","checks":["HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact band and height/area ratios, raw SHA and stale-byte refusal","FTIR Windows-1252 XYDATA guided import and metadata diagnostics","DMA and DSC native workbook and Windows-1252 traces","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2))
+        server_log_tail = log.read_text(encoding="utf-8", errors="replace")[-20000:]
+    Path(report).write_text(json.dumps({"ok":True,"windows_clean_path":os.name=="nt","requests":smoke_trace.requests,"server_log_tail":server_log_tail,"checks":["library initialized before HTTP startup","HTTP startup","bundled JS","project/sample persistence after restart","FTIR multipart exact band and height/area ratios, raw SHA and stale-byte refusal","FTIR Windows-1252 XYDATA guided import and metadata diagnostics","DMA and DSC native workbook and Windows-1252 traces","TGA mapped multipart exact onset/DTG, overlays and source binding","foreign cwd","local-only origin","ignored inherited data-dir","child PATH stripped on Windows"]},indent=2), encoding="utf-8")
     print("PASS executable/server smoke")
 
 
