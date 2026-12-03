@@ -105,11 +105,23 @@ def main():
                     page.get_by_role("button", name=label).click()
                     ws().wait_for(timeout=15000)
 
+                def expand(label):
+                    summary=page.locator("summary",has_text=label).first
+                    summary.wait_for(state="attached")
+                    if not summary.evaluate("el=>el.parentElement.open"):
+                        summary.click()
+
+                def confirm():
+                    ws().get_by_role("checkbox",name="I confirm temperature").check()
+
                 def plotted():
+                    expand("Original file and parsing details")
                     ws().get_by_text("Original file SHA-256", exact=False).wait_for(timeout=20000)
 
                 def save_heating(expect_lines):
-                    ws().get_by_role("button", name="heating", exact=False).first.click()
+                    ws().get_by_role("button", name="Segment 1: heating", exact=False).first.click()
+                    assert ws().get_by_role("checkbox",name="I confirm temperature").is_checked(), ws().inner_text()
+                    assert ws().get_by_role("button", name="Save analysis (new immutable record)").is_enabled(), ws().inner_text()
                     ws().get_by_role("button", name="Save analysis (new immutable record)").click()
                     head = ws().get_by_role("heading", name="heating rows", exact=False).first
                     head.wait_for(timeout=20000)
@@ -126,6 +138,7 @@ def main():
                         break
                     page.wait_for_timeout(100)
                 assert not alerts(), f"inspect failed in the UI (wrong API path?): {alerts()}"
+                expand("Edit file settings")
                 enc.wait_for(timeout=5000)
                 assert enc.input_value() == "windows-1252", enc.input_value()
                 ws().get_by_role("combobox", name="Separator").select_option(";")
@@ -135,6 +148,7 @@ def main():
                 preview = " ".join(ws().locator(".preview-table tbody tr").all_inner_texts()[:5])
                 assert "Équipement DMA" in preview and "Température °C" in preview, preview
                 ws().get_by_role("button", name="First data row 5", exact=True).click()
+                expand("Browse original rows")
                 ws().get_by_role("button", name="Preview last rows", exact=True).click()
                 ws().get_by_role("button", name="Last data row 105", exact=True).click()
                 ws().get_by_role("button", name="Preview first rows", exact=True).click()
@@ -150,10 +164,13 @@ def main():
                 for name, v in (("Temperature column number", "1"), ("E′ column number", "2"), ("E″ column number", "3")):
                     ws().get_by_role("combobox", name=name).select_option(v)
                 ws().get_by_role("combobox", name="Modulus unit").select_option("MPa")
+                confirm()
                 ws().get_by_role("button", name="Store file and plot").click()
                 plotted()
-                bound = ws().get_by_text("This plot and any record you save use", exact=False).inner_text()
-                assert "physical rows 5–105" in bound and "MPa" in bound, bound
+                expand("Review column mapping")
+                bound = ws().locator("pre").inner_text()
+                assert '"first_row": 5' in bound and '"last_row": 105' in bound and "MPa" in bound, bound
+                expand("Review column mapping")
                 ws().get_by_role("button", name="Preview last rows").click()
                 ws().get_by_role("button", name="Last data row 105", exact=True).wait_for(timeout=15000)
                 assert ws().get_by_text("Source settings", exact=False).count()==0
@@ -184,6 +201,7 @@ def main():
                 assert float(exported[0]["storage_modulus_pa"])==1e9
                 assert len(exported[0]["source_sha256"])==64
                 # B
+                ws().get_by_role("button",name="Return to mapping and raw plot").click()
                 enc.select_option("utf-8-sig")
                 assert ws().get_by_text("Source settings", exact=False).count() == 1
                 ws().get_by_role("button", name="Preview rows").click()
@@ -197,6 +215,9 @@ def main():
                 ws().get_by_text("Recomputed from the original file: identical.").wait_for(timeout=15000)
                 ws().get_by_role("button", name="Start a revision from this record").click()
                 plotted()
+                ws().get_by_role("button",name="Return to mapping and raw plot").click()
+                expand("Edit file settings")
+                expand("Review column mapping")
                 assert enc.input_value() == "windows-1252"
                 assert (ws().get_by_label("First data row", exact=True).input_value(),
                         ws().get_by_label("Last data row", exact=True).input_value()) == ("5", "105")
@@ -207,6 +228,7 @@ def main():
                     {"name": "dsc.xlsx", "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "buffer": xlsx})
                 ws().get_by_role("button", name="Inspect & map file (Excel / text)").click()
                 sheet = ws().get_by_role("combobox", name="Workbook sheet")
+                expand("Edit file settings")
                 sheet.wait_for(timeout=15000)
                 assert sheet.input_value() == "Heating" and ws().get_by_role("combobox", name="Text encoding").count() == 0
                 ws().get_by_role("button", name="Preview rows").click()
@@ -216,6 +238,7 @@ def main():
                 ws().get_by_role("combobox", name="Temperature column number").select_option("1")
                 ws().get_by_role("combobox", name="Heat-flow column number").select_option("2")
                 ws().get_by_role("combobox", name="Heat-flow unit").select_option("mW")
+                confirm()
                 ws().get_by_role("button", name="Store file and plot").click()
                 plotted()
                 save_heating("CSV lines 3–103")
@@ -243,6 +266,7 @@ def main():
                 for name, v in (("Temperature column", "T"), ("E′ column", "Ep"), ("E″ column", "Epp")):
                     ws().get_by_label(name, exact=True).fill(v)
                 ws().get_by_role("combobox", name="Modulus unit").select_option("MPa")
+                confirm()
                 ws().get_by_role("button", name="Store file and plot").click()
                 plotted()
                 # BOM-only UTF-16 preselects encoding, never columns or scientific units.
@@ -252,6 +276,7 @@ def main():
                     {"name": "dma_utf16.txt", "mimeType": "text/plain", "buffer": utf16})
                 ws().get_by_role("button", name="Inspect & map file (Excel / text)").click()
                 enc = ws().get_by_role("combobox", name="Text encoding")
+                expand("Edit file settings")
                 enc.wait_for(timeout=15000)
                 assert enc.input_value() == "utf-16"
                 assert ws().get_by_role("combobox", name="Modulus unit").input_value() == ""
@@ -266,6 +291,7 @@ def main():
                     ws().get_by_role("combobox", name=name).select_option(value)
                 assert ws().get_by_role("button", name="Store file and plot").is_disabled()
                 ws().get_by_role("combobox", name="Modulus unit").select_option("MPa")
+                confirm()
                 ws().get_by_role("button", name="Store file and plot").click()
                 plotted()
                 save_heating("CSV lines 5–105")
@@ -281,6 +307,7 @@ def main():
                     ("DSC", "calorimetry", "New DSC measurement (calorimetry)"),
                 ):
                     prior = profile_measurements()
+                    expand("Measurements and specimen")
                     page.get_by_role("button", name=button, exact=True).click()
                     page.get_by_text(f"{tech} measurement created", exact=False).wait_for(timeout=15000)
                     after = profile_measurements()
@@ -298,6 +325,7 @@ def main():
                     backup = page.locator("summary", has_text="Verify backup integrity").bounding_box()
                     assert backup["y"] > ws().bounding_box()["y"], "backup card should be below the workspace"
                 # G  generic creation: default empty, explicitly entered conditions preserved, then reset.
+                expand("Measurements and specimen")
                 technique=page.get_by_role("combobox",name="Technique",exact=True)
                 create=page.get_by_role("button",name="Create measurement",exact=True)
                 fields=page.get_by_label("Conditions JSON")
@@ -321,6 +349,7 @@ def main():
                 assert created["conditions"]==explicit and created["technique"]=="Rheology"
                 assert fields.input_value()=="{}"
                 # Switching context also empties the draft. Generic DSC has no fabricated metadata.
+                expand("Measurements and specimen")
                 fields.fill('{"temperature_c":999}')
                 technique.select_option("DSC")
                 assert fields.input_value()=="{}"

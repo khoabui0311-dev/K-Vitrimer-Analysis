@@ -61,7 +61,7 @@ def test_dma_window_matches_legacy_values_on_full_monotonic_ramp():
     t = np.arange(20.0, 100.0, 2)
     ep = 1e9 * np.exp(-((t - 60) / 25) ** 2) + 1e7
     epp = 3e7 * np.exp(-((t - 62) / 8) ** 2) + 1e5
-    legacy = analyze_dma_ramp(t, ep, epp)
+    legacy = analyze_dma_ramp(t, ep, epp, modulus_unit="Pa")
     new = analyze_dma_window(t, ep, epp, modulus_unit="Pa", row_start=0, row_end=len(t) - 1,
                              direction="heating", reversal_threshold_c=5)
     np.testing.assert_array_equal(new["storage_modulus_pa"], legacy["storage_modulus_pa"])
@@ -184,7 +184,7 @@ def test_dma_rejects_nonphysical_moduli_and_unit_guesses():
 def test_dsc_window_assigns_no_tg_and_keeps_legacy_slope_location():
     t = np.arange(20.0, 100.0, 1.0)
     q = 1 + 0.5 / (1 + np.exp(-(t - 60) / 2))
-    legacy = analyze_dsc_trace(t, q, heating_rate_c_min=10)
+    legacy = analyze_dsc_trace(t, q, heating_rate_c_min=10, heat_flow_unit="mW")
     new = analyze_dsc_window(t, q, heat_flow_unit="mW", scan_rate_c_min=10, row_start=0,
                              row_end=len(t) - 1, direction="heating", reversal_threshold_c=5)
     assert new["max_abs_heat_flow_slope"]["temperature_c"] == legacy["max_abs_heat_flow_slope_temperature_c"]
@@ -273,7 +273,7 @@ def test_legacy_thermal_records_and_history_are_untouched(lab):
                                    columns=DMA_COLS, modulus_unit="MPa")
     before = get_thermal_analysis(store, legacy_id)
     f, _, _ = dma_file(store, dma)
-    create_thermal_workspace_analysis(store, dma, f["file_id"], columns=DMA_COLS, reversal_threshold_c=5,
+    create_thermal_workspace_analysis(store, dma, f["file_id"], columns=DMA_COLS, reversal_threshold_c=5, modulus_unit="Pa",
                                       window={"row_start": 0, "row_end": 120, "direction": "heating"})
     assert get_thermal_analysis(store, legacy_id) == before
     assert before["algorithm_version"] == "thermal_csv_v1"
@@ -284,7 +284,7 @@ def test_legacy_thermal_records_and_history_are_untouched(lab):
 def test_corrupt_raw_file_blocks_reads_and_verification(lab):
     store, dma, _, _ = lab
     f, _, _ = dma_file(store, dma)
-    a = create_thermal_workspace_analysis(store, dma, f["file_id"], columns=DMA_COLS, reversal_threshold_c=5,
+    a = create_thermal_workspace_analysis(store, dma, f["file_id"], columns=DMA_COLS, reversal_threshold_c=5, modulus_unit="Pa",
                                           window={"row_start": 0, "row_end": 120, "direction": "heating"})
     (store.blobs / f["sha256"]).write_bytes(b"tampered")
     with pytest.raises(IOError):
@@ -511,7 +511,7 @@ def test_dsc_midpoint_workflow_is_immutable_verifiable_and_scoped_to_dsc(lab):
     assert len(list_thermal_workspace_analyses(store, dsc)) == before          # refusals write nothing
     dfile = dma_file(store, dma)[0]
     with pytest.raises(ValueError, match="DSC only"):
-        create_thermal_workspace_analysis(store, dma, dfile["file_id"], columns=DMA_COLS, reversal_threshold_c=5,
+        create_thermal_workspace_analysis(store, dma, dfile["file_id"], columns=DMA_COLS, reversal_threshold_c=5, modulus_unit="Pa",
                                           window={"row_start": 0, "row_end": 100, "direction": "heating"},
                                           midpoint_windows=MID)
     with sqlite3.connect(store.root / "vitrifit.sqlite3") as db:

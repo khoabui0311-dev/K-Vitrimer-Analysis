@@ -291,11 +291,6 @@ def test_a13_kelvin_column_is_silently_treated_as_celsius_today():
 
 
 # ===================================================== B. CL-46 P1-1 contract
-P1 = pytest.mark.xfail(strict=True, reason="CL-46 P1-1: a scientific unit is defaulted; CX-66 must "
-                       "remove the default and these markers")
-
-
-@P1
 @pytest.mark.parametrize("fn,kw", [
     ("import_thermal_csv", dict(method="temperature_ramp", columns=LEGACY_DMA)),
     ("import_thermal_csv", dict(method="calorimetry", columns=LEGACY_DSC)),
@@ -308,7 +303,6 @@ def test_b1_legacy_import_without_a_unit_is_refused(ctx, fn, kw):
         getattr(tw, fn)(store, mid, name, raw(name), **kw)
 
 
-@P1
 @pytest.mark.parametrize("method", ["temperature_ramp", "calorimetry"])
 def test_b2_workspace_analysis_without_a_unit_is_refused(ctx, method):
     store, dma, dsc = ctx
@@ -324,7 +318,6 @@ def test_b2_workspace_analysis_without_a_unit_is_refused(ctx, method):
                                                      "direction": "heating"})
 
 
-@P1
 @pytest.mark.parametrize("fn", [analyze_dma_ramp, analyze_dsc_trace])
 def test_b3_analysis_functions_have_no_unit_default(fn):
     t = [20.0, 21.0, 22.0, 23.0, 24.0]
@@ -333,7 +326,6 @@ def test_b3_analysis_functions_have_no_unit_default(fn):
 
 
 @needs_http
-@P1
 @pytest.mark.parametrize("method,name,cols", [
     ("temperature_ramp", "dma_ramp_MPa.csv", LEGACY_DMA),
     ("calorimetry", "dsc_ramp_mW.csv", LEGACY_DSC)])
@@ -351,7 +343,6 @@ def test_b4_http_legacy_import_without_unit_is_422_and_stores_nothing(tmp_path, 
 
 
 @needs_http
-@P1
 @pytest.mark.parametrize("method", ["temperature_ramp", "calorimetry"])
 def test_b5_http_workspace_analysis_without_unit_is_422(tmp_path, monkeypatch, method):
     monkeypatch.setenv("VITRIFIT2_DATA_DIR", str(tmp_path / "w"))
@@ -391,7 +382,6 @@ UI_DEFAULTS = [
 ]
 
 
-@P1
 @pytest.mark.parametrize("fname,pattern", UI_DEFAULTS, ids=[f"{f}:{p[:24]}" for f, p in UI_DEFAULTS])
 def test_b6_ui_initialises_no_thermal_unit_or_rate(fname, pattern):
     assert not re.search(pattern, (WEB / fname).read_text(encoding="utf-8"))

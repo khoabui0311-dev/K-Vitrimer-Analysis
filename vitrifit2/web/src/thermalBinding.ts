@@ -17,8 +17,9 @@ export const isStale=(bound:SourceConfig|null,current:SourceConfig):boolean=>
 /** Rebuild the full source (file, mapping, units, rate, threshold) from a stored record. */
 export function configFromRecord(rec:{file_id:string;config:Record<string,any>}):SourceConfig{
   const c=rec.config;
+  if(c.columns?.storage_modulus?!c.modulus_unit:!c.heat_flow_unit)throw Error("Stored record has no declared signal unit. Reimport with explicit units; the original record is unchanged.");
   return {file_id:rec.file_id,columns:{...c.columns},reversal_threshold_c:c.reversal_threshold_c,
-    modulus_unit:c.modulus_unit??"Pa",heat_flow_unit:c.heat_flow_unit??"mW",scan_rate_c_min:c.scan_rate_c_min??null,...(c.layout?{layout:c.layout}:{})};
+    modulus_unit:c.modulus_unit??"",heat_flow_unit:c.heat_flow_unit??"",scan_rate_c_min:c.scan_rate_c_min??null,...(c.layout?{layout:c.layout}:{})};
 }
 
 /** A parent revision only survives a reload of the very same raw file. */

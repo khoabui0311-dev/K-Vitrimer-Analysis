@@ -5,6 +5,7 @@ on:
       - "vitrifit2/**"
       - "can_relax/**"
       - "validation/thermal_workspace_browser.py"
+      - "validation/thermal_import_studio_browser.py"
       - "validation/studio_shell_browser.py"
       - "validation/ftir_workspace_browser.py"
       - "validation/ftir_comparison_browser.py"
@@ -19,6 +20,7 @@ on:
       - "vitrifit2/**"
       - "can_relax/**"
       - "validation/thermal_workspace_browser.py"
+      - "validation/thermal_import_studio_browser.py"
       - "validation/studio_shell_browser.py"
       - "validation/ftir_workspace_browser.py"
       - "validation/ftir_comparison_browser.py"
@@ -64,6 +66,9 @@ jobs:
       - name: Exercise real thermal workspace
         working-directory: .
         run: python -m validation.thermal_workspace_browser
+      - name: Exercise compact thermal import workflow
+        working-directory: .
+        run: python -m validation.thermal_import_studio_browser
       - name: Exercise real FTIR band and binding
         working-directory: .
         run: python -m validation.ftir_workspace_browser

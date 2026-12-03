@@ -20,18 +20,18 @@ def test_dma_observed_interior_tan_delta_peak():
 
 def test_dma_endpoint_peak_is_not_claimed():
     result = analyze_dma_ramp([20, 30, 40, 50], [100, 100, 100, 100],
-                              [10, 20, 30, 40])
+                              [10, 20, 30, 40], modulus_unit="Pa")
     assert result["tan_delta_peak_temperature_c"] is None
 
 
 def test_dsc_does_not_invent_tg():
     result = analyze_dsc_trace(
         [20, 30, 40, 50, 60], [1, 1.1, 1.8, 2.1, 2.2],
-        heating_rate_c_min=5)
+        heating_rate_c_min=5, heat_flow_unit="mW")
     assert result["t_g_onset_c"] is None
     assert result["enthalpy_j_g"] is None
     with pytest.raises(ValueError):
-        analyze_dsc_trace([20, 30, 25, 40], [1, 2, 3, 4])
+        analyze_dsc_trace([20, 30, 25, 40], [1, 2, 3, 4], heat_flow_unit="mW")
 
 
 def test_dma_dsc_persist_reopen_and_reject_invalid(tmp_path):

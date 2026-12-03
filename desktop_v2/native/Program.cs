@@ -336,6 +336,7 @@ internal sealed class DesktopForm : Form
         var blob = Path.Combine(Path.GetDirectoryName(smokeReport!)!, "desktop-probe.json");
         await TestDownloadAsync(core, blob, "#vitrifit-native-smoke-export", 2);
         await ScriptAsync(core, "document.getElementById('vitrifit-native-smoke-export').remove()");
+        await TestThermalWorkspaceAsync(core);
         // Block even a different loopback hostname. No external site is contacted.
         Stage("refuse-nonlocal-navigation");
         var refused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -352,6 +353,66 @@ internal sealed class DesktopForm : Form
         }
         finally { core.NavigationStarting -= probe; }
 
+    }
+
+    private async Task TestThermalWorkspaceAsync(CoreWebView2 core)
+    {
+        Stage("thermal-studio-import");
+        // CI-only synthetic file, rendered by this WebView2 instance. Existing
+        // trusted native download tests above remain unchanged.
+        await EvaluateSmokeAsync(core, """
+            (async()=>{
+                const send=async(path,body)=>{const r=await fetch('/api'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json();};
+                const project=(await (await fetch('/api/projects')).json())[0].id;
+                const sample=(await send('/projects/'+project+'/samples',{name:'Native thermal QA'})).id;
+                const specimen=(await send('/v2/samples/'+sample+'/specimens',{label:'P-01'})).id;
+                await send('/v2/specimens/'+specimen+'/measurements',{technique:'DMA',method:'temperature_ramp'});
+                localStorage.setItem('cx66-native',JSON.stringify({project,sample,specimen}));return true;
+            })()
+            """);
+        core.Reload();
+        await Task.Delay(1500, lifetime.Token);
+        await EvaluateSmokeAsync(core, """
+            (async()=>{
+                const wait=async(fn)=>{for(let i=0;i<100;i++){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,80));}throw Error('Thermal UI wait expired');};
+                const btn=(text)=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===text&&!b.disabled);
+                const click=async(text)=>(await wait(()=>btn(text))).click();
+                const select=async(label,value)=>{const el=await wait(()=>[...document.querySelectorAll('select')].find(e=>(e.getAttribute('aria-label')===label||e.closest('label')?.textContent.startsWith(label))&&[...e.options].some(o=>o.value===value)));Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('change',{bubbles:true}));};
+                const ids=JSON.parse(localStorage.getItem('cx66-native'));
+                await click('Research Workspace');await select('Project',ids.project);await select('Sample',ids.sample);
+                await click('DMA · DSC · Rheology · Tensile');await select('Specimen',ids.specimen);
+                (await wait(()=>[...document.querySelectorAll('button.profile-measurement')].find(b=>b.textContent.includes('DMA')))).click();
+                const input=await wait(()=>document.querySelector('.thermal-studio input[type=file]'));
+                const lines=['T [°C],Ep [MPa],Epp [MPa]'];for(let i=0;i<=50;i++){const t=20+i;lines.push(t.toFixed(1)+',1000.0,'+(100+400*Math.exp(-(((t-45)/8)**2))).toFixed(8));}
+                const transfer=new DataTransfer();transfer.items.add(new File([lines.join('\n')],'Đo nhiệt DMA.txt',{type:'text/plain'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+                await click('Inspect & map file (Excel / text)');
+                (await wait(()=>[...document.querySelectorAll('.block-list button')].find(b=>!b.disabled))).click();
+                await wait(()=>document.querySelector('.thermal-studio .source-drawer')?.open===false);
+                const unit=[...document.querySelectorAll('.thermal-studio select')].find(e=>e.closest('label')?.textContent.startsWith('Modulus unit'));
+                if(unit.value!=='')throw Error('Implicit DMA unit');
+                if(btn('Store file and plot'))throw Error('Unconfirmed import enabled');
+                await select('Modulus unit','MPa');
+                (await wait(()=>document.querySelector('.thermal-studio .unit-confirmation input:not(:disabled)'))).click();
+                await click('Store file and plot');
+                (await wait(()=>[...document.querySelectorAll('.thermal-studio button')].find(b=>b.textContent.startsWith('Segment 1: heating')))).click();
+                await click('Save analysis (new immutable record)');
+                await wait(()=>document.querySelector('.profile-analysis')?.textContent.includes('45.00 °C'));
+                if(document.querySelectorAll('.thermal-studio .js-plotly-plot').length!==1)throw Error('Duplicate thermal plots');
+                return true;
+            })()
+            """);
+        foreach (var size in new[] { (1280,720,1.0), (1366,768,1.0), (1920,1080,1.25), (1920,1080,1.5) })
+        {
+            ClientSize = new Size(size.Item1, size.Item2);
+            web.ZoomFactor = size.Item3;
+            await Task.Delay(350, lifetime.Token);
+            string ok = await ScriptAsync(core, """
+                (()=>{window.scrollTo(0,0);const b=document.querySelector('.workspace-action .primary');const r=b?.getBoundingClientRect();return !!r&&r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth;})()
+                """);
+            if(ok!="true")throw new InvalidOperationException($"Thermal action/overflow at {size}");
+            Note($"thermal viewport: {size.Item1}x{size.Item2}, zoom {size.Item3}");
+        }
+        web.ZoomFactor = 1;
     }
 
     private Task<string> ScriptAsync(CoreWebView2 core, string script) =>

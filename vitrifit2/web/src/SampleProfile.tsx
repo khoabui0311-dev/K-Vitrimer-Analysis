@@ -50,9 +50,10 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
   const [file,setFile]=useState<File|null>(null);
   const [columns,setColumns]=useState<Record<string,string>>({});
   const [frequencyUnit,setFrequencyUnit]=useState("Hz");
-  const [modulusUnit,setModulusUnit]=useState("Pa");
-  const [heatFlowUnit,setHeatFlowUnit]=useState("mW");
-  const [heatingRate,setHeatingRate]=useState(5);
+  const [modulusUnit,setModulusUnit]=useState("");
+  const [heatFlowUnit,setHeatFlowUnit]=useState("");
+  const [thermalConfirmed,setThermalConfirmed]=useState("");
+  const [heatingRate,setHeatingRate]=useState("");
   const [gaugeLength,setGaugeLength]=useState(10);
   const [width,setWidth]=useState(2);
   const [thickness,setThickness]=useState(1);
@@ -78,7 +79,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
     if(sampleId) refresh().catch(e=>setError(errorMessage(e)));
   },[sampleId]);
   useEffect(()=>{
-    setAnalyses([]);setActive(null);setComparisonIds([]);setComparison(null);setFile(null);setColumns({});
+    setAnalyses([]);setActive(null);setComparisonIds([]);setComparison(null);setFile(null);setColumns({});setModulusUnit("");setHeatFlowUnit("");setHeatingRate("");
     let current = true;
     if(measurementId){
       const technique=profile?.specimens.flatMap(s=>s.measurements).find(m=>m.measurement_id===measurementId)?.technique;
@@ -152,7 +153,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
       form.append("departure_fraction",String(departure));
       if(selected?.method==="calorimetry"){
         form.append("heat_flow_unit",heatFlowUnit);
-        form.append("heating_rate_c_min",String(heatingRate));
+        if(heatingRate!=="")form.append("heating_rate_c_min",heatingRate);
       }
       if(selected?.method==="tensile_test"){
         form.append("gauge_length_mm",String(gaugeLength));
@@ -198,6 +199,8 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
     });
   }
   const selected=profile?.specimens.flatMap(s=>s.measurements).find(m=>m.measurement_id===measurementId);
+  const thermalKey=JSON.stringify([measurementId,file?.name,columns,modulusUnit,heatFlowUnit,heatingRate]);
+  useEffect(()=>setThermalConfirmed(""),[thermalKey]);
   const fields = columnFields[selected?.method??""]??[];
   const traces=active?.method==="frequency_sweep" ? [
     {x:active.results.angular_frequency_rad_s,y:active.results.storage_modulus_pa,
@@ -207,9 +210,10 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
   ]:[];
 
   if(!sampleId)return <section className="card"><p className="muted">Show Data Explorer and choose a project and sample to open its measurements.</p></section>;
-  return <div className="profile-stack">
+  return <div className={"profile-stack "+(selected?.technique==="DMA"||selected?.technique==="DSC"?"thermal-profile":"")}>
     {error&&<div className="error">{error}</div>}
     {notice&&<p className="ok-text" role="status">{notice}</p>}
+    <details className="measurement-picker" open={!selected}><summary>Measurements and specimen · {profile?.name} · {selected?.technique??"Choose measurement"}</summary>
     <section className="card">
       <div className="card-head"><h2>{profile?.name||"Loading sample..."}</h2>
         <button className="subtle" disabled={busy} onClick={addSpecimen}>+ New specimen</button></div>
@@ -246,10 +250,11 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
           <small>{m.conditions.temperature_c==null?"Temperature not supplied":String(m.conditions.temperature_c)+" °C"} · {m.files.length} legacy-import file{m.files.length===1?"":"s"}</small>
         </button>)}</div>
     </section>}
+    </details>
     <div ref={workspaceRef}>{selected&&<p className="hint" aria-label="Location">{profile?.name} › {profile?.specimens.find(s=>s.specimen_id===specimenId)?.label} › {selected.technique} · {selected.method}</p>}
     {selected&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
       <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}</div>
-    {selected&&<section className="card">
+    {selected&&<details className="card legacy-records" open={selected.technique!=="DMA"&&selected.technique!=="DSC"}><summary>Original files and legacy analyses</summary><section>
       <h2>{selected.method} · Original files and legacy analyses</h2>
       {!((selected.technique==="Rheology"&&["amplitude_sweep","frequency_sweep"].includes(selected.method))||
          (selected.technique==="Tensile"&&selected.method==="tensile_test")||
@@ -260,9 +265,9 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
         <details open={selected.technique!=="DMA"&&selected.technique!=="DSC"}><summary>{selected.technique==="DMA"||selected.technique==="DSC"?"Legacy CSV import (optional; use workspace above for Excel)":"Import CSV"}</summary><p className="muted">CSV with header row, numeric values and explicit mapping. No automatic instrument parsing or hidden unit assumptions.</p>
         {selected.method==="calorimetry"&&<div className="controls">
           <label className="field">Heat-flow unit<select value={heatFlowUnit} onChange={e=>setHeatFlowUnit(e.target.value)}>
-            {["mW","W","W/g","mW/mg"].map(u=><option key={u}>{u}</option>)}</select></label>
+            <option value="">Choose unit</option>{["mW","W","W/g","mW/mg"].map(u=><option key={u}>{u}</option>)}</select></label>
           <label className="field">Heating rate (°C/min)<input type="number" min=".001" step=".5"
-            value={heatingRate} onChange={e=>setHeatingRate(Number(e.target.value))}/></label>
+            value={heatingRate} onChange={e=>setHeatingRate(e.target.value)}/></label>
         </div>}
         {selected.method==="tensile_test"&&<div className="controls">
           <label className="field">Gauge length (mm)<input type="number" min=".001" step=".1" value={gaugeLength} onChange={e=>setGaugeLength(Number(e.target.value))}/></label>
@@ -271,9 +276,9 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
         </div>}
         <div className="controls">
           <label className="field">CSV file<input key={measurementId} type="file" accept=".csv,text/csv"
-            onChange={e=>setFile(e.target.files?.[0]||null)}/></label>
+            onChange={e=>{setThermalConfirmed("");setFile(e.target.files?.[0]||null);setModulusUnit("");setHeatFlowUnit("");setHeatingRate("");}}/></label>
           {selected.method!=="tensile_test"&&selected.method!=="calorimetry"&&<label className="field">Modulus unit<select value={modulusUnit} onChange={e=>setModulusUnit(e.target.value)}>
-            {(selected.method==="temperature_ramp"?["Pa","kPa","MPa","GPa"]:["Pa","kPa","MPa"]).map(u=><option key={u}>{u}</option>)}</select></label>}
+            <option value="">Choose unit</option>{(selected.method==="temperature_ramp"?["Pa","kPa","MPa","GPa"]:["Pa","kPa","MPa"]).map(u=><option key={u}>{u}</option>)}</select></label>}
           {selected.method==="frequency_sweep"&&<label className="field">Frequency unit
             <select value={frequencyUnit} onChange={e=>setFrequencyUnit(e.target.value)}>
               {["Hz","rad/s"].map(u=><option key={u}>{u}</option>)}</select></label>}
@@ -285,7 +290,8 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
               onChange={event=>setColumns(previous=>({...previous,[field.key]:event.target.value}))}/>
           </label>)}</div>
         </fieldset>
-        <button className="primary" disabled={!file||busy} onClick={importCsv}>Import, analyze and save</button>
+        {(selected.technique==="DMA"||selected.technique==="DSC")&&<label className="unit-confirmation"><input type="checkbox" checked={thermalConfirmed===thermalKey} onChange={e=>setThermalConfirmed(e.target.checked?thermalKey:"")}/>I confirm temperature is °C and the selected signal unit is correct. No conversion from K or °F.</label>}
+        <button className="primary" disabled={!file||busy||((selected.technique==="DMA"||selected.technique==="DSC")&&thermalConfirmed!==thermalKey)||(selected.technique==="DMA"&&!modulusUnit)||(selected.technique==="DSC"&&!heatFlowUnit)} onClick={importCsv}>Import, analyze and save</button>
         </details></>}
       <h2 style={{marginTop:22}}>Legacy CSV import files ({selected.files.length})</h2>
       {selected.files.length===0&&<p className="muted">No files from the legacy CSV import.{(selected.technique==="DMA"||selected.technique==="DSC")?" Files used in the workspace above are kept with its saved records (see “saved workspace records”).":""}</p>}
@@ -380,7 +386,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
         <details><summary>Full analysis and provenance</summary>
           <pre className="profile-json">{JSON.stringify(active,null,2)}</pre></details>
       </div>}
-    </section>}
+    </section></details>}
     <details className="card"><summary>Verify backup integrity (optional)</summary>
       <p className="muted">Checks a VitriFit ZIP without restoring files or changing the current workspace.</p>
       <div className="controls">

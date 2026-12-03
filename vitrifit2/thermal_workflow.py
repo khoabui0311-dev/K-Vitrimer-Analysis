@@ -14,6 +14,7 @@ import numpy as np
 
 from .actuation import _sheets, _table, MAX_ROWS, MAX_COLUMNS
 from .text_encoding import decode_instrument_text
+from .thermal_import_probe import suggest_thermal_layout
 from .persistence import _json, _now
 from .rheology_workflow import _ensure_analysis_schema, _parse_columns
 from .sample_profile import attach_measurement_file, get_measurement_file
@@ -25,8 +26,8 @@ from .thermal_analysis import (
 
 
 def import_thermal_csv(store, measurement_id, filename, raw_bytes, *,
-                       method, columns, modulus_unit="Pa",
-                       heat_flow_unit="mW", heating_rate_c_min=None):
+                       method, columns, modulus_unit="",
+                       heat_flow_unit="", heating_rate_c_min=None):
     _ensure_analysis_schema(store)
     expected = ({"temperature_c", "storage_modulus", "loss_modulus"}
                 if method == "temperature_ramp"
@@ -307,8 +308,11 @@ def attach_thermal_workspace_file(store, measurement_id, filename, raw_bytes):
     encoding_ambiguous = len(encodings) > 1 and any(b >= 128 for b in raw_bytes)
     file_id = attach_measurement_file(store, measurement_id, filename, raw_bytes,
                                       {"adapter": "thermal_workspace_csv" if kind==".csv" else "thermal_workspace_excel"})
+    from .thermal_import_probe import suggest_thermal_import
+    suggestions = (suggest_thermal_import(raw_bytes, kind=kind, sheet=sheets[0] if sheets else None)
+                   if len(sheets) <= 1 else {"status": "manual_required", "reason": "Choose a workbook sheet before mapping.", "blocks": []})
     return {"file_id": file_id, "sha256": hashlib.sha256(raw_bytes).hexdigest(),
-            "byte_count": len(raw_bytes), "filename": filename, "kind": kind, "sheets": sheets, "encodings": encodings, "encoding_ambiguous": encoding_ambiguous}
+            "byte_count": len(raw_bytes), "filename": filename, "kind": kind, "sheets": sheets, "encodings": encodings, "encoding_ambiguous": encoding_ambiguous, "suggestions": suggestions}
 
 
 def _file_for(store, measurement_id, file_id):
@@ -317,6 +321,13 @@ def _file_for(store, measurement_id, file_id):
     if rec["measurement_id"] != measurement_id:
         raise ValueError("File does not belong to this measurement")
     return rec, get_measurement_file(store, file_id)
+
+
+def suggest_thermal_workspace_file(store, measurement_id, file_id, *, sheet=None):
+    from .thermal_import_probe import suggest_thermal_import
+    _thermal_measurement(store, measurement_id)
+    _, raw = _file_for(store, measurement_id, file_id)
+    return suggest_thermal_import(raw, kind=_layout_kind(raw), sheet=sheet)
 
 
 def inspect_thermal_workspace_file(store, measurement_id, file_id, *, sheet, delimiter, from_row=1, encoding="utf-8-sig"):
@@ -345,16 +356,33 @@ def inspect_thermal_workspace_file(store, measurement_id, file_id, *, sheet, del
 
 
 def open_thermal_workspace_trace(store, measurement_id, file_id, *, columns,
-                                 reversal_threshold_c, layout=None):
+                                 reversal_threshold_c, layout=None, compare_only_column=None):
     """Parse the stored bytes and propose segments; nothing is persisted."""
     _ensure_workspace_schema(store)
     method = _thermal_measurement(store, measurement_id)["method"]
     rec, raw = _file_for(store, measurement_id, file_id)
     data = _parse_trace(raw, columns, method, layout)
     segments = propose_segments(data["temperature_c"], reversal_threshold_c=reversal_threshold_c)
+    comparison = None
+    if compare_only_column is not None:
+        if method != "temperature_ramp" or layout is None:
+            raise ValueError("Compare-only tan delta requires a guided DMA table")
+        try:
+            reference = _mapped_table(raw, {"temperature_c": columns["temperature_c"],
+                                           "heat_flow": compare_only_column}, "calorimetry", layout)["heat_flow"]
+            differences = [abs(q - loss / storage) for q, loss, storage in
+                           zip(reference, data["loss_modulus"], data["storage_modulus"])]
+            if not all(math.isfinite(v) for v in differences):
+                raise ValueError("Non-finite ratio difference")
+            i = max(range(len(differences)), key=differences.__getitem__)
+            comparison = {"max_absolute_difference": differences[i], "physical_row": data["csv_line"][i],
+                          "column": compare_only_column, "n_points": len(differences)}
+        except (ValueError, ZeroDivisionError, OverflowError) as exc:
+            comparison = {"warning": "Cannot compare source tan delta: " + str(exc)}
     return {"measurement_id": measurement_id, "file_id": file_id, "method": method,
             "source_sha256": rec["sha256"], "n_rows": len(data["csv_line"]),
             "columns": columns, "row_index": list(range(len(data["csv_line"]))),
+            **({"tan_delta_comparison": comparison} if comparison is not None else {}),
             "csv_line": data["csv_line"],
             "trace": {k: v for k, v in data.items() if k != "csv_line"},
             "segmenter": {"version": SEGMENTER_VERSION, "reversal_threshold_c": reversal_threshold_c,
@@ -392,8 +420,8 @@ def _record(store, row):
 
 
 def create_thermal_workspace_analysis(store, measurement_id, file_id, *, columns,
-                                      reversal_threshold_c, window, modulus_unit="Pa",
-                                      heat_flow_unit="mW", scan_rate_c_min=None,
+                                      reversal_threshold_c, window, modulus_unit="",
+                                      heat_flow_unit="", scan_rate_c_min=None,
                                       onset_windows=None, midpoint_windows=None, parent_id=None,
                                       label=None, layout=None):
     """Analyse one confirmed window as a NEW immutable record (never an update)."""

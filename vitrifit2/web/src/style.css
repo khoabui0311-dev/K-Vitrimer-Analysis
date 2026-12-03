@@ -206,3 +206,72 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .ftir-range legend{font-weight:600;color:var(--studio-accent)}
 .ftir-range .controls{margin-bottom:4px}
 .ftir-range .field{flex:1;min-width:100px}
+
+/* Bounded desktop workspace. Pane scrolling keeps the analysis action in view. */
+.thermal-profile{gap:8px}
+.thermal-profile>.ok-text{margin:0}
+.thermal-profile .measurement-picker>summary{padding:5px 0}
+.thermal-profile .legacy-records,.thermal-profile>details.card{padding:5px 12px}
+.thermal-profile [aria-label="Location"]{margin:3px 0 6px}
+.studio-main:has(.thermal-studio)>.eyebrow,.studio-main:has(.thermal-studio)>.lead{display:none}
+.studio-main:has(.thermal-studio)>h1{font-size:18px;margin:6px 0}
+.studio-main:has(.thermal-studio) .studio-toolbar{margin-bottom:6px}
+.thermal-title{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.thermal-title h2{margin:3px 0;font-size:19px}
+.workspace-steps{display:flex;gap:8px;list-style:none;padding:0;margin:6px 0;font-size:12px}
+.workspace-steps li{flex:1;border:1px solid var(--studio-line);background:#fff;border-radius:4px;padding:7px}
+.workspace-steps .current{color:var(--studio-accent);background:var(--studio-tint);font-weight:700}
+.studio-workspace{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(0,2.6fr) minmax(220px,1fr);grid-template-areas:"explorer center properties";gap:12px;height:calc(100dvh - 285px);min-height:390px}
+.workspace-explorer,.workspace-center,.workspace-properties{min-width:0;background:#fff;border:1px solid var(--studio-line);border-radius:7px}
+.workspace-explorer{grid-area:explorer;overflow:auto;padding:12px}
+.workspace-center{grid-area:center;overflow:auto;padding:12px}
+.workspace-properties{grid-area:properties;display:flex;flex-direction:column;overflow:hidden}
+.workspace-property-scroll{overflow:auto;min-height:0;padding:12px;flex:1}
+.workspace-action{border-top:1px solid var(--studio-line);padding:10px;background:#fff;display:grid;gap:6px;flex-shrink:0}
+.workspace-action button{width:100%;min-height:38px;white-space:normal}
+.workspace-explorer .controls,.workspace-properties .controls{display:flex;flex-direction:column;align-items:stretch;gap:7px}
+.studio-workspace .field{min-width:0;margin:0;flex:1}
+.studio-workspace .controls{gap:8px;margin:8px 0}
+.studio-workspace .field input,.studio-workspace .field select{width:100%;min-width:0;max-width:100%;padding:7px;font-size:12px}
+.workspace-center>.controls,.workspace-center>.import-preview{min-width:0}
+.studio-workspace h3{margin:6px 0;font-size:15px}
+.studio-workspace p{margin:8px 0;font-size:12px;line-height:1.45}
+.studio-workspace pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}
+.studio-workspace code{overflow-wrap:anywhere}
+.studio-workspace .preview-table{max-height:180px;overflow:auto}
+.studio-workspace .preview-table th,.studio-workspace .preview-table td{padding:5px 7px;font-size:11px}
+.studio-workspace .preview-table button{padding:3px;font-size:10px}
+.workspace-center>.controls .field{flex-basis:130px}
+.workspace-center .profile-analysis{border:0;margin:0;padding:0}
+.workspace-properties .unit-confirmation{display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:1.5}
+.unit-confirmation input{margin-top:3px;flex-shrink:0}
+.block-list{display:grid;gap:6px}.block-list button{text-align:left;padding:8px}
+.block-list small{display:block;font-weight:400;margin-top:5px}.block-list .selected{background:var(--studio-tint);border-color:var(--studio-accent)}
+.source-drawer>summary{overflow-wrap:anywhere}.source-drawer .controls>button{font-size:11px;padding:8px}
+.workspace-empty{padding:35px 15px;text-align:center;background:#f4f8f8;border-radius:6px}
+@media(max-width:1439px){
+  .studio-workspace{grid-template-columns:minmax(0,1fr) 235px;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"explorer properties" "center properties";gap:8px}
+  .workspace-explorer{max-height:185px;padding:4px 12px}
+  .workspace-explorer .source-drawer>.controls{flex-direction:row;flex-wrap:wrap}
+  .workspace-explorer .source-drawer>.controls .field{flex-basis:180px}
+  .workspace-explorer .block-list{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+}
+@media(max-width:1000px){
+  .studio-workspace{height:auto;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-areas:"explorer" "center" "properties";grid-template-rows:auto}
+  .workspace-center{max-height:65vh}.workspace-property-scroll{max-height:45vh}
+  .workspace-action{position:sticky;bottom:0}
+}
+
+/* Keep context compact so the working area starts near the toolbar. */
+.studio-main:has(.thermal-studio)>h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.studio-main:has(.thermal-studio)>.studio-breadcrumb{margin:4px 0;font-size:11px}
+.thermal-profile [aria-label="Location"]{display:none}
+.thermal-profile{gap:4px}
+.thermal-title{margin-top:0}
+.studio-workspace{height:calc(100dvh - 270px);min-height:320px}
+.workspace-center .controls>p{flex-basis:100%}
+.workspace-center .controls>.field{flex:1 1 125px}
+.workspace-center .field{font-size:11px}
+.workspace-center .field input,.workspace-center .field select{min-height:32px}
+.workspace-center .mapping-drawer>summary{padding-top:0}
+.workspace-center .mapping-drawer .hint{font-size:11px;line-height:1.35}

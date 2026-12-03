@@ -11,7 +11,7 @@ SRC = Path(__file__).resolve().parents[1] / "vitrifit2/web/src"
 def test_thermal_ui_routes():
     manifest = json.loads((SRC / "thermalRoutes.json").read_text(encoding="utf-8"))
     paths = app.openapi()["paths"]
-    assert set(manifest) == {"files", "inspect", "trace", "history", "create", "verify"}
+    assert set(manifest) == {"files", "inspect", "suggest", "trace", "history", "create", "verify"}
     for name, spec in manifest.items():
         path = "/api" + spec["path"]
         assert path in paths, (name, path)

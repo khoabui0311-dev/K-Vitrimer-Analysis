@@ -24,6 +24,7 @@ from .tensile_workflow import import_tensile_csv, get_tensile_analysis, list_ten
 from .thermal_workflow import import_thermal_csv, get_thermal_analysis, list_thermal_analyses
 from .thermal_workflow import (
     attach_thermal_workspace_file, open_thermal_workspace_trace, inspect_thermal_workspace_file,
+    suggest_thermal_workspace_file,
     create_thermal_workspace_analysis, get_thermal_workspace_analysis,
     list_thermal_workspace_analyses, verify_thermal_workspace_analysis,
 )
@@ -70,6 +71,11 @@ class ThermalLayout(BaseModel):
     encoding: Literal["utf-8-sig", "windows-1252", "utf-16"] = "utf-8-sig"
 
 
+class ThermalSuggestInput(BaseModel):
+    file_id: str
+    sheet: str | None = None
+
+
 class ThermalInspectInput(BaseModel):
     file_id: str
     sheet: str | None
@@ -79,6 +85,7 @@ class ThermalInspectInput(BaseModel):
 
 
 class ThermalTraceInput(BaseModel):
+    compare_only_column: str | None = None
     file_id: str
     columns: dict[str, str]
     reversal_threshold_c: float
@@ -87,8 +94,8 @@ class ThermalTraceInput(BaseModel):
 
 class ThermalWorkspaceInput(ThermalTraceInput):
     window: ThermalWindowInput
-    modulus_unit: str = "Pa"
-    heat_flow_unit: str = "mW"
+    modulus_unit: str = ""
+    heat_flow_unit: str = ""
     scan_rate_c_min: float | None = None
     onset_windows: ThermalOnsetInput | None = None
     midpoint_windows: ThermalMidpointInput | None = None
@@ -287,8 +294,8 @@ async def import_thermal(
     file: UploadFile = File(...),
     method: str = Form(...),
     columns_json: str = Form(...),
-    modulus_unit: str = Form("Pa"),
-    heat_flow_unit: str = Form("mW"),
+    modulus_unit: str = Form(""),
+    heat_flow_unit: str = Form(""),
     heating_rate_c_min: float | None = Form(None),
     store: VitriFitStore = Depends(store_dependency),
 ):
@@ -333,6 +340,12 @@ async def thermal_workspace_file(
         store, measurement_id, Path(file.filename or "thermal.csv").name, content)
 
 
+@router.post("/measurements/{measurement_id}/thermal/workspace/suggest")
+def thermal_workspace_suggest(measurement_id: str, body: ThermalSuggestInput,
+                              store: VitriFitStore = Depends(store_dependency)):
+    return suggest_thermal_workspace_file(store, measurement_id, body.file_id, sheet=body.sheet)
+
+
 @router.post("/measurements/{measurement_id}/thermal/workspace/inspect")
 def thermal_workspace_inspect(measurement_id: str, body: ThermalInspectInput,
                               store: VitriFitStore = Depends(store_dependency)):
@@ -345,7 +358,8 @@ def thermal_workspace_trace(measurement_id: str, body: ThermalTraceInput,
                             store: VitriFitStore = Depends(store_dependency)):
     return open_thermal_workspace_trace(
         store, measurement_id, body.file_id, columns=body.columns,
-        reversal_threshold_c=body.reversal_threshold_c, layout=body.layout.model_dump(exclude_unset=True) if body.layout else None)
+        reversal_threshold_c=body.reversal_threshold_c, layout=body.layout.model_dump(exclude_unset=True) if body.layout else None,
+        compare_only_column=body.compare_only_column)
 
 
 @router.post("/measurements/{measurement_id}/thermal/workspace/analyses", status_code=201)

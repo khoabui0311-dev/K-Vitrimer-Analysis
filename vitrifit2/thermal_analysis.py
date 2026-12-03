@@ -21,7 +21,7 @@ def _arrays(x, *ys):
 
 
 def analyze_dma_ramp(temperature_c, storage_modulus, loss_modulus, *,
-                     modulus_unit="Pa", tan_delta=None):
+                     modulus_unit, tan_delta=None):
     """Return measured E', E'', tan delta and observed tan-delta peak."""
     scales = {"Pa": 1.0, "kPa": 1e3, "MPa": 1e6, "GPa": 1e9}
     if modulus_unit not in scales:
@@ -60,7 +60,7 @@ def analyze_dma_ramp(temperature_c, storage_modulus, loss_modulus, *,
 
 
 def analyze_dsc_trace(temperature_c, heat_flow, *,
-                      heat_flow_unit="mW", heating_rate_c_min=None):
+                      heat_flow_unit, heating_rate_c_min=None):
     """Inspect a monotonic DSC segment without inventing Tg or enthalpy."""
     if heat_flow_unit not in {"mW", "W", "W/g", "mW/mg"}:
         raise ValueError("Explicit supported heat-flow unit required")
