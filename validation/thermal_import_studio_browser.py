@@ -66,7 +66,7 @@ def main():
                         page.screenshot(path=str(Path(folder) / (name + ".png")))
 
                 def viewport_check(name):
-                    for width, height in ((1280, 720), (1366, 768), (1024, 576), (914, 512)):
+                    for width, height in ((1280, 720), (1366, 768), (1024, 576), (914, 512), (685, 499), (546, 499)):
                         page.set_viewport_size({"width": width, "height": height})
                         page.evaluate("window.scrollTo(0,0); document.querySelectorAll('.workspace-property-scroll,.workspace-center').forEach(e=>e.scrollTop=0)")
                         page.wait_for_timeout(300)
@@ -75,6 +75,8 @@ def main():
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
                         button = ws.locator(".workspace-action .primary").last.bounding_box()
                         assert button and button["y"] >= 0 and button["y"] + button["height"] <= height, button
+                        assert ws.locator(".workspace-action .primary").last.evaluate(
+                            "b=>{const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}"), "action is obscured"
 
                 page.goto(BASE)
                 page.get_by_role("button", name="Research Workspace", exact=True).click()
@@ -203,7 +205,7 @@ def main():
         finally:
             proc.terminate()
             proc.wait(timeout=15)
-    print("PASS CX-66: Excel/text blocks, sheet binding, time-column refusal, visible verification errors, explicit units, preserved rows, replay, single plot/results and visible actions at 1280x720 / 1366x768 / 1024x576 / 914x512")
+    print("PASS CX-66: Excel/text blocks, sheet binding, time-column refusal, visible verification errors, explicit units, preserved rows, replay, single plot/results and visible actions at 1280x720 / 1366x768 / 1024x576 / 914x512 / 685x499 / 546x499")
 
 
 if __name__ == "__main__":

@@ -277,3 +277,10 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .workspace-center .mapping-drawer .hint{font-size:11px;line-height:1.35}
 
 .workspace-action .workspace-error{max-height:110px;overflow:auto;overflow-wrap:anywhere;margin:0}
+
+/* A stacked pane cannot pin a sticky child above its own off-screen bounds. */
+@media(max-width:759px){
+  .studio-workspace{height:auto;min-height:0}
+  .workspace-action{position:fixed;left:15px;right:15px;bottom:0;z-index:6;max-height:40dvh;overflow:auto;border:1px solid var(--studio-line);border-radius:7px 7px 0 0;box-shadow:0 -4px 16px #25465120}
+  .studio-main:has(.thermal-studio){padding-bottom:calc(40dvh + 16px)}
+}

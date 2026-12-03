@@ -112,7 +112,8 @@ def suggest_thermal_layout(raw, *, kind=".csv", sheet=None):
         for i, cell in enumerate(cells, 1):
             name = UNIT_TEXT.sub("", cell).strip().lower()
             suffix = UNIT_TEXT.search(cell)
-            time_axis = suffix is not None and suffix.group(1).strip().lower() in TIME_UNIT_TEXT
+            time_axis = (cell.strip() == "t" or
+                         suffix is not None and suffix.group(1).strip().lower().rstrip(".") in TIME_UNIT_TEXT)
             for role, pattern in ROLE_PATTERNS.items():
                 if role == "temperature_c" and time_axis:
                     continue

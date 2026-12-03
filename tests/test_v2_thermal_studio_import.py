@@ -12,7 +12,7 @@ from tests.test_v2_thermal_guided_import import measurement
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/v2/acceptance/fixtures/cl47"
 
 
-@pytest.mark.parametrize("unit", ["s", "sec", "seconds", "min", "minutes", "ms", "µs", "h", "hr", "days"])
+@pytest.mark.parametrize("unit", ["s", "sec", "seconds", "min", "minutes", "ms", "µs", "h", "hr", "days", "sec.", "min."])
 def test_time_units_never_suggest_a_temperature_role(unit):
     raw = (f"t ({unit}),Ts,E',E''\n" + "\n".join(
         f"{i}.0,{20+i}.0,1000.0,100.0" for i in range(12))).encode()
@@ -21,6 +21,11 @@ def test_time_units_never_suggest_a_temperature_role(unit):
     assert block["header_unit_text"][0] == unit  # display text is preserved
     celsius = raw.replace(f"t ({unit})".encode(), b"T [C]")
     assert suggest_thermal_layout(celsius)["blocks"][0]["role_suggestions"]["temperature_c"] == 1
+
+
+def test_bare_lowercase_t_is_not_a_temperature_hint():
+    raw = ("t,T,Ep,Epp\n" + "\n".join(f"{i}.0,{20+i}.0,1000.0,100.0" for i in range(12))).encode()
+    assert suggest_thermal_layout(raw)["blocks"][0]["role_suggestions"]["temperature_c"] == 2
 
 
 @pytest.mark.parametrize("damaged", ["169O,50.0,5.0", "NaN,50.0,5.0", "bad,50.0,5.0"])
