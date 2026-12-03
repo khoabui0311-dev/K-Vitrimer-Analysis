@@ -1,0 +1,39 @@
+{
+  "generator": "make_fixtures.py",
+  "synthetic": true,
+  "maxwell": {
+    "G_pa": 100000.0,
+    "tau_s": 0.1,
+    "crossover_rad_s": 10.0,
+    "crossover_hz": 1.5915494309189535
+  },
+  "lvr": {
+    "plateau_pa": 100000.0,
+    "gamma_c_percent": 20.0,
+    "departure_5pct_percent": 4.5883146774112324
+  },
+  "tensile": {
+    "gauge_length_mm": 20.0,
+    "width_mm": 4.0,
+    "thickness_mm": 2.0,
+    "youngs_modulus_mpa": 1000.0,
+    "max_engineering_stress_mpa": 10.0
+  },
+  "files": [
+    "amp_lvr_fraction.csv",
+    "amp_lvr_mpa_header.csv",
+    "amp_lvr_percent.csv",
+    "freq_maxwell_descending_hz.csv",
+    "freq_maxwell_hz.csv",
+    "freq_maxwell_kpa.csv",
+    "freq_maxwell_mpa_header.csv",
+    "freq_maxwell_plain.csv",
+    "freq_maxwell_rad_s.csv",
+    "freq_updown_hz.csv",
+    "tensile_compression.csv",
+    "tensile_linear_kn_mm.csv",
+    "tensile_linear_n_m.csv",
+    "tensile_linear_n_mm.csv",
+    "tensile_plain_headers.csv"
+  ]
+}
