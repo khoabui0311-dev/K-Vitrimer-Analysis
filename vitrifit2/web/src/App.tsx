@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import Plot from "react-plotly.js";
 import type { Data, Layout, PlotRelayoutEvent, Shape } from "plotly.js";
 import SampleProfile from "./SampleProfile";
+import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
 import SampleNotes from "./SampleNotes";
 import FitReliability from "./FitReliability";
@@ -48,11 +49,11 @@ type ToolLink = {tab:Tab; label:string; description?:string};
 const quickTools:ToolLink[] = [
   {tab:"FTIR",label:"IR / FTIR",description:"Inspect, analyse and compare spectra"},
   {tab:"TGA",label:"TGA",description:"Mass loss, decomposition and onsets"},
-  {tab:"LCE Actuation",label:"LCE Actuation",description:"Thermomechanical length cycles"},
 ];
 const researchTools:ToolLink[] = [
   {tab:"Library",label:"Overview"},
   {tab:"Sample Profile",label:"DMA · DSC · Rheology · Tensile"},
+  {tab:"LCE Actuation",label:"LCE Actuation",description:"Thermomechanical length cycles"},
   {tab:"Preparation",label:"Prepare relaxation curves"},
   {tab:"Analysis",label:"Relaxation fitting"},
   {tab:"Comparison",label:"Compare"},
@@ -560,13 +561,13 @@ export default function App() {
 
   const navButton=({tab:t,label}:ToolLink)=> <button key={t} className={"studio-tool "+(tab===t?"active":"")}
     onClick={()=>openTab(t)} aria-current={tab===t?"page":undefined}>{label}</button>;
-  return <div className="app studio-app">
+  return <div className="app studio-app" id="vitrifit-studio" data-workspace={mode}>
     <header className="topbar studio-topbar">
       <div className="brand"><span className="brand-icon" aria-hidden="true">V</span>
         <div className="studio-brand-name"><small>VITRIFIT</small><strong>Studio</strong></div></div>
       <nav className="studio-modes" aria-label="Workspace">
         {modes.map(m=><button key={m} className={mode===m?"active":""}
-          aria-current={mode===m?"page":undefined} onClick={()=>openTab(entry[m])}>{m}</button>)}
+          data-workspace-entry={m} aria-current={mode===m?"page":undefined} onClick={()=>openTab(entry[m])}>{m}</button>)}
       </nav>
       <div className="head-note"><span className="dot"/> Local library</div>
     </header>
@@ -589,9 +590,7 @@ export default function App() {
           <button className="studio-tool explorer-toggle" aria-expanded={explorerOpen} aria-controls={explorerOpen?"data-explorer":undefined}
             onClick={()=>setExplorerOpen(v=>!v)}>{explorerOpen?"Hide Data Explorer":"Show Data Explorer"}</button>
           {researchTools.map(navButton)}
-          <details className="studio-advanced" key={tab} open={advancedTools.some(x=>x.tab===tab)||undefined}><summary>Advanced</summary>
-            <div className="studio-advanced-menu">{advancedTools.map(navButton)}</div>
-          </details>
+          <StudioAdvanced tools={advancedTools} activeTab={tab} onSelect={openTab}/>
         </nav>}
         {mode==="Figure Studio"&&<nav className="studio-toolbar" aria-label="Figure tools">{figureTools.map(navButton)}</nav>}
         {mode==="Quick Analysis"&&tab!=="Quick Analysis"&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{quickTools.map(navButton)}</nav>}
@@ -624,7 +623,7 @@ export default function App() {
           </div>
           <div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
-            <p className="muted">DMA, DSC, rheology, tensile and stress relaxation currently require a saved sample. Use Research Workspace to open or create one.</p>
+            <p className="muted">DMA, DSC, rheology, tensile, stress relaxation and LCE actuation currently require a saved sample. Use Research Workspace to open or create one. LCE also needs a specimen with a DMA / other measurement.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>
         </section>}
@@ -648,19 +647,20 @@ export default function App() {
           {!sampleId&&<p className="hint">Choose or create a project and sample in Data Explorer before starting project-linked analysis.</p>}
           <div className="studio-techniques">
             <button className="studio-technique" onClick={()=>openTab("Sample Profile")}><strong>DMA / DSC / Rheology / Tensile</strong><span>Open specimen measurements and saved results</span><small>Project-linked</small></button>
+            <button className="studio-technique" onClick={()=>openTab("LCE Actuation")}><strong>LCE Actuation</strong><span>Create a specimen with a DMA / other measurement in the measurement workspace first</span><small>Project-linked</small></button>
             {quickTools.map(tool=><button key={tool.tab} className="studio-technique" onClick={()=>openTab(tool.tab)}><strong>{tool.label}</strong><span>{tool.description}</span><small>Standalone workspace</small></button>)}
           </div>
           <h2>Import relaxation runs</h2>
           <RelaxationImport key={projectId} samples={samples} defaultSampleId={sampleId}
             onSaved={()=>setExperimentRefresh(count=>count+1)}/>
-          <p className="hint"><a href="/api/backup" download>Download complete local-library backup (SQLite + original uploads)</a></p>
+          <p className="hint"><a id="library-backup-download" href="/api/backup" download>Download complete local-library backup (SQLite + original uploads)</a></p>
           <div className="stats"><div><strong>{projects.length}</strong><small>Projects</small></div>
             <div><strong>{samples.length}</strong><small>Samples</small></div>
             <div><strong>{experiments.length}</strong><small>Experiments</small></div>
             <div><strong>{runs.length}</strong><small>Saved fits</small></div></div>
         </section>
         {tab==="Preparation"&&<section className="card"><div className="card-head"><h2>Individual curve editor</h2><span className="tag">Non-destructive</span></div>
-          {!curve?<p className="muted">Select a curve from the research library on the left.</p>:<>
+          {!curve?<p className="muted">Choose a relaxation run and curve in Relaxation source above.</p>:<>
             {(()=>{
               const imported=experiments.find(e=>e.id===experimentId);
               const quality=imported?.metadata?.curve_quality?.find(q=>q.source_curve_id===curve.source_curve_id);
@@ -692,7 +692,7 @@ export default function App() {
           </>}
         </section>}
         {tab==="Analysis"&&<section className="card"><h2>Relaxation fitting</h2>
-          {!experimentId?<p className="muted">Choose an experiment first.</p>:<>
+          {!experimentId?<p className="muted">Choose a relaxation run in Relaxation source above.</p>:<>
             <div className="controls"><label className="field">Model<select value={model} onChange={e=>{
               setModel(e.target.value);setComponent(["Maxwell","Single_KWW"].includes(e.target.value)?"characteristic":"slow");
             }}>{["Single_KWW","Maxwell","Dual_KWW","Two-Maxwell (Prony)"].map(m=><option key={m}>{m}</option>)}</select></label>

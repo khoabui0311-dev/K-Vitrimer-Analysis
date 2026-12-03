@@ -10,7 +10,7 @@ export default function SampleNotes({sampleId}: {sampleId: string}) {
   },[sampleId]);
   return <section className="card">
     <h2>Sample notes</h2>
-    {!sampleId&&<p className="muted">Choose a sample in the research library.</p>}
+    {!sampleId&&<p className="muted">Show Data Explorer and choose a project and sample to open its notes.</p>}
     {visited.map(id=><div key={id} hidden={id!==sampleId}><NotesEditor sampleId={id}/></div>)}
   </section>;
 }

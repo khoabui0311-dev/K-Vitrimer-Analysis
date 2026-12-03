@@ -206,7 +206,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
       name:"G″",type:"scatter" as const,mode:"lines+markers" as const},
   ]:[];
 
-  if(!sampleId)return <section className="card"><p className="muted">Choose a sample in the sidebar to open its profile.</p></section>;
+  if(!sampleId)return <section className="card"><p className="muted">Show Data Explorer and choose a project and sample to open its measurements.</p></section>;
   return <div className="profile-stack">
     {error&&<div className="error">{error}</div>}
     {notice&&<p className="ok-text" role="status">{notice}</p>}

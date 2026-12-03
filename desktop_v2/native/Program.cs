@@ -271,7 +271,7 @@ internal sealed class DesktopForm : Form
         bool mounted = false;
         for (int i = 0; i < 80; i++)
         {
-            string ok = await ScriptAsync(core, "Boolean(document.querySelector('button') && document.body.innerText.includes('Library'))");
+            string ok = await ScriptAsync(core, "Boolean(document.querySelector('#vitrifit-studio[data-workspace] button[data-workspace-entry]'))");
             if (ok == "true") { mounted = true; break; }
             await Task.Delay(250, lifetime.Token);
         }
@@ -289,12 +289,25 @@ internal sealed class DesktopForm : Form
             })()
             """);
         if (created != "true") throw new InvalidOperationException("Local project creation failed inside the desktop window.");
-        // A single document and two distinct trusted input gestures. Do not
+        // Enter the real workspace through trusted input before locating its
+        // backup link. Quick Analysis intentionally hides library controls.
+        Stage("open-research-workspace");
+        await ScriptAsync(core, "window.__vitrifitSmokeTrustedClicks = 0");
+        await TrustedClickAsync(core, "button[data-workspace-entry=\"Research Workspace\"]", 1);
+        bool researchVisible = false;
+        for (int i = 0; i < 80; i++)
+        {
+            string ok = await ScriptAsync(core, "Boolean(document.querySelector('#vitrifit-studio[data-workspace=\"Research Workspace\"] #library-backup-download')?.getClientRects().length)");
+            if (ok == "true") { researchVisible = true; break; }
+            await Task.Delay(250, lifetime.Token);
+        }
+        if (!researchVisible) throw new InvalidOperationException("Research Workspace backup control did not become visible.");
+        // A single document and two distinct trusted download gestures. Do not
         // reload the document or allow MultipleAutomaticDownloads in the host.
         await ScriptAsync(core, "window.__vitrifitSmokeTrustedClicks = 0");
         Stage("download-backup");
         var backup = Path.Combine(Path.GetDirectoryName(smokeReport!)!, "desktop-backup.zip");
-        await TestDownloadAsync(core, backup, "a[href=\"/api/backup\"]", 1);
+        await TestDownloadAsync(core, backup, "#library-backup-download", 1);
 
         // Model the real export pattern: a trusted button click synchronously
         // creates and activates a blob link. This button exists only in CI.
