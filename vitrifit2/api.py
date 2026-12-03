@@ -35,6 +35,7 @@ from .model_comparison import compare_saved_models
 from .advanced_relaxation import build_tts, build_spectrum, advanced_csv
 from .figure_composer import render_composition
 from .material_publication import list_material_sources
+from .dma_comparison import dma_catalog, dma_workspace
 from .material_matrix import (create_material_matrix, list_material_matrices,
                               get_material_matrix, material_matrix_csv)
 from .material_relaxation import relaxation_catalog
@@ -561,6 +562,27 @@ def export_figure_template(template_id: str,store: VitriFitStore = Depends(get_s
                         "name":template["name"],"design":template["design"]},
                         headers={"Cache-Control":"no-store","Content-Disposition":
                                  f'attachment; filename="VitriFit_Layout_{template_id[:8]}.json"'})
+
+
+class DmaComparisonRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    analysis_ids: list[str] = Field(min_length=1, max_length=40)
+    target_c: StrictFloat
+    tolerance_c: StrictFloat = Field(ge=0, le=5)
+    scan_roles: dict[str, str] = Field(default_factory=dict)
+
+
+@app.get("/api/dma-comparison/sources")
+def dma_comparison_sources(store: VitriFitStore = Depends(get_store)):
+    return dma_catalog(store)
+
+
+@app.post("/api/dma-comparison/preview")
+def preview_dma_comparison(req: DmaComparisonRequest, store: VitriFitStore = Depends(get_store)):
+    try:
+        return dma_workspace(store, **req.model_dump())
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 class MaterialMatrixRequest(Named):

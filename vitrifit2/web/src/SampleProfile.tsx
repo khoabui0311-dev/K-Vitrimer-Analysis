@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
 import ThermalWorkspace from "./ThermalWorkspace";
+import DmaConditions from "./DmaConditions";
 
 type Measurement = {measurement_id:string;specimen_id:string;technique:string;method:string;
   conditions:Record<string,unknown>;files:{file_id:string;filename:string;sha256:string}[]};
@@ -116,6 +117,9 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
     await execute(async()=>{
       const parsed=JSON.parse(conditions.trim()||"{}");
       if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error("Conditions must be an object");
+      if(technique==="DMA")for(const key of ["frequency_hz","strain_amplitude_percent","heating_rate_c_min"]){
+        if(key in parsed&&(typeof parsed[key]!=="number"||!Number.isFinite(parsed[key])||parsed[key]<=0))throw Error(key+" must be a positive number or omitted.");
+      }
       const created=await request<{id:string}>("/specimens/"+specimenId+"/measurements","POST",
         {technique,method,conditions:parsed});
       await refresh();setConditions("{}");setMeasurementId(created.id);setNotice("Measurement created.");
@@ -238,6 +242,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
             technique==="DMA"?["temperature_ramp"]:
             technique==="DSC"?["calorimetry"]:["tensile_test"]).map(m=><option key={m}>{m}</option>)}</select></label>
       </div>
+      {technique==="DMA"&&<DmaConditions value={conditions} onChange={setConditions} disabled={busy}/>}
       <details><summary>Measurement conditions (advanced){conditions.trim()&&conditions.trim()!=="{}"?" · draft entered":""}</summary>
         <p className="hint">Optional. Enter only known experimental conditions as a JSON object; an empty object means not recorded. Draft conditions reset after generic creation or changing specimen, technique or method.</p>
         <label className="field">Conditions JSON<textarea rows={3} value={conditions} disabled={busy} onChange={e=>setConditions(e.target.value)}/></label></details>

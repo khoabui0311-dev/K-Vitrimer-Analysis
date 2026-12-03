@@ -20,6 +20,7 @@ from vitrifit2.thermal_workflow import (
     attach_thermal_workspace_file, create_thermal_workspace_analysis,
 )
 from vitrifit2.material_publication import WORKSPACE_SOURCE_PREFIX
+from validation.dma_comparison_browser import seed_comparison, exercise_comparison
 
 
 def seed(store):
@@ -47,6 +48,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         store = VitriFitStore(Path(tmp)/"store")
         original, child, heat = seed(store)
+        seed_comparison(store)
         with socket.socket() as check:
             check.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
             check.bind(("127.0.0.1",8000))
@@ -114,6 +116,7 @@ def main():
                         page.get_by_label("Reopen composition").select_option(saved_id)
                         expect(page.get_by_text("Saved publication project",exact=True)).to_be_visible(timeout=45_000)
                         expect(page.locator(".composer-panel").nth(0).get_by_role("checkbox",name="Pinned child",exact=False)).to_be_checked()
+                        exercise_comparison(page, base)
                         assert not errors,errors
                         print("PASS browser: guided cooling/heating source selection, alternate-window guard, preview, frozen figure export, exact provenance and reopen")
                     except Exception:

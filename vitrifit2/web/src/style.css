@@ -313,3 +313,33 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
   .workspace-action .workspace-error{max-height:14dvh}
   .comparison-plot-workspace{grid-template-columns:minmax(0,1fr)}
 }
+
+/* DMA comparison reuses Studio panes and universal axis controls. */
+.dma-comparison { min-width: 0; }
+.dma-source-list { display: grid; gap: 7px; }
+.dma-source { display: flex; align-items: flex-start; gap: 8px; padding: 8px; border: 1px solid #d5e2e8; border-radius: 6px; }
+.dma-source input { flex: 0 0 auto; margin-top: 3px; }
+.dma-source span, .dma-results td { overflow-wrap: anywhere; min-width: 0; }
+.dma-source small, .dma-results small { display: block; color: #576f80; margin-top: 4px; }
+.dma-results table { width: 100%; table-layout: fixed; font-size: 12px; }
+.dma-results th, .dma-results td { padding: 7px; vertical-align: top; }
+.dma-comparison pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+.dma-comparison dd { margin-left: 0; }
+.dma-comparison details { margin: 8px 0; }
+.dma-compatibility p { margin: 6px 0; }
+.dma-conditions { border: 1px solid #d5e2e8; border-radius: 6px; margin: 10px 0; }
+@media (min-width: 760px) and (max-width: 1439px) {
+  .dma-comparison .workspace-explorer { max-height: 145px; overflow: auto; }
+  .dma-source-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.studio-main:has(.dma-comparison)>.eyebrow,.studio-main:has(.dma-comparison)>.lead,.studio-main:has(.dma-comparison)>.studio-breadcrumb { display:none; }
+.studio-main:has(.dma-comparison)>h1 { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
+.studio-main:has(.dma-comparison) .studio-toolbar { margin-bottom:6px; }
+.dma-comparison .workspace-center>h2 { font-size:18px;margin:2px 0; }
+@media (min-width:1100px) {
+  .dma-comparison .studio-workspace {grid-template-columns:220px minmax(0,1fr) 235px;grid-template-areas:"explorer center properties";grid-template-rows:minmax(0,1fr);}
+  .dma-comparison .workspace-explorer {max-height:none;padding:12px;}
+  .dma-comparison .dma-source-list {grid-template-columns:minmax(0,1fr);}
+}
+.studio-main:has(.dma-comparison)>.controls .field {display:flex;flex-direction:row;align-items:center;gap:12px;}
+.studio-main:has(.dma-comparison)>.controls {margin:8px 0;}

@@ -11,6 +11,7 @@ import FtirWorkspace from "./FtirWorkspace";
 import TgaWorkspace from "./TgaWorkspace";
 import FigureComposer from "./FigureComposer";
 import MaterialMatrix from "./MaterialMatrix";
+import DmaComparison from "./DmaComparison";
 import NetworkDensity from "./NetworkDensity";
 import Actuation from "./Actuation";
 import KineticPrediction from "./KineticPrediction";
@@ -132,6 +133,7 @@ export default function App() {
   const [batchFits, setBatchFits] = useState<{curve: CurveSummary; id?: string; error?: string}[]>([]);
   const [selectedRuns, setSelectedRuns] = useState<string[]>([]);
   const [compareMode, setCompareMode] = useState("kinetics");
+  const [comparisonTechnique,setComparisonTechnique]=useState("relaxation");
   const [curveDisplay, setCurveDisplay] = useState<CurveDisplay>("normalized");
   const [figureKind, setFigureKind] = useState("curves");
   const [kineticModel, setKineticModel] = useState("Arrhenius");
@@ -743,7 +745,9 @@ export default function App() {
         {tab==="Advanced Relaxation"&&<><AdvancedRelaxation runs={runs}/><MaxwellTvCalculator/></>}
         {tab==="FTIR"&&<FtirWorkspace/>}
         {tab==="TGA"&&<TgaWorkspace/>}
-        {tab==="Comparison"&&<section className="card"><h2>Cross-sample analysis</h2>
+        {tab==="Comparison"&&<div className="controls"><label className="field">Comparison workspace<select aria-label="Comparison workspace" value={comparisonTechnique} onChange={e=>{setComparisonTechnique(e.target.value);if(e.target.value==="dma")setExplorerOpen(false);}}><option value="relaxation">Stress relaxation</option><option value="dma">DMA measured curves</option></select></label></div>}
+        {tab==="Comparison"&&comparisonTechnique==="dma"&&<DmaComparison/>}
+        {tab==="Comparison"&&comparisonTechnique==="relaxation"&&<section className="card"><h2>Cross-sample analysis</h2>
           <p className="muted">Select analyses from different experiments. Definitions of τ must agree. Stale fits are blocked.</p>
           <label className="field" style={{maxWidth:360}}>Reopen saved comparison
             <select value={activeComparisonId} onChange={e=>reopenComparison(e.target.value)}>

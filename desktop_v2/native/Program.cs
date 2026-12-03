@@ -337,6 +337,7 @@ internal sealed class DesktopForm : Form
         await TestDownloadAsync(core, blob, "#vitrifit-native-smoke-export", 2);
         await ScriptAsync(core, "document.getElementById('vitrifit-native-smoke-export').remove()");
         await TestThermalWorkspaceAsync(core);
+        await TestDmaComparisonAsync(core);
         // Block even a different loopback hostname. No external site is contacted.
         Stage("refuse-nonlocal-navigation");
         var refused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -422,6 +423,49 @@ internal sealed class DesktopForm : Form
             using var measured = JsonDocument.Parse(metrics);
             if(!measured.RootElement.GetProperty("ok").GetBoolean())
                 throw new InvalidOperationException($"Thermal action/overflow at {size}: {metrics}");
+        }
+        web.ZoomFactor = 1;
+    }
+
+    private async Task TestDmaComparisonAsync(CoreWebView2 core)
+    {
+        Stage("dma-comparison-studio");
+        await EvaluateSmokeAsync(core, """
+            (async()=>{
+                const wait=async(fn)=>{for(let i=0;i<150;i++){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,80));}throw Error('DMA comparison wait expired');};
+                const send=async(path,body)=>{const r=await fetch('/api'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json();};
+                const ids=JSON.parse(localStorage.getItem('cx66-native'));
+                const specimen=(await send('/v2/samples/'+ids.sample+'/specimens',{label:'P-02'})).id;
+                const measurement=(await send('/v2/specimens/'+specimen+'/measurements',{technique:'DMA',method:'temperature_ramp',conditions:{frequency_hz:1,deformation_mode:'tension',heating_rate_c_min:3}})).id;
+                const rows=['T,Ep,Epp'];for(let i=0;i<=50;i++)rows.push(`${20+i},1000,${100+400*Math.exp(-(((i-27)/8)**2))}`);
+                const form=new FormData();form.append('file',new File([rows.join('\n')],'Native comparison.csv'));
+                const upload=await fetch('/api/v2/measurements/'+measurement+'/thermal/workspace/files',{method:'POST',body:form});if(!upload.ok)throw Error(await upload.text());
+                const file=await upload.json();
+                await send('/v2/measurements/'+measurement+'/thermal/workspace/analyses',{file_id:file.file_id,columns:{temperature_c:'T',storage_modulus:'Ep',loss_modulus:'Epp'},modulus_unit:'MPa',reversal_threshold_c:5,window:{row_start:0,row_end:50,direction:'heating'},label:'Native second specimen'});
+                [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Compare'&&!b.disabled).click();
+                const select=await wait(()=>document.querySelector('select[aria-label="Comparison workspace"]'));
+                Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'dma');select.dispatchEvent(new Event('change',{bubbles:true}));
+                await wait(()=>document.querySelectorAll('.dma-source input').length===2);
+                for(let i=0;i<2;i++){document.querySelectorAll('.dma-source input')[i].click();await new Promise(r=>setTimeout(r,100));}
+                await wait(()=>document.querySelectorAll('.dma-results tbody tr').length===2);
+                await wait(()=>document.querySelector('.dma-comparison .js-plotly-plot')?.data?.length===4);
+                if(![...document.querySelectorAll('.dma-comparison button')].find(b=>b.textContent==='Calculate mean')?.disabled)throw Error('Aggregation unexpectedly enabled');
+                if(!document.querySelector('.dma-results')?.textContent.includes('47 / 0.5'))throw Error('Saved DMA peak missing');
+                return true;
+            })()
+            """);
+        foreach (var size in new[] { (1280,720,1.0), (1366,768,1.0), (1920,1080,1.5) })
+        {
+            ClientSize = new Size(size.Item1, size.Item2);
+            web.ZoomFactor = size.Item3;
+            await Task.Delay(350, lifetime.Token);
+            string metrics = await EvaluateSmokeAsync(core, """
+                (async()=>{window.scrollTo(0,0);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=document.querySelector('.dma-comparison .workspace-action .primary').getBoundingClientRect();return {ok:r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth,width:innerWidth,height:innerHeight,bottom:r.bottom};})()
+                """);
+            Note($"DMA comparison viewport {size}: {metrics}");
+            using var measured = JsonDocument.Parse(metrics);
+            if (!measured.RootElement.GetProperty("ok").GetBoolean())
+                throw new InvalidOperationException($"DMA comparison action/overflow: {metrics}");
         }
         web.ZoomFactor = 1;
     }
