@@ -176,8 +176,9 @@ def oracle_suggest(raw: bytes) -> dict:
     same = [b for b in blocks[(d, m)] if b is not block and b["shape"] == block["shape"]]
     if same:
         raise Refused("fragmented", sorted({block["first"], *(b["first"] for b in same)}))
-    for j in (block["first"] - 1, block["last"] + 1):
-        if 1 <= j <= len(lines) and lines[j - 1].strip() and _NUM[m].fullmatch(_cell(lines[j - 1].split(d)[0], d)):
+    for j in (block["first"] - 1, block["last"] + 1):     # first token split on ANY separator or space
+        if 1 <= j <= len(lines) and lines[j - 1].strip() and \
+                _NUM[m].fullmatch(re.split(r"[,;\t ]+", lines[j - 1].strip())[0]):
             raise Refused("adjacent_row", [j])
 
     # 5. proposal: layout only. Units and signal type are never proposed.
@@ -270,6 +271,7 @@ EXPECT = {
     "signal_first_column.csv": R("axis", 13),
     "short_block.csv": R("no_spectral_block"),
     "leading_partial_row.csv": R("adjacent_row", 2),
+    "trailing_row_other_separator.csv": R("adjacent_row", 23),
 }
 PROPOSED = [k for k, v in EXPECT.items() if isinstance(v, dict)]
 

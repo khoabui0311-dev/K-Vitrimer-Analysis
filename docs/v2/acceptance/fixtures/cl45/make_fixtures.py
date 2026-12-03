@@ -62,6 +62,8 @@ def build():
     f["short_block.csv"] = text(["Wavenumber,Absorbance"] + r[:6]).encode("ascii")
     # a lone numeric cell directly BEFORE the block (mirror of cl44 truncated_row.csv)
     f["leading_partial_row.csv"] = text(["Wavenumber,Absorbance", "1805.0"] + r).encode("ascii")
+    # a last data row written with ANOTHER separator: must not be dropped silently as "footer"
+    f["trailing_row_other_separator.csv"] = text(["Wavenumber,Absorbance"] + r + ["1695.0 0.0600"]).encode("ascii")
     return f
 
 

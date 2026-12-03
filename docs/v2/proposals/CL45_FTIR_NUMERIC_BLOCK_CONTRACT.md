@@ -3,7 +3,7 @@
 Test and documentation only. This note does not change any production code. It is based on accepted CX-64 `6363653d`, with CL-44 cherry-picked so its fixtures can be reused.
 
 - **Tests:** `tests/test_cl45_ftir_numeric_block_contract.py`
-- **Fixtures:** the 32 CL-44 files (unchanged) and 13 new CL-45 files in `docs/v2/acceptance/fixtures/cl45/`, all synthetic.
+- **Fixtures:** the 32 CL-44 files (unchanged) and 14 new CL-45 files in `docs/v2/acceptance/fixtures/cl45/`, all synthetic.
 
 **What it addresses.** CL-44 found that a plain CSV/TXT/TSV, the most common export, gets no suggestion today: only XYDATA files do. CX-66 should propose the import **layout** of any plain numeric table. It must never propose **meaning**, such as units or the signal type.
 
@@ -47,7 +47,7 @@ Test and documentation only. This note does not change any production code. It i
 5. **Safety around the chosen block.** Each of these refuses the suggestion:
    - a comma delimiter where no cell contains `.` (`1800,5` might be one decimal-comma number);
    - any other block of the **same shape** anywhere in the file. This is fragmented data (NaN, an empty cell, a blank line, text or a mixed decimal mark inside the spectrum) or a numeric pair in the header. Cite the first line of each block.
-   - a non-blank line **directly** before or after the block whose first cell is a number (a truncated or partial row). Cite that line.
+   - a non-blank line **directly** before or after the block whose first token is a number, splitting on `,`, `;`, tab **or space** (a truncated or partial row, or a last row written with another separator). Cite that line. Revised after the CX-65 review: the first version split only on the chosen delimiter, so `1695.0 0.0600` after a comma block became a "footer".
 6. **Proposal:**
    - `header_rows` = the lines before the block;
    - `footer_rows` = the lines after the block, up to the last non-blank line (the importer's own definition);
@@ -57,7 +57,7 @@ Test and documentation only. This note does not change any production code. It i
    - a footer is proposed → a warning that mentions "footer";
    - numeric rows of another shape outside the block → a warning that cites the first such line.
 
-## 3. Expected results (all 45 fixtures)
+## 3. Expected results (all 46 fixtures)
 
 **Proposed:**
 
@@ -91,7 +91,7 @@ Test and documentation only. This note does not change any production code. It i
 | nan_cell, empty_cell, blank_line_inside, mixed_decimal_marks, text_in_data | fragmented; cites **2** and **8**. A shorter "clean" block is **not** silently imported. |
 | same_shape_pair_in_header (CL-45) | fragmented; cites **3** and **6** |
 | two_spectra_same_shape / two_blocks_two_shapes (CL-45) | multiple blocks; cites **3, 27** / **3, 17** |
-| truncated_row / leading_partial_row (CL-45) | adjacent partial row; cites **23** / **2** |
+| truncated_row / leading_partial_row / trailing_row_other_separator (CL-45) | adjacent partial row; cites **23** / **2** / **23** |
 | comma_comma, integer_only_comma (CL-45) | ambiguous comma |
 | integer_only_tab (CL-45) | ambiguous decimal mark |
 
@@ -111,7 +111,7 @@ Test and documentation only. This note does not change any production code. It i
 ## 5. How the tests work
 
 - **`oracle_suggest`:** an independent reference implementation of the rules above. It is checked against the hand-written `EXPECT` table and against today's `suggest_xydata_settings`.
-  - Mutation evidence: 8 of 8 oracle mutants were killed (the minimum of 10 rows, the fragmented rule, the adjacency rule, the comma rule, locale ambiguity, picking the first of several blocks, assigning the signal column automatically, and the trailing-delimiter rule).
+  - Mutation evidence: 9 of 9 oracle mutants were killed (including splitting the adjacent row only on the chosen delimiter) (the minimum of 10 rows, the fragmented rule, the adjacency rule, the comma rule, locale ambiguity, picking the first of several blocks, assigning the signal column automatically, and the trailing-delimiter rule).
 - **Adapters** (70 tests, skipped today). They run the same table, the invariants and the `/api/ftir/suggest` endpoint against the production code once either of these exists:
   - `ftir_import_probe.suggest_ftir_import_settings`; or
   - a generalised `suggest_xydata_settings` that accepts `plain_header.csv`.
