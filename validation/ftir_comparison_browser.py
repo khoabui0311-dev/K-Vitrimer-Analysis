@@ -42,15 +42,15 @@ def main():
                 def choose(label,value): page.get_by_role("combobox",name=label,exact=True).select_option(value)
                 def load(name,scale):
                     page.get_by_label("Spectrum file").set_input_files({"name":name,"mimeType":"text/csv","buffer":spectrum(scale)})
-                    page.get_by_role("button",name="Load raw spectrum").click()
+                    page.get_by_role("button",name="Confirm units & preview").click()
                     page.get_by_text("30 points ·",exact=False).wait_for()
                 for key,value in (("Encoding","utf-8"),("Delimiter",","),("Decimal mark","."),("Axis unit","cm-1"),("Signal","absorbance")): choose(key,value)
                 page.get_by_label("Header rows").fill("1")
                 load("synthetic-a.csv",D(1))
                 page.get_by_role("button",name="Pin spectrum for comparison").click()
                 page.get_by_text("Spectrum comparison (1/8)").wait_for()
-                for name,value in zip(("Anchor first","Anchor last","Band first","Band last",
-                    "Reference anchor first","Reference anchor last","Reference band first","Reference band last"),(4,10,5,9,17,23,18,22)):
+                for name,value in zip(("Target anchors lower (cm⁻¹)","Target anchors upper (cm⁻¹)","Target band lower (cm⁻¹)","Target band upper (cm⁻¹)",
+                    "Reference anchors lower (cm⁻¹)","Reference anchors upper (cm⁻¹)","Reference band lower (cm⁻¹)","Reference band upper (cm⁻¹)"),(1008,1020,1010,1018,1034,1046,1036,1044)):
                     page.get_by_label(name,exact=True).fill(str(value))
                 page.get_by_label("Relative tie tolerance",exact=False).fill("0");choose("Ratio quantity","area")
                 page.get_by_role("button",name="Calculate target/reference ratio").click()
@@ -83,8 +83,8 @@ def main():
                 restore(saved)
                 page.get_by_text("Spectrum comparison (2/8)").wait_for()
                 page.get_by_role("button",name="Use trace_1 for analysis").click()
-                for name,value in zip(("Anchor first","Anchor last","Band first","Band last",
-                    "Reference anchor first","Reference anchor last","Reference band first","Reference band last"),(4,10,5,9,17,23,18,22)):
+                for name,value in zip(("Target anchors lower (cm⁻¹)","Target anchors upper (cm⁻¹)","Target band lower (cm⁻¹)","Target band upper (cm⁻¹)",
+                    "Reference anchors lower (cm⁻¹)","Reference anchors upper (cm⁻¹)","Reference band lower (cm⁻¹)","Reference band upper (cm⁻¹)"),(1008,1020,1010,1018,1034,1046,1036,1044)):
                     page.get_by_label(name,exact=True).fill(str(value))
                 page.get_by_label("Relative tie tolerance",exact=False).fill("0");choose("Ratio quantity","area")
                 page.get_by_role("button",name="Calculate target/reference ratio").click()

@@ -58,7 +58,7 @@ def main():
                 combo = lambda n: page.get_by_role("combobox", name=n, exact=True)
                 # A
                 page.get_by_label("Spectrum file").set_input_files({"name": "xy.csv", "mimeType": "text/csv", "buffer": raw})
-                page.get_by_role("button", name="Suggest XYDATA file settings").click()
+                page.get_by_role("button", name="Suggest file settings").click()
                 proposal = page.get_by_text("Proposed import", exact=False)
                 proposal.wait_for(timeout=15000)
                 assert "37 points" in proposal.inner_text() and "physical lines 10–46" in proposal.inner_text(), proposal.inner_text()
@@ -66,13 +66,13 @@ def main():
                 assert (combo("Encoding").input_value(), combo("Delimiter").input_value(), combo("Decimal mark").input_value()) == ("windows-1252", ";", ",")
                 assert page.get_by_label("Header rows").input_value() == "9"
                 assert combo("Axis unit").input_value() == "" and combo("Signal").input_value() == "", "units must not be suggested"
-                page.get_by_role("button", name="Load raw spectrum").click()
+                page.get_by_role("button", name="Confirm units & preview").click()
                 page.wait_for_timeout(600)
                 assert any("declare all import settings" in w for w in page.locator("p.warning").all_inner_texts())
                 combo("Axis unit").select_option("cm-1"); combo("Signal").select_option("absorbance")
-                page.get_by_role("button", name="Load raw spectrum").click()
+                page.get_by_role("button", name="Confirm units & preview").click()
                 page.get_by_text("37 points", exact=False).first.wait_for(timeout=15000)
-                for name, v in (("Anchor first", 21), ("Anchor last", 25), ("Band first", 22), ("Band last", 24)):
+                for name, v in (("Target anchors lower (cm⁻¹)", 1500), ("Target anchors upper (cm⁻¹)", 1900), ("Target band lower (cm⁻¹)", 1600), ("Target band upper (cm⁻¹)", 1800)):
                     page.get_by_label(name, exact=True).fill(str(v))
                 page.get_by_label("Relative tie tolerance", exact=False).fill("0")
                 page.get_by_role("button", name="Analyze selected band").click()
@@ -82,7 +82,7 @@ def main():
                 assert "1700" in page.get_by_text("Observed wavenumber:", exact=False).inner_text()
                 # B
                 page.get_by_label("Spectrum file").set_input_files({"name": "bad.csv", "mimeType": "text/csv", "buffer": bad})
-                page.get_by_role("button", name="Suggest XYDATA file settings").click()
+                page.get_by_role("button", name="Suggest file settings").click()
                 page.wait_for_timeout(800)
                 assert any("Cannot suggest a supported text encoding" in w for w in page.locator("p.warning").all_inner_texts())
                 browser.close()

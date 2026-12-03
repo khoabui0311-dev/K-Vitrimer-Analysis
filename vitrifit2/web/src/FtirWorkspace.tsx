@@ -1,5 +1,8 @@
-import {useRef,useState} from "react";
+import {useMemo,useRef,useState} from "react";
 import Plot from "react-plotly.js";
+import FtirWavenumberRange from "./FtirWavenumberRange";
+import {selectWavenumberWindow} from "./ftirWavenumberSelection";
+import type {Selection,Refusal} from "./ftirWavenumberSelection";
 import type {Data} from "plotly.js";
 import {api,errorMessage} from "./api";
 
@@ -21,7 +24,7 @@ function downloadBlob(content:string,name:string,type:string){
   const url=URL.createObjectURL(new Blob([content],{type}));
   const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-const choices=(values:string[])=>values.map(v=><option key={v} value={v}>{v==="\t"?"Tab":v}</option>);
+const choices=(values:string[])=>values.map(v=><option key={v} value={v}>{v==="\t"?"Tab":v==="utf-16"?"UTF-16 (BOM required)":v}</option>);
 
 export default function FtirWorkspace(){
   const [file,setFile]=useState<File|null>(null),[cfg,setCfg]=useState<Settings>({encoding:"",delimiter:"",decimal_mark:"",header_rows:"",axis_unit:"",signal_type:""});
@@ -57,23 +60,35 @@ export default function FtirWorkspace(){
     try{setPreview(await api<Preview>("/ftir/preview","POST",form()));}
     catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
+  const mapped=useMemo(()=>{
+    const map=(v:string[],minPoints:number):Selection|Refusal=>{
+      try{return selectWavenumberWindow(preview?.axis??[],v[0],v[1],{minPoints});}
+      catch{return {ok:false,code:"input_not_a_number",message:"These axis values exceed the supported wavenumber mapping range."};}
+    };
+    return {anchors:map(rows.slice(0,2),2),band:map(rows.slice(2),3),
+      referenceAnchors:map(reference.slice(0,2),2),referenceBand:map(reference.slice(2),3)};
+  },[preview,rows,reference]);
+  function mappedSpec(anchors:Selection|Refusal,band:Selection|Refusal){
+    if(!anchors.ok)throw Error(anchors.message);
+    if(!band.ok)throw Error(band.message);
+    return {anchors:anchors.rows,band:band.rows};
+  }
   async function analyze(){
     setResult(null);setRatio(null);setError("");setBusy(true);
     try{
-      if(!preview||rows.some(v=>!/^\d+$/.test(v))||!tolerance.trim())throw Error("Enter two anchor rows, two band rows and decimal tolerance.");
-      const [a,b,c,d]=rows.map(Number);const data=form();
-      data.append("selection",JSON.stringify({source_token:preview.source_token,anchors:[a,b],band:[c,d],relative_tolerance:tolerance}));
+      if(!preview||!tolerance.trim())throw Error("Choose anchor and band wavenumbers and declare a decimal tolerance.");
+      const data=form();
+      data.append("selection",JSON.stringify({source_token:preview.source_token,...mappedSpec(mapped.anchors,mapped.band),relative_tolerance:tolerance}));
       setResult(await api<Result>("/ftir/band","POST",data));
     }catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
   async function analyzeRatio(){
     setResult(null);setRatio(null);setError("");setBusy(true);
     try{
-      if(!preview||[...rows,...reference].some(v=>!/^\d+$/.test(v))||!tolerance.trim()||!quantity)
-        throw Error("Enter target and reference row ranges, tolerance and ratio quantity.");
-      function spec(r:string[]){const [a,b,c,d]=r.map(Number);return {anchors:[a,b],band:[c,d]};}
-      const data=form();data.append("selection",JSON.stringify({source_token:preview.source_token,target:spec(rows),
-        reference:spec(reference),quantity,relative_tolerance:tolerance}));
+      if(!preview||!tolerance.trim()||!quantity)
+        throw Error("Choose target and reference wavenumbers, tolerance and ratio quantity.");
+      const data=form();data.append("selection",JSON.stringify({source_token:preview.source_token,target:mappedSpec(mapped.anchors,mapped.band),
+        reference:mappedSpec(mapped.referenceAnchors,mapped.referenceBand),quantity,relative_tolerance:tolerance}));
       setRatio(await api<RatioResult>("/ftir/ratio","POST",data));
     }catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
@@ -98,7 +113,7 @@ export default function FtirWorkspace(){
 
   const select=(name:keyof Omit<Settings,"layout">,label:string,values:string[])=><label className="field">{label}<select value={cfg[name]} disabled={busy} onChange={e=>change(name,e.target.value)}><option value="">Choose</option>{choices(values)}</select></label>;
   const display=(v:Exact)=>v.float===null?v.exact:`${v.float.toPrecision(7)} (exact: ${v.exact})`;
-  const traces:Data[]=preview?[{x:preview.axis,y:preview.signal,customdata:preview.physical_lines.map((line,i)=>[i,line]),type:"scattergl",mode:"lines",name:"Raw spectrum",hovertemplate:"%{x}, %{y}<br>Row %{customdata[0]}, physical line %{customdata[1]}<extra></extra>"}]:[];
+  const traces:Data[]=preview?[{x:preview.axis,y:preview.signal,customdata:preview.physical_lines.map((line,i)=>[i,line]),type:"scattergl",mode:"lines",name:"Raw spectrum",hovertemplate:"%{x}, %{y}<br>Physical line %{customdata[1]}<extra></extra>"}]:[];
   if(preview&&result){
     const [a,b]=result.selection.anchors;
     traces.push({x:[preview.axis[a],preview.axis[b]],y:[preview.signal[a],preview.signal[b]],type:"scatter",mode:"lines+markers",name:"Two-point baseline"});
@@ -118,8 +133,9 @@ export default function FtirWorkspace(){
   const colors=["#1b528e","#c24e37","#238063","#8653a8","#c08518","#427d88","#676767","#a53d75"];
   return <section className="panel"><h2>FTIR · Experimental band analysis</h2>
     <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text or an explicitly mapped multi-column export. No automatic conversion or chemical assignment.</p>
-    <label className="field">Spectrum file<input ref={rawInput} type="file" accept=".csv,.txt,.tsv,.dat" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
-    <button className="subtle" disabled={busy||!file} onClick={suggest}>Suggest XYDATA file settings</button>
+    <h3>1 · Import spectrum</h3>
+    <label className="field">Spectrum file<input ref={rawInput} type="file" accept=".csv,.txt,.tsv,.dat,.dpt,.prn,.asc" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
+    <button className="subtle" disabled={busy||!file} onClick={suggest}>Suggest file settings</button>
     {suggestion&&<div className="panel">
       <strong>Proposed import — {suggestion.point_count} points, physical lines {suggestion.first_line}–{suggestion.last_line}</strong>
       <p className="hint">Observed first and last axis values: {suggestion.first_axis} → {suggestion.last_axis} (source values, units not inferred).</p>
@@ -127,7 +143,7 @@ export default function FtirWorkspace(){
       {suggestion.warnings.map((w,i)=><p className="warning" key={i}>{w}</p>)}
       <button disabled={busy} onClick={applySuggestion}>Apply proposed settings</button>
     </div>}
-    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii","windows-1252"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
+    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii","windows-1252","utf-16"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
       <label className="field">Header rows<input type="number" min="0" step="1" value={cfg.header_rows} disabled={busy} onChange={e=>change("header_rows",e.target.value)}/></label>
       {select("axis_unit","Axis unit",["cm-1","um"])}{select("signal_type","Signal",["absorbance","transmittance_fraction","transmittance_percent"])}</div>
     <label><input type="checkbox" checked={!!cfg.layout} disabled={busy} onChange={e=>{
@@ -142,22 +158,31 @@ export default function FtirWorkspace(){
       <p className="hint">Count footer rows from the last nonblank line. Every data row must have the declared width. Only the selected axis and signal columns are read; other columns are not analyzed.</p>
     </div>}
     {file&&<p className="hint">Active source: {safePlotLabel(file.name)}</p>}
-    <button disabled={busy||!file} onClick={load}>Load raw spectrum</button>
-    {error&&<p className="warning">{error}</p>}
+    <button disabled={busy||!file} onClick={load}>Confirm units & preview</button>
+    {error&&<p className="warning" role="alert">{error}</p>}
     {preview&&<>
+      <h3>2 · Review measured spectrum</h3>
       <button className="subtle" disabled={busy} onClick={pin}>Pin spectrum for comparison</button>
       <p className="hint">{preview.point_count} points · {preview.axis_orientation} file order · SHA-256 {preview.raw_sha256}</p>
       {preview.import_warnings.map((w,i)=><p className="warning" key={i}>{w}</p>)}
-      <Plot data={traces} layout={{autosize:true,height:420,margin:{l:66,r:25,t:25,b:55},xaxis:{title:{text:cfg.axis_unit},autorange:cfg.axis_unit==="cm-1"?"reversed":true},yaxis:{title:{text:cfg.signal_type}},showlegend:true}} useResizeHandler style={{width:"100%"}}/>
-      <p className="hint">Hover a point to find its zero-based data row. Enter increasing file row indices (not wavenumbers). Anchors must bracket the band; an interior unique feature is required.</p>
-      <div className="controls">{["Anchor first","Anchor last","Band first","Band last"].map((label,i)=><label className="field" key={label}>{label}<input type="number" min="0" max={preview.point_count-1} step="1" disabled={busy} value={rows[i]} onChange={e=>{setRows(r=>r.map((v,j)=>i===j?e.target.value:v));setResult(null);setRatio(null);}}/></label>)}
-        <label className="field">Relative tie tolerance (0 to &lt;1)<input value={tolerance} disabled={busy} placeholder="e.g. 0.001" onChange={e=>{setTolerance(e.target.value);setResult(null);setRatio(null);}}/></label></div>
+      <Plot data={traces} layout={{autosize:true,height:420,margin:{l:66,r:25,t:25,b:55},xaxis:{title:{text:cfg.axis_unit==="cm-1"?"Wavenumber (cm⁻¹)":"Wavelength (µm)"},autorange:cfg.axis_unit==="cm-1"?"reversed":true},yaxis:{title:{text:cfg.signal_type}},showlegend:true}} useResizeHandler style={{width:"100%"}}/>
+      {cfg.axis_unit==="cm-1"&&<>
+      <h3>3 · Choose band in cm⁻¹</h3>
+      <p className="hint">Enter lower and upper wavenumbers in either order. Bounds select the nearest measured points; midpoint ties select inward. Anchors must bracket the band. The original spectrum is unchanged.</p>
+      <div className="ftir-ranges">{(["anchors","band"] as const).map((kind,i)=><FtirWavenumberRange key={kind}
+        title={kind==="anchors"?"Target anchors":"Target band"} values={rows.slice(i*2,i*2+2)} selection={mapped[kind]}
+        lines={preview.physical_lines} busy={busy} onChange={(bound,value)=>{setRows(r=>r.map((v,j)=>j===i*2+bound?value:v));setResult(null);setRatio(null);}}/>)}</div>
+      <label className="field">Relative tie tolerance (0 to &lt;1)<input value={tolerance} disabled={busy} placeholder="e.g. 0.001" onChange={e=>{setTolerance(e.target.value);setResult(null);setRatio(null);}}/></label>
+      </>}
       <button disabled={busy||cfg.axis_unit!=="cm-1"} onClick={analyze}>Analyze selected band</button>
       {cfg.axis_unit!=="cm-1"&&<p className="warning">Band analysis requires wavenumber units; no wavelength conversion is performed.</p>}
       {cfg.axis_unit==="cm-1"&&cfg.signal_type==="absorbance"&&<div className="panel">
         <h3>Internal reference band ratio</h3>
-        <p className="hint">The four rows above define the target. Choose a separate, non-overlapping reference band on the same spectrum. Reference stability and Beer–Lambert behavior are experiment assumptions, not automatically verified.</p>
-        <div className="controls">{["Reference anchor first","Reference anchor last","Reference band first","Reference band last"].map((label,i)=><label className="field" key={label}>{label}<input type="number" min="0" max={preview.point_count-1} step="1" value={reference[i]} disabled={busy} onChange={e=>{setReference(r=>r.map((v,j)=>i===j?e.target.value:v));setRatio(null);}}/></label>)}
+        <p className="hint">The wavenumber ranges above define the target. Choose a separate, non-overlapping reference band on the same spectrum. Reference stability and Beer–Lambert behavior are experiment assumptions, not automatically verified.</p>
+        <div className="ftir-ranges">{(["referenceAnchors","referenceBand"] as const).map((kind,i)=><FtirWavenumberRange key={kind}
+          title={kind==="referenceAnchors"?"Reference anchors":"Reference band"} values={reference.slice(i*2,i*2+2)} selection={mapped[kind]}
+          lines={preview.physical_lines} busy={busy} onChange={(bound,value)=>{setReference(r=>r.map((v,j)=>j===i*2+bound?value:v));setRatio(null);}}/>)}</div>
+        <div className="controls">
           <label className="field">Ratio quantity<select value={quantity} disabled={busy} onChange={e=>{setQuantity(e.target.value);setRatio(null);}}><option value="">Choose</option><option value="height">Baseline-corrected height</option><option value="area">Signed band area</option></select></label></div>
         <button disabled={busy} onClick={analyzeRatio}>Calculate target/reference ratio</button>
       </div>}

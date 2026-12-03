@@ -32,7 +32,7 @@ def test_ftir_guided_input():
         assert verify_ftir_probe(raw,parse_ftir_text(raw,**cfg))
         assert post("preview",settings={**cfg,"encoding":"utf-8"}).status_code == 422
         assert post("suggest",source=raw.replace(b"END",b"\x81")).status_code == 422
-        assert post("suggest",source=raw.replace(b"XYDATA",b"HEADER")).status_code == 422
+        assert post("suggest",source=raw.replace(b"XYDATA",b"HEADER")).status_code == 422  # numeric metadata makes generic extent ambiguous
         assert post("suggest",source=raw.replace(b"XYDATA",b"XYDATA\nXYDATA")).status_code == 422
         assert post("suggest",source=b"XYDATA\n100;1\n99;2\n").status_code == 422
         # A numeric footer is never automatically dropped. Explicit warnings

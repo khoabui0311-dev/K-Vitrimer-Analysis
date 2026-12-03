@@ -180,6 +180,19 @@ def test(command, report):
                 ir=client.post("/api/ftir/preview",files=ir_files,data={"settings":json.dumps(ir_cfg)}).raise_for_status().json()
                 assert ir["axis"]==[100,99,98] and ir["physical_lines"]==[3,4,5]
                 assert ir["raw_sha256"]==hashlib.sha256(ir_raw).hexdigest()
+                # CX-65: generic UTF-16 import keeps bytes and the exact FTIR result.
+                utf16_raw=b"\xfe\xff"+"Échantillon\r\n100,0.1\r\n101,0.12\r\n102,0.14\r\n103,0.14\r\n104,0.14\r\n".encode("utf-16-be")
+                utf_files={"file":("synthetic.dpt",utf16_raw)}
+                proposal=client.post("/api/ftir/suggest",files=utf_files).raise_for_status().json()
+                assert proposal["settings"]["encoding"]=="utf-16"
+                assert "axis_unit" not in proposal["settings"] and "signal_type" not in proposal["settings"]
+                utf_cfg={**proposal["settings"],"axis_unit":"cm-1","signal_type":"absorbance"}
+                utf=client.post("/api/ftir/preview",files=utf_files,data={"settings":json.dumps(utf_cfg)}).raise_for_status().json()
+                assert utf["raw_sha256"]==hashlib.sha256(utf16_raw).hexdigest() and utf["physical_lines"]==[2,3,4,5,6]
+                utf_result=client.post("/api/ftir/band",files=utf_files,data={"settings":json.dumps(utf_cfg),
+                    "selection":json.dumps(dict(source_token=utf["source_token"],anchors=[0,4],band=[0,4],relative_tolerance="0"))}).raise_for_status().json()
+                assert utf_result["result"]["peak_height"]["exact"]=="1/50" and utf_result["result"]["signed_area"]["exact"]=="1/25"
+                assert client.post("/api/ftir/preview",files=utf_files,data={"settings":json.dumps({**utf_cfg,"encoding":"utf-8"})}).status_code==422
                 # Explicit metadata checks detect a numeric-looking footer without removing it.
                 metadata_raw=b"FIRSTX;100,00\nLASTX;98,00\nDELTAX;-1,00\nXYDATA\n100,00;0,1\n99,00;0,7\n98,00;0,1\n97,9;0,1\n"
                 q=client.post("/api/ftir/suggest",files={"file":("synthetic-footer.csv",metadata_raw)}).raise_for_status().json()

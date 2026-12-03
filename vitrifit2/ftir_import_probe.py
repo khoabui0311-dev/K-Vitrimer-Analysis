@@ -39,13 +39,15 @@ import hashlib
 import math
 import re
 
+from .text_encoding import decode_instrument_text
+
 METHOD = "ftir_import_probe_v1"
 
 DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab"}
 DECIMAL_MARKS = {".": "dot", ",": "comma"}
 AXIS_UNITS = ("cm-1", "um")
 SIGNAL_TYPES = ("absorbance", "transmittance_fraction", "transmittance_percent")
-ENCODINGS = ("utf-8", "utf-8-sig", "ascii", "windows-1252")
+ENCODINGS = ("utf-8", "utf-8-sig", "ascii", "windows-1252", "utf-16")
 MIN_POINTS = 2
 
 # Input-size bounds (resource guards checked before decoding/parsing; they are
@@ -183,6 +185,25 @@ def _require_choice(name: str, value, allowed) -> None:
             f"got {value!r}")
 
 
+def _decode_ftir_text(raw: bytes, encoding: str) -> str:
+    # Keep historical FTIR BOM rules for every existing encoding. Only the new
+    # BOM-marked UTF-16 option delegates to the shared strict decoder.
+    if encoding == "utf-16":
+        try:
+            return decode_instrument_text(raw, encoding)
+        except ValueError as exc:
+            raise FtirImportError(str(exc)) from exc
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw:
+        raise FtirImportError("UTF-16/NUL bytes found; not a declared encoding")
+    if raw.startswith(b"\xef\xbb\xbf") and encoding != "utf-8-sig":
+        raise FtirImportError(
+            "file starts with a UTF-8 BOM; declare encoding='utf-8-sig'")
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        raise FtirImportError(f"cannot decode as {encoding}: {exc}") from exc
+
+
 def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
                     decimal_mark: str, header_rows: int, axis_unit: str,
                     signal_type: str, layout: dict | None = None) -> FtirProbeResult:
@@ -221,15 +242,7 @@ def parse_ftir_text(raw: bytes, *, encoding: str, delimiter: str,
     if delimiter == decimal_mark:
         raise FtirImportError(
             "delimiter and decimal mark are both ',': ambiguous locale, refused")
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw:
-        raise FtirImportError("UTF-16/NUL bytes found; not a declared encoding")
-    if raw.startswith(b"\xef\xbb\xbf") and encoding != "utf-8-sig":
-        raise FtirImportError(
-            "file starts with a UTF-8 BOM; declare encoding='utf-8-sig'")
-    try:
-        text = raw.decode(encoding)
-    except UnicodeDecodeError as exc:
-        raise FtirImportError(f"cannot decode as {encoding}: {exc}") from exc
+    text = _decode_ftir_text(raw, encoding)
 
     if "\r" in text.replace("\r\n", ""):
         raise FtirImportError("bare carriage-return line endings are refused")
@@ -469,11 +482,12 @@ def _xy_axis_diagnostics(header_lines, points, decimal_mark):
     return result
 
 
-def suggest_xydata_settings(raw: bytes) -> dict:
-    """Propose a two-column XYDATA layout only; never import or assign units."""
-    if not raw or len(raw) > MAX_RAW_BYTES or b"\x00" in raw:
+def _suggestion_text(raw: bytes):
+    if not raw or len(raw) > MAX_RAW_BYTES:
         raise FtirImportError("Empty, oversized or non-text spectrum.")
-    if raw.startswith(b"\xef\xbb\xbf"):
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encoding = "utf-16"
+    elif raw.startswith(b"\xef\xbb\xbf"):
         encoding = "utf-8-sig"
     else:
         try:
@@ -482,14 +496,20 @@ def suggest_xydata_settings(raw: bytes) -> dict:
         except UnicodeDecodeError:
             encoding = "windows-1252"
     try:
-        text = raw.decode(encoding)
-    except UnicodeDecodeError as exc:
+        text = _decode_ftir_text(raw, encoding)
+    except (UnicodeDecodeError, FtirImportError) as exc:
         raise FtirImportError("Cannot suggest a supported text encoding; choose settings manually.") from exc
     if "\r" in text.replace("\r\n", ""):
         raise FtirImportError("Bare carriage returns are unsupported.")
     lines = text.replace("\r\n", "\n").split("\n")
     while lines and not lines[-1].strip():
         lines.pop()
+    return encoding, lines
+
+
+def suggest_xydata_settings(raw: bytes) -> dict:
+    """Propose a two-column XYDATA layout only; never import or assign units."""
+    encoding, lines = _suggestion_text(raw)
     markers = [i for i, line in enumerate(lines) if _xy_marker(line)]
     if len(markers) != 1 or markers[0] >= MAX_HEADER_ROWS:
         raise FtirImportError("No unique XYDATA header found; enter import settings manually.")
@@ -525,6 +545,10 @@ def suggest_xydata_settings(raw: bytes) -> dict:
         # Integer-only decimal marks are equivalent, but no silent ambiguity.
         raise FtirImportError("More than one valid XYDATA layout; specify delimiter and decimal mark manually.")
     cfg, probe = best[0]
+    return _suggestion_result(cfg, probe)
+
+
+def _suggestion_result(cfg, probe):
     warnings = list(probe.warnings)
     if cfg["layout"]["footer_rows"]:
         warnings.append("Rows after the first contiguous numeric block are proposed as footer; confirm this does not omit data.")
@@ -532,3 +556,57 @@ def suggest_xydata_settings(raw: bytes) -> dict:
             "first_line": probe.points[0].line_number, "last_line": probe.points[-1].line_number,
             "first_axis": probe.points[0].axis, "last_axis": probe.points[-1].axis,
             "warnings": warnings}
+
+
+def suggest_ftir_settings(raw: bytes) -> dict:
+    """Suggest one unambiguous two-column block; require review and explicit units.
+
+    XYDATA retains its existing interpretation. Generic text may contain metadata
+    and a textual footer, but numeric-looking rows outside the block are refused
+    rather than silently discarded. Multiple blocks/locale candidates are refused.
+    """
+    encoding, lines = _suggestion_text(raw)
+    if any(_xy_marker(line) for line in lines):
+        return suggest_xydata_settings(raw)
+    if any(line.lstrip().startswith("##") for line in lines):
+        raise FtirImportError("JCAMP-DX is not supported; export a plain point table.")
+    candidates = []
+    for delimiter in DELIMITERS:
+        for decimal in DECIMAL_MARKS:
+            if delimiter == decimal:
+                continue
+            pattern = _number_pattern(decimal)
+            flags = []
+            for line in lines:
+                cells = line.split(delimiter, 2)
+                flags.append(len(cells) == 2 and all(pattern.fullmatch(c.strip()) for c in cells))
+            runs = []
+            for i, numeric in enumerate(flags):
+                if numeric and (i == 0 or not flags[i-1]):
+                    runs.append([i, i+1])
+                elif numeric:
+                    runs[-1][1] = i+1
+            if len(runs) != 1:
+                continue
+            first, end = runs[0]
+            footer = len(lines)-end
+            if not MIN_POINTS <= end-first <= MAX_DATA_ROWS or first > MAX_HEADER_ROWS or footer > MAX_FOOTER_ROWS:
+                continue
+            # A partial numeric row can be corrupt data or numeric metadata. Do
+            # not decide for the user which to exclude, even at the block ends.
+            outside = lines[:first] + lines[end:]
+            if any(pattern.fullmatch(cell.strip()) for line in outside for cell in line.split(delimiter)):
+                continue
+            cfg = dict(encoding=encoding, delimiter=delimiter, decimal_mark=decimal, header_rows=first,
+                       layout=dict(footer_rows=footer,column_count=2,axis_column=1,signal_column=2))
+            try:
+                probe = parse_ftir_text(raw, **cfg, axis_unit="cm-1", signal_type="absorbance")
+            except FtirImportError:
+                continue
+            candidates.append((cfg, probe))
+    if len(candidates) != 1:
+        raise FtirImportError("No unique complete two-column numeric block; confirm encoding, separator, decimal mark, rows and columns manually.")
+    cfg, probe = candidates[0]
+    result = _suggestion_result(cfg, probe)
+    result["warnings"].append("Suggested two-column block only. Confirm all data rows and axis/signal columns against the original export; units are not inferred.")
+    return result

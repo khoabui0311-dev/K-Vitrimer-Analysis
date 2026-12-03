@@ -200,3 +200,9 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .studio-context{margin-bottom:14px}.studio-context .controls{margin:0}.studio-context select{max-width:480px}
 @media(max-width:1099px){.studio-shell.with-explorer{grid-template-columns:220px minmax(0,1fr)}.studio-main{padding:15px}.studio-topbar{gap:10px;padding-inline:14px}.studio-topbar .head-note{display:none}}
 @media(max-width:760px){.studio-shell.with-explorer{grid-template-columns:minmax(0,1fr)}.studio-explorer{border-bottom:1px solid var(--studio-line)}.studio-topbar .brand{min-width:unset}.studio-modes{flex-basis:100%}.studio-modes button{font-size:12px;padding:8px}.studio-advanced-menu{left:0;right:auto}.studio-app .card{padding:14px}}
+
+.ftir-ranges{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;margin:12px 0}
+.ftir-range{min-width:0;border:1px solid var(--studio-line);border-radius:6px;padding:12px}
+.ftir-range legend{font-weight:600;color:var(--studio-accent)}
+.ftir-range .controls{margin-bottom:4px}
+.ftir-range .field{flex:1;min-width:100px}

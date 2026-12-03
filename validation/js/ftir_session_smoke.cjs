@@ -57,6 +57,21 @@ const session=s=>new File([JSON.stringify(s)],"session.json");
   const encodedRestored=await openSession(new File([await saveSession([encodedPin])],"session.json"),preview);
   assert.deepEqual(encodedRestored[0].settings,legacyEncoding);
   assert.deepEqual(Buffer.from(await encodedRestored[0].file.arrayBuffer()),Buffer.from(await legacyFile.arrayBuffer()));
+  for(const be of [false,true]){
+    const text=Buffer.from("Échantillon\r\n3,0\r\n2,1\r\n1,0\r\n","utf16le");
+    const bytes=Buffer.concat([be?Buffer.from([0xfe,0xff]):Buffer.from([0xff,0xfe]),be?Buffer.from(text).swap16():text]);
+    const file=new File([bytes],"utf16.dpt"),settings={...cfg,encoding:"utf-16",header_rows:"1"};
+    const pin={...pins[0],file,settings,preview:await preview(file,settings)};
+    const encoded=await saveSession([pin]);
+    assert.equal(JSON.parse(encoded).schema,"vitrifit-ftir-session-v1");
+    const restored=await openSession(new File([encoded],"session.json"),preview);
+    assert.deepEqual(restored[0].settings,settings);
+    assert.deepEqual(Buffer.from(await restored[0].file.arrayBuffer()),bytes);
+    const edited=JSON.parse(encoded);edited.traces[0].settings.encoding="utf-8";
+    await assert.rejects(openSession(session(edited),preview),/digests/);
+    edited.traces[0].settings.encoding="utf-16-le";
+    await assert.rejects(openSession(session(edited),preview),/settings/);
+  }
   const renamed=[{...pins[1],label:"After treatment"},{...pins[0],label:"Pristine"}];
   const reopenedOrder=await openSession(new File([await saveSession(renamed)],"session.json"),preview);
   assert.deepEqual(reopenedOrder.map(p=>p.label),["After treatment","Pristine"]);

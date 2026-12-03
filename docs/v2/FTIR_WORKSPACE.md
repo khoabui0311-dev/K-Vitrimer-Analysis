@@ -1,4 +1,56 @@
-# Experimental FTIR workspace (CX-29)
+# Studio FTIR workspace (CX-65)
+
+CX-65 integrates Claude CL-43 (`efd8921b`) and CL-44 (`ff4a697b`) on accepted
+CX-64. Their implementation, independent oracle and byte-preserving synthetic
+fixtures are reused. Numerical band/ratio algorithms and session schema remain unchanged.
+
+1. Open **IR / FTIR** and choose a text export. The picker includes `.csv`, `.txt`,
+   `.tsv`, `.dat`, `.dpt`, `.prn` and `.asc`; content validation still decides support.
+2. **Suggest file settings** proposes encoding, separator, decimal mark, header/footer
+   and two-column layout for XYDATA or one unambiguous ordinary numeric block.
+   Review the extent and mapping, then apply. Axis unit and signal type stay blank.
+   Multiple blocks, integer-only ambiguous locale, numeric-looking excluded rows and
+   unsupported formats require manual settings. A numeric footer is never silently
+   dropped. Suggestions do not import data, assign units or write to the library.
+3. Choose axis unit and signal type, then **Confirm units & preview**. Raw file order,
+   physical lines and SHA-256 remain visible. Explicit multi-column mapping remains
+   available. Wavelength files can be previewed; no conversion is performed.
+4. For cm⁻¹ data, enter target anchor and band wavenumbers in either order. The CL-43
+   helper selects existing measured points, reports actual wavenumbers and physical
+   lines, and sends file-order indices to the unchanged backend. Nearest distances use
+   exact decimal comparisons of the preview numbers; midpoint ties select inward.
+   A request outside the measured axis is refused unless within half an end step,
+   which is explicitly labelled. Anchors need two distinct points; bands need at least
+   three. Backend bracketing/unique-feature/refusal rules still apply.
+5. Enter relative tie tolerance explicitly and analyze. For absorbance, reference
+   anchors/band use the same cm⁻¹ controls. Changing a bound clears the affected result;
+   changing source/import settings clears the preview and selections. Downloaded exact
+   JSON still records the original row indices and source evidence.
+
+**UTF-16:** choose `UTF-16 (BOM required)`, or review its BOM-derived suggestion.
+Both byte orders are decoded strictly. No BOM, malformed code units, unpaired
+surrogates, NUL or UTF-32 are refused. FTIR's old UTF-8 BOM rule is retained: a
+UTF-8 BOM requires `utf-8-sig`. Only the new UTF-16 branch uses the shared decoder.
+Original bytes, BOM and line endings are never replaced with decoded text.
+
+**Sessions:** the existing `vitrifit-ftir-session-v1` structure, token domain and old
+settings remain unchanged. The encoding whitelist now permits `utf-16`. Original
+bytes and settings are reparsed and verified before replacing pins. As before,
+sessions reopen spectra for fresh analysis; they do not restore analysis results
+or selections. This is not a database/schema migration or library attachment.
+
+**Acceptance:** CL-43's 327 shared golden cases plus JS-specific refusals run in
+`npm run test:ftir`; CL-44's fixture/probe cases remain in pytest, with UTF-16 cases
+explicitly promoted to supported. `test_v2_ftir_studio_import.py` covers strict
+encoding, exact results, raw binding, ordinary suggestions and ambiguous refusals.
+Real browser gates exercise cm⁻¹ controls on both axis orders, midpoint mapping,
+UTF-16 explicit units, reference ratios, exact JSON, unchanged v1 session reopening
+and stale-state clearing. The portable/installed API smoke checks BOM-marked UTF-16
+suggestion, raw SHA/physical lines, exact band result and wrong-encoding refusal.
+
+## Earlier integration history
+
+### CX-29
 
 This initial integration uses exact CL-15 and CL-17B scientific cores from
 Claude commit 33cd95eb8bc680676c1d84c5701e2b5b2991f785. The parser and numerical
@@ -10,7 +62,7 @@ is saved in the specimen library, no schema change or new backup format.
 2. Load the preview. The original file order, physical lines and upload
    SHA-256 are reported. Plots have a reversed wavenumber display axis;
    original row indices are unchanged. No conversion, smoothing or clipping.
-3. Hover to find row indices; choose two enclosing anchor rows and a band
+3. In the initial CX-29 UI, users selected two enclosing anchor rows and a band
    with an interior extremum. Enter explicit relative tie tolerance as decimal
    text. Analyze. Wavelength files may be previewed but cannot be analyzed
    implicitly as wavenumber. Negative residuals contribute to signed area.

@@ -76,8 +76,8 @@ CASES = [
     ("um_axis.csv", "supported", S(axis_unit="um"), (21, "descending", "5.882353", "5.555556", "0.0600", 2)),
     # ---- realistic exports refused today ----
     ("utf8_bom.csv", "refused_by_design", S(encoding="utf-8"), "UTF-8 BOM"),
-    ("utf16le_bom_unicode_text.txt", "future", S(encoding="utf-8", delimiter="\t"), "UTF-16/NUL"),
-    ("utf16be_bom.txt", "future", S(encoding="utf-8", delimiter="\t"), "UTF-16/NUL"),
+    ("utf16le_bom_unicode_text.txt", "supported", S(encoding="utf-16", delimiter="\t"), (21, *DESC, "0.0500", 2)),
+    ("utf16be_bom.txt", "supported", S(encoding="utf-16", delimiter="\t"), (21, *DESC, "0.0500", 2)),
     ("space_aligned.txt", "future", S(delimiter="\t"), "expected exactly 2 cells"),
     ("quoted_fields.csv", "future", S(), "not a plain decimal number"),
     ("trailing_delimiter.csv", "future", S(), "expected exactly 2 cells"),          # without an explicit layout
@@ -164,7 +164,7 @@ SUGGEST = [
     ("plain_header.csv", "No unique XYDATA header"),                 # future: generic numeric-block suggestion
     ("semicolon_decimal_comma.csv", "No unique XYDATA header"),      # future
     ("headerless_point_table.csv", "No unique XYDATA header"),       # future
-    ("utf16le_bom_unicode_text.txt", "non-text spectrum"),           # future: BOM-aware suggestion
+    ("utf16le_bom_unicode_text.txt", "No unique XYDATA header"),      # no XYDATA marker; generic suggestion tested separately
     ("jcamp_affn.jdx", "No unique XYDATA header"),                   # "##XYDATA=" is JCAMP, correctly not matched
 ]
 
@@ -187,7 +187,7 @@ def test_suggestion_acceptance(name, expect):
     ("semicolon_decimal_comma.csv", S(delimiter=";", decimal_mark=","), True),
     ("multi_column.csv", S(layout=L(width=4, signal=3)), True),
     ("utf16le_bom_unicode_text.txt", S(delimiter="\t"), False),
-    ("utf16le_bom_unicode_text.txt", S(encoding="utf-16", delimiter="\t"), False),   # not an accepted setting yet
+    ("utf16le_bom_unicode_text.txt", S(encoding="utf-16", delimiter="\t"), True),    # CX-65 BOM-only UTF-16
 ])
 def test_http_preview_matches_probe(name, settings, ok):
     pytest.importorskip("fastapi")
