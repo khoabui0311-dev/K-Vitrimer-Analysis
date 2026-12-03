@@ -568,9 +568,10 @@ def suggest_ftir_settings(raw: bytes) -> dict:
     encoding, lines = _suggestion_text(raw)
     if any(_xy_marker(line) for line in lines):
         return suggest_xydata_settings(raw)
-    if any(line.lstrip().startswith("##") for line in lines):
+    if any(re.match(r"^\s*##(?:JCAMP-DX|XYDATA)\s*=", line, re.I) for line in lines):
         raise FtirImportError("JCAMP-DX is not supported; export a plain point table.")
     candidates = []
+    excluded_numeric_lines = set()
     for delimiter in DELIMITERS:
         for decimal in DECIMAL_MARKS:
             if delimiter == decimal:
@@ -598,8 +599,19 @@ def suggest_ftir_settings(raw: bytes) -> dict:
                 continue
             # A partial numeric row can be corrupt data or numeric metadata. Do
             # not decide for the user which to exclude, even at the block ends.
-            outside = lines[:first] + lines[end:]
-            if any(pattern.fullmatch(cell.strip()) for line in outside for cell in line.split(delimiter)):
+            outside = list(enumerate(lines[:first], 1)) + list(enumerate(lines[end:], end+1))
+            def looks_numeric(line):
+                # Another separator or quoting on a damaged boundary row must
+                # not turn data into a proposed header/footer. The first token
+                # check is independent of the candidate delimiter and locale.
+                token = re.split(r"[,;\s]+", line.strip())[0].strip("\"'")
+                return (any(pattern.fullmatch(cell.strip()) for cell in line.split(delimiter))
+                        or _number_pattern(".").fullmatch(token)
+                        or _number_pattern(",").fullmatch(token)
+                        or token.lower() in _NONFINITE_WORDS)
+            excluded = [number for number, line in outside if looks_numeric(line)]
+            if excluded:
+                excluded_numeric_lines.update(excluded)
                 continue
             cfg = dict(encoding=encoding, delimiter=delimiter, decimal_mark=decimal, header_rows=first,
                        layout=dict(footer_rows=footer,column_count=2,axis_column=1,signal_column=2))
@@ -609,6 +621,9 @@ def suggest_ftir_settings(raw: bytes) -> dict:
                 continue
             candidates.append((cfg, probe))
     if len(candidates) != 1:
+        if not candidates and excluded_numeric_lines:
+            cited = ", ".join(str(n) for n in sorted(excluded_numeric_lines)[:5])
+            raise FtirImportError(f"Numeric-looking row outside the proposed block at physical line(s) {cited}; confirm rows and separators manually. No rows were excluded.")
         raise FtirImportError("No unique complete two-column numeric block; confirm encoding, separator, decimal mark, rows and columns manually.")
     cfg, probe = candidates[0]
     result = _suggestion_result(cfg, probe)

@@ -106,3 +106,20 @@ def test_generic_textual_footer_requires_review_and_numeric_footer_is_kept():
     assert any("confirm this does not omit data" in warning for warning in proposal["warnings"])
     numeric = suggest_ftir_settings(raw.replace(b"END\noperator,synthetic", b"103,0.4"))
     assert numeric["point_count"] == 4 and numeric["settings"]["layout"]["footer_rows"] == 0
+
+
+@pytest.mark.parametrize("row", [b"1695.0 0.0600", b"1695.0\t0.0600", b'"1695.0","0.0600"', b"1695,0;0,0600"])
+def test_different_separator_boundary_row_is_never_proposed_as_footer(row):
+    # Claude CX-65 review P2-1: the CL-44 source ends on physical line 22.
+    raw = (FIX / "plain_header.csv").read_bytes().rstrip(b"\r\n") + b"\n" + row + b"\n"
+    with pytest.raises(FtirImportError, match=r"Numeric-looking.*physical line\(s\) 23"):
+        suggest_ftir_settings(raw)
+    with TestClient(app) as c:
+        r = c.post("/api/ftir/suggest", files={"file": ("synthetic.csv", raw)})
+        assert r.status_code == 422 and "23" in r.text
+
+
+def test_plain_export_comment_is_not_claimed_to_be_jcamp():
+    raw = b"## exported by synthetic\n" + (FIX / "plain_header.csv").read_bytes()
+    proposal = suggest_ftir_settings(raw)
+    assert proposal["settings"]["header_rows"] == 2 and proposal["point_count"] == 21

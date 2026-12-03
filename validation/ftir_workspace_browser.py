@@ -131,6 +131,12 @@ def main():
                     page.get_by_text("5 points ·",exact=False).wait_for()
                     assert page.get_by_role("button",name="Analyze selected band").is_disabled()
                     assert page.get_by_label("Target band lower (cm⁻¹)",exact=True).count()==0
+                # A changed separator at the final data row must not become footer.
+                page.get_by_label("Spectrum file").set_input_files({"name":"damaged.csv","mimeType":"text/csv",
+                    "buffer":b"axis,signal\n100,0.1\n101,0.2\n102.0 0.3\n"})
+                page.get_by_role("button",name="Suggest file settings").click()
+                page.get_by_role("alert").filter(has_text="physical line(s) 4").wait_for()
+                assert page.get_by_text("Proposed import",exact=False).count()==0
                 browser.close()
         finally:
             proc.terminate(); proc.wait(timeout=10)
