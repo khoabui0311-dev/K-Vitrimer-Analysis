@@ -85,6 +85,7 @@ def test_generic_suggestions_reuse_cl44_fixtures(name, encoding, delimiter, deci
 
 @pytest.mark.parametrize("raw", [
     b"axis;signal\n100;1\n101;2\n",  # both decimal marks fit; no guess
+    b"axis,signal\n100,1\n101,2\n",  # could be decimal-comma single-column data
     b"axis,signal\n100,0.1\n101,0.2\nEND\n102,0.3\n103,0.4\n",  # two blocks
     b"axis,signal\n99,bad\n100,0.1\n101,0.2\n",  # malformed first row
     b"axis,signal\n100,0.1\n101,0.2\n102,bad\n",  # malformed last row

@@ -592,6 +592,10 @@ def suggest_ftir_settings(raw: bytes) -> dict:
             footer = len(lines)-end
             if not MIN_POINTS <= end-first <= MAX_DATA_ROWS or first > MAX_HEADER_ROWS or footer > MAX_FOOTER_ROWS:
                 continue
+            # Without a decimal dot, comma-separated integer pairs could instead
+            # be decimal-comma single-column values. Require explicit settings.
+            if delimiter == "," and not any("." in line for line in lines[first:end]):
+                continue
             # A partial numeric row can be corrupt data or numeric metadata. Do
             # not decide for the user which to exclude, even at the block ends.
             outside = lines[:first] + lines[end:]
