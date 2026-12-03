@@ -284,3 +284,32 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
   .workspace-action{position:fixed;left:15px;right:15px;bottom:0;z-index:6;max-height:40dvh;overflow:auto;border:1px solid var(--studio-line);border-radius:7px 7px 0 0;box-shadow:0 -4px 16px #25465120}
   .studio-main:has(.thermal-studio){padding-bottom:calc(40dvh + 16px)}
 }
+
+.axis-properties{min-width:0;margin-bottom:12px}
+.axis-editor{border:1px solid var(--studio-line);border-radius:5px;margin:6px 0;padding:7px;min-width:0}
+.axis-editor .field{display:block;margin:7px 0}
+.axis-editor fieldset{border:0;padding:0;min-width:0}
+.axis-editor legend{font-size:12px;font-weight:600}
+.axis-trace{display:flex;align-items:flex-start;gap:7px;font-size:12px;margin:6px 0}
+.axis-trace input{flex-shrink:0;margin-top:2px}
+.axis-limits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.axis-properties button{white-space:normal;max-width:100%;font-size:12px}
+.axis-properties input,.axis-properties select{max-width:100%;min-width:0;width:100%;box-sizing:border-box}
+.axis-properties input[type=checkbox]{width:auto}
+.ftir-studio .ftir-ranges{display:block;margin:7px 0}.ftir-studio .ftir-range{padding:7px;margin:7px 0}
+.ftir-studio .ftir-range .controls{display:flex;flex-direction:column}.ftir-studio .ftir-range .field{min-width:0}
+.ftir-studio .workspace-explorer .controls{flex-direction:column}
+.ftir-studio>h2{font-size:20px;margin:4px 0}
+.studio-main:has(.ftir-studio)>.eyebrow,.studio-main:has(.ftir-studio)>.lead{display:none}
+.studio-main:has(.ftir-studio)>h1{font-size:20px;margin:12px 0 6px}
+.ftir-studio>h2{display:none}
+.ftir-studio>.hint{margin:4px 0 8px}
+.comparison-plot-workspace{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:12px}
+.comparison-plot-workspace>div,.comparison-plot-workspace>aside{min-width:0}
+.comparison-plot-workspace>aside{max-height:420px;overflow:auto;padding:10px;background:white;border:1px solid var(--studio-line);border-radius:6px}
+@media(max-width:759px){
+  .studio-main:has(.studio-workspace){padding-bottom:calc(40dvh + 16px)}
+  html:has(.studio-workspace){scroll-padding-bottom:calc(40dvh + 8px)}
+  .workspace-action .workspace-error{max-height:14dvh}
+  .comparison-plot-workspace{grid-template-columns:minmax(0,1fr)}
+}

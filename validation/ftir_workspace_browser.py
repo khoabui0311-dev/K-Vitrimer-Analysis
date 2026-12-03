@@ -55,8 +55,11 @@ def main():
                 with page.expect_download() as d:
                     page.get_by_role("button",name="Download exact result JSON").click()
                 assert d.value.suggested_filename=="vitrifit-ftir-band.json"
+                from validation.axis_controls_browser import ftir_axes
+                ftir_axes(page)
                 page.get_by_label("Relative tie tolerance",exact=False).fill("0.001")
                 assert page.get_by_text("Observed wavenumber:",exact=False).count()==0
+                page.get_by_text("Source spectrum",exact=True).click()
                 page.get_by_role("combobox",name="Encoding",exact=True).select_option("ascii")
                 assert page.get_by_role("button",name="Analyze selected band").count()==0
                 # CX-65 real controls: both byte orders and axis orientations,
@@ -123,6 +126,7 @@ def main():
                     page.get_by_label("Open saved FTIR session",exact=False).set_input_files({"name":"saved.json","mimeType":"application/json","buffer":saved})
                     page.get_by_text("Spectrum comparison (1/8)").wait_for()
                     page.get_by_role("button",name="Use trace_1 for analysis").click()
+                    page.get_by_text("Source spectrum",exact=True).click()
                     assert page.get_by_role("combobox",name="Encoding",exact=True).input_value()=="utf-16"
                     assert page.get_by_label("Target band lower (cm⁻¹)",exact=True).input_value()==""
                     # No wavelength conversion: preview remains available, controls do not.

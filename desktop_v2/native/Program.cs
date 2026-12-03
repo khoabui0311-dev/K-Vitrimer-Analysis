@@ -398,6 +398,15 @@ internal sealed class DesktopForm : Form
                 await click('Save analysis (new immutable record)');
                 await wait(()=>document.querySelector('.profile-analysis')?.textContent.includes('45.00 °C'));
                 if(document.querySelectorAll('.thermal-studio .js-plotly-plot').length!==1)throw Error('Duplicate thermal plots');
+                const field=async(label,value)=>{const el=await wait(()=>[...document.querySelectorAll('.axis-properties input')].find(e=>e.closest('label')?.textContent.startsWith(label)));Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,80));};
+                await select('Y1 range','manual');await field('Y1 minimum','100');await field('Y1 maximum','2000');
+                await select('Y2 scale','log');await click('Apply display settings');
+                await wait(()=>document.querySelector('.thermal-studio .js-plotly-plot')?._fullLayout.yaxis2.type==='log');
+                const plot=document.querySelector('.thermal-studio .js-plotly-plot');
+                if(plot.layout.yaxis.range[0]!==2||Math.abs(plot.layout.yaxis.range[1]-Math.log10(2000))>1e-12)throw Error('Display-unit logarithmic limits were not applied');
+                await select('Y1 display unit','GPa');await click('Apply display settings');
+                await wait(()=>plot.layout.yaxis.title.text.includes('GPa'));
+                if(!document.querySelector('.profile-analysis')?.textContent.includes('45.00 °C'))throw Error('Axis display changed scientific result');
                 return true;
             })()
             """);

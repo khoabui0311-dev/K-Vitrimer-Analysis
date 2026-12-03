@@ -1,9 +1,11 @@
 import {useMemo,useRef,useState} from "react";
-import Plot from "react-plotly.js";
+import StudioWorkspace from "./StudioWorkspace";
+import AxisProperties,{usePlotProperties} from "./AxisProperties";
+import ScientificPlot from "./ScientificPlot";
+import {initialPlotSettings,PlotDataset} from "./axisControls";
 import FtirWavenumberRange from "./FtirWavenumberRange";
 import {selectWavenumberWindow} from "./ftirWavenumberSelection";
 import type {Selection,Refusal} from "./ftirWavenumberSelection";
-import type {Data} from "plotly.js";
 import {api,errorMessage} from "./api";
 
 import {pinSpectrum,overlayCsv,safePlotLabel,moveSpectrum,overlayView,offsetOverlayCsv} from "./ftirComparison";
@@ -113,27 +115,28 @@ export default function FtirWorkspace(){
 
   const select=(name:keyof Omit<Settings,"layout">,label:string,values:string[])=><label className="field">{label}<select value={cfg[name]} disabled={busy} onChange={e=>change(name,e.target.value)}><option value="">Choose</option>{choices(values)}</select></label>;
   const display=(v:Exact)=>v.float===null?v.exact:`${v.float.toPrecision(7)} (exact: ${v.exact})`;
-  const traces:Data[]=preview?[{x:preview.axis,y:preview.signal,customdata:preview.physical_lines.map((line,i)=>[i,line]),type:"scattergl",mode:"lines",name:"Raw spectrum",hovertemplate:"%{x}, %{y}<br>Physical line %{customdata[1]}<extra></extra>"}]:[];
-  if(preview&&result){
-    const [a,b]=result.selection.anchors;
-    traces.push({x:[preview.axis[a],preview.axis[b]],y:[preview.signal[a],preview.signal[b]],type:"scatter",mode:"lines+markers",name:"Two-point baseline"});
-    const i=result.result.peak_row;traces.push({x:[preview.axis[i]],y:[preview.signal[i]],type:"scatter",mode:"markers",name:"Observed feature",marker:{size:10,color:"#c05b32"}});
+  const axisName=cfg.axis_unit==="cm-1"?"Wavenumber":"Wavelength",axisUnit=cfg.axis_unit==="cm-1"?"cm⁻¹":"µm";
+  const signalUnit=cfg.signal_type==="absorbance"?"AU":cfg.signal_type==="transmittance_percent"?"%":"fraction";
+  const dataset=(id:string,label:string,axis:readonly number[],signal:readonly number[],sourceRows:number[],physicalRows:number[],au=axisUnit,su=signalUnit):PlotDataset=>({id,label,sourceRows,physicalRows,
+    variables:[{id:"row",name:"Source row",unit:"row",values:sourceRows},{id:"axis",name:au==="cm⁻¹"?"Wavenumber":"Wavelength",unit:au,values:axis},
+      {id:"signal",name:su==="AU"?"Absorbance":"Transmittance",unit:su,values:signal}]});
+  const datasets:PlotDataset[]=preview?[dataset("measured","Raw spectrum",preview.axis,preview.signal,preview.axis.map((_,i)=>i),preview.physical_lines)]:[];
+  function annotation(id:string,label:string,indices:number[],mode:"lines+markers"|"markers"){
+    if(preview)datasets.push({...dataset(id,label,indices.map(i=>preview.axis[i]),indices.map(i=>preview.signal[i]),indices,indices.map(i=>preview.physical_lines[i])),mode});
   }
-  if(preview&&ratio){
-    for(const name of ["target","reference"] as const){
-      const [a,b]=ratio.selection[name].anchors,i=ratio.result[name].peak_row;
-      traces.push({x:[preview.axis[a],preview.axis[b]],y:[preview.signal[a],preview.signal[b]],type:"scatter",mode:"lines+markers",name:name+" baseline"});
-      traces.push({x:[preview.axis[i]],y:[preview.signal[i]],type:"scatter",mode:"markers",name:name+" peak",marker:{size:10}});
-    }
-  }
+  if(result){annotation("baseline","Two-point baseline",result.selection.anchors,"lines+markers");annotation("feature","Observed feature",[result.result.peak_row],"markers");}
+  if(ratio)for(const name of ["target","reference"] as const){annotation(name+"-baseline",name+" baseline",ratio.selection[name].anchors,"lines+markers");annotation(name+"-peak",name+" peak",[ratio.result[name].peak_row],"markers");}
+  const plot=usePlotProperties(datasets,initialPlotSettings("axis",["signal"],[],false,cfg.axis_unit==="cm-1"),preview?.source_token??"empty");
   let comparisonView:ReturnType<typeof overlayView>|null=null,viewError="";
   try{if(viewMode==="offset"&&!offsetStep.trim())throw Error("Enter a finite vertical offset step.");
     comparisonView=overlayView(pinned,viewMode==="offset"?Number(offsetStep):0);
   }catch(e){viewError=errorMessage(e);}
   const colors=["#1b528e","#c24e37","#238063","#8653a8","#c08518","#427d88","#676767","#a53d75"];
-  return <section className="panel"><h2>FTIR · Experimental band analysis</h2>
+  const comparisonDatasets:PlotDataset[]=(comparisonView??[]).map(({pin:p,signal},i)=>({...dataset(p.id,p.id+" · "+safePlotLabel(p.label),p.preview.axis,signal,p.preview.axis.map((_,i)=>i),p.preview.physical_lines,p.settings.axis_unit==="cm-1"?"cm⁻¹":"µm",p.settings.signal_type==="absorbance"?"AU":p.settings.signal_type==="transmittance_percent"?"%":"fraction"),color:colors[i]}));
+  const comparisonPlot=usePlotProperties(comparisonDatasets,initialPlotSettings("axis",["signal"],[],false,pinned[0]?.settings.axis_unit==="cm-1"),pinned.map(p=>p.id+":"+p.preview.source_token).join("|")+":"+viewMode);
+  return <section className="ftir-studio"><h2>FTIR · Experimental band analysis</h2>
     <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text or an explicitly mapped multi-column export. No automatic conversion or chemical assignment.</p>
-    <h3>1 · Import spectrum</h3>
+    <StudioWorkspace explorer={<details className="source-drawer" open={!preview}><summary>Source spectrum</summary>    <h3>1 · Import spectrum</h3>
     <label className="field">Spectrum file<input ref={rawInput} type="file" accept=".csv,.txt,.tsv,.dat,.dpt,.prn,.asc" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
     <button className="subtle" disabled={busy||!file} onClick={suggest}>Suggest file settings</button>
     {suggestion&&<div className="panel">
@@ -158,15 +161,8 @@ export default function FtirWorkspace(){
       <p className="hint">Count footer rows from the last nonblank line. Every data row must have the declared width. Only the selected axis and signal columns are read; other columns are not analyzed.</p>
     </div>}
     {file&&<p className="hint">Active source: {safePlotLabel(file.name)}</p>}
-    <button disabled={busy||!file} onClick={load}>Confirm units & preview</button>
-    {error&&<p className="warning" role="alert">{error}</p>}
-    {preview&&<>
-      <h3>2 · Review measured spectrum</h3>
-      <button className="subtle" disabled={busy} onClick={pin}>Pin spectrum for comparison</button>
-      <p className="hint">{preview.point_count} points · {preview.axis_orientation} file order · SHA-256 {preview.raw_sha256}</p>
-      {preview.import_warnings.map((w,i)=><p className="warning" key={i}>{w}</p>)}
-      <Plot data={traces} layout={{autosize:true,height:420,margin:{l:66,r:25,t:25,b:55},xaxis:{title:{text:cfg.axis_unit==="cm-1"?"Wavenumber (cm⁻¹)":"Wavelength (µm)"},autorange:cfg.axis_unit==="cm-1"?"reversed":true},yaxis:{title:{text:cfg.signal_type}},showlegend:true}} useResizeHandler style={{width:"100%"}}/>
-      {cfg.axis_unit==="cm-1"&&<>
+</details>}
+      properties={<>{preview?<><button className="subtle" disabled={busy} onClick={pin}>Pin spectrum for comparison</button><AxisProperties controller={plot} datasets={datasets}/><details className="ftir-band-properties" open><summary>Band analysis</summary>      {cfg.axis_unit==="cm-1"&&<>
       <h3>3 · Choose band in cm⁻¹</h3>
       <p className="hint">Enter lower and upper wavenumbers in either order. Bounds select the nearest measured points; midpoint ties select inward. Anchors must bracket the band. The original spectrum is unchanged.</p>
       <div className="ftir-ranges">{(["anchors","band"] as const).map((kind,i)=><FtirWavenumberRange key={kind}
@@ -174,7 +170,6 @@ export default function FtirWorkspace(){
         lines={preview.physical_lines} busy={busy} onChange={(bound,value)=>{setRows(r=>r.map((v,j)=>j===i*2+bound?value:v));setResult(null);setRatio(null);}}/>)}</div>
       <label className="field">Relative tie tolerance (0 to &lt;1)<input value={tolerance} disabled={busy} placeholder="e.g. 0.001" onChange={e=>{setTolerance(e.target.value);setResult(null);setRatio(null);}}/></label>
       </>}
-      <button disabled={busy||cfg.axis_unit!=="cm-1"} onClick={analyze}>Analyze selected band</button>
       {cfg.axis_unit!=="cm-1"&&<p className="warning">Band analysis requires wavenumber units; no wavelength conversion is performed.</p>}
       {cfg.axis_unit==="cm-1"&&cfg.signal_type==="absorbance"&&<div className="panel">
         <h3>Internal reference band ratio</h3>
@@ -186,7 +181,12 @@ export default function FtirWorkspace(){
           <label className="field">Ratio quantity<select value={quantity} disabled={busy} onChange={e=>{setQuantity(e.target.value);setRatio(null);}}><option value="">Choose</option><option value="height">Baseline-corrected height</option><option value="area">Signed band area</option></select></label></div>
         <button disabled={busy} onClick={analyzeRatio}>Calculate target/reference ratio</button>
       </div>}
-    </>}
+</details></>:<p className="hint">Choose a source and confirm its units before analysis.</p>}</>}
+      actions={<>{busy&&<p role="status">Working…</p>}{error&&<p className="warning workspace-error" role="alert">{error}</p>}
+        {preview?<button className="primary" disabled={busy||cfg.axis_unit!=="cm-1"} onClick={analyze}>Analyze selected band</button>:
+          <button className="primary" disabled={busy||!file} onClick={load}>Confirm units & preview</button>}</>}>
+      {preview?<><h3>2 · Review measured spectrum</h3>
+        <ScientificPlot controller={plot} filename="vitrifit-ftir-spectrum"/>
     {result&&<><h3>Selected band · {result.result.feature}</h3>
       <p>Observed wavenumber: {display(result.result.peak_wavenumber_cm_inv)} cm⁻¹ · physical line {result.result.row_labels.peak}</p>
       <p>Baseline-corrected height: {display(result.result.peak_height)}</p>
@@ -199,6 +199,11 @@ export default function FtirWorkspace(){
       {(["target","reference"] as const).map(name=><tr key={name}><td>{name}</td><td>{display(ratio.result[name].peak_wavenumber_cm_inv)}</td><td>{display(ratio.result[name].peak_height)}</td><td>{display(ratio.result[name].signed_area)}</td><td>{ratio.physical_lines[name].peak}</td></tr>)}</tbody></table>
       {[...ratio.result.warnings,...ratio.result.caveats].map((v,i)=><p key={i} className="hint">{v}</p>)}
       <button className="subtle" onClick={()=>downloadBlob(JSON.stringify(ratio,null,2),"vitrifit-ftir-ratio.json","application/json")}>Download exact ratio JSON</button></>}
+        <p className="hint">{preview.point_count} points · {preview.axis_orientation} file order</p>
+        <details><summary>Spectrum provenance</summary><p className="hint">SHA-256 {preview.raw_sha256}</p></details>
+        {preview.import_warnings.map((w,i)=><p className="warning" key={i}>{w}</p>)}
+</>:<p className="workspace-empty">Import a spectrum to inspect its measured values. Axis settings only affect the display.</p>}
+    </StudioWorkspace>
     <div className="panel"><h3>Spectrum comparison ({pinned.length}/8)</h3>
       <p className="hint">Load a spectrum with its own settings, then pin it. Pinned raw traces stay in this session when loading a different file. Only identical declared axis and signal units are allowed. Compare unshifted spectra or add an explicit vertical offset for a publication figure. No resampling, normalization or baseline subtraction. Band analysis always uses unshifted source values.</p>
       <p className="hint">Session files contain original research data. Store them privately. Opening a session replaces pinned traces only after all sources are verified; it restores labels and order, not display offsets or analysis results, and does not write to the library.</p>
@@ -215,7 +220,7 @@ export default function FtirWorkspace(){
           <td title={p.preview.raw_sha256}><input aria-label={"Label "+p.id} maxLength={100} disabled={busy} value={p.label} onChange={e=>{const label=e.target.value? safePlotLabel(e.target.value):"";setPinned(a=>a.map(x=>x.id===p.id?{...x,label}:x));}} onBlur={()=>setPinned(a=>a.map(x=>x.id===p.id?{...x,label:safePlotLabel(x.label)}:x))}/></td>
           <td>{p.preview.point_count}</td><td title={comparisonView?String(comparisonView[i].offset):undefined}>{comparisonView?Number(comparisonView[i].offset.toPrecision(8)):"—"}</td><td><button disabled={busy||i===0} className="subtle" aria-label={"Move "+p.id+" up"} onClick={()=>setPinned(a=>moveSpectrum(a,p.id,-1))}>↑</button> <button disabled={busy||i===pinned.length-1} className="subtle" aria-label={"Move "+p.id+" down"} onClick={()=>setPinned(a=>moveSpectrum(a,p.id,1))}>↓</button> <button disabled={busy} className="subtle" onClick={()=>setPinned(a=>a.filter(x=>x.id!==p.id))}>Remove {p.id}</button> <button disabled={busy} className="subtle" onClick={()=>reopen(p)}>Use {p.id} for analysis</button></td></tr>)}</tbody></table>
         {viewError&&<p className="warning" role="alert">{viewError}</p>}
-        {comparisonView&&<><Plot data={comparisonView.map(({pin:p,signal,offset},i)=>({x:p.preview.axis,y:signal,customdata:p.preview.signal.map((raw,j)=>[raw,p.preview.physical_lines[j],offset]),hovertemplate:"Axis %{x}<br>Unshifted %{customdata[0]}<br>Display %{y}<br>Offset %{customdata[2]}<br>Physical line %{customdata[1]}<extra></extra>",type:"scatter",mode:"lines",name:p.id+" · "+safePlotLabel(p.label),line:{width:2,color:colors[i]}}))} layout={{autosize:true,height:500,paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{family:"Arial",size:14,color:"#111"},margin:{l:80,r:25,t:25,b:70},xaxis:{title:{text:pinned[0].settings.axis_unit==="cm-1"?"Wavenumber (cm⁻¹)":"Wavelength (µm)"},autorange:pinned[0].settings.axis_unit==="cm-1"?"reversed":true,showline:true,linecolor:"#111",mirror:true},yaxis:{title:{text:pinned[0].settings.signal_type+(viewMode==="offset"?" + display offset":"")},showline:true,linecolor:"#111",mirror:true},showlegend:true}} config={{displaylogo:false,toImageButtonOptions:{format:"svg",filename:"vitrifit-ftir-"+viewMode,width:1200,height:800,scale:1}}} useResizeHandler style={{width:"100%"}}/>
+        {comparisonView&&<><div className="comparison-plot-workspace"><div><ScientificPlot controller={comparisonPlot} filename={"vitrifit-ftir-"+viewMode}/></div><aside aria-label="Comparison Properties"><AxisProperties controller={comparisonPlot} datasets={comparisonDatasets}/></aside></div>
         <button className="subtle" onClick={()=>downloadBlob(offsetOverlayCsv(comparisonView),"vitrifit-ftir-figure-points.csv","text/csv")}>Export figure points CSV</button>{" "}
         <button className="subtle" onClick={()=>downloadBlob(JSON.stringify({schema:"ftir-figure-display-v1",view_mode:viewMode,offset_step:viewMode==="offset"?Number(offsetStep):0,traces:comparisonView.map(({pin:p,offset},i)=>({id:p.id,label:safePlotLabel(p.label),color:colors[i],vertical_offset:offset,settings:p.settings,raw_sha256:p.preview.raw_sha256,source_token:p.preview.source_token,point_count:p.preview.point_count,axis_orientation:p.preview.axis_orientation,import_warnings:p.preview.import_warnings}))},null,2),"vitrifit-ftir-figure-provenance.json","application/json")}>Export figure provenance JSON</button></>}
         {" "}<button className="subtle" onClick={()=>downloadBlob(overlayCsv(pinned),"vitrifit-ftir-overlay-display.csv","text/csv")}>Export unshifted points CSV</button>

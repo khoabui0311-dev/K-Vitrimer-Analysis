@@ -104,11 +104,14 @@ def main():
                 ws.get_by_role("button", name="Store file and plot").click()
                 ws.get_by_role("button", name="Segment 1: heating", exact=False).click()
                 viewport_check("after-raw-plot")
+                from validation.axis_controls_browser import thermal_raw_axes, thermal_saved_axes
+                thermal_raw_axes(page, ws)
                 ws.get_by_role("button", name="Save analysis (new immutable record)").click()
                 ws.get_by_role("heading", name="Analysis · heating rows", exact=False).wait_for()
                 assert "70.00 °C" in ws.inner_text()
                 assert ws.locator(".js-plotly-plot").count() == 1, "duplicate plots"
                 viewport_check("after-results")
+                thermal_saved_axes(page, ws)
                 with page.expect_download() as downloaded:
                     ws.get_by_role("button", name="Export saved observations CSV").click()
                 with downloaded.value.path().open(encoding="utf-8", newline="") as handle:

@@ -1,10 +1,12 @@
 import {useEffect,useRef,useState} from "react";
 import StudioWorkspace from "./StudioWorkspace";
-import Plot from "react-plotly.js";
+import AxisProperties,{usePlotProperties} from "./AxisProperties";
+import ScientificPlot from "./ScientificPlot";
+import {initialPlotSettings,selectedSourceRows,PlotDataset} from "./axisControls";
 import {errorMessage} from "./api";
 import {thermalRequest} from "./thermalRoutes";
 import {thermalSavedCsv} from "./thermalExport";
-import {DMA_UNITS,DmaUnit,DmaScale,modulusDisplay} from "./dmaFigure";
+
 import {SourceConfig,Window,Parent,Verdict,isStale,isPendingSource,reusableUpload,verdictFor,configFromRecord,keepParent,saveBody} from "./thermalBinding";
 
 type Block={first_line:number;last_line:number;n_rows:number;column_count:number;header_cells:string[];header_unit_text:(string|null)[];role_suggestions:Record<string,number|null>;compare_only_columns:number[];issues:number[];columns:{first:number;last:number;min:number;max:number;direction:string}[]};
@@ -58,7 +60,6 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   // The trace and the source it was parsed with are set together, only after a successful load.
   const [trace,setTrace]=useState<Trace|null>(null);
   const [bound,setBound]=useState<SourceConfig|null>(null);
-  const [xAxis,setXAxis]=useState<"row"|"temperature">("temperature");
   const [pick,setPick]=useState<Pick>("window");
   const [window_,setWindow]=useState<Window|null>(null);
   const [glassy,setGlassy]=useState<Rows|null>(null);
@@ -72,9 +73,6 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const [verdict,setVerdict]=useState<Verdict|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
-  const [figureUnit,setFigureUnit]=useState<DmaUnit>("Pa");
-  const [figureScale,setFigureScale]=useState<DmaScale>("log");
-  const [showLoss,setShowLoss]=useState(true);
   const columns=():Record<string,string>=>dma?{temperature_c:cols.temperature_c,storage_modulus:cols.a,loss_modulus:cols.b}
     :{temperature_c:cols.temperature_c,heat_flow:cols.a};
   const form=(file_id:string):SourceConfig=>({file_id,columns:columns(),reversal_threshold_c:threshold,
@@ -102,8 +100,6 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     return()=>{live=false;};},[measurementId]);
   function showRecord(record:Saved|null){
     setActive(record);setVerdict(null);
-    // Display default only: the figure starts in the record's declared source unit (saved values stay in Pa).
-    const u=record?.config?.modulus_unit;if(u&&u in DMA_UNITS)setFigureUnit(u as DmaUnit);
   }
   function invalidate(){
     setTrace(null);setBound(null);setSelection(null);setWindow(null);setGlassy(null);setTransition(null);
@@ -188,9 +184,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     await run(async()=>{await load(form(bound.file_id));});
   }
   function onSelected(event:any){
-    const rows:number[]=(event?.points||[]).map((p:any)=>p.pointIndex).filter((v:any)=>Number.isInteger(v));
-    if(rows.length<2){setSelection(null);return;}
-    setSelection({row_start:Math.min(...rows),row_end:Math.max(...rows)});
+    setSelection(selectedSourceRows(event?.points||[]));
   }
   function applySelection(){
     if(!selection||!trace)return;
@@ -240,18 +234,27 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       setConfirmed("");setUseOnset(!!w2);setParent({id:record.analysis_id,file_id:record.file_id});showRecord(record);
     });
   }
-  const t=trace?.trace.temperature_c||[];
-  const rows=trace?t.map((_,i)=>i):[];
-  const xs=xAxis==="row"?rows:t;
+  const r=active?.results;
+  const values=r??trace?.trace;
+  const rowIds:number[]=r?.row_index??(values?.temperature_c??[]).map((_:number,i:number)=>i);
+  const datasets:PlotDataset[]=values?[{id:active?.analysis_id??trace!.file_id,label:technique,
+    sourceRows:rowIds,physicalRows:r?.csv_line??trace?.csv_line,mode:active?"lines":"markers",
+    variables:[{id:"row",name:"Source row",unit:"row",values:rowIds},
+      {id:"temperature",name:"Temperature",unit:"°C",values:values.temperature_c},
+      ...(dma?[{id:"storage",name:"E′",unit:active?"Pa":bound?.modulus_unit??"",values:values.storage_modulus_pa??values.storage_modulus},
+        {id:"loss",name:"E″",unit:active?"Pa":bound?.modulus_unit??"",values:values.loss_modulus_pa??values.loss_modulus},
+        ...(active?[{id:"tan",name:"tan δ",unit:"dimensionless",values:values.tan_delta}]:[])]:
+        [{id:"heat",name:"Heat flow",unit:active?values.heat_flow_unit:bound?.heat_flow_unit??"",values:values.heat_flow}])]}]:[];
+  const displayDefaults=initialPlotSettings("temperature",dma?["storage","loss"]:["heat"],dma&&active?["tan"]:[],dma);
+  if(dma&&active)displayDefaults.y1.unit=active.config.modulus_unit;
+  const plot=usePlotProperties(datasets,displayDefaults,active?.analysis_id??trace?.source_sha256??"empty");
   const shapes:any[]=[];
-  const band=(r:Rows|null,color:string)=>{if(r&&trace)shapes.push({type:"rect",xref:"x",yref:"paper",y0:0,y1:1,
-    x0:xAxis==="row"?r.row_start:Math.min(t[r.row_start],t[r.row_end]),
-    x1:xAxis==="row"?r.row_end:Math.max(t[r.row_start],t[r.row_end]),fillcolor:color,opacity:.18,line:{width:0}});};
+  const band=(window:Rows|null,color:string)=>{
+    if(!window||!trace||active)return;
+    const xs=plot.view.data[0]?.x.slice(window.row_start,window.row_end+1).filter((n:unknown)=>typeof n==="number"&&Number.isFinite(n))??[];
+    if(xs.length)shapes.push({type:"rect",xref:"x",yref:"paper",y0:0,y1:1,x0:Math.min(...xs),x1:Math.max(...xs),fillcolor:color,opacity:.18,line:{width:0}});
+  };
   band(window_,"#2f7dd1");band(glassy,"#2e9e5b");band(transition,"#d9822b");
-  const series:any[]=!trace?[]:dma
-    ?[{x:xs,y:trace.trace.storage_modulus,name:"E′ (raw column)",type:"scattergl",mode:"markers",marker:{size:3}},
-      {x:xs,y:trace.trace.loss_modulus,name:"E″ (raw column)",type:"scattergl",mode:"markers",marker:{size:3}}]
-    :[{x:xs,y:trace.trace.heat_flow,name:"Heat flow (raw column)",type:"scattergl",mode:"markers",marker:{size:3}}];
   function downloadSavedCsv(){
     if(!active)return;
     try{
@@ -270,10 +273,6 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     {guided&&table?<select value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}>
       <option value="">Choose column</option>{Array.from({length:table.column_count},(_,i)=><option key={i} value={String(i+1)}>Column {i+1}{selectedBlock?.header_cells[i]?" · "+selectedBlock.header_cells[i]:columnExample(i)?" · "+columnExample(i):""}</option>)}
     </select>:<input value={cols[key]} disabled={busy} onChange={e=>setCols({...cols,[key]:e.target.value})}/>}</label>;
-  const r=active?.results;
-  const storageFigure=dma&&r?modulusDisplay(r.storage_modulus_pa,figureUnit,figureScale):null;
-  const lossFigure=dma&&r?modulusDisplay(r.loss_modulus_pa,figureUnit,figureScale):null;
-  const hiddenFigure=(storageFigure?.hidden??0)+(showLoss?(lossFigure?.hidden??0):0);
   async function chooseBlock(block:Block){
     setFirst(String(block.first_line));setLast(String(block.last_line));setConfirmed("");setIssuesConfirmed("");
     const roles=block.role_suggestions;
@@ -319,17 +318,9 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       {history.map(h=><div key={h.analysis_id} className="controls">
         <button className="subtle" disabled={busy} onClick={()=>showRecord(h)}>{h.label||h.analysis_id.slice(0,8)} · {h.config.window.direction} {h.config.window.row_start}–{h.config.window.row_end}{h.parent_id?" · revision":""}</button></div>)}</details>}
 
-    </details>} properties={active?<>
+    </details>} properties={<>{datasets.length>0&&<AxisProperties controller={plot} datasets={datasets}/>} {active?<>
       <h3>Saved analysis</h3><p className="hint">{technique} · {active.config.window.direction} · physical rows {active.results.window.csv_line_first}–{active.results.window.csv_line_last}</p>
       <p className="ok-text">Immutable result · original source retained</p>
-      {dma?<>        <div className="controls">
-          <label className="field">Figure modulus unit<select value={figureUnit} onChange={e=>setFigureUnit(e.target.value as DmaUnit)}>
-            {Object.keys(DMA_UNITS).map(u=><option key={u}>{u}</option>)}</select></label>
-          <label className="field">Modulus axis<select value={figureScale} onChange={e=>setFigureScale(e.target.value as DmaScale)}>
-            <option value="log">Logarithmic</option><option value="linear">Linear</option></select></label>
-          <label className="figure-check"><input type="checkbox" checked={showLoss} onChange={e=>setShowLoss(e.target.checked)}/>Show E″</label>
-        </div>
-</>:<p className="hint">Heat flow: {active.config.heat_flow_unit}</p>}
       <p className="hint">Display changes never modify saved values or CSV exports.</p>
       <button className="subtle" disabled={busy} onClick={verify}>Verify against original file</button>
       <button className="subtle" disabled={busy} onClick={()=>reanalyzeFrom(active)}>Start a revision from this record</button>
@@ -351,8 +342,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
         disabled={s.direction!=="heating"&&s.direction!=="cooling"}
         onClick={()=>useSegment(s)}>Segment {s.segment_index+1}: {s.direction}, rows {s.row_start}–{s.row_end} ({s.temperature_start_c.toFixed(1)}→{s.temperature_end_c.toFixed(1)} °C)</button>)}</div>
       <div className="controls">
-        <label className="field">Plot x-axis<select value={xAxis} onChange={e=>setXAxis(e.target.value as "row"|"temperature")}>
-          <option value="row">Row index</option><option value="temperature">Temperature</option></select></label>
+
         <label className="field">Box-select sets<select value={pick} onChange={e=>setPick(e.target.value as Pick)}>
           <option value="window">Analysis window</option>
           <option value="glassy">{dma?"Glassy baseline (onset)":"Pre-transition baseline (Tg midpoint)"}</option><option value="transition">{dma?"Transition tangent (onset)":"Post-transition baseline (Tg midpoint)"}</option></select></label>
@@ -372,7 +362,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       </div>
 </details></>}
       {trace&&stale&&<p className="warning" role="status">Source settings or selected file differ from the plot. Replot and re-confirm the analysis window before saving.</p>}
-    </>} actions={<>
+    </>}</>} actions={<>
       {busy&&<p className="loading" role="status">Working…</p>}
       {error&&<p className="warning workspace-error" role="alert">{error}</p>}
       {active&&<button className="primary" disabled={busy} onClick={downloadSavedCsv}>Export saved observations CSV</button>}
@@ -411,28 +401,12 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       {table?.warnings?.map((warning,i)=><p key={i} className="warning">{warning}</p>)}
       </details>
       {trace?.tan_delta_comparison&&<p className="hint">Source tan δ comparison only: {trace.tan_delta_comparison.warning??`maximum |source − E″/E′| = ${trace.tan_delta_comparison.max_absolute_difference?.toPrecision(6)} at physical row ${trace.tan_delta_comparison.physical_row}`}. Analysis always derives E″/E′.</p>}
-      {trace&&<><h3>Raw preview · not yet analysed</h3>      <Plot data={series} layout={{autosize:true,dragmode:"select",selectdirection:"h",shapes,
-        margin:{l:65,r:20,t:40,b:45},legend:{orientation:"h",y:1.2,x:0},
-        xaxis:{title:{text:xAxis==="row"?"Row index (0-based data rows)":"Temperature (°C)"}},
-        yaxis:{title:{text:dma?"Raw modulus ("+(bound?.modulus_unit??modulusUnit)+")":"Heat flow ("+(bound?.heat_flow_unit??heatUnit)+")"},type:dma?"log":"linear"}} as any}
-        onSelected={onSelected} onDeselect={()=>setSelection(null)}
-        useResizeHandler style={{width:"100%",height:"clamp(210px, 32vh, 300px)"}} config={{responsive:true,displaylogo:false}}/>
-      <p className="hint">Blue = analysis window{dma?", green = glassy baseline, orange = transition tangent":", green = pre-transition baseline, orange = post-transition baseline"}. Raw columns are plotted exactly as stored; unit conversion happens only in the saved analysis.</p>
+      {trace&&<><h3>Raw preview · not yet analysed</h3><ScientificPlot controller={plot} filename="vitrifit-thermal-preview" onSelected={onSelected} shapes={shapes}/>
+      <p className="hint">Blue = analysis window; green/orange = baseline windows. Shading spans displayed X values and may overlap other source rows. Box selection uses source row IDs; a contiguous row interval is confirmed in Properties. Display changes never change the selected rows.</p>
 </>}
       </>}
     {active&&r&&<div className="profile-analysis">
-{dma?(        <Plot data={[{x:r.temperature_c,y:storageFigure?.y,name:"E′",type:"scatter",mode:"lines",connectgaps:false,line:{color:"#1766a7",width:2.5}},
-          ...(showLoss?[{x:r.temperature_c,y:lossFigure?.y,name:"E″",type:"scatter",mode:"lines",connectgaps:false,line:{color:"#387c74",dash:"dot",width:2}}]:[]),
-          {x:r.temperature_c,y:r.tan_delta,name:"tan δ",type:"scatter",mode:"lines",yaxis:"y2",line:{color:"#a44824",dash:"dash",width:2.5}}] as any}
-          layout={{autosize:true,margin:{l:65,r:65,t:40,b:45},legend:{orientation:"h",y:1.2,x:0},
-            paper_bgcolor:"#fff",plot_bgcolor:"#fff",font:{family:"Arial",size:12,color:"#111"},
-            xaxis:{title:{text:"Temperature (°C)"},showline:true,linecolor:"#111",ticks:"outside"},
-            yaxis:{title:{text:"Modulus ("+figureUnit+")"},type:figureScale,showline:true,linecolor:"#1766a7",ticks:"outside"},
-            yaxis2:{title:{text:"tan δ"},overlaying:"y",side:"right",type:"linear",showgrid:false,showline:true,linecolor:"#a44824",ticks:"outside"}} as any}
-          useResizeHandler style={{width:"100%",height:"clamp(210px, 32vh, 300px)"}} config={{responsive:true,displaylogo:false,toImageButtonOptions:{format:"svg",filename:"vitrifit-dma-"+active.analysis_id,width:1200,height:800,scale:1}}}/>):(        <Plot data={[{x:r.temperature_c,y:r.heat_flow,name:"Heat flow",type:"scatter",mode:"lines"}] as any}
-          layout={{autosize:true,margin:{l:75,r:20,t:20,b:65},xaxis:{title:{text:"Temperature (°C)"}},
-            yaxis:{title:{text:"Heat flow ("+r.heat_flow_unit+")"}}} as any}
-          useResizeHandler style={{width:"100%",height:"clamp(210px, 32vh, 300px)"}} config={{responsive:true,displaylogo:false,toImageButtonOptions:{format:"svg",filename:"vitrifit-dsc-"+active.analysis_id,width:1200,height:800,scale:1}}}/>)}
+<ScientificPlot controller={plot} filename={"vitrifit-"+technique.toLowerCase()+"-"+active.analysis_id}/>
 
       <h3>{active.label||"Analysis"} · {r.window.direction} rows {r.window.row_start}–{r.window.row_end} ({r.window.n_points} points, CSV lines {r.window.csv_line_first}–{r.window.csv_line_last})</h3>
       <details><summary>Record and source provenance</summary><p className="hint">Record <code>{active.analysis_id}</code>{active.parent_id&&<> · revises <code>{active.parent_id}</code></>} · file SHA-256 <code>{active.source_sha256}</code></p></details>
@@ -444,8 +418,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
           R² {num((r.storage_modulus_onset as Onset).glassy.r_squared,4)} / {num((r.storage_modulus_onset as Onset).transition.r_squared,4)}</p>}
         {r.storage_modulus_onset&&!(r.storage_modulus_onset as Onset).valid&&<p className="warning">No onset reported: {(r.storage_modulus_onset as Onset).reason}</p>}
         {r.storage_modulus_onset&&<p className="hint">{(r.storage_modulus_onset as Onset).caveat}</p>}
-        <p className="hint">Display settings only. E′ and E″ use the left axis; tan δ is dimensionless on the right. Use the figure toolbar to download SVG. The saved analysis and peak results are unchanged.</p>
-        {hiddenFigure>0&&<p className="warning">{hiddenFigure} modulus value(s) cannot be displayed in this unit/scale and appear as gaps; saved points are unchanged. Use linear to show zero; use Pa if display conversion underflows.</p>}
+        <p className="hint">Display settings and SVG follow Axis Properties. Saved analysis, peak results and CSV values are unchanged.</p>
 
       </>:<>
         <p className="muted">Largest |dQ/dT| in this window at {num(r.max_abs_heat_flow_slope.temperature_c)} °C (row {r.max_abs_heat_flow_slope.row_index}) — not a Tg.

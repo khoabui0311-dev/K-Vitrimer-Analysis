@@ -1,0 +1,86 @@
+name: VitriFit 2 native compatibility
+# Owner-approved development acceptance; this does not build or validate an installer.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-compatibility:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
+          python -m pip install --only-binary=:all: -r requirements-build.txt -r requirements-v2.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+          python -m pip check
+      - name: Check clean-PATH environment logic
+        run: python -m unittest desktop_v2.test_smoke_environment desktop_v2.test_desktop_host desktop_v2.test_native_smoke
+      - name: Build React interface
+        working-directory: vitrifit2/web
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Web build failed' }
+          npm run test:ftir
+          if ($LASTEXITCODE -ne 0) { throw 'FTIR helper tests failed' }
+      - name: Build standalone bundle
+        run: |
+          python -m PyInstaller --noconfirm desktop_v2/VitriFit2.spec
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+          python -m pip freeze | Set-Content dist/dependencies.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency manifest failed' }
+          Copy-Item vitrifit2/web/package-lock.json dist/web-package-lock.json
+          if ((Get-FileHash vitrifit2/web/package-lock.json).Hash -ne (Get-FileHash dist/web-package-lock.json).Hash) { throw 'Web lock copy mismatch' }
+          git rev-parse HEAD | Set-Content dist/source-commit.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Source manifest failed' }
+      - name: Build native Windows WebView2 host
+        run: |
+          dotnet publish desktop_v2/native/VitriFit2Desktop.csproj -c Release -r win-x64 --self-contained true -o dist/VitriFit2/desktop
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          if (-not (Test-Path 'dist/VitriFit2/desktop/VitriFit2Desktop.exe')) { throw 'Native executable missing' }
+          dotnet list desktop_v2/native/VitriFit2Desktop.csproj package --include-transitive | Set-Content dist/native-dependencies.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Native dependency manifest failed' }
+          dotnet --info | Add-Content dist/native-dependencies.txt
+          # Include redistribution notices furnished by the pinned SDK package.
+          $cache = $env:NUGET_PACKAGES
+          if (-not $cache) { $cache = Join-Path $env:USERPROFILE '.nuget/packages' }
+          $pkg = Join-Path $cache 'microsoft.web.webview2/1.0.4258.31'
+          if (-not (Test-Path $pkg)) { throw 'Pinned WebView2 SDK package not found' }
+          $notices = Join-Path 'dist/VitriFit2/desktop' 'WebView2-SDK-notices'
+          New-Item -ItemType Directory -Force $notices | Out-Null
+          Get-ChildItem $pkg -File | Where-Object { $_.Name -match 'license|notice|eula|\.nuspec$' } | Copy-Item -Destination $notices
+      - name: Test bundled HTTP server without Python on child PATH
+        run: python desktop_v2/smoke.py --report dist/portable-smoke.json -- (Resolve-Path dist/VitriFit2/VitriFit2.exe)
+      - name: Test portable native WebView2 window and local backend lifecycle
+        run: python -m desktop_v2.native_smoke --report dist/native-portable-smoke.json (Resolve-Path dist/VitriFit2/desktop/VitriFit2Desktop.exe)
+      - name: Preserve exact-head native compatibility evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VitriFit2-Native-Compatibility
+          if-no-files-found: error
+          path: |
+            dist/portable-smoke.json
+            dist/native-portable-smoke.json
+            dist/dependencies.txt
+            dist/native-dependencies.txt
+            dist/web-package-lock.json
+            dist/source-commit.txt

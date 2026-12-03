@@ -38,7 +38,7 @@ def test_j_js_axis_contract():
     node = shutil.which("node")
     if not node or not _node_supports_strip_types(node):
         pytest.skip("Node >= 22.6 required for --experimental-strip-types")
-    r = subprocess.run([node, "--experimental-strip-types", "--no-warnings", "--test", str(JS)],
+    r = subprocess.run([node, "--experimental-strip-types", "--no-warnings", "--test", "--test-reporter=tap", str(JS)],
                        capture_output=True, text=True, cwd=ROOT, timeout=120)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
     assert "# fail 0" in r.stdout

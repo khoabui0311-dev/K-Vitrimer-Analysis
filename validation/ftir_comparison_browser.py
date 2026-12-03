@@ -39,7 +39,11 @@ def main():
                 browser=p.chromium.launch(**opts)
                 page=browser.new_page(viewport={"width":1440,"height":1000},accept_downloads=True)
                 page.goto(base);page.get_by_role("button",name="IR / FTIR",exact=True).click()
-                def choose(label,value): page.get_by_role("combobox",name=label,exact=True).select_option(value)
+                def choose(label,value):
+                    if label in ("Encoding","Delimiter","Decimal mark","Axis unit","Signal"):
+                        drawer=page.locator(".source-drawer")
+                        if drawer.count() and drawer.get_attribute("open") is None: drawer.locator("summary").first.click()
+                    page.get_by_role("combobox",name=label,exact=True).select_option(value)
                 def load(name,scale):
                     page.get_by_label("Spectrum file").set_input_files({"name":name,"mimeType":"text/csv","buffer":spectrum(scale)})
                     page.get_by_role("button",name="Confirm units & preview").click()

@@ -181,15 +181,17 @@ def main():
                 assert ws().get_by_text("Source settings", exact=False).count()==0
                 save_heating("CSV lines 5–105")
                 # The default reflects the declared source unit. Exercise a genuine change.
-                unit=ws().get_by_role("combobox",name="Figure modulus unit")
+                ws().locator(".axis-editor").nth(1).locator("summary").click()
+                unit=ws().get_by_role("combobox",name="Y1 display unit")
                 assert unit.input_value()=="MPa"
                 with page.expect_download() as downloaded:
                     ws().get_by_role("button",name="Export saved observations CSV").click()
                 original_csv=downloaded.value.path().read_bytes()
                 unit.select_option("GPa")
                 assert unit.input_value()=="GPa"
-                ws().get_by_role("combobox",name="Modulus axis").select_option("linear")
-                ws().get_by_role("checkbox",name="Show E″").uncheck()
+                ws().get_by_role("combobox",name="Y1 scale").select_option("linear")
+                ws().get_by_role("checkbox",name="Y1 E″").uncheck()
+                ws().get_by_role("button",name="Apply display settings").click()
                 with page.expect_download() as downloaded:
                     ws().get_by_role("button",name="Export saved observations CSV").click()
                 assert downloaded.value.path().read_bytes()==original_csv
@@ -250,6 +252,8 @@ def main():
                 assert exported[-1]["source_physical_row_1based"]=="103"
                 assert all(row["heat_flow_unit"]=="mW" for row in exported)
                 # Confirm the saved DSC figure's toolbar downloads actual SVG.
+                from validation.axis_controls_browser import dsc_axes
+                dsc_axes(page, ws())
                 saved_plot=ws().locator(".profile-analysis .js-plotly-plot")
                 saved_plot.hover()
                 with page.expect_download() as downloaded:
