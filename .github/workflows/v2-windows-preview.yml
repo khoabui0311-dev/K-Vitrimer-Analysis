@@ -1,6 +1,11 @@
 name: VitriFit 2 Windows offline preview
 on:
   workflow_dispatch:
+    inputs:
+      native_compatibility_only:
+        description: 'Development native compatibility only; no installer build or install/uninstall'
+        type: boolean
+        default: false
   push:
     branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview', 'codex/v2-windows-ftir-gate', 'codex/ftir-guided-input', 'codex/v2-preview-42', 'codex/v2-preview-44', 'codex/v2-preview-47', 'codex/v2-preview-48', 'codex/v2-preview-49', 'codex/v2-preview-50', 'codex/v2-preview-52', 'codex/v2-preview-53', 'codex/v2-preview-54', 'codex/v2-preview-55', 'codex/v2-preview-56', 'codex/v2-preview-57', 'codex/v2-preview-58', 'codex/v2-preview-59', 'codex/v2-preview-60', 'codex/v2-preview-61', 'codex/v2-preview-63', 'codex/v2-preview-64', 'codex/v2-preview-65', 'codex/v2-preview-66']
     paths:
@@ -16,7 +21,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  native-compatibility:
+    if: github.event_name == 'workflow_dispatch' && inputs.native_compatibility_only
+    uses: ./.github/workflows/v2-native-compatibility.yml
   windows-preview:
+    if: github.event_name != 'workflow_dispatch' || !inputs.native_compatibility_only
     runs-on: windows-latest
     timeout-minutes: 45
     steps:

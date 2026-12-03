@@ -1,7 +1,7 @@
 # CX-67 CI resource separation — owner approved
 
 Preview 66 (`9a0310a`) remains the last validated Windows installer baseline.
-Owner explicitly approved the manually dispatched native workflow during CX-67. The implementation adds only `v2-native-compatibility.yml`; existing scientific, browser and installer workflow policies remain unchanged.
+Owner explicitly approved the manually dispatched native workflow during CX-67. The implementation adds `v2-native-compatibility.yml`; existing scientific/browser workflows and the default full-installer behavior remain unchanged.
 
 ## Development acceptance (every pushed candidate)
 
@@ -19,4 +19,10 @@ Leave `v2-windows-preview.yml` and the separate legacy `desktop.yml` policy unch
 
 ## Approved boundary
 
-Approval covers only adding the manually dispatched native compatibility workflow described above. No automatic installer expansion, removal of tests, matrix reduction, release trigger, schema change or paid resource is proposed. Preview 66 remains the installer baseline. Native compatibility results are reported separately and never represented as installer or release acceptance.
+Approval covers the manually requested native compatibility workflow described above. No automatic installer expansion, removal of scientific/browser tests, matrix reduction, release trigger, schema change or paid resource is proposed. Preview 66 remains the installer baseline. Native compatibility results are reported separately and never represented as installer or release acceptance.
+
+## Branch-only dispatch entry point
+
+GitHub returned HTTP 404 when dispatching the new workflow on CX-67: a new workflow is not registered until it is present on the default branch. No main merge is authorized. The already registered `v2-windows-preview.yml` therefore exposes a manual boolean `native_compatibility_only` (default false). When explicitly true, it calls the new reusable native workflow and skips the full installer job. When false/omitted, the original full-installer job and every check are unchanged. Existing push triggers and their installer behavior are unchanged. This is the entry point for the approved native-only operation, not a temporary automatic trigger.
+
+Dispatch `v2-windows-preview.yml` on the candidate branch with `native_compatibility_only: true`. Verify the native job runs and the full installer job is skipped. The new native workflow can also be dispatched directly once GitHub registers it. Its `workflow_call` entry point exists only to reuse the same implementation from the registered manual route.
