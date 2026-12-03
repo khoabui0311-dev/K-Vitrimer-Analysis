@@ -92,7 +92,7 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
         sessions.filter(s=>s.kind===sessionKind).map(s=><label className="profile-analysis-row" key={s.id}><input type="checkbox" checked={selected.includes(s.id)}
           disabled={!selected.includes(s.id)&&selected.length>=6} onChange={e=>toggle(s.id,e.target.checked)}/>{s.name} · {new Date(s.created_at).toLocaleString()} · {s.id.slice(0,6)}</label>)}
       {fit&&!shown.length&&<p className="hint">No saved fits in this selection.</p>}
-      {material&&!matchingMaterials.length&&<p className="hint">Import and analyze a {materialTechnique(kind)} measurement in Sample Profile first.</p>}
+      {material&&!matchingMaterials.length&&<p className="hint">Import and analyze a {materialTechnique(kind)} measurement in DMA · DSC · Rheology · Tensile first.</p>}
       {!fit&&!material&&!sessions.some(s=>s.kind===sessionKind)&&<p className="hint">Create a {sessionKind} session in Advanced Relaxation first.</p>}
     </div>
     {kind==="kinetics"&&<>

@@ -67,7 +67,7 @@ class ThermalLayout(BaseModel):
     last_row: StrictInt
     delimiter: str
     decimal_mark: str
-    encoding: Literal["utf-8-sig", "windows-1252"] = "utf-8-sig"
+    encoding: Literal["utf-8-sig", "windows-1252", "utf-16"] = "utf-8-sig"
 
 
 class ThermalInspectInput(BaseModel):
@@ -75,7 +75,7 @@ class ThermalInspectInput(BaseModel):
     sheet: str | None
     delimiter: str
     from_row: StrictInt = 1
-    encoding: Literal["utf-8-sig", "windows-1252"] = "utf-8-sig"
+    encoding: Literal["utf-8-sig", "windows-1252", "utf-16"] = "utf-8-sig"
 
 
 class ThermalTraceInput(BaseModel):

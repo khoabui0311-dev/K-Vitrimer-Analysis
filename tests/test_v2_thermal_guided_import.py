@@ -88,7 +88,7 @@ def _run_thermal_guided_import():
         for bad in ["utf-8-sig","latin-1",None]:
             assert c.post(base+"/trace",json={**body,"layout":{**layout,"encoding":bad}}).status_code==422
         assert c.post(base+"/trace",json={**body,"layout":{k:v for k,v in layout.items() if k!="encoding"}}).status_code==422
-        for invalid in (b"\x81",b"\xff\xfea\x00",b"\r\n\r\n",b"\x00"):
+        for invalid in (b"\x81",b"\xff\xfea",b"\r\n\r\n",b"\x00"):
             assert c.post(base+"/files",files={"file":("invalid.txt",invalid)}).status_code==422
         blank_utf=b"\n\nT,q\n20,1\n21,2\n22,3\n"
         up=c.post(base+"/files",files={"file":("blank-first.csv",blank_utf)}).raise_for_status().json()

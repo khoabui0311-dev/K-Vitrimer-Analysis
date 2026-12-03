@@ -44,10 +44,10 @@ export default function TgaWorkspace(){
     }catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
   function download(){if(!result)return;const u=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=u;a.download="vitrifit-tga.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
-  const select=(k:keyof Config,label:string,values:string[])=><label className="field">{label}<select disabled={busy} value={cfg[k]} onChange={e=>edit(k,e.target.value)}><option value="">Choose</option>{values.map(v=><option key={v} value={v}>{v==="\t"?"Tab":v}</option>)}</select></label>;
+  const select=(k:keyof Config,label:string,values:string[])=><label className="field">{label}<select disabled={busy} value={cfg[k]} onChange={e=>edit(k,e.target.value)}><option value="">Choose</option>{values.map(v=><option key={v} value={v}>{v==="\t"?"Tab":v==="utf-16"?"UTF-16 (BOM required)":v}</option>)}</select></label>;
   return <section className="panel"><h2>TGA · Experimental analysis</h2><p className="hint">Stateless local import. Default: temperature, mass, optional gas. Use explicit column mapping for files with time or other extra columns. No automatic renormalization, smoothing, kinetics or mechanism assignment.</p>
     <label className="field">TGA file<input type="file" accept=".csv,.txt,.tsv" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
-    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii","windows-1252"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
+    <div className="controls">{select("encoding","Encoding",["utf-8","utf-8-sig","ascii","windows-1252","utf-16"])}{select("delimiter","Delimiter",[",",";","\t"])}{select("decimal_mark","Decimal mark",[".",","])}
     <label className="field">Header rows<input type="number" min="0" value={cfg.header_rows} disabled={busy} onChange={e=>edit("header_rows",e.target.value)}/></label>
     {select("temperature_unit","Temperature unit",["C","K"])}{select("mass_unit","Mass unit",["mg","percent"])}
     <label className="field">Declared reference mass (mg)<input value={cfg.reference_mass_mg} disabled={busy} onChange={e=>edit("reference_mass_mg",e.target.value)}/></label>

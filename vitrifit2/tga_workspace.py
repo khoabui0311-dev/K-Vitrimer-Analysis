@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, TypeAdapter, Valid
 from .tga_onset_core import (_Refusal, _mass, _temperatures_c, exact_number,
                              tga_dtg_three_point, tga_onset_two_window, to_jsonable,
                              TWO_WINDOW_BOUNDS, DEFAULT_POLICY_FOR_NEW_ANALYSES as DEFAULT_TWO_WINDOW_POLICY)
+from .text_encoding import decode_instrument_text
 from .tga_mass_loss_steps import tga_mass_loss_steps
 from .tga_maxdtg_onset import (tga_onset_at_max_dtg, ONSET_BOUNDS,
                                DEFAULT_POLICY_FOR_NEW_ANALYSES as DEFAULT_MAX_DTG_POLICY)
@@ -34,7 +35,7 @@ class ColumnMapping(BaseModel):
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    encoding: Literal["utf-8", "utf-8-sig", "ascii", "windows-1252"]
+    encoding: Literal["utf-8", "utf-8-sig", "ascii", "windows-1252", "utf-16"]
     delimiter: Literal[",", ";", "\t"]
     decimal_mark: Literal[".", ","]
     header_rows: StrictInt = Field(ge=0, le=1000)
@@ -137,16 +138,7 @@ def parse_source(raw, cfg):
         raise ValueError("Mapped columns must be distinct and within declared column count")
     if not raw or len(raw)>MAX_BYTES:
         raise ValueError("TGA input must contain 1 byte to 2 MiB")
-    # Do not let a single-byte decoder reinterpret UTF-16 or a declared UTF-8 BOM.
-    # No encoding is inferred or silently substituted; its exact label is in the token.
-    if b"\x00" in raw or raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise ValueError("UTF-16/NUL bytes are not supported for TGA text")
-    if cfg.encoding == "windows-1252" and raw.startswith(b"\xef\xbb\xbf"):
-        raise ValueError("UTF-8 BOM found; choose UTF-8 with BOM")
-    try:
-        text = raw.decode(cfg.encoding, errors="strict")
-    except UnicodeError:
-        raise ValueError("Cannot decode under the declared encoding") from None
+    text = decode_instrument_text(raw, cfg.encoding)
     rows = text.splitlines()
     # Ignore only trailing blank physical lines; interior blanks are not observations.
     while len(rows)>cfg.header_rows and not rows[-1].strip() and cfg.delimiter not in rows[-1]:

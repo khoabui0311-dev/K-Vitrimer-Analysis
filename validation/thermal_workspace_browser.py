@@ -245,6 +245,30 @@ def main():
                 ws().get_by_role("combobox", name="Modulus unit").select_option("MPa")
                 ws().get_by_role("button", name="Store file and plot").click()
                 plotted()
+                # BOM-only UTF-16 preselects encoding, never columns or scientific units.
+                open_measurement("DMA · temperature_ramp")
+                utf16 = b"\xff\xfe" + cp1252.decode("cp1252").encode("utf-16-le")
+                ws().get_by_label("CSV file / Excel workbook").set_input_files(
+                    {"name": "dma_utf16.txt", "mimeType": "text/plain", "buffer": utf16})
+                ws().get_by_role("button", name="Inspect & map file (Excel / text)").click()
+                enc = ws().get_by_role("combobox", name="Text encoding")
+                enc.wait_for(timeout=15000)
+                assert enc.input_value() == "utf-16"
+                assert ws().get_by_role("combobox", name="Modulus unit").input_value() == ""
+                ws().get_by_role("combobox", name="Separator").select_option(";")
+                ws().get_by_role("combobox", name="Decimal mark").select_option(",")
+                ws().get_by_role("button", name="Preview rows").click()
+                ws().get_by_text("Last physical row: 105", exact=False).wait_for(timeout=15000)
+                assert "Équipement DMA" in ws().locator(".preview-table").inner_text()
+                ws().get_by_label("First data row", exact=True).fill("5")
+                ws().get_by_label("Last data row", exact=True).fill("105")
+                for name, value in (("Temperature column number", "1"), ("E′ column number", "2"), ("E″ column number", "3")):
+                    ws().get_by_role("combobox", name=name).select_option(value)
+                assert ws().get_by_role("button", name="Store file and plot").is_disabled()
+                ws().get_by_role("combobox", name="Modulus unit").select_option("MPa")
+                ws().get_by_role("button", name="Store file and plot").click()
+                plotted()
+                save_heating("CSV lines 5–105")
                 # F  quick creation opens the correct fresh workspace and never assumes conditions.
                 def profile_measurements():
                     with urlopen(BASE + f"/api/v2/samples/{sid}/profile", timeout=10) as response:
@@ -313,7 +337,7 @@ def main():
                 browser.close()
         finally:
             proc.terminate(); proc.wait(timeout=10)
-    print("PASS browser: thermal workspace CP1252 guided import, stale/decode refusal, verify + revision restore, DSC xlsx, legacy CSV, one-click DMA/DSC entry, explicit/default metadata")
+    print("PASS browser: thermal workspace CP1252 guided import, stale/decode refusal, verify + revision restore, DSC xlsx, legacy CSV, BOM UTF-16 with explicit units, one-click DMA/DSC entry, explicit/default metadata")
 
 
 if __name__ == "__main__":

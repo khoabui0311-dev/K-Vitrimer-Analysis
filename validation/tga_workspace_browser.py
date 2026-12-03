@@ -167,10 +167,27 @@ def main():
                 load("undefined-byte.txt", b"\x81"+cp_raw, [("Encoding","windows-1252")])
                 page.get_by_text("Cannot decode under the declared encoding",exact=False).wait_for(timeout=15000)
                 assert page.get_by_text("5 observations",exact=False).count()==0
+                # BOM-marked UTF-16 keeps exact calculations and original-byte evidence.
+                utf16 = b"\xfe\xff" + cp_text.encode("utf-16-be")
+                load("utf16.txt", utf16, [("Encoding", "utf-16")])
+                page.get_by_text("5 observations", exact=False).wait_for(timeout=15000)
+                page.get_by_label("Windows (first,last; one per line)").fill("0,4")
+                analyze()
+                page.get_by_role("table").get_by_text("azoté").wait_for(timeout=15000)
+                with page.expect_download() as d:
+                    page.get_by_role("button", name="Download exact result JSON").click()
+                utf_payload = json.loads(d.value.path().read_text(encoding="utf-8"))
+                assert utf_payload["raw_sha256"] == hashlib.sha256(utf16).hexdigest()
+                assert utf_payload["settings"]["encoding"] == "utf-16"
+                assert utf_payload["result"] == cp_payload["result"]
+                choose("Encoding", "windows-1252")
+                assert page.get_by_text("5 observations", exact=False).count() == 0
+                page.get_by_role("button", name="Load TGA trace").click()
+                page.get_by_text("UTF-16/NUL bytes found", exact=False).wait_for(timeout=15000)
                 browser.close()
         finally:
             proc.terminate(); proc.wait(timeout=10)
-    print("PASS browser: TGA mass-loss windows, mapped K/% max-DTG onset with explicit policy, DTG plot, exact JSON, stale reset, CP1252 and refusal")
+    print("PASS browser: TGA mass-loss windows, mapped K/% max-DTG onset with explicit policy, DTG plot, exact JSON, stale reset, CP1252, BOM UTF-16 exact equality and refusal")
 
 
 if __name__ == "__main__":

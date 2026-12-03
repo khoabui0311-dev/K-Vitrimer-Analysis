@@ -13,6 +13,7 @@ from uuid import uuid4
 import numpy as np
 
 from .actuation import _sheets, _table, MAX_ROWS, MAX_COLUMNS
+from .text_encoding import decode_instrument_text
 from .persistence import _json, _now
 from .rheology_workflow import _ensure_analysis_schema, _parse_columns
 from .sample_profile import attach_measurement_file, get_measurement_file
@@ -160,20 +161,16 @@ def _layout_kind(raw):
     return ".csv"
 
 
-_TEXT_ENCODINGS = ("utf-8-sig", "windows-1252")
+_TEXT_ENCODINGS = ("utf-8-sig", "windows-1252", "utf-16")
 
 
 def _decode_thermal_text(raw, encoding):
     if encoding not in _TEXT_ENCODINGS:
-        raise ValueError("Choose UTF-8 (with or without BOM) or Windows-1252")
-    if b"\x00" in raw or raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise ValueError("UTF-16/NUL bytes are not supported for thermal text")
-    if encoding == "windows-1252" and raw.startswith(b"\xef\xbb\xbf"):
-        raise ValueError("UTF-8 BOM found; choose UTF-8")
+        raise ValueError("Choose UTF-8, Windows-1252 or UTF-16 (BOM required)")
     try:
-        return raw.decode(encoding)
-    except UnicodeDecodeError as exc:
-        raise ValueError(f"Cannot decode thermal text as {encoding}; choose the correct encoding") from exc
+        return decode_instrument_text(raw, encoding)
+    except ValueError as exc:
+        raise ValueError(f"Cannot decode thermal text as {encoding}; choose the correct encoding. {exc}") from exc
 
 
 def _thermal_table(raw, kind, sheet, delimiter, encoding="utf-8-sig"):
@@ -306,7 +303,7 @@ def attach_thermal_workspace_file(store, measurement_id, filename, raw_bytes):
             except ValueError:
                 continue
         if not encodings:
-            raise ValueError("A nonempty UTF-8 or Windows-1252 text file is required")
+            raise ValueError("A nonempty valid UTF-8, Windows-1252 or BOM-marked UTF-16 text file is required")
     encoding_ambiguous = len(encodings) > 1 and any(b >= 128 for b in raw_bytes)
     file_id = attach_measurement_file(store, measurement_id, filename, raw_bytes,
                                       {"adapter": "thermal_workspace_csv" if kind==".csv" else "thermal_workspace_excel"})

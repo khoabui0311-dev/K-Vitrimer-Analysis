@@ -264,7 +264,7 @@ export default function Actuation(){
     {error&&<p role="alert" className="warning">{error}</p>}
     <fieldset className="matrix-fieldset" disabled={busy}>
       <legend>1 · Specimen-linked original data</legend>
-      <p className="hint">Create a specimen with a DMA / other measurement in Sample Profile first. Record the loading mode, applied force, direction, protocol and gauge marks in its conditions. Use raw CSV, TSV, XLS or XLSX here, not the modulus/DSC importer.</p>
+      <p className="hint">Create a specimen with a DMA / other measurement in DMA · DSC · Rheology · Tensile first. Record the loading mode, applied force, direction, protocol and gauge marks in its conditions. Use raw CSV, TSV, XLS or XLSX here, not the modulus/DSC importer.</p>
       <label className="field">DMA / other measurement<select value={measurementId} onChange={e=>changeMeasurement(e.target.value)}>
         <option value="">Select recorded measurement</option>{measurements.map(m=><option key={m.measurement_id} value={m.measurement_id}>{label(m)}</option>)}
       </select></label>

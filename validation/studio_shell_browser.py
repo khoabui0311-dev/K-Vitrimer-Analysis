@@ -139,6 +139,24 @@ def main():
                         expect(button(tool)).to_be_hidden()
                     button("Quick Analysis").click()
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                # Open menu remains horizontally visible when the toolbar wraps.
+                button("Research Workspace").click()
+                for explorer in (False, True):
+                    if explorer:
+                        button("Show Data Explorer").click()
+                    for width in (320, 346, 350, 574, 582, 590, 768, 960, 1000, 1024, 1060, 1366, 1600):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        advanced.click()
+                        menu = page.locator(".studio-advanced-menu")
+                        expect(menu).to_be_visible()
+                        box = menu.bounding_box()
+                        assert box["x"] >= 0 and box["x"] + box["width"] <= width, (explorer, width, box)
+                        for tool in ("Notes", "Reliability", "Advanced Relaxation", "Network Density", "Material Matrix"):
+                            item = button(tool).bounding_box()
+                            assert item["x"] >= 0 and item["x"] + item["width"] <= width, (explorer, width, tool, item)
+                        page.keyboard.press("Escape")
+                        expect(menu).to_be_hidden()
+                        expect(advanced).to_be_focused()
                 # Navigation does not create, migrate, or attach any record.
                 with urlopen(BASE + "/api/projects", timeout=10) as response:
                     assert [p["id"] for p in json.load(response)] == [pid]
@@ -146,7 +164,7 @@ def main():
                     assert [s["id"] for s in json.load(response)] == [sid]
                 assert not errors, errors
                 print("PASS Studio shell: independent Quick Analysis, research context, scoped relaxation selectors, "
-                      "advanced keyboard access, figures, narrow viewport and unchanged records")
+                      "advanced keyboard access, figures, open-menu containment at 13 widths and unchanged records")
                 browser.close()
         finally:
             proc.terminate()
