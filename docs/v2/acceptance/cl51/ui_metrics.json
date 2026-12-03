@@ -1,0 +1,494 @@
+{
+ "1920x1080_100": {
+  "1_research_empty": {
+   "scrollWidth": 1920,
+   "clientWidth": 1920,
+   "horizontalOverflow": false,
+   "scrollHeight": 1080,
+   "clientHeight": 1080,
+   "screensOfScroll": 1,
+   "interactive": 28,
+   "interactiveWithoutAccessibleName": 5
+  },
+  "2_sample_profile": {
+   "scrollWidth": 1920,
+   "clientWidth": 1920,
+   "horizontalOverflow": false,
+   "scrollHeight": 1247,
+   "clientHeight": 1080,
+   "screensOfScroll": 1.15,
+   "interactive": 42,
+   "interactiveWithoutAccessibleName": 6
+  },
+  "3a_dma_reopened_default": {
+   "scrollWidth": 1920,
+   "clientWidth": 1920,
+   "horizontalOverflow": false,
+   "scrollHeight": 1222,
+   "clientHeight": 1080,
+   "screensOfScroll": 1.13,
+   "interactive": 60,
+   "interactiveWithoutAccessibleName": 15
+  },
+  "3_dma_workspace": {
+   "scrollWidth": 1920,
+   "clientWidth": 1920,
+   "horizontalOverflow": false,
+   "scrollHeight": 1222,
+   "clientHeight": 1080,
+   "screensOfScroll": 1.13,
+   "interactive": 94,
+   "interactiveWithoutAccessibleName": 18
+  },
+  "4_figure_studio": {
+   "scrollWidth": 1920,
+   "clientWidth": 1920,
+   "horizontalOverflow": false,
+   "scrollHeight": 1110,
+   "clientHeight": 1080,
+   "screensOfScroll": 1.03,
+   "interactive": 35,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "5_quick_analysis": {
+   "scrollWidth": 1920,
+   "clientWidth": 1920,
+   "horizontalOverflow": false,
+   "scrollHeight": 1080,
+   "clientHeight": 1080,
+   "screensOfScroll": 1,
+   "interactive": 16,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "notes": []
+ },
+ "1366x768_100": {
+  "1_research_empty": {
+   "scrollWidth": 1366,
+   "clientWidth": 1366,
+   "horizontalOverflow": false,
+   "scrollHeight": 920,
+   "clientHeight": 768,
+   "screensOfScroll": 1.2,
+   "interactive": 28,
+   "interactiveWithoutAccessibleName": 5
+  },
+  "2_sample_profile": {
+   "scrollWidth": 1366,
+   "clientWidth": 1366,
+   "horizontalOverflow": false,
+   "scrollHeight": 1296,
+   "clientHeight": 768,
+   "screensOfScroll": 1.69,
+   "interactive": 42,
+   "interactiveWithoutAccessibleName": 6
+  },
+  "3a_dma_reopened_default": {
+   "scrollWidth": 1366,
+   "clientWidth": 1366,
+   "horizontalOverflow": false,
+   "scrollHeight": 910,
+   "clientHeight": 768,
+   "screensOfScroll": 1.18,
+   "interactive": 60,
+   "interactiveWithoutAccessibleName": 15
+  },
+  "3_dma_workspace": {
+   "scrollWidth": 1366,
+   "clientWidth": 1366,
+   "horizontalOverflow": false,
+   "scrollHeight": 910,
+   "clientHeight": 768,
+   "screensOfScroll": 1.18,
+   "interactive": 94,
+   "interactiveWithoutAccessibleName": 18
+  },
+  "4_figure_studio": {
+   "scrollWidth": 1366,
+   "clientWidth": 1366,
+   "horizontalOverflow": false,
+   "scrollHeight": 1130,
+   "clientHeight": 768,
+   "screensOfScroll": 1.47,
+   "interactive": 35,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "5_quick_analysis": {
+   "scrollWidth": 1366,
+   "clientWidth": 1366,
+   "horizontalOverflow": false,
+   "scrollHeight": 768,
+   "clientHeight": 768,
+   "screensOfScroll": 1,
+   "interactive": 16,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "notes": []
+ },
+ "1920x1080_125": {
+  "1_research_empty": {
+   "scrollWidth": 1536,
+   "clientWidth": 1536,
+   "horizontalOverflow": false,
+   "scrollHeight": 919,
+   "clientHeight": 864,
+   "screensOfScroll": 1.06,
+   "interactive": 28,
+   "interactiveWithoutAccessibleName": 5
+  },
+  "2_sample_profile": {
+   "scrollWidth": 1536,
+   "clientWidth": 1536,
+   "horizontalOverflow": false,
+   "scrollHeight": 1296,
+   "clientHeight": 864,
+   "screensOfScroll": 1.5,
+   "interactive": 42,
+   "interactiveWithoutAccessibleName": 6
+  },
+  "3a_dma_reopened_default": {
+   "scrollWidth": 1536,
+   "clientWidth": 1536,
+   "horizontalOverflow": false,
+   "scrollHeight": 1006,
+   "clientHeight": 864,
+   "screensOfScroll": 1.16,
+   "interactive": 60,
+   "interactiveWithoutAccessibleName": 15
+  },
+  "3_dma_workspace": {
+   "scrollWidth": 1536,
+   "clientWidth": 1536,
+   "horizontalOverflow": false,
+   "scrollHeight": 1006,
+   "clientHeight": 864,
+   "screensOfScroll": 1.16,
+   "interactive": 94,
+   "interactiveWithoutAccessibleName": 18
+  },
+  "4_figure_studio": {
+   "scrollWidth": 1536,
+   "clientWidth": 1536,
+   "horizontalOverflow": false,
+   "scrollHeight": 1130,
+   "clientHeight": 864,
+   "screensOfScroll": 1.31,
+   "interactive": 35,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "5_quick_analysis": {
+   "scrollWidth": 1536,
+   "clientWidth": 1536,
+   "horizontalOverflow": false,
+   "scrollHeight": 864,
+   "clientHeight": 864,
+   "screensOfScroll": 1,
+   "interactive": 16,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "notes": []
+ },
+ "1920x1080_150": {
+  "1_research_empty": {
+   "scrollWidth": 1280,
+   "clientWidth": 1280,
+   "horizontalOverflow": false,
+   "scrollHeight": 978,
+   "clientHeight": 720,
+   "screensOfScroll": 1.36,
+   "interactive": 28,
+   "interactiveWithoutAccessibleName": 5
+  },
+  "2_sample_profile": {
+   "scrollWidth": 1280,
+   "clientWidth": 1280,
+   "horizontalOverflow": false,
+   "scrollHeight": 1335,
+   "clientHeight": 720,
+   "screensOfScroll": 1.85,
+   "interactive": 42,
+   "interactiveWithoutAccessibleName": 6
+  },
+  "3a_dma_reopened_default": {
+   "scrollWidth": 1280,
+   "clientWidth": 1280,
+   "horizontalOverflow": false,
+   "scrollHeight": 862,
+   "clientHeight": 720,
+   "screensOfScroll": 1.2,
+   "interactive": 60,
+   "interactiveWithoutAccessibleName": 15
+  },
+  "3_dma_workspace": {
+   "scrollWidth": 1280,
+   "clientWidth": 1280,
+   "horizontalOverflow": false,
+   "scrollHeight": 862,
+   "clientHeight": 720,
+   "screensOfScroll": 1.2,
+   "interactive": 94,
+   "interactiveWithoutAccessibleName": 18
+  },
+  "4_figure_studio": {
+   "scrollWidth": 1280,
+   "clientWidth": 1280,
+   "horizontalOverflow": false,
+   "scrollHeight": 1130,
+   "clientHeight": 720,
+   "screensOfScroll": 1.57,
+   "interactive": 35,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "5_quick_analysis": {
+   "scrollWidth": 1280,
+   "clientWidth": 1280,
+   "horizontalOverflow": false,
+   "scrollHeight": 720,
+   "clientHeight": 720,
+   "screensOfScroll": 1,
+   "interactive": 16,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "notes": []
+ },
+ "1366x768_150": {
+  "1_research_empty": {
+   "scrollWidth": 911,
+   "clientWidth": 911,
+   "horizontalOverflow": false,
+   "scrollHeight": 1097,
+   "clientHeight": 512,
+   "screensOfScroll": 2.14,
+   "interactive": 28,
+   "interactiveWithoutAccessibleName": 5
+  },
+  "2_sample_profile": {
+   "scrollWidth": 911,
+   "clientWidth": 911,
+   "horizontalOverflow": false,
+   "scrollHeight": 1346,
+   "clientHeight": 512,
+   "screensOfScroll": 2.63,
+   "interactive": 42,
+   "interactiveWithoutAccessibleName": 6
+  },
+  "3a_dma_reopened_default": {
+   "scrollWidth": 911,
+   "clientWidth": 911,
+   "horizontalOverflow": false,
+   "scrollHeight": 649,
+   "clientHeight": 512,
+   "screensOfScroll": 1.27,
+   "interactive": 60,
+   "interactiveWithoutAccessibleName": 15
+  },
+  "3_dma_workspace": {
+   "scrollWidth": 911,
+   "clientWidth": 911,
+   "horizontalOverflow": false,
+   "scrollHeight": 649,
+   "clientHeight": 512,
+   "screensOfScroll": 1.27,
+   "interactive": 94,
+   "interactiveWithoutAccessibleName": 18
+  },
+  "4_figure_studio": {
+   "scrollWidth": 911,
+   "clientWidth": 911,
+   "horizontalOverflow": false,
+   "scrollHeight": 1231,
+   "clientHeight": 512,
+   "screensOfScroll": 2.4,
+   "interactive": 35,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "5_quick_analysis": {
+   "scrollWidth": 911,
+   "clientWidth": 911,
+   "horizontalOverflow": false,
+   "scrollHeight": 637,
+   "clientHeight": 512,
+   "screensOfScroll": 1.24,
+   "interactive": 16,
+   "interactiveWithoutAccessibleName": 0
+  },
+  "notes": []
+ },
+ "keyboard_1366x768": [
+  {
+   "tag": "button",
+   "name": "Quick Analysis",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Research Workspace",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Figure Studio",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "select",
+   "name": "Project",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "+ Create project",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "select",
+   "name": "Sample",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "+ Add sample",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "a",
+   "name": "Download library backup",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Hide Data Explorer",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Overview",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "DMA \u00b7 DSC \u00b7 Rheology \u00b7 Tensile",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "LCE Actuation",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Prepare relaxation curves",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Relaxation fitting",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Compare",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "summary",
+   "name": "Advanced",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "DMA / DSC / Rheology / Tensile\nOpen spec",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "LCE Actuation\nCreate a specimen with a D",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "IR / FTIR\nInspect, analyse and compare s",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "TGA\nMass loss, decomposition and onsets\n",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "input",
+   "name": "",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "a",
+   "name": "Download complete local-library backup (",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  null,
+  {
+   "tag": "button",
+   "name": "Quick Analysis",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Research Workspace",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "Figure Studio",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "select",
+   "name": "Project",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "+ Create project",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "select",
+   "name": "Sample",
+   "focusVisible": true,
+   "inViewport": true
+  },
+  {
+   "tag": "button",
+   "name": "+ Add sample",
+   "focusVisible": true,
+   "inViewport": true
+  }
+ ]
+}
