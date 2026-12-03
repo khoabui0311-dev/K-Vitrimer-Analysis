@@ -604,7 +604,7 @@ def suggest_ftir_settings(raw: bytes) -> dict:
                 # Another separator or quoting on a damaged boundary row must
                 # not turn data into a proposed header/footer. The first token
                 # check is independent of the candidate delimiter and locale.
-                token = re.split(r"[,;\s]+", line.strip())[0].strip("\"'")
+                token = re.split(r"[,;\s]+", line.lstrip(" \t\"'"))[0].strip("\"'")
                 return (any(pattern.fullmatch(cell.strip()) for cell in line.split(delimiter))
                         or _number_pattern(".").fullmatch(token)
                         or _number_pattern(",").fullmatch(token)

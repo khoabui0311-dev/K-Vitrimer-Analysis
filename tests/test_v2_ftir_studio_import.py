@@ -108,7 +108,8 @@ def test_generic_textual_footer_requires_review_and_numeric_footer_is_kept():
     assert numeric["point_count"] == 4 and numeric["settings"]["layout"]["footer_rows"] == 0
 
 
-@pytest.mark.parametrize("row", [b"1695.0 0.0600", b"1695.0\t0.0600", b'"1695.0","0.0600"', b"1695,0;0,0600"])
+@pytest.mark.parametrize("row", [b"1695.0 0.0600", b"1695.0\t0.0600", b'"1695.0","0.0600"',
+                                 b'" 1695.0","0.0600"', b"1695,0;0,0600"])
 def test_different_separator_boundary_row_is_never_proposed_as_footer(row):
     # Claude CX-65 review P2-1: the CL-44 source ends on physical line 22.
     raw = (FIX / "plain_header.csv").read_bytes().rstrip(b"\r\n") + b"\n" + row + b"\n"
