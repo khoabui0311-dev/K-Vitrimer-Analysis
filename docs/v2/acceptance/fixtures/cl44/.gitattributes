@@ -1,0 +1,2 @@
+# CL-44 fixtures are byte-exact (CRLF, bare CR, UTF-16, BOM): never convert line endings.
+* -text
