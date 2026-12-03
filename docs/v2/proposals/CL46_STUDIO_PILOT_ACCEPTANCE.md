@@ -7,8 +7,8 @@
 It is documentation only. It makes no production, schema, workflow or visual-direction change. All data are synthetic.
 
 **Evidence.**
-- Real Chromium screenshots of the built app at 1440×900 (and 1366×768 / 1280×720), in `cl46/`.
-- The scripts that produced them, in `cl46/scripts/`. `make_synthetic_inputs.py` regenerates the inputs byte-identically.
+- Real Chromium screenshots of the built app at 1440×900 (and 1366×768 / 1280×720). The repository ignores `*.png` (`.gitignore:24`), so the screenshots are not committed. They were shared with the owner separately, and `cl46/scripts/` regenerates every one of them. A file name such as `08_legacy_mapping_default_pa.png` below names the screenshot that a script writes.
+- `make_synthetic_inputs.py` regenerates the inputs byte-identically.
 
 ## 1. Verdict
 
