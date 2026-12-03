@@ -566,10 +566,10 @@ def suggest_ftir_settings(raw: bytes) -> dict:
     rather than silently discarded. Multiple blocks/locale candidates are refused.
     """
     encoding, lines = _suggestion_text(raw)
+    if any(re.match(r"^\s*##[^=]*=", line) for line in lines):
+        raise FtirImportError("Labelled ## records may contain JCAMP data or scale factors; export a plain point table before suggesting settings.")
     if any(_xy_marker(line) for line in lines):
         return suggest_xydata_settings(raw)
-    if any(re.match(r"^\s*##(?:JCAMP-DX|XYDATA)\s*=", line, re.I) for line in lines):
-        raise FtirImportError("JCAMP-DX is not supported; export a plain point table.")
     candidates = []
     excluded_numeric_lines = set()
     for delimiter in DELIMITERS:
@@ -600,16 +600,21 @@ def suggest_ftir_settings(raw: bytes) -> dict:
             # A partial numeric row can be corrupt data or numeric metadata. Do
             # not decide for the user which to exclude, even at the block ends.
             outside = list(enumerate(lines[:first], 1)) + list(enumerate(lines[end:], end+1))
-            def looks_numeric(line):
+            def looks_numeric(number, line):
                 # Another separator or quoting on a damaged boundary row must
                 # not turn data into a proposed header/footer. The first token
                 # check is independent of the candidate delimiter and locale.
                 token = re.split(r"[,;\s]+", line.lstrip(" \t\"'"))[0].strip("\"'")
-                return (any(pattern.fullmatch(cell.strip()) for cell in line.split(delimiter))
+                # At the boundary, unrecognized punctuation, Unicode spacing or
+                # a damaged digit must not hide a row containing numeric values.
+                adjacent = number in (first, end+1)
+                numeric_parts = re.findall(r"[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)(?:[eE][+-]?[0-9]+)?", line)
+                return ((adjacent and (len(numeric_parts) >= 2 or re.match(r"^\W*(?:nan|inf|infinity)\b", line, re.I)))
+                        or any(pattern.fullmatch(cell.strip()) for cell in line.split(delimiter))
                         or _number_pattern(".").fullmatch(token)
                         or _number_pattern(",").fullmatch(token)
                         or token.lower() in _NONFINITE_WORDS)
-            excluded = [number for number, line in outside if looks_numeric(line)]
+            excluded = [number for number, line in outside if looks_numeric(number, line)]
             if excluded:
                 excluded_numeric_lines.update(excluded)
                 continue

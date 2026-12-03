@@ -109,7 +109,11 @@ def test_generic_textual_footer_requires_review_and_numeric_footer_is_kept():
 
 
 @pytest.mark.parametrize("row", [b"1695.0 0.0600", b"1695.0\t0.0600", b'"1695.0","0.0600"',
-                                 b'" 1695.0","0.0600"', b"1695,0;0,0600"])
+                                 b'" 1695.0","0.0600"', b"1695,0;0,0600",
+                                 b"1695.0|0.0600", b"1695.0:0.0600", b",1695.0 0.0600",
+                                 b";1695.0;0.0600", "\u00a01695.0 0.0600".encode(),
+                                 b"(1695.0 0.0600)", "“1695.0” 0.06".encode(),
+                                 b"169O.0 0.0600", b"1695.0cm-1 0.0600", b"nan|0.06"])
 def test_different_separator_boundary_row_is_never_proposed_as_footer(row):
     # Claude CX-65 review P2-1: the CL-44 source ends on physical line 22.
     raw = (FIX / "plain_header.csv").read_bytes().rstrip(b"\r\n") + b"\n" + row + b"\n"
@@ -124,3 +128,18 @@ def test_plain_export_comment_is_not_claimed_to_be_jcamp():
     raw = b"## exported by synthetic\n" + (FIX / "plain_header.csv").read_bytes()
     proposal = suggest_ftir_settings(raw)
     assert proposal["settings"]["header_rows"] == 2 and proposal["point_count"] == 21
+
+
+@pytest.mark.parametrize("marker", ["##JCAMPDX=4.24", "##JCAMP DX=4.24", "##XYPOINTS=(XY..XY)",
+                                    "##XY DATA=(XY..XY)", "##PEAK TABLE=(XY..XY)", "XYDATA\n##XFACTOR=2.0"])
+def test_labelled_records_never_suggest_unscaled_jcamp_points(marker):
+    raw = ("##TITLE=synthetic\n" + marker + "\n##XFACTOR=2.0\n##YFACTOR=0.001\n"
+           "4000, 100\n3999, 101\n3998, 102.\n##END=\n").encode()
+    with pytest.raises(FtirImportError, match="Labelled ## records"):
+        suggest_ftir_settings(raw)
+    # Each record is independently refused, even without the other labels.
+    with pytest.raises(FtirImportError, match="Labelled ## records"):
+        suggest_ftir_settings(marker.encode() + b"\n4000,100.0\n3999,101.0\n3998,102.0\n")
+    with TestClient(app) as c:
+        r = c.post("/api/ftir/suggest", files={"file": ("synthetic.txt", raw)})
+        assert r.status_code == 422 and "scale factors" in r.text

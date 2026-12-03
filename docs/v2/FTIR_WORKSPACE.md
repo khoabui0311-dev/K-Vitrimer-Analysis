@@ -11,7 +11,11 @@ fixtures are reused. Numerical band/ratio algorithms and session schema remain u
    Review the extent and mapping, then apply. Axis unit and signal type stay blank.
    Multiple blocks, integer-only ambiguous locale (including comma-separated integers), numeric-looking excluded rows and
    unsupported formats require manual settings. Numeric-looking boundary rows are refused with their physical line, including rows
-   that change separator or add quotes. A numeric footer is never silently dropped. Suggestions do not import data, assign units or write to the library.
+   that change separator or add quotes. Adjacent lines with multiple numeric fragments
+   are also refused conservatively; ambiguous metadata can require manual settings.
+   Labelled `##...=` records are not suggested as plain tables because scale factors
+   may apply. Ordinary `##` comments without a labelled record remain allowed.
+   A numeric footer is never silently dropped. Suggestions do not import data, assign units or write to the library.
 3. Choose axis unit and signal type, then **Confirm units & preview**. Raw file order,
    physical lines and SHA-256 remain visible. Explicit multi-column mapping remains
    available. Wavelength files can be previewed; no conversion is performed.

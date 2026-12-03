@@ -137,6 +137,11 @@ def main():
                 page.get_by_role("button",name="Suggest file settings").click()
                 page.get_by_role("alert").filter(has_text="physical line(s) 4").wait_for()
                 assert page.get_by_text("Proposed import",exact=False).count()==0
+                page.get_by_label("Spectrum file").set_input_files({"name":"labelled.txt","mimeType":"text/plain",
+                    "buffer":b"##XYPOINTS=(XY..XY)\n##YFACTOR=0.001\n4000,100\n3999,101\n3998,102.\n##END=\n"})
+                page.get_by_role("button",name="Suggest file settings").click()
+                page.get_by_role("alert").filter(has_text="scale factors").wait_for()
+                assert page.get_by_text("Proposed import",exact=False).count()==0
                 browser.close()
         finally:
             proc.terminate(); proc.wait(timeout=10)
