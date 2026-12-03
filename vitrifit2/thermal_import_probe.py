@@ -9,6 +9,8 @@ ROLE_PATTERNS = {
     "heat_flow": r"heat ?flow|hf|heat",
     "tan_delta": r"tan ?delta|tan ?δ|tan d",
 }
+TIME_UNIT_TEXT = {"s", "sec", "secs", "second", "seconds", "ms", "us", "µs", "μs", "ns",
+                  "min", "mins", "minute", "minutes", "h", "hr", "hrs", "hour", "hours", "d", "day", "days"}
 UNIT_TEXT = re.compile(r"\s*[\[(]([^\])]*)[\])]\s*$")
 
 
@@ -109,7 +111,11 @@ def suggest_thermal_layout(raw, *, kind=".csv", sheet=None):
         roles = {}
         for i, cell in enumerate(cells, 1):
             name = UNIT_TEXT.sub("", cell).strip().lower()
+            suffix = UNIT_TEXT.search(cell)
+            time_axis = suffix is not None and suffix.group(1).strip().lower() in TIME_UNIT_TEXT
             for role, pattern in ROLE_PATTERNS.items():
+                if role == "temperature_c" and time_axis:
+                    continue
                 if re.fullmatch(pattern, name):
                     roles.setdefault(role, []).append(i)
         values = block.pop("values")

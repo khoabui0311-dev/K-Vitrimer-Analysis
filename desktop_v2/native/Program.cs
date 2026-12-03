@@ -406,11 +406,13 @@ internal sealed class DesktopForm : Form
             ClientSize = new Size(size.Item1, size.Item2);
             web.ZoomFactor = size.Item3;
             await Task.Delay(350, lifetime.Token);
-            string ok = await ScriptAsync(core, """
-                (()=>{window.scrollTo(0,0);const b=document.querySelector('.workspace-action .primary');const r=b?.getBoundingClientRect();return !!r&&r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth;})()
+            string metrics = await EvaluateSmokeAsync(core, """
+                (async()=>{window.scrollTo(0,0);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const b=document.querySelector('.workspace-action .primary');const r=b?.getBoundingClientRect();return {ok:!!r&&r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth,width:innerWidth,height:innerHeight,bottom:r?.bottom,scrollWidth:document.documentElement.scrollWidth};})()
                 """);
-            if(ok!="true")throw new InvalidOperationException($"Thermal action/overflow at {size}");
-            Note($"thermal viewport: {size.Item1}x{size.Item2}, zoom {size.Item3}");
+            Note($"thermal viewport requested: {size.Item1}x{size.Item2}, zoom {size.Item3}; actual {metrics}");
+            using var measured = JsonDocument.Parse(metrics);
+            if(!measured.RootElement.GetProperty("ok").GetBoolean())
+                throw new InvalidOperationException($"Thermal action/overflow at {size}: {metrics}");
         }
         web.ZoomFactor = 1;
     }

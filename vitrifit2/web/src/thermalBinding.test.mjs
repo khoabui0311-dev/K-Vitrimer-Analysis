@@ -39,7 +39,7 @@ test("a stored record restores file, mapping, units, rate and threshold exactly"
   const dsc=configFromRecord({file_id:"f9",config:{columns:{temperature_c:"T",heat_flow:"q"},reversal_threshold_c:2,
     heat_flow_unit:"W/g",scan_rate_c_min:10,window:{row_start:0,row_end:5,direction:"heating"}}});
   assert.deepEqual(dsc,{file_id:"f9",columns:{temperature_c:"T",heat_flow:"q"},reversal_threshold_c:2,
-    modulus_unit:"Pa",heat_flow_unit:"W/g",scan_rate_c_min:10});
+    modulus_unit:"",heat_flow_unit:"W/g",scan_rate_c_min:10});
   const d=configFromRecord({file_id:"f1",config:{columns:dma.columns,reversal_threshold_c:5,modulus_unit:"MPa"}});
   assert.equal(d.modulus_unit,"MPa");assert.equal(d.scan_rate_c_min,null);
 });
@@ -95,4 +95,13 @@ test("text encoding is source-bound and restored, old layouts remain unchanged",
   const body=saveBody(encoded,true,{row_start:0,row_end:10,direction:"heating"},null,null,"");
   assert.deepEqual(configFromRecord({file_id:encoded.file_id,config:body}).layout,encoded.layout);
   assert.deepEqual(configFromRecord({file_id:encoded.file_id,config:{...body,layout}}).layout,layout);
+});
+
+test("unitless stored records refuse restoration instead of inventing units",()=>{
+  for(const config of [
+    {columns:dma.columns},
+    {columns:dma.columns,heat_flow_unit:"mW"},
+    {columns:{temperature_c:"T",heat_flow:"q"}},
+    {columns:{temperature_c:"T",heat_flow:"q"},modulus_unit:"Pa"}
+  ])assert.throws(()=>configFromRecord({file_id:"original",config}),/no declared signal unit/);
 });

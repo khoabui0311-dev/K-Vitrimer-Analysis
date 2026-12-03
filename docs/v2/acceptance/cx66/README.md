@@ -36,6 +36,19 @@ The Windows preview workflow runs portable and installed API/native checks. Its 
 
 CL-47's 17 strict expected failures are promoted to passing tests; all 19 implementation adapters are active. Its oracle, fixtures and expected scientific values are unchanged. Existing regression calls now pass the units they previously relied on implicitly; their expected results are unchanged.
 
+## Bounded fixes after Claude's exact-head review
+
+Review [7383081412](https://github.com/khoabui0311-dev/K-Vitrimer-Analysis/issues/6#issuecomment-7383081412) covers implementation head `d0bb1b5`. Its three P2 findings and browser harness blocker are addressed on the existing CX-66 branch:
+
+- The compact browser gate tolerates a previous gate's TIME_WAIT socket while explicitly refusing an active listener.
+- Excel proposals are bound to file, format and sheet; text encoding is compared only for text imports. Changing sheets clears proposals, row selection, mapping, units and confirmation. Browser acceptance selects a single-sheet block, verifies compare-only tan δ, changes between differently mapped sheets and confirms old proposals cannot revive.
+- Error and working status remain visible in the action pane when a saved record is open. Browser acceptance injects a failed integrity verification, checks its visible alert alongside the saved result, then verifies successfully against the original bytes.
+- The thermal binding suite now expects an empty irrelevant DSC modulus unit, tests refusal of missing stored signal units, and runs all 14 cases through the existing `test:ftir` CI smoke entry point.
+- Headers with explicit time units cannot suggest temperature. Ten unit cases and a real Excel `t (min)`/temperature mapping exercise this guard.
+- Short viewports retain the compact pane layout and visible primary action; the browser gate also checks 1024×576 and 914×512. The native Windows gate reports actual CSS viewport dimensions and action bounds for its zoom checks, so runner screen-size constraints are visible in acceptance logs.
+
+The after-images are regenerated from the bounded-fix build. Final exact-head project, cumulative browser and portable/installed Windows results are linked in issue #6; local Chromium checks alone are not reported as native Windows acceptance.
+
 ## Visual evidence
 
 The **before** image is the user's supplied CX-65/CL-46 guided-import screenshot, copied unchanged. It is labelled as supplied evidence, not a new local capture. CL-46's original capture scripts are available on its `c8318a2` report branch. The **after** images are captured from this implementation by the reproducible browser gate above.

@@ -37,7 +37,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   const [loadedToken,setLoadedToken]=useState<number|null>(null);
   // Stored-but-not-yet-plotted upload kept apart from the confirmed trace so a retry does not re-upload.
   const [uploaded,setUploaded]=useState<{token:number;file_id:string}|null>(null);
-  const [suggestions,setSuggestions]=useState<Suggestions|null>(null);
+  const [suggestions,setSuggestions]=useState<(Suggestions&{file_id:string;kind:string;sheet:string})|null>(null);
   const [issuesConfirmed,setIssuesConfirmed]=useState("");
   const [sourceOpen,setSourceOpen]=useState(true);
   const [confirmed,setConfirmed]=useState("");
@@ -83,7 +83,8 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       first_row:Number(first),last_row:Number(last),delimiter,decimal_mark:decimal,...(encoding?{encoding}:{})}}:{})});
   const confirmationKey=JSON.stringify([selToken,form(uploaded?.file_id??bound?.file_id??""),guided]);
   useEffect(()=>{setConfirmed("");setIssuesConfirmed("");},[confirmationKey]);
-  const matchingSuggestions=!!suggestions&&suggestions.encoding===encoding&&suggestions.delimiter===delimiter&&suggestions.decimal_mark===decimal;
+  const matchingSuggestions=!!suggestions&&suggestions.file_id===uploaded?.file_id&&suggestions.kind===info?.kind&&suggestions.sheet===sheet&&
+    (info.kind!==".csv"||suggestions.encoding===encoding)&&suggestions.delimiter===delimiter&&suggestions.decimal_mark===decimal;
   const selectedBlock=matchingSuggestions?suggestions?.blocks.find(b=>b.first_line===Number(first)&&b.last_line===Number(last)):undefined;
   const issueKey=JSON.stringify([confirmationKey,selectedBlock?.issues]);
   const unitsConfirmed=confirmed===confirmationKey&&(!selectedBlock?.issues.length||issuesConfirmed===issueKey);
@@ -128,7 +129,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
       setTable(null);setInfo(null);setPreviewFrom("1");setShownFrom(1);invalidate();setLoadedToken(null);
       const data=new FormData();data.append("file",file);
       const res=await thermalRequest<{file_id:string;kind:string;sheets:string[];encodings:string[];encoding_ambiguous:boolean;suggestions:Suggestions}>("files",measurementId,data);
-      setSuggestions(res.suggestions);
+      setSuggestions({...res.suggestions,file_id:res.file_id,kind:res.kind,sheet:res.sheets.length===1?res.sheets[0]:""});
       const enc=res.kind===".csv"?(res.suggestions?.encoding??res.encodings?.[0]??"utf-8-sig"):"";setEncoding(enc);
       setUploaded({token:selToken,file_id:res.file_id});setInfo(res);
       setSheet(res.sheets.length===1?res.sheets[0]:"");
@@ -146,7 +147,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
     if(!uploaded||!info)return;
     await run(async()=>{
       const proposal=await thermalRequest<Suggestions>("suggest",measurementId,{file_id:uploaded.file_id,sheet:sheet||null});
-      setSuggestions(proposal);setConfirmed("");setFirst("");setLast("");setModulusUnit("");setHeatUnit("");setCols({temperature_c:"",a:"",b:""});
+      setSuggestions({...proposal,file_id:uploaded.file_id,kind:info.kind,sheet});setConfirmed("");setFirst("");setLast("");setModulusUnit("");setHeatUnit("");setCols({temperature_c:"",a:"",b:""});
       if(proposal.status==="suggested"){
         const enc=info.kind===".csv"?proposal.encoding??"utf-8-sig":"";
         setEncoding(enc);setDelimiter(proposal.delimiter??",");setDecimal(proposal.decimal_mark??".");
@@ -300,7 +301,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
 
       {info&&<><button className="subtle" disabled={busy||(info.kind!==".csv"&&!sheet)} onClick={suggestSettings}>Suggest file settings</button><p className="hint">Current file settings: {encoding||"Workbook"} · {delimiter==="\t"?"Tab":delimiter===","?"Comma":"Semicolon"} · decimal {decimal}</p>
       <details><summary>Edit file settings</summary><div className="controls">
-        {info.kind!==".csv"?<label className="field">Workbook sheet<select value={sheet} disabled={busy} onChange={e=>{setSheet(e.target.value);setTable(null);setFirst("");setLast("");}}><option value="">Choose sheet</option>{info.sheets.map(s=><option key={s}>{s}</option>)}</select></label>:
+        {info.kind!==".csv"?<label className="field">Workbook sheet<select value={sheet} disabled={busy} onChange={e=>{setSheet(e.target.value);setSuggestions(null);setTable(null);setFirst("");setLast("");setCols({temperature_c:"",a:"",b:""});setModulusUnit("");setHeatUnit("");setConfirmed("");}}><option value="">Choose sheet</option>{info.sheets.map(s=><option key={s}>{s}</option>)}</select></label>:
         <><label className="field">Text encoding<select value={encoding||"utf-8-sig"} disabled={busy} onChange={e=>{setEncoding(e.target.value);setTable(null);setFirst("");setLast("");}}><option value="utf-8-sig">UTF-8 (with or without BOM)</option><option value="windows-1252">Windows-1252</option><option value="utf-16">UTF-16 (BOM required)</option></select></label>
         <label className="field">Separator<select value={delimiter} disabled={busy} onChange={e=>{setDelimiter(e.target.value);setTable(null);setFirst("");setLast("");}}><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option></select></label>
         <label className="field">Decimal mark<select value={decimal} disabled={busy} onChange={e=>setDecimal(e.target.value)}><option value=".">Dot</option><option value=",">Comma</option></select></label></>}
@@ -370,10 +371,10 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
 
       </div>
 </details></>}
-      {busy&&<p className="loading">Working…</p>}
-      {error&&<p className="warning" role="alert">{error}</p>}
       {trace&&stale&&<p className="warning" role="status">Source settings or selected file differ from the plot. Replot and re-confirm the analysis window before saving.</p>}
     </>} actions={<>
+      {busy&&<p className="loading" role="status">Working…</p>}
+      {error&&<p className="warning workspace-error" role="alert">{error}</p>}
       {active&&<button className="primary" disabled={busy} onClick={downloadSavedCsv}>Export saved observations CSV</button>}
       {(!trace||pending)&&<button className="primary" disabled={busy||!file||!validMapping||(guided&&!uploaded)} onClick={open}>Store file and plot</button>}
       {bound&&!pending&&stale&&<button className={stale?"primary":"subtle"} disabled={busy||!validMapping} onClick={replot}>

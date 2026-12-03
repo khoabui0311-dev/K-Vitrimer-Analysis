@@ -10,7 +10,7 @@ export default function StudioWorkspace({explorer,children,properties,actions}: 
     const fit=()=>{
       if(!root.current)return;
       const top=root.current.getBoundingClientRect().top+window.scrollY;
-      setHeight(window.innerWidth>=1000?Math.max(320,window.innerHeight-top-12):undefined);
+      setHeight(window.innerWidth>=760?Math.max(180,window.innerHeight-top-12):undefined);
     };
     fit();window.addEventListener("resize",fit);
     const observer=new ResizeObserver(fit);

@@ -4,6 +4,7 @@ Build the UI, then python -m validation.thermal_import_studio_browser.
 CX66_SCREENSHOTS optionally names an output directory. No existing library is used.
 """
 import csv
+import io
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,8 @@ import tempfile
 import time
 from urllib.request import urlopen
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
+from openpyxl import Workbook
 from validation.thermal_workspace_browser import BASE, post
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/v2/acceptance/fixtures/cl47"
@@ -22,7 +24,13 @@ FIXTURES = Path(__file__).resolve().parents[1] / "docs/v2/acceptance/fixtures/cl
 
 def main():
     with tempfile.TemporaryDirectory() as library:
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            if probe.connect_ex(("127.0.0.1", 8000)) == 0:
+                raise RuntimeError("Port 8000 already has a listener; no existing library may be used")
         with socket.socket() as sock:
+            # Refuse an active listener, but tolerate TIME_WAIT from the preceding gate.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", 8000))
         proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "vitrifit2.api:app", "--host", "127.0.0.1", "--port", "8000"],
                                 env={**os.environ, "VITRIFIT2_DATA_DIR": library}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -58,11 +66,12 @@ def main():
                         page.screenshot(path=str(Path(folder) / (name + ".png")))
 
                 def viewport_check(name):
-                    for width, height in ((1280, 720), (1366, 768)):
+                    for width, height in ((1280, 720), (1366, 768), (1024, 576), (914, 512)):
                         page.set_viewport_size({"width": width, "height": height})
                         page.evaluate("window.scrollTo(0,0); document.querySelectorAll('.workspace-property-scroll,.workspace-center').forEach(e=>e.scrollTop=0)")
                         page.wait_for_timeout(300)
-                        capture(f"{name}-{width}x{height}")
+                        if width >= 1280:
+                            capture(f"{name}-{width}x{height}")
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
                         button = ws.locator(".workspace-action .primary").last.bounding_box()
                         assert button and button["y"] >= 0 and button["y"] + button["height"] <= height, button
@@ -107,6 +116,17 @@ def main():
                 assert rows[-1]["source_physical_row_1based"] == "283"
                 ws.get_by_role("button", name="Verify against original file").click()
                 ws.get_by_text("Recomputed from the original file: identical.").wait_for()
+                # Failed verification stays visible while the saved record remains open.
+                verify_url = "**/thermal/workspace/analyses/*/verify"
+                page.route(verify_url, lambda route: route.fulfill(status=422, content_type="application/json",
+                           body=json.dumps({"detail":"Synthetic raw-byte integrity failure"})))
+                ws.get_by_role("button", name="Verify against original file").click()
+                ws.get_by_role("alert").filter(has_text="Synthetic raw-byte integrity failure").wait_for()
+                assert ws.get_by_role("heading", name="Saved analysis").is_visible()
+                page.unroute(verify_url)
+                ws.get_by_role("button", name="Verify against original file").click()
+                ws.get_by_text("Recomputed from the original file: identical.").wait_for()
+                assert ws.get_by_role("alert").count() == 0
                 # Changed mapping/units invalidate confirmation, even when toggled back.
                 ws.get_by_role("button", name="Return to mapping and raw plot").click()
                 ws.get_by_role("combobox", name="Modulus unit", exact=True).select_option("Pa")
@@ -123,11 +143,67 @@ def main():
                 with urlopen(BASE + f"/api/v2/measurements/{mid}/thermal/workspace/analyses") as response:
                     records = json.loads(response.read())
                 assert len(records) == 1
+                # Excel proposals ignore text encoding, and are bound to their exact sheet.
+                page.set_viewport_size({"width":1366,"height":768})
+                wb = Workbook()
+                heating = wb.active
+                heating.title = "Heating"
+                heating.append(["T [°C]", "Ep [MPa]", "Epp [MPa]", "tan δ"])
+                for i in range(31):
+                    heating.append([20+i, 1000.0, 100.0+i, (100.0+i)/1000])
+                single = io.BytesIO()
+                wb.save(single)
+                ws.get_by_label("CSV file / Excel workbook").set_input_files(
+                    {"name":"single.xlsx", "mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "buffer":single.getvalue()})
+                ws.get_by_role("button", name="Inspect & map file (Excel / text)").click()
+                block = ws.get_by_role("button", name="Block 1 · rows 2–32", exact=False)
+                block.wait_for()
+                expect(block).to_be_enabled()
+                block.click()
+                assert ws.get_by_role("combobox", name="Temperature column number").input_value() == "1"
+                assert ws.get_by_role("combobox", name="Modulus unit", exact=True).input_value() == ""
+                ws.get_by_role("combobox", name="Modulus unit", exact=True).select_option("MPa")
+                ws.get_by_role("checkbox", name="I confirm temperature").check()
+                with page.expect_response("**/thermal/workspace/trace") as response:
+                    ws.get_by_role("button", name="Store file and plot").click()
+                assert response.value.json()["tan_delta_comparison"]["max_absolute_difference"] < 1e-14
+                cooling = wb.create_sheet("Cooling")
+                cooling.append(["t (min)", "Ep [MPa]", "Epp [MPa]", "T [°C]"])
+                for i in range(31):
+                    cooling.append([float(i), 1000.0, 100.0+i, 50-i])
+                multi = io.BytesIO()
+                wb.save(multi)
+                expand("Source file")
+                ws.get_by_label("CSV file / Excel workbook").set_input_files(
+                    {"name":"two-sheets.xlsx", "mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "buffer":multi.getvalue()})
+                ws.get_by_role("button", name="Inspect & map file (Excel / text)").click()
+                expand("Edit file settings")
+                sheet = ws.get_by_role("combobox", name="Workbook sheet")
+                sheet.select_option("Heating")
+                ws.get_by_role("button", name="Suggest file settings").click()
+                block.wait_for()
+                expect(block).to_be_enabled()
+                block.click()
+                ws.get_by_role("combobox", name="Modulus unit", exact=True).select_option("MPa")
+                ws.get_by_role("checkbox", name="I confirm temperature").check()
+                expand("Source file")
+                sheet.select_option("Cooling")
+                assert ws.locator(".block-list button").count() == 0
+                assert ws.get_by_label("First data row", exact=True).input_value() == ""
+                assert ws.get_by_role("combobox", name="Modulus unit", exact=True).input_value() == ""
+                assert not ws.get_by_role("checkbox", name="I confirm temperature").is_checked()
+                sheet.select_option("Heating")
+                assert ws.locator(".block-list button").count() == 0  # cannot revive old proposals
+                sheet.select_option("Cooling")
+                ws.get_by_role("button", name="Suggest file settings").click()
+                block.wait_for()
+                block.click()
+                assert ws.get_by_role("combobox", name="Temperature column number").input_value() == "4"
                 browser.close()
         finally:
             proc.terminate()
             proc.wait(timeout=15)
-    print("PASS CX-66: suggested blocks, role hints, explicit units, stale refusal, preserved rows, replay, single plot/results and visible actions at 1280x720 / 1366x768")
+    print("PASS CX-66: Excel/text blocks, sheet binding, time-column refusal, visible verification errors, explicit units, preserved rows, replay, single plot/results and visible actions at 1280x720 / 1366x768 / 1024x576 / 914x512")
 
 
 if __name__ == "__main__":
