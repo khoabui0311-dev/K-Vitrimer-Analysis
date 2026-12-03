@@ -269,8 +269,14 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                         if n_distinct == 3 else fit.get("Warning"))
             else:
                 entry["parameters"] = {k: _finite(v) for k,v in fit["Params"].items()}
+                vft_warnings = []
                 if len(set(ts)) < 5:
-                    entry["warning"] = "VFT with fewer than five distinct temperatures: T0 is poorly constrained"
+                    vft_warnings.append("VFT with fewer than five distinct temperatures: T0 is poorly constrained")
+                if fit.get("T0_at_bound"):
+                    entry["t0_at_bound"] = fit["T0_at_bound"]
+                    vft_warnings.append(fit["Warning"])
+                if vft_warnings:
+                    entry["warning"] = "; ".join(vft_warnings)
             # Publication/interactive plot points are generated from the fitted
             # equation strictly within this sample's selected measured window.
             # This is not extrapolation and cannot fill missing experimental data.

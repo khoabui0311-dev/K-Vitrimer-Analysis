@@ -54,7 +54,24 @@ def _kind(label):
     return None
 
 
+_MILLIPASCAL = re.compile(r"(?<![A-Za-z])mPa(?![A-Za-z])")
+_CANONICAL = {"time": "s", "mod": "MPa", "temp": "°C"}
+
+
+def _refuse_millipascal(text, kind):
+    # Units are lower-cased below, so 'mPa' (millipascal) would read as MPa: a 1e9 error.
+    if kind == "mod" and _MILLIPASCAL.search(str(text)):
+        raise ValueError(f"Modulus unit 'mPa' (millipascal) in {str(text)!r} is not supported; "
+                         "if the data are megapascal, write 'MPa'.")
+
+
+def _has_inline_unit(value):
+    match = re.fullmatch(rf"\s*({_NUMBER})\s*([^\d]*)\s*", str(value))
+    return bool(match and match.group(2).strip())
+
+
 def _header_unit(label, kind):
+    _refuse_millipascal(label, kind)
     text = str(label).strip().lower()
     groups = re.findall(r"\(([^)]+)\)|\[([^]]+)\]", text)
     if groups:
@@ -83,6 +100,7 @@ def _quantity(value, kind, header_unit=None):
     if not match:
         raise ValueError(f"Invalid {kind} value: {value!r}.")
     number = float(match.group(1))
+    _refuse_millipascal(match.group(2), kind)
     unit = match.group(2).strip().lower()
     if unit and unit not in _FACTORS[kind]:
         raise ValueError(f"Unsupported {kind} unit {unit!r} in {value!r}.")
@@ -131,12 +149,16 @@ def _record(data, time_idx, mod_idx, labels, curve_id, temp_idx=None, temperatur
     mod_unit = _header_unit(labels[mod_idx], "mod")
     times = [_quantity(v, "time", time_unit) for v in block.iloc[:, 0]]
     moduli = [_quantity(v, "mod", mod_unit) for v in block.iloc[:, 1]]
+    # Undeclared units are read as canonical (validated behaviour); record that it was an assumption.
+    assumed = {name: _CANONICAL[kind] for name, kind, unit, column in
+               (("Time", "time", time_unit, block.iloc[:, 0]), ("Modulus", "mod", mod_unit, block.iloc[:, 1]))
+               if unit is None and not all(_has_inline_unit(v) for v in column)}
     if temperature <= -273.15:
         raise ValueError(f"{curve_id}: temperature must exceed absolute zero.")
     if any(t < 0 for t in times):
         raise ValueError(f"{curve_id}: elapsed time cannot be negative.")
     return {"Temp": float(temperature), "Curve_ID": curve_id, "Import_Warnings": import_warnings,
-            "Data": pd.DataFrame({"Time": times, "Modulus": moduli})}
+            "Assumed_Units": assumed, "Data": pd.DataFrame({"Time": times, "Modulus": moduli})}
 
 
 def parse_curve_records(file_path):

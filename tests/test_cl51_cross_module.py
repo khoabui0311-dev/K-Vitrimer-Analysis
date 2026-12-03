@@ -80,7 +80,6 @@ def test_s6_kinetic_prediction_requires_explicit_extrapolation_permission():
 xfail = lambda reason: pytest.mark.xfail(strict=True, reason=reason)
 
 
-@xfail("X-P1-1: relaxation headers without units are read as s/MPa with no warning (validated v1 parser)")
 def test_f1_unitless_relaxation_headers_are_flagged_or_refused():
     try:
         preview = preview_relaxation_upload("r.csv", relaxation_csv("Temp (C),Time,Modulus"))
@@ -90,13 +89,11 @@ def test_f1_unitless_relaxation_headers_are_flagged_or_refused():
     assert "unit" in text and ("assum" in text or "confirm" in text)
 
 
-@xfail("X-P2-1: 'Modulus (mPa)' (millipascal) is lower-cased and read as MPa, a 1e9 error")
 def test_f2_millipascal_is_not_megapascal():
     with pytest.raises(ValueError):
         preview_relaxation_upload("r.csv", relaxation_csv("Temp (C),Time (s),Modulus (mPa)"))
 
 
-@xfail("X-P2-2: a VFT fit whose T0 sits on its bound (0 K or T_min-1 K) is returned with no boundary flag")
 def test_f3_vft_boundary_solution_is_flagged():
     T = np.array([100, 110, 120, 130, 140.])
     tau = np.exp(-20 + 12000 / (T + 273.15))                # pure Arrhenius: VFT degenerates to T0 = 0 K
