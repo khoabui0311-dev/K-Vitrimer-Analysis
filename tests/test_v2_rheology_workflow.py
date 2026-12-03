@@ -34,7 +34,8 @@ def test_amplitude_csv_roundtrip(tmp_path):
     raw = b"strain,Gp\n0.01,1000\n0.02,1000\n0.03,1000\n0.04,1000\n0.05,1000\n0.1,990\n0.2,900\n"
     aid = analyze_rheology_csv(
         store, mid, "amplitude.csv", raw, method="amplitude_sweep",
-        columns={"strain_percent": "strain", "storage_modulus": "Gp"})
+        columns={"strain_percent": "strain", "storage_modulus": "Gp"},
+        modulus_unit="Pa", strain_unit="%")
     result = get_rheology_analysis(VitriFitStore(tmp_path), aid)
     assert result["results"]["status"] == "departure_detected"
     assert result["results"]["observations"]["strain_percent"][-1] == pytest.approx(.2)
@@ -49,7 +50,7 @@ def test_invalid_import_does_not_attach_file(tmp_path):
             store, mid, "invalid.csv", b"freq,Gp\n1,1000\n",
             method="frequency_sweep",
             columns={"frequency": "freq", "storage_modulus": "Gp",
-                     "loss_modulus": "Gpp"})
+                     "loss_modulus": "Gpp"}, frequency_unit="Hz", modulus_unit="Pa")
     assert get_sample_profile(store, sample)["techniques"]["Rheology"][0]["files"] == []
 
 
@@ -60,4 +61,5 @@ def test_method_mismatch_rejected(tmp_path):
         analyze_rheology_csv(
             store, mid, "a.csv", b"strain,Gp\n1,10\n2,9\n",
             method="amplitude_sweep",
-            columns={"strain_percent": "strain", "storage_modulus": "Gp"})
+            columns={"strain_percent": "strain", "storage_modulus": "Gp"},
+            modulus_unit="Pa", strain_unit="%")

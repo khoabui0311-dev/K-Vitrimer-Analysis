@@ -8,8 +8,8 @@ Branch `claude/cx-69-rheology-tensile-safety`, based on CX-68 `6eb42d4`. Ledger:
 - [x] Backend: explicit units (frequency, modulus, strain, tensile force/displacement), header contradictions, method-minimum comparison keys, type-strict equality, frequency-sweep `source_rows`, compression refusal, 422 for unitless reanalysis
 - [x] UI (`SampleProfile.tsx`): no pre-selected units, empty geometry, strain/force/displacement selectors, Import gated
 - [x] CL-50 B markers removed: 49/49 pass
-- [ ] Full suite and fallout in existing tests (explicit units added to callers only, never weakened)
-- [ ] Browser gates and a UI screenshot of the rheology and tensile import form
+- [x] Existing tests adapted with explicit units (5 files); CL-51 still 34 passed, 14 xfailed on this branch
+- [x] New browser check `validation/cx69_rheology_tensile_browser.py` PASS, with 2 screenshots
 - [ ] Handover doc and #6 post
 - [ ] Phase 3: Material/Batch/Formulation proposal (no migration), Data Explorer hierarchy proposal, backup/restore acceptance tests, CL-51 priorities
 

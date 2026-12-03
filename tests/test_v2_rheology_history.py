@@ -27,7 +27,8 @@ def amplitude(store, specimen, *, temp=40, freq=1):
     raw = b"strain,Gp\n.01,1000\n.02,1000\n.03,1000\n.04,1000\n.05,1000\n.1,990\n.2,900\n"
     aid = analyze_rheology_csv(
         store, mid, "lvr.csv", raw, method="amplitude_sweep",
-        columns={"strain_percent": "strain", "storage_modulus": "Gp"})
+        columns={"strain_percent": "strain", "storage_modulus": "Gp"},
+        modulus_unit="Pa", strain_unit="%")
     return mid, aid
 
 
@@ -41,7 +42,7 @@ def frequency(store, specimen, *, temp=40, freq=1, strain=.05):
         store, mid, "freq.csv", b"f,Gp,Gpp\n1,1000,200\n10,1200,300\n",
         method="frequency_sweep",
         columns={"frequency": "f", "storage_modulus": "Gp",
-                 "loss_modulus": "Gpp"})
+                 "loss_modulus": "Gpp"}, frequency_unit="Hz", modulus_unit="Pa")
     return mid, aid
 
 
