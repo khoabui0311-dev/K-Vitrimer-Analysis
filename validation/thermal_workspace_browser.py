@@ -252,8 +252,9 @@ def main():
                 assert exported[-1]["source_physical_row_1based"]=="103"
                 assert all(row["heat_flow_unit"]=="mW" for row in exported)
                 # Confirm the saved DSC figure's toolbar downloads actual SVG.
-                from validation.axis_controls_browser import dsc_axes
+                from validation.axis_controls_browser import dsc_axes, plot_zoom
                 dsc_axes(page, ws())
+                plot_zoom(page, ws())
                 saved_plot=ws().locator(".profile-analysis .js-plotly-plot")
                 saved_plot.hover()
                 with page.expect_download() as downloaded:

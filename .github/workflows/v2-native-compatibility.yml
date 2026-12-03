@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: native-compatibility-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   native-compatibility:

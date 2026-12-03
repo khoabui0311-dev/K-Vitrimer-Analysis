@@ -124,10 +124,16 @@ def main():
                 # Failed verification stays visible while the saved record remains open.
                 verify_url = "**/thermal/workspace/analyses/*/verify"
                 page.route(verify_url, lambda route: route.fulfill(status=422, content_type="application/json",
-                           body=json.dumps({"detail":"Synthetic raw-byte integrity failure"})))
+                           body=json.dumps({"detail":"Synthetic raw-byte integrity failure. " * 30})))
                 ws.get_by_role("button", name="Verify against original file").click()
                 ws.get_by_role("alert").filter(has_text="Synthetic raw-byte integrity failure").wait_for()
                 assert ws.get_by_role("heading", name="Saved analysis").is_visible()
+                page.set_viewport_size({"width":685,"height":499})
+                action=ws.locator('.workspace-action')
+                assert action.get_by_role('alert').evaluate('el=>el.scrollHeight>el.clientHeight')
+                export=action.get_by_role('button',name='Export saved observations CSV')
+                assert export.evaluate('el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}')
+                page.set_viewport_size({"width":1366,"height":768})
                 page.unroute(verify_url)
                 ws.get_by_role("button", name="Verify against original file").click()
                 ws.get_by_text("Recomputed from the original file: identical.").wait_for()

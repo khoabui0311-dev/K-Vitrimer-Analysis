@@ -185,3 +185,29 @@ def dsc_axes(page, scope):
     props.get_by_role("button",name="Apply display settings").click()
     assert plot.evaluate("el=>[...el.data[0].y]") == original
     print("PASS CX-67 DSC axes: W/mW display conversion, signed manual limits and exact restoration")
+
+
+def plot_zoom(page, scope):
+    plot=scope.locator('.js-plotly-plot')
+    original=plot.evaluate('el=>[...el._fullLayout.xaxis.range]')
+    plot.hover()
+    plot.locator('.modebar-btn[data-title="Zoom"]').click()
+    box=plot.locator('.nsewdrag').bounding_box()
+    page.mouse.move(box['x']+box['width']*.2,box['y']+box['height']*.2)
+    page.mouse.down()
+    page.mouse.move(box['x']+box['width']*.8,box['y']+box['height']*.8,steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(250)
+    zoomed=plot.evaluate('el=>[...el._fullLayout.xaxis.range]')
+    assert zoomed != original
+    # Draft edits trigger React renders without resetting the displayed zoom.
+    x=open_axis(scope.locator('.axis-properties'),0)
+    x.get_by_role('checkbox',name='X reverse axis',exact=True).check()
+    assert plot.evaluate('el=>[...el._fullLayout.xaxis.range]') == zoomed
+    x.get_by_role('checkbox',name='X reverse axis',exact=True).uncheck()
+    plot.hover()
+    plot.locator('.modebar-btn[data-title="Reset axes"]').click()
+    page.wait_for_timeout(250)
+    restored=plot.evaluate('el=>[...el._fullLayout.xaxis.range]')
+    assert all(abs(a-b)<1e-10 for a,b in zip(original,restored))
+    print('PASS CX-67 actual drag zoom, persistence through draft edits and modebar reset')
