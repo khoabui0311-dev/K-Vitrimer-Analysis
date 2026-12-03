@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useMemo,useState} from "react";
 import {AxisChoice,PlotDataset,PlotSettings,buildPlot,unitChoices} from "./axisControls";
 
 export function usePlotProperties(datasets:PlotDataset[],defaults:PlotSettings,sourceKey:string){
@@ -10,8 +10,13 @@ export function usePlotProperties(datasets:PlotDataset[],defaults:PlotSettings,s
     const errors=buildPlot(draft,datasets).errors;
     setState({...current,draft,...(errors.length?{error:errors.join(" ")}:{applied:structuredClone(draft),revision:current.revision+1,error:""})});
   };
-  const view=buildPlot(current.applied,datasets);
-  return {...current,update,apply,view,pending:JSON.stringify(current.draft)!==JSON.stringify(current.applied),uirevision:sourceKey+":"+current.revision};
+  const reset=(key:keyof PlotSettings)=>{
+    const auto={rangeMode:"auto" as const,min:"",max:"",tickSpacing:""};
+    setState({...current,draft:{...current.draft,[key]:{...current.draft[key],...auto}},
+      applied:{...current.applied,[key]:{...current.applied[key],...auto}},revision:current.revision+1,error:""});
+  };
+  const view=useMemo(()=>buildPlot(current.applied,datasets),[current.applied,datasets]);
+  return {...current,update,apply,reset,view,pending:JSON.stringify(current.draft)!==JSON.stringify(current.applied),uirevision:sourceKey+":"+current.revision};
 }
 export type PlotController=ReturnType<typeof usePlotProperties>;
 export default function AxisProperties({controller,datasets}:{controller:PlotController;datasets:PlotDataset[]}){
@@ -32,7 +37,7 @@ export default function AxisProperties({controller,datasets}:{controller:PlotCon
           <div className="axis-limits">{(["min","max"] as const).map(k=><label className="field" key={k}>{label} {k==="min"?"minimum":"maximum"} ({unit})<input type="text" inputMode="decimal" disabled={axis.rangeMode==="auto"} value={axis[k]} onChange={e=>change(key,{[k]:e.target.value})}/></label>)}</div>
           <label className="field">{label} tick spacing ({unit})<input type="text" inputMode="decimal" value={axis.tickSpacing} placeholder="Automatic" onChange={e=>change(key,{tickSpacing:e.target.value})}/></label>
           <label className="axis-trace"><input type="checkbox" checked={axis.reverse} onChange={e=>change(key,{reverse:e.target.checked})}/>{label} reverse axis</label>
-          <button className="subtle" onClick={()=>c.apply({...c.draft,[key]:{...axis,rangeMode:"auto",min:"",max:"",tickSpacing:""}})}>Reset {label} to automatic range</button>
+          <button className="subtle" onClick={()=>c.reset(key)}>Reset {label} to automatic range</button>
         </>}
       </details>;
     })}

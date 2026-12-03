@@ -70,6 +70,24 @@ def main():
                 assert len(d.value.path().read_text().splitlines())==61
                 with page.expect_download() as d: page.get_by_role("button",name="Export unshifted provenance JSON").click()
                 assert len(json.loads(d.value.path().read_text())["traces"])==2
+                choose('Comparison view','offset')
+                page.get_by_label('Offset step per trace',exact=False).fill('2')
+                comparison=page.locator('.comparison-plot-workspace .js-plotly-plot')
+                assert '+ display offset' in comparison.evaluate('el=>el.layout.yaxis.title.text')
+                assert comparison.evaluate('el=>el.data[1].customdata[0][5]') == 2
+                assert comparison.evaluate('el=>el.data[1].y[0]-el.data[1].customdata[0][3]') == 2
+                assert 'Unshifted' in comparison.evaluate('el=>el.data[1].hovertemplate')
+                comparison.hover()
+                with page.expect_download() as d:
+                    comparison.locator('.modebar-btn[data-title="Download plot"]').click()
+                svg=d.value.path().read_text(encoding='utf-8')
+                assert '+ display offset' in svg and 'Display offsets (source unchanged)' in svg
+                assert 'Y offset 0' in svg and 'Y offset 2' in svg
+                if os.environ.get('CX67_SCREENSHOTS'):
+                    from pathlib import Path
+                    comparison.screenshot(path=str(Path(os.environ['CX67_SCREENSHOTS'])/'ftir-offset-disclosure.png'))
+                choose('Comparison view','overlay')
+                assert '+ display offset' not in comparison.evaluate('el=>el.layout.yaxis.title.text')
                 with page.expect_download() as d: page.get_by_role("button",name="Save FTIR session").click()
                 saved=d.value.path().read_bytes()
                 parsed=json.loads(saved)

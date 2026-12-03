@@ -265,15 +265,20 @@ def main():
                 assert "<svg" in svg and "Heat flow (mW)" in svg and "Temperature" in svg
                 # E
                 open_measurement("DMA · temperature_ramp")
+                # Maximum-sized raw DMA preview, two 50,000-point marker traces.
+                large_legacy=('T,Ep,Epp\n'+''.join(f'{20+i/500},{1000+i%997},{100+i%71}\n' for i in range(50000))).encode()
                 ws().get_by_label("CSV file / Excel workbook").set_input_files(
-                    {"name": "legacy.csv", "mimeType": "text/csv", "buffer": legacy})
+                    {"name": "legacy.csv", "mimeType": "text/csv", "buffer": large_legacy})
                 ws().get_by_role("button", name="Use legacy CSV header mapping").click()
                 for name, v in (("Temperature column", "T"), ("E′ column", "Ep"), ("E″ column", "Epp")):
                     ws().get_by_label(name, exact=True).fill(v)
                 ws().get_by_role("combobox", name="Modulus unit").select_option("MPa")
                 confirm()
+                large_started=time.perf_counter()
                 ws().get_by_role("button", name="Store file and plot").click()
                 plotted()
+                from validation.axis_controls_browser import large_plot_draft
+                large_plot_draft(page,ws(),50000,large_started,'raw DMA')
                 # BOM-only UTF-16 preselects encoding, never columns or scientific units.
                 open_measurement("DMA · temperature_ramp")
                 utf16 = b"\xff\xfe" + cp1252.decode("cp1252").encode("utf-16-le")

@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import StudioWorkspace from "./StudioWorkspace";
 import AxisProperties,{usePlotProperties} from "./AxisProperties";
 import ScientificPlot from "./ScientificPlot";
@@ -236,15 +236,17 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   }
   const r=active?.results;
   const values=r??trace?.trace;
+  const datasets=useMemo<PlotDataset[]>(()=>{
   const rowIds:number[]=r?.row_index??(values?.temperature_c??[]).map((_:number,i:number)=>i);
-  const datasets:PlotDataset[]=values?[{id:active?.analysis_id??trace!.file_id,label:technique,
+  return values?[{id:active?.analysis_id??trace!.file_id,label:technique,
     sourceRows:rowIds,physicalRows:r?.csv_line??trace?.csv_line,mode:active?"lines":"markers",
     variables:[{id:"row",name:"Source row",unit:"row",values:rowIds},
       {id:"temperature",name:"Temperature",unit:"°C",values:values.temperature_c},
       ...(dma?[{id:"storage",name:"E′",unit:active?"Pa":bound?.modulus_unit??"",values:values.storage_modulus_pa??values.storage_modulus},
-        {id:"loss",name:"E″",unit:active?"Pa":bound?.modulus_unit??"",values:values.loss_modulus_pa??values.loss_modulus},
-        ...(active?[{id:"tan",name:"tan δ",unit:"dimensionless",values:values.tan_delta}]:[])]:
+        {id:"loss",name:"E″",unit:active?"Pa":bound?.modulus_unit??"",values:values.loss_modulus_pa??values.loss_modulus,dash:"dot" as const},
+        ...(active?[{id:"tan",name:"tan δ",unit:"dimensionless",values:values.tan_delta,dash:"dash" as const}]:[])]:
         [{id:"heat",name:"Heat flow",unit:active?values.heat_flow_unit:bound?.heat_flow_unit??"",values:values.heat_flow}])]}]:[];
+  },[values,r,trace,active,bound,dma,technique]);
   const displayDefaults=initialPlotSettings("temperature",dma?["storage","loss"]:["heat"],dma&&active?["tan"]:[],dma);
   if(dma&&active)displayDefaults.y1.unit=active.config.modulus_unit;
   const plot=usePlotProperties(datasets,displayDefaults,active?.analysis_id??trace?.source_sha256??"empty");

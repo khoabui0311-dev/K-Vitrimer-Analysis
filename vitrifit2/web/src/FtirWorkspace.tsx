@@ -120,19 +120,28 @@ export default function FtirWorkspace(){
   const dataset=(id:string,label:string,axis:readonly number[],signal:readonly number[],sourceRows:number[],physicalRows:number[],au=axisUnit,su=signalUnit):PlotDataset=>({id,label,sourceRows,physicalRows,
     variables:[{id:"row",name:"Source row",unit:"row",values:sourceRows},{id:"axis",name:au==="cm⁻¹"?"Wavenumber":"Wavelength",unit:au,values:axis},
       {id:"signal",name:su==="AU"?"Absorbance":"Transmittance",unit:su,values:signal}]});
-  const datasets:PlotDataset[]=preview?[dataset("measured","Raw spectrum",preview.axis,preview.signal,preview.axis.map((_,i)=>i),preview.physical_lines)]:[];
+  const datasets=useMemo(()=>{
+  const list:PlotDataset[]=preview?[dataset("measured","Raw spectrum",preview.axis,preview.signal,preview.axis.map((_,i)=>i),preview.physical_lines)]:[];
   function annotation(id:string,label:string,indices:number[],mode:"lines+markers"|"markers"){
-    if(preview)datasets.push({...dataset(id,label,indices.map(i=>preview.axis[i]),indices.map(i=>preview.signal[i]),indices,indices.map(i=>preview.physical_lines[i])),mode});
+    if(preview)list.push({...dataset(id,label,indices.map(i=>preview.axis[i]),indices.map(i=>preview.signal[i]),indices,indices.map(i=>preview.physical_lines[i])),mode,
+      markerSize:mode==="markers"?10:4,color:id.startsWith("reference")?"#8653a8":"#b77924"});
   }
   if(result){annotation("baseline","Two-point baseline",result.selection.anchors,"lines+markers");annotation("feature","Observed feature",[result.result.peak_row],"markers");}
   if(ratio)for(const name of ["target","reference"] as const){annotation(name+"-baseline",name+" baseline",ratio.selection[name].anchors,"lines+markers");annotation(name+"-peak",name+" peak",[ratio.result[name].peak_row],"markers");}
+  return list;
+  },[preview,result,ratio,axisUnit,signalUnit]);
   const plot=usePlotProperties(datasets,initialPlotSettings("axis",["signal"],[],false,cfg.axis_unit==="cm-1"),preview?.source_token??"empty");
-  let comparisonView:ReturnType<typeof overlayView>|null=null,viewError="";
-  try{if(viewMode==="offset"&&!offsetStep.trim())throw Error("Enter a finite vertical offset step.");
-    comparisonView=overlayView(pinned,viewMode==="offset"?Number(offsetStep):0);
-  }catch(e){viewError=errorMessage(e);}
+  const {comparisonView,viewError}=useMemo(()=>{
+    try{if(viewMode==="offset"&&!offsetStep.trim())throw Error("Enter a finite vertical offset step.");
+      return {comparisonView:overlayView(pinned,viewMode==="offset"?Number(offsetStep):0),viewError:""};
+    }catch(e){return {comparisonView:null,viewError:errorMessage(e)};}
+  },[pinned,viewMode,offsetStep]);
   const colors=["#1b528e","#c24e37","#238063","#8653a8","#c08518","#427d88","#676767","#a53d75"];
-  const comparisonDatasets:PlotDataset[]=(comparisonView??[]).map(({pin:p,signal},i)=>({...dataset(p.id,p.id+" · "+safePlotLabel(p.label),p.preview.axis,signal,p.preview.axis.map((_,i)=>i),p.preview.physical_lines,p.settings.axis_unit==="cm-1"?"cm⁻¹":"µm",p.settings.signal_type==="absorbance"?"AU":p.settings.signal_type==="transmittance_percent"?"%":"fraction"),color:colors[i]}));
+  const comparisonDatasets=useMemo(()=>(comparisonView??[]).map(({pin:p,signal,offset},i)=>{
+    const ds=dataset(p.id,p.id+" · "+safePlotLabel(p.label),p.preview.axis,signal,p.preview.axis.map((_,i)=>i),p.preview.physical_lines,p.settings.axis_unit==="cm-1"?"cm⁻¹":"µm",p.settings.signal_type==="absorbance"?"AU":p.settings.signal_type==="transmittance_percent"?"%":"fraction");
+    if(viewMode==="offset")ds.variables=ds.variables.map(v=>v.id==="signal"?{...v,displayOffset:offset,unshiftedValues:p.preview.signal}:v);
+    return {...ds,color:colors[i]};
+  }),[comparisonView,viewMode]);
   const comparisonPlot=usePlotProperties(comparisonDatasets,initialPlotSettings("axis",["signal"],[],false,pinned[0]?.settings.axis_unit==="cm-1"),pinned.map(p=>p.id+":"+p.preview.source_token).join("|")+":"+viewMode);
   return <section className="ftir-studio"><h2>FTIR · Experimental band analysis</h2>
     <p className="hint">Local, read-only preview. No data are saved to the research library yet. Two-column text or an explicitly mapped multi-column export. No automatic conversion or chemical assignment.</p>

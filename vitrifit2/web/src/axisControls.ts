@@ -2,8 +2,8 @@
 import {DMA_UNITS} from "./dmaFigure.ts";
 
 export type AxisSettings={scale:"linear"|"log";rangeMode:"auto"|"manual";min:string;max:string;tickSpacing:string;reverse:boolean};
-export type PlotVariable={id:string;name:string;unit:string;values:readonly number[]};
-export type PlotDataset={id:string;label:string;variables:PlotVariable[];sourceRows:readonly number[];physicalRows?:readonly number[];mode?:"lines"|"markers"|"lines+markers";color?:string};
+export type PlotVariable={id:string;name:string;unit:string;values:readonly number[];dash?:"solid"|"dot"|"dash";displayOffset?:number;unshiftedValues?:readonly number[]};
+export type PlotDataset={id:string;label:string;variables:PlotVariable[];sourceRows:readonly number[];physicalRows?:readonly number[];mode?:"lines"|"markers"|"lines+markers";color?:string;markerSize?:number};
 export type AxisChoice=AxisSettings&{variables:string[];unit:string};
 export type PlotSettings={x:AxisChoice;y1:AxisChoice;y2:AxisChoice};
 export const axisDefaults=():AxisSettings=>({scale:"linear",rangeMode:"auto",min:"",max:"",tickSpacing:"",reverse:false});
@@ -115,6 +115,13 @@ export function buildPlot(settings:PlotSettings,datasets:readonly PlotDataset[])
     tickSpacing:a.tickSpacing.trim()?numeric(a.tickSpacing):null});
   const y=(a:AxisChoice)=>({...coreAxis(a),variables:a.variables,unit:a.unit||catalog.find(v=>v.id===a.variables[0])?.unit||""});
   const core:CoreSettings={x:{...coreAxis(settings.x),variable:settings.x.variables[0],unit:settings.x.unit||catalog.find(v=>v.id===settings.x.variables[0])?.unit},y1:y(settings.y1),y2:settings.y2.variables.length?y(settings.y2):null};
+  if([settings.x,settings.y1,settings.y2].some(a=>a.tickSpacing.trim()))for(const v of catalog){
+    let lo=Infinity,hi=-Infinity,posLo=Infinity,posHi=-Infinity;
+    for(const ds of datasets){const other=ds.variables.find(w=>w.id===v.id);if(!other)continue;
+      try{const factor=unitFactor(other.unit,v.unit);for(const value of other.values){const n=value*factor;if(!Number.isFinite(n))continue;
+        lo=Math.min(lo,n);hi=Math.max(hi,n);if(n>0){posLo=Math.min(posLo,n);posHi=Math.max(posHi,n);}}}catch{/* unit validation below */}}
+    vars[v.id]={...vars[v.id],values:[lo,hi,posLo,posHi].filter(Number.isFinite)};
+  }
   if(settings.x.variables.length!==1)errors.push("X requires one variable.");
   try{axes=axisLayout(core,vars);}catch(e){errors.push((e as Error).message);}
   // Every overlay may have a different extent or declared unit. Validate each,
@@ -125,6 +132,12 @@ export function buildPlot(settings:PlotSettings,datasets:readonly PlotDataset[])
     if(!check.ok)errors.push(...check.errors.map(e=>`${ds.label} · ${e.axis.toUpperCase()}: ${explanations[e.code]}`));
   }
   if(errors.length)return {data,axes,errors,warnings};
+  for(const key of ["x","y1","y2"] as const){
+    if(datasets.some(ds=>ds.variables.some(v=>settings[key].variables.includes(v.id)&&v.displayOffset!==undefined))){
+      const axis=axes[key==="x"?"xaxis":key==="y1"?"yaxis":"yaxis2"];
+      if(axis)axis.title.text+=" + display offset";
+    }
+  }
   const converted=new Map<string,(number|null)[]>();
   for(const key of ["x","y1","y2"] as const){
     const choice=settings[key];
@@ -146,10 +159,16 @@ export function buildPlot(settings:PlotSettings,datasets:readonly PlotDataset[])
     if(x.length!==y.length||x.length!==ds.sourceRows.length||ds.sourceRows.some(n=>!Number.isSafeInteger(n)||n<0)){
       errors.push(`${ds.label}: variable vectors must share the same source rows.`);continue;
     }
-    data.push({x:[...x],y:[...y],customdata:ds.sourceRows.map((row,i)=>[row,ds.physicalRows?.[i]??row]),
+    const xv=ds.variables.find(v=>v.id===settings.x.variables[0])!,yv=ds.variables.find(v=>v.id===id)!;
+    const factor=(v:PlotVariable,a:AxisChoice)=>unitFactor(v.unit,a.unit||catalog.find(w=>w.id===a.variables[0])!.unit);
+    const xf=factor(xv,settings.x),yf=factor(yv,settings[key]);
+    const shifted=xv.displayOffset!==undefined||yv.displayOffset!==undefined;
+    const offsetNote=shifted?`X offset ${xv.displayOffset===undefined?"none":xv.displayOffset*xf}; Y offset ${yv.displayOffset===undefined?"none":yv.displayOffset*yf}`:"";
+    data.push({x:[...x],y:[...y],customdata:ds.sourceRows.map((row,i)=>[row,ds.physicalRows?.[i]??row,...(shifted?[
+      (xv.unshiftedValues?.[i]??xv.values[i])*xf,(yv.unshiftedValues?.[i]??yv.values[i])*yf,(xv.displayOffset??0)*xf,(yv.displayOffset??0)*yf]:[])]),
       name:(datasets.length>1?ds.label+" · ":"")+(catalog.find(v=>v.id===id)?.name??id),type:"scatter",mode:ds.mode??"lines",connectgaps:false,
-      line:{color:ds.color??["#176b73","#387caa","#b77924"][data.length%3],width:2},marker:{size:4,color:ds.color??["#176b73","#387caa","#b77924"][data.length%3]},
-      yaxis:key==="y2"?"y2":"y",hovertemplate:"%{x}, %{y}<br>Source row %{customdata[0]} · physical row %{customdata[1]}<extra>%{fullData.name}</extra>"});
+      line:{color:ds.color??["#176b73","#387caa","#b77924"][data.length%3],width:2,dash:yv.dash??"solid"},marker:{size:ds.markerSize??4,color:ds.color??["#176b73","#387caa","#b77924"][data.length%3]},
+      meta:{offsetDisclosure:offsetNote},yaxis:key==="y2"?"y2":"y",hovertemplate:"Display: %{x}, %{y}"+(shifted?"<br>Unshifted: %{customdata[2]}, %{customdata[3]}<br>Offset: %{customdata[4]}, %{customdata[5]}":"")+"<br>Source row %{customdata[0]} · physical row %{customdata[1]}<extra>%{fullData.name}</extra>"});
   }
   return {data,axes,errors:[...new Set(errors)],warnings:[...new Set(warnings)]};
 }

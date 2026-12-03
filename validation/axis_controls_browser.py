@@ -49,6 +49,8 @@ def thermal_saved_axes(page, scope):
     with page.expect_download() as downloaded:
         scope.get_by_role("button", name="Export saved observations CSV").click()
     original = downloaded.value.path().read_bytes()
+    assert plot.evaluate('el=>el.data[1].line.dash') == 'dot'
+    assert plot.evaluate('el=>el.data[2].line.dash') == 'dash'
     writes = []
     listener = lambda req: writes.append(req.url) if req.method in ("POST","PUT","DELETE","PATCH") and "/api/" in req.url else None
     page.on("request", listener)
@@ -105,8 +107,13 @@ def thermal_saved_axes(page, scope):
               document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;}""")
             x.get_by_role('combobox',name='X range',exact=True).select_option('auto')
     page.set_viewport_size({"width":1366,"height":768})
+    x=open_axis(props,0)
+    x.get_by_role('checkbox',name='X reverse axis',exact=True).check()
     y2.get_by_role("button", name="Reset Y2 to automatic range").click()
     assert plot.evaluate("el=>el.layout.yaxis2.autorange") is True
+    assert plot.evaluate('el=>el.layout.xaxis.autorange') is True
+    assert x.get_by_role('checkbox',name='X reverse axis',exact=True).is_checked()
+    x.get_by_role('checkbox',name='X reverse axis',exact=True).uncheck()
     plot.hover()
     with page.expect_download() as downloaded:
         plot.locator('.modebar-btn[data-title="Download plot"]').click()
@@ -123,6 +130,7 @@ def ftir_axes(page):
     with page.expect_download() as downloaded:
         scope.get_by_role("button",name="Download exact result JSON").click()
     result=json.loads(downloaded.value.path().read_text())
+    assert plot.evaluate('el=>el.data[2].marker.size') == 10
     assert plot.evaluate("el=>el._fullLayout.xaxis.range[0]>el._fullLayout.xaxis.range[1]")
     x=open_axis(props,0)
     x.get_by_role("combobox",name="X range",exact=True).select_option("manual")
@@ -211,3 +219,38 @@ def plot_zoom(page, scope):
     restored=plot.evaluate('el=>[...el._fullLayout.xaxis.range]')
     assert all(abs(a-b)<1e-10 for a,b in zip(original,restored))
     print('PASS CX-67 actual drag zoom, persistence through draft edits and modebar reset')
+
+
+def large_plot_draft(page, scope, count, started, label):
+    import time
+    plot=scope.locator('.js-plotly-plot').first
+    page.wait_for_function("n=>{const el=document.querySelector('.studio-workspace .js-plotly-plot');return el?.data?.[0]?.x.length===n&&el?.calcdata?.[0]?.length===n;}",arg=count,timeout=90000)
+    plot.locator('.main-svg').first.wait_for(timeout=90000)
+    loaded=time.perf_counter()-started
+    # Identity is the regression guard: changing a draft must not copy/rebuild
+    # the maximum-sized display arrays or trigger a new scientific request.
+    plot.evaluate('el=>{window.cx67LargeX=el.data[0].x;window.cx67LargeY=el.data[0].y}')
+    props=scope.locator('.axis-properties').first
+    x=open_axis(props,0)
+    start=time.perf_counter()
+    x.get_by_role('combobox',name='X range',exact=True).select_option('manual',timeout=30000)
+    x.get_by_label('X minimum',exact=False).fill('1',timeout=30000)
+    page.wait_for_timeout(100)
+    edit=time.perf_counter()-start
+    assert plot.evaluate('el=>el.data[0].x===window.cx67LargeX&&el.data[0].y===window.cx67LargeY')
+    assert edit < 5, (label,edit)
+    print(f'PASS CX-67 maximum {label}: {count} points retained; import/render {loaded:.2f}s; draft edit {edit:.2f}s; arrays reused')
+
+
+def large_ftir(page, base):
+    import time
+    page.goto(base)
+    page.get_by_role('button',name='IR / FTIR',exact=True).click()
+    raw=('axis,signal\n'+''.join(f'{200000-i},{1+(i%997)/1000:.3f}\n' for i in range(200000))).encode()
+    page.get_by_label('Spectrum file').set_input_files({'name':'synthetic-max-ftir.csv','mimeType':'text/csv','buffer':raw})
+    for label,value in [('Encoding','utf-8'),('Delimiter',','),('Decimal mark','.'),('Axis unit','cm-1'),('Signal','absorbance')]:
+        page.get_by_role('combobox',name=label,exact=True).select_option(value)
+    page.get_by_label('Header rows').fill('1')
+    started=time.perf_counter()
+    page.get_by_role('button',name='Confirm units & preview').click()
+    large_plot_draft(page,page.locator('.ftir-studio .studio-workspace'),200000,started,'FTIR')

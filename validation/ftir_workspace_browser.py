@@ -146,6 +146,8 @@ def main():
                 page.get_by_role("button",name="Suggest file settings").click()
                 page.get_by_role("alert").filter(has_text="scale factors").wait_for()
                 assert page.get_by_text("Proposed import",exact=False).count()==0
+                from validation.axis_controls_browser import large_ftir
+                large_ftir(page,base)
                 browser.close()
         finally:
             proc.terminate(); proc.wait(timeout=10)

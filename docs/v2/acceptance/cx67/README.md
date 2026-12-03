@@ -46,6 +46,14 @@ Set `CX67_SCREENSHOTS=docs/v2/acceptance/cx67` to regenerate the after-images. E
 
 The FTIR before-image is supplied historical evidence, not an exact CX-66 recapture. After-images are actual browser captures, not mockups. Additional [DMA](dma-axis-685x499.png) and [FTIR](ftir-axis-685x499.png) captures document stacked narrow layouts. PNGs are intentionally included despite the generic ignore rule.
 
+## Bounded independent-review fixes
+
+Claude's review of `8a58ab6` ([7386427862](https://github.com/khoabui0311-dev/K-Vitrimer-Analysis/issues/6#issuecomment-7386427862)) identified lost FTIR offset disclosure. Offset mode now labels every affected axis with `+ display offset`, captions each trace's offset inside the figure/SVG, and restores unshifted/display/offset hover values. The exported SVG is asserted in the real comparison browser gate. [Actual offset figure capture](ftir-offset-disclosure.png).
+
+All four P3 observations are addressed: tick-density validation covers the union extent across overlays; FTIR observed features use 10-pixel markers and reference annotations have a distinct colour; DMA E″/tan δ retain dotted/dashed lines; resetting one axis leaves other pending edits unapplied. Focused helper and browser assertions cover these behaviours.
+
+For P2 performance, source-derived datasets and applied display arrays are memoized independently of draft edits. Maximum-sized actual browser imports retain all 200,000 FTIR points and 50,000 DMA rows (two marker traces). Local measured import/render times were 1.51 s / 2.56 s, with draft edits 0.14 s / 0.37 s. The browser gate logs timings, verifies full Plotly calculated-point counts and array identity across draft edits, and requires edits under 5 s. These are local Chromium measurements, not universal hardware guarantees or a claim of maximum-size native WebView2 measurement. SVG rendering is retained without downsampling; final native compatibility still exercises actual WebView2 and scaled viewports.
+
 ## Boundaries
 
 Display settings are ephemeral and are not added to saved records or portable-session schemas. SVG reflects the current displayed axes; existing point CSV and provenance JSON retain their existing formats and complete data, rather than becoming axis-settings sessions. FTIR comparison remains below the main spectrum workspace and has its own shared properties. Other modalities and Figure Studio retain their existing interfaces for a later integration. No algorithms, database schema or raw-byte storage changed.
