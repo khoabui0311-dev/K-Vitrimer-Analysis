@@ -2,6 +2,7 @@
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import math
 from typing import Annotated, Literal, Union
@@ -19,7 +20,7 @@ from .tga_maxdtg_onset import (tga_onset_at_max_dtg, ONSET_BOUNDS,
 router = APIRouter(prefix="/api/tga", tags=["TGA experimental"])
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 20_000
-SESSION_SCHEMA = "vitrifit-tga-session-v1"
+SESSION_SCHEMA = "vitrifit-tga-session-v2"
 MAX_SESSION_BYTES = 3 * 1024 * 1024
 
 
@@ -83,16 +84,25 @@ AnalysisSelection = Annotated[Union[Steps, DTG, Onset, MaxDTGOnset], Field(discr
 selection_adapter = TypeAdapter(AnalysisSelection)
 
 
-class PortableSession(BaseModel):
-    """Portable interchange only; contains no trusted calculated results."""
+class SessionSource(BaseModel):
+    """Portable source and recipe; no stored calculated result is trusted."""
     model_config = ConfigDict(extra="forbid", strict=True)
-    schema_id: Literal["vitrifit-tga-session-v1"] = Field(alias="schema")
     raw_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     raw_base64: str = Field(min_length=4, max_length=((MAX_BYTES + 2) // 3) * 4)
     settings: Settings
     selection: AnalysisSelection
     definition_id: str = Field(min_length=1, max_length=128)
     algorithm_version: str = Field(min_length=1, max_length=128)
+
+
+class LegacyPortableSession(SessionSource):
+    schema_id: Literal["vitrifit-tga-session-v1"] = Field(alias="schema")
+
+
+class PortableSession(SessionSource):
+    schema_id: Literal["vitrifit-tga-session-v2"] = Field(alias="schema")
+    input_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    result_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 def exact_display(q):
@@ -258,15 +268,40 @@ def export_session(file: UploadFile=File(...), settings: str=Form(...), selectio
     sel = parse_selection(selection)
     source = read_source(file, settings)
     result = analyze_source(source, sel)
-    return {
+    return session_bundle(source[-1], result)
+
+
+def canonical_session_digest(domain, value):
+    """Versioned canonical JSON; exact rational strings never become plot floats.
+
+    An unsigned checksum detects accidental edits/drift, not deliberate re-hashing.
+    Keep this encoding stable for session v2, including ASCII escapes and key order.
+    """
+    canonical = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=True, allow_nan=False).encode("ascii")
+    return hashlib.sha256(domain.encode("ascii") + b"\0" + canonical).hexdigest()
+
+
+def session_input_digest(document):
+    return canonical_session_digest("vitrifit-tga-session-v2:input", {
+        key: document[key] for key in (
+            "schema", "raw_sha256", "settings", "selection", "definition_id", "algorithm_version")
+    })
+
+
+def session_bundle(raw, analysis):
+    bundle = {
         "schema": SESSION_SCHEMA,
-        "raw_sha256": result["raw_sha256"],
-        "raw_base64": base64.b64encode(source[-1]).decode("ascii"),
-        "settings": result["settings"],
-        "selection": result["selection"],
-        "definition_id": result["result"]["definition_id"],
-        "algorithm_version": result["result"]["algorithm_version"],
+        "raw_sha256": analysis["raw_sha256"],
+        "raw_base64": base64.b64encode(raw).decode("ascii"),
+        "settings": analysis["settings"],
+        "selection": analysis["selection"],
+        "definition_id": analysis["result"]["definition_id"],
+        "algorithm_version": analysis["result"]["algorithm_version"],
     }
+    bundle["input_sha256"] = session_input_digest(bundle)
+    bundle["result_sha256"] = canonical_session_digest("vitrifit-tga-session-v2:result", analysis["result"])
+    return bundle
 
 
 def unique_json_object(pairs):
@@ -278,17 +313,19 @@ def unique_json_object(pairs):
     return result
 
 
-@router.post("/session/restore")
-def restore_session(file: UploadFile=File(...)):
-    """Reparse original bytes and rerun the recorded explicit selection."""
+def read_session(file):
     payload = file.file.read(MAX_SESSION_BYTES + 1)
     if not payload or len(payload) > MAX_SESSION_BYTES:
         raise ValueError("TGA session must contain 1 byte to 3 MiB")
     try:
         document = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_json_object)
-        session = PortableSession.model_validate(document)
+        model = (LegacyPortableSession if isinstance(document, dict) and
+                 document.get("schema") == "vitrifit-tga-session-v1" else PortableSession)
+        return model.model_validate(document)
     except (ValueError, RecursionError):
         raise ValueError("Invalid or unsupported TGA session structure") from None
+
+def session_raw(session):
     try:
         raw = base64.b64decode(session.raw_base64, validate=True)
     except (ValueError, binascii.Error):
@@ -297,13 +334,52 @@ def restore_session(file: UploadFile=File(...)):
         raise ValueError("Invalid TGA session source encoding or size")
     if hashlib.sha256(raw).hexdigest() != session.raw_sha256:
         raise ValueError("TGA session source digest mismatch")
+    return raw
+
+
+@router.post("/session/restore")
+def restore_session(file: UploadFile=File(...)):
+    """Verify recorded inputs and exact results against a fresh computation."""
+    session = read_session(file)
+    if isinstance(session, LegacyPortableSession):
+        raise HTTPException(422, detail={
+            "code": "legacy_session_requires_reanalysis",
+            "reason": "This older TGA session has no result integrity digest. Its original result cannot be verified. "
+                      "Review its source/settings and explicitly reanalyze via /api/tga/session/reanalyze-legacy "
+                      "with confirmation=reanalyze-with-current-algorithm.",
+        })
+    raw = session_raw(session)
+    if not hmac.compare_digest(session.input_sha256, session_input_digest(session.model_dump(by_alias=True))):
+        raise ValueError("TGA session input integrity mismatch; settings or selection changed; explicit reanalysis required")
     # The independent source token also binds the canonical import settings.
     # analyze_source validates the selection with the same science as live analysis.
     replay = analyze_source(parse_source(raw, session.settings), session.selection)
     if (replay["result"]["definition_id"] != session.definition_id or
             replay["result"]["algorithm_version"] != session.algorithm_version):
         raise ValueError("TGA session analysis definition or algorithm version differs; explicit reanalysis required")
+    if not hmac.compare_digest(session.result_sha256, canonical_session_digest(
+            "vitrifit-tga-session-v2:result", replay["result"])):
+        raise ValueError("TGA session exact-result integrity mismatch; explicit reanalysis required")
     return replay
+
+
+@router.post("/session/reanalyze-legacy")
+def reanalyze_legacy_session(file: UploadFile=File(...),
+                            confirmation: Literal["reanalyze-with-current-algorithm"]=Form(...)):
+    """Explicit recovery of an undigested recipe, never a verified historical replay."""
+    session = read_session(file)
+    if not isinstance(session, LegacyPortableSession):
+        raise ValueError("Only undigested v1 sessions use legacy reanalysis; use session/restore for v2")
+    raw = session_raw(session)
+    analysis = analyze_source(parse_source(raw, session.settings), session.selection)
+    return {
+        "replay_verified": False,
+        "warning": "Reanalyzed with the current algorithm. The older session's original result cannot be verified.",
+        "previous_definition_id": session.definition_id,
+        "previous_algorithm_version": session.algorithm_version,
+        "analysis": analysis,
+        "session": session_bundle(raw, analysis),
+    }
 
 
 def analysis_plot(result, tc, mass):

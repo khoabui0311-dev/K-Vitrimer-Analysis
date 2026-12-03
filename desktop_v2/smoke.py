@@ -240,6 +240,28 @@ def test(command, report):
                 assert plots["Tangent at observed DTG minimum"]["y"]==[100,70]
                 assert plots["DTG minimum"]["y"]==[-2]
                 assert tga_post("analyze",request,raw=tga_raw+b"\n").status_code==422
+                # The packaged API must replay exact sessions and refuse changed
+                # selections/results; legacy recovery is explicitly a new analysis.
+                session=tga_post("session/export",request).raise_for_status().json()
+                assert session["schema"]=="vitrifit-tga-session-v2"
+                def replay_session(bundle,path="restore",**form):
+                    return client.post("/api/tga/session/"+path,
+                        files={"file":("synthetic-session.json",json.dumps(bundle).encode())},data=form)
+                assert replay_session(session).raise_for_status().json()==tga
+                changed={**session,"selection":{**session["selection"],"bounds_policy":"baseline_start_before_peak"}}
+                refused=replay_session(changed)
+                assert refused.status_code==422 and "input integrity mismatch" in refused.text
+                refused=replay_session({**session,"result_sha256":"0"*64})
+                assert refused.status_code==422 and "exact-result integrity mismatch" in refused.text
+                legacy={key:value for key,value in session.items() if key not in ("input_sha256","result_sha256")}
+                legacy["schema"]="vitrifit-tga-session-v1"
+                refused=replay_session(legacy)
+                assert refused.status_code==422 and refused.json()["detail"]["code"]=="legacy_session_requires_reanalysis"
+                assert replay_session(legacy,"reanalyze-legacy").status_code==422
+                recovered=replay_session(legacy,"reanalyze-legacy",
+                    confirmation="reanalyze-with-current-algorithm").raise_for_status().json()
+                assert recovered["replay_verified"] is False and recovered["analysis"]==tga
+                assert recovered["session"]==session
                 assert not (root/"must-not-be-used").exists()
                 assert client.get("/api/health",headers={"Origin":"https://example.invalid"}).status_code==403
             finally: stop(proc)
