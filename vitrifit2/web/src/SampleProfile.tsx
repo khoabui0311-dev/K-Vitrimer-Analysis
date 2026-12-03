@@ -27,11 +27,11 @@ const columnFields: Record<string, {key:string; label:string; example:string}[]>
     {key:"heat_flow",label:"Heat flow",example:"heat"},
   ],
   tensile_test: [
-    {key:"displacement_mm",label:"Displacement (mm)",example:"extension"},
-    {key:"force_n",label:"Force (N)",example:"load"},
+    {key:"displacement_mm",label:"Displacement",example:"extension"},
+    {key:"force_n",label:"Force",example:"load"},
   ],
   amplitude_sweep: [
-    {key:"strain_percent",label:"Strain (%)",example:"strain"},
+    {key:"strain_percent",label:"Strain amplitude",example:"strain"},
     {key:"storage_modulus",label:"Storage modulus G′",example:"Gp"},
   ],
   frequency_sweep: [
@@ -50,14 +50,18 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
   const [conditions,setConditions]=useState("{}");
   const [file,setFile]=useState<File|null>(null);
   const [columns,setColumns]=useState<Record<string,string>>({});
-  const [frequencyUnit,setFrequencyUnit]=useState("Hz");
+  const [frequencyUnit,setFrequencyUnit]=useState("");
+  const [strainUnit,setStrainUnit]=useState("");
+  const [forceUnit,setForceUnit]=useState("");
+  const [displacementUnit,setDisplacementUnit]=useState("");
   const [modulusUnit,setModulusUnit]=useState("");
   const [heatFlowUnit,setHeatFlowUnit]=useState("");
   const [thermalConfirmed,setThermalConfirmed]=useState("");
   const [heatingRate,setHeatingRate]=useState("");
-  const [gaugeLength,setGaugeLength]=useState(10);
-  const [width,setWidth]=useState(2);
-  const [thickness,setThickness]=useState(1);
+  // Specimen geometry is measured, never pre-filled (CL-50 P1-4).
+  const [gaugeLength,setGaugeLength]=useState("");
+  const [width,setWidth]=useState("");
+  const [thickness,setThickness]=useState("");
   const [analyses,setAnalyses]=useState<Analysis[]>([]);
   const [active,setActive]=useState<Analysis|null>(null);
   const [departure,setDeparture]=useState(.05);
@@ -81,6 +85,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
   },[sampleId]);
   useEffect(()=>{
     setAnalyses([]);setActive(null);setComparisonIds([]);setComparison(null);setFile(null);setColumns({});setModulusUnit("");setHeatFlowUnit("");setHeatingRate("");
+    setFrequencyUnit("");setStrainUnit("");setForceUnit("");setDisplacementUnit("");
     let current = true;
     if(measurementId){
       const technique=profile?.specimens.flatMap(s=>s.measurements).find(m=>m.measurement_id===measurementId)?.technique;
@@ -153,16 +158,19 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
       const form=new FormData();
       form.append("file",file);form.append("method",selected?.method||method);
       form.append("columns_json",JSON.stringify(mapping));
-      form.append("frequency_unit",frequencyUnit);form.append("modulus_unit",modulusUnit);
+      if(selected?.method==="frequency_sweep")form.append("frequency_unit",frequencyUnit);
+      if(selected?.technique==="Rheology"||selected?.technique==="DMA")form.append("modulus_unit",modulusUnit);
+      if(selected?.method==="amplitude_sweep")form.append("strain_unit",strainUnit);
       form.append("departure_fraction",String(departure));
       if(selected?.method==="calorimetry"){
         form.append("heat_flow_unit",heatFlowUnit);
         if(heatingRate!=="")form.append("heating_rate_c_min",heatingRate);
       }
       if(selected?.method==="tensile_test"){
-        form.append("gauge_length_mm",String(gaugeLength));
-        form.append("width_mm",String(width));
-        form.append("thickness_mm",String(thickness));
+        form.append("gauge_length_mm",gaugeLength.trim());
+        form.append("width_mm",width.trim());
+        form.append("thickness_mm",thickness.trim());
+        form.append("force_unit",forceUnit);form.append("displacement_unit",displacementUnit);
       }
       const adapter=selected?.technique==="Tensile"?"tensile":
         selected?.technique==="DMA"||selected?.technique==="DSC"?"thermal":"rheology";
@@ -170,6 +178,14 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
       setAnalyses(await request<Analysis[]>("/measurements/"+measurementId+"/"+adapter+"/analyses"));
       setActive(result);await refresh();setNotice("Raw CSV and analysis saved with provenance.");
     });
+  }
+  const positive=(v:string)=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>0;
+  /** Every unit and the measured geometry must be chosen before import; nothing is assumed. */
+  function unitsChosen(m:string){
+    if(m==="frequency_sweep")return !!modulusUnit&&!!frequencyUnit;
+    if(m==="amplitude_sweep")return !!modulusUnit&&!!strainUnit;
+    if(m==="tensile_test")return !!forceUnit&&!!displacementUnit&&positive(gaugeLength)&&positive(width)&&positive(thickness);
+    return true;
   }
   async function reanalyze(){
     if(!active)return;
@@ -275,18 +291,25 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
             value={heatingRate} onChange={e=>setHeatingRate(e.target.value)}/></label>
         </div>}
         {selected.method==="tensile_test"&&<div className="controls">
-          <label className="field">Gauge length (mm)<input type="number" min=".001" step=".1" value={gaugeLength} onChange={e=>setGaugeLength(Number(e.target.value))}/></label>
-          <label className="field">Width (mm)<input type="number" min=".001" step=".1" value={width} onChange={e=>setWidth(Number(e.target.value))}/></label>
-          <label className="field">Thickness (mm)<input type="number" min=".001" step=".1" value={thickness} onChange={e=>setThickness(Number(e.target.value))}/></label>
+          <label className="field">Gauge length (mm)<input type="number" min=".001" step="any" placeholder="Measured value" value={gaugeLength} onChange={e=>setGaugeLength(e.target.value)}/></label>
+          <label className="field">Width (mm)<input type="number" min=".001" step="any" placeholder="Measured value" value={width} onChange={e=>setWidth(e.target.value)}/></label>
+          <label className="field">Thickness (mm)<input type="number" min=".001" step="any" placeholder="Measured value" value={thickness} onChange={e=>setThickness(e.target.value)}/></label>
+          <label className="field">Force unit<select aria-label="Force unit" value={forceUnit} onChange={e=>setForceUnit(e.target.value)}>
+            <option value="">Choose unit</option>{["N","kN"].map(u=><option key={u}>{u}</option>)}</select></label>
+          <label className="field">Displacement unit<select aria-label="Displacement unit" value={displacementUnit} onChange={e=>setDisplacementUnit(e.target.value)}>
+            <option value="">Choose unit</option>{["mm","m"].map(u=><option key={u}>{u}</option>)}</select></label>
         </div>}
         <div className="controls">
           <label className="field">CSV file<input key={measurementId} type="file" accept=".csv,text/csv"
             onChange={e=>{setThermalConfirmed("");setFile(e.target.files?.[0]||null);setModulusUnit("");setHeatFlowUnit("");setHeatingRate("");}}/></label>
-          {selected.method!=="tensile_test"&&selected.method!=="calorimetry"&&<label className="field">Modulus unit<select value={modulusUnit} onChange={e=>setModulusUnit(e.target.value)}>
+          {selected.method!=="tensile_test"&&selected.method!=="calorimetry"&&<label className="field">Modulus unit<select aria-label="Modulus unit" value={modulusUnit} onChange={e=>setModulusUnit(e.target.value)}>
             <option value="">Choose unit</option>{(selected.method==="temperature_ramp"?["Pa","kPa","MPa","GPa"]:["Pa","kPa","MPa"]).map(u=><option key={u}>{u}</option>)}</select></label>}
           {selected.method==="frequency_sweep"&&<label className="field">Frequency unit
-            <select value={frequencyUnit} onChange={e=>setFrequencyUnit(e.target.value)}>
-              {["Hz","rad/s"].map(u=><option key={u}>{u}</option>)}</select></label>}
+            <select aria-label="Frequency unit" value={frequencyUnit} onChange={e=>setFrequencyUnit(e.target.value)}>
+              <option value="">Choose unit</option>{["Hz","rad/s"].map(u=><option key={u}>{u}</option>)}</select></label>}
+          {selected.method==="amplitude_sweep"&&<label className="field">Strain unit
+            <select aria-label="Strain unit" value={strainUnit} onChange={e=>setStrainUnit(e.target.value)}>
+              <option value="">Choose unit</option><option value="%">% (percent)</option><option value="fraction">fraction (mm/mm)</option></select></label>}
         </div>
         <fieldset className="profile-columns" key={measurementId}>
           <legend>CSV column headers</legend>
@@ -296,7 +319,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
           </label>)}</div>
         </fieldset>
         {(selected.technique==="DMA"||selected.technique==="DSC")&&<label className="unit-confirmation"><input type="checkbox" checked={thermalConfirmed===thermalKey} onChange={e=>setThermalConfirmed(e.target.checked?thermalKey:"")}/>I confirm temperature is °C and the selected signal unit is correct. No conversion from K or °F.</label>}
-        <button className="primary" disabled={!file||busy||((selected.technique==="DMA"||selected.technique==="DSC")&&thermalConfirmed!==thermalKey)||(selected.technique==="DMA"&&!modulusUnit)||(selected.technique==="DSC"&&!heatFlowUnit)} onClick={importCsv}>Import, analyze and save</button>
+        <button className="primary" disabled={!file||busy||((selected.technique==="DMA"||selected.technique==="DSC")&&thermalConfirmed!==thermalKey)||(selected.technique==="DMA"&&!modulusUnit)||(selected.technique==="DSC"&&!heatFlowUnit)||!unitsChosen(selected.method)} onClick={importCsv}>Import, analyze and save</button>
         </details></>}
       <h2 style={{marginTop:22}}>Legacy CSV import files ({selected.files.length})</h2>
       {selected.files.length===0&&<p className="muted">No files from the legacy CSV import.{(selected.technique==="DMA"||selected.technique==="DSC")?" Files used in the workspace above are kept with its saved records (see “saved workspace records”).":""}</p>}

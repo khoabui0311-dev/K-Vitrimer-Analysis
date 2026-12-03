@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .persistence import _json, _now
 from .rheology_workflow import (
-    _ensure_analysis_schema, _parse_columns, get_rheology_analysis,
+    MODULUS_UNITS, STRAIN_UNITS, _ensure_analysis_schema, _parse_columns, get_rheology_analysis,
 )
 from .sample_profile import get_measurement_file
 from .lvr_screening import assess_oscillatory_lvr
@@ -49,20 +49,26 @@ def reanalyze_rheology_file(store, analysis_id, *, plateau_points=None,
         if value is not None:
             config[key] = value
     raw = get_measurement_file(store, previous["file_id"])
-    data = _parse_columns(raw, config["columns"])
-    scales = {"Pa": 1.0, "kPa": 1e3, "MPa": 1e6}
-    if config["modulus_unit"] not in scales:
+    data, lines = _parse_columns(raw, config["columns"], with_lines=True)
+    # The stored unit is reused verbatim; a record without one is refused, never defaulted (P3-3).
+    if config.get("modulus_unit") is None:
+        raise ValueError("This saved analysis records no modulus unit; it cannot be reanalysed "
+                         "without one. Import the original file again and choose the unit.")
+    if config["modulus_unit"] not in MODULUS_UNITS:
         raise ValueError("Unsupported modulus unit")
+    # Records made before CX-69 had no strain-unit choice: their strain was imported as percent.
+    strain_scale = STRAIN_UNITS[config.get("strain_unit") or "%"]
+    scale = MODULUS_UNITS[config["modulus_unit"]]
+    strain = [v * strain_scale for v in data["strain_percent"]]
     results = assess_oscillatory_lvr(
-        data["strain_percent"],
-        [v * scales[config["modulus_unit"]] for v in data["storage_modulus"]],
+        strain, [v * scale for v in data["storage_modulus"]],
         plateau_points=config["plateau_points"],
         departure_fraction=config["departure_fraction"],
         max_plateau_cv=config["max_plateau_cv"])
     results["observations"] = {
-        "strain_percent": data["strain_percent"],
-        "storage_modulus_pa": [v * scales[config["modulus_unit"]]
-                               for v in data["storage_modulus"]]}
+        "strain_percent": strain,
+        "storage_modulus_pa": [v * scale for v in data["storage_modulus"]],
+        "source_rows": lines}
     key = uuid4().hex
     with store._db() as db:
         db.execute(
@@ -86,6 +92,18 @@ def _analysis_context(store, analysis_id):
             "conditions": json.loads(measurement["conditions_json"])}
 
 
+METHOD_KEYS = {"amplitude_sweep": ("frequency_hz",), "frequency_sweep": ("strain_percent",)}
+
+
+def same_condition(a, b):
+    """Type-strict metadata equality: a boolean never equals a number (P3-1)."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    return type(a) is type(b) and a == b
+
+
 def compare_rheology_analyses(store, analysis_ids, *, required_condition_keys):
     """Return auditable comparison, not a fitted master curve.
 
@@ -107,16 +125,20 @@ def compare_rheology_analyses(store, analysis_ids, *, required_condition_keys):
     methods = {c["method"] for c in contexts}
     if len(methods) != 1:
         raise ValueError("Cannot compare different rheology methods directly")
+    method = contexts[0]["method"]
+    # The method-defining condition is always compared; caller keys extend it (P2-1).
+    keys = list(required_condition_keys) + [k for k in METHOD_KEYS[method] if k not in required_condition_keys]
     reference = contexts[0]["conditions"]
     mismatch = []
-    for key in required_condition_keys:
+    for key in keys:
         if key not in reference or any(
-                key not in c["conditions"] or c["conditions"][key] != reference[key]
+                key not in c["conditions"] or not same_condition(c["conditions"][key], reference[key])
                 for c in contexts[1:]):
             mismatch.append(key)
     return {"status": "conditions_matched" if not mismatch else "incompatible_conditions",
             "mismatched_or_missing_keys": mismatch,
-            "required_condition_keys": list(required_condition_keys),
+            "required_condition_keys": keys,
+            "method_minimum_condition_keys": list(METHOD_KEYS[method]),
             "method": contexts[0]["method"],
             "analyses": contexts,
             "warning": "Condition equality is exact metadata equality, not evidence of equivalent specimen history, LVR or uncertainty."}

@@ -4,7 +4,7 @@ Contract and findings: docs/v2/proposals/CL50_RHEOLOGY_TENSILE_SAFETY.md
 Fixtures (synthetic, analytic): docs/v2/acceptance/fixtures/cl50/ (regenerate with make_fixtures.py)
 
   A  current safe behaviour that must not regress
-  B  strict-xfail contracts for the findings (they XPASS -> fail once fixed; then remove the marker)
+  B  contracts for the findings (strict-xfail until CX-69; markers removed, assertions unchanged)
   C  saved-record compatibility guards (pass today and must keep passing after any fix)
   D  reference oracle for header unit tokens (proposed contradiction check) with killed mutants
 """
@@ -183,21 +183,18 @@ def test_a9_up_down_sweep_with_repeated_frequencies_is_refused_not_merged(env):
 xfail = lambda reason: pytest.mark.xfail(strict=True, reason=reason)
 
 
-@xfail("P1-1: frequency unit silently defaults to Hz (API Form default and UI pre-selection)")
 def test_b1_frequency_sweep_requires_an_explicit_frequency_unit(env):
     r = rheo_post(env, env.measure("Rheology", "frequency_sweep"), "freq_maxwell_plain.csv", "frequency_sweep",
                   FREQ_COLS("freq"), modulus_unit="Pa")
     assert refused(r), f"accepted with frequency_unit={r.json().get('config', {}).get('frequency_unit')}"
 
 
-@xfail("P1-1: a header that declares rad/s is accepted as Hz (crossover 2π too high)")
 def test_b2_frequency_header_unit_contradicting_the_choice_is_refused(env):
     r = rheo_post(env, env.measure("Rheology", "frequency_sweep"), "freq_maxwell_rad_s.csv", "frequency_sweep",
                   FREQ_COLS("omega_rad_s"), frequency_unit="Hz", modulus_unit="Pa")
     assert refused(r), f"crossover saved at {r.json()['results']['crossover_angular_frequency_rad_s']} rad/s (true 10)"
 
 
-@xfail("P1-2: rheology modulus unit silently defaults to Pa when omitted at the API")
 @pytest.mark.parametrize("method,fixture,columns", [
     ("frequency_sweep", "freq_maxwell_hz.csv", FREQ_COLS("f_Hz")),
     ("amplitude_sweep", "amp_lvr_percent.csv", {"strain_percent": "strain_pct", "storage_modulus": "Gp"})])
@@ -206,7 +203,6 @@ def test_b3_rheology_requires_an_explicit_modulus_unit(env, method, fixture, col
     assert refused(rheo_post(env, env.measure("Rheology", method), fixture, method, columns, **units))
 
 
-@xfail("P1-1/P1-2: an EMPTY unit field (the UI 'Choose unit' placeholder) becomes the Hz/Pa default")
 @pytest.mark.parametrize("method,fixture,columns,units", [
     ("frequency_sweep", "freq_maxwell_hz.csv", FREQ_COLS("f_Hz"), {"frequency_unit": "", "modulus_unit": "Pa"}),
     ("frequency_sweep", "freq_maxwell_hz.csv", FREQ_COLS("f_Hz"), {"frequency_unit": "Hz", "modulus_unit": ""}),
@@ -217,7 +213,6 @@ def test_b3b_empty_unit_field_is_refused_not_defaulted(env, method, fixture, col
     assert refused(r), f"saved with {r.json().get('config', {}).get('frequency_unit')}/{r.json().get('config', {}).get('modulus_unit')}"
 
 
-@xfail("P1-2: a header that declares MPa is accepted as Pa (moduli 1e6 too low; propagates to network density)")
 @pytest.mark.parametrize("method,fixture,columns,units", [
     ("frequency_sweep", "freq_maxwell_mpa_header.csv", FREQ_COLS("f_Hz", "Gp_MPa", "Gpp_MPa"), {"frequency_unit": "Hz"}),
     ("amplitude_sweep", "amp_lvr_mpa_header.csv", {"strain_percent": "strain_pct", "storage_modulus": "Gp_MPa"}, {})])
@@ -225,7 +220,6 @@ def test_b4_modulus_header_unit_contradicting_the_choice_is_refused(env, method,
     assert refused(rheo_post(env, env.measure("Rheology", method), fixture, method, columns, modulus_unit="Pa", **units))
 
 
-@xfail("P1-2: tensile force/displacement are hard-wired to N/mm; kN or m headers are accepted silently")
 @pytest.mark.parametrize("fixture,columns", [
     ("tensile_linear_kn_mm.csv", {"displacement_mm": "extension_mm", "force_n": "load_kN"}),
     ("tensile_linear_n_m.csv", {"displacement_mm": "extension_m", "force_n": "load_N"})])
@@ -239,14 +233,12 @@ def test_b5_tensile_units_are_explicit_or_contradictions_refused(env, fixture, c
         assert refused(r)
 
 
-@xfail("P2-3: strain is assumed to be percent; a fractional-strain header is accepted (LVR limit 100x low)")
 def test_b6_fractional_strain_header_mapped_as_percent_is_refused(env):
     r = rheo_post(env, env.measure("Rheology", "amplitude_sweep"), "amp_lvr_fraction.csv", "amplitude_sweep",
                   {"strain_percent": "strain_fraction", "storage_modulus": "Gp"}, modulus_unit="Pa")
     assert refused(r)
 
 
-@xfail("P2-2: comparison 'conditions_matched' depends only on caller keys; UI default omits frequency_hz/strain")
 @pytest.mark.parametrize("method,key,values", [
     ("amplitude_sweep", "frequency_hz", (1, 10)),
     ("frequency_sweep", "strain_percent", (0.1, 50))])
@@ -269,7 +261,6 @@ def test_b7_method_specific_conditions_are_always_compared(env, method, key, val
     assert key in out["mismatched_or_missing_keys"]
 
 
-@xfail("P3-1: condition equality uses Python ==, so true == 1 and 1 == 1.0 == True match")
 def test_b8_boolean_condition_never_equals_a_number(env):
     a, b = amp(env, {"frequency_hz": True}), amp(env, {"frequency_hz": 1})
     assert compare_rheology_analyses(env.store, [a, b], required_condition_keys=["frequency_hz"])["status"] != "conditions_matched"
@@ -279,7 +270,6 @@ def _data_rows(name):
     return list(csv.reader(io.StringIO(raw(name).decode())))[1:]
 
 
-@xfail("P2-4: frequency-sweep results are re-sorted without physical source-row references")
 def test_b9_frequency_sweep_results_keep_physical_source_rows(env):
     aid = analyze_rheology_csv(env.store, env.measure("Rheology", "frequency_sweep"), "d.csv",
                                raw("freq_maxwell_descending_hz.csv"), method="frequency_sweep",
@@ -295,14 +285,12 @@ def test_b9_frequency_sweep_results_keep_physical_source_rows(env):
     assert ok, "source rows must point at the CSV rows that produced each stored point"
 
 
-@xfail("P3-2: a tensile import whose force and displacement are all non-positive (compression) is accepted")
 def test_b10_compression_data_is_not_accepted_as_tensile(env):
     r = tensile_post(env, env.measure("Tensile", "tensile_test"), "tensile_compression.csv",
                      {"displacement_mm": "extension_mm", "force_n": "load_N"}, **GEOMETRY)
     assert refused(r)
 
 
-@xfail("P3-3: re-analysis of a record lacking modulus_unit raises KeyError, surfaced as HTTP 404")
 def test_b11_reanalysis_of_a_unitless_record_is_a_clear_422(env):
     aid = amp(env, {})
     with env.store._db() as db:
@@ -323,13 +311,11 @@ def _initial_state(setter):
     return m.group(1).strip()
 
 
-@xfail("P1-3: tensile geometry inputs are pre-filled (10/2/1 mm) so stress can be computed from placeholders")
 @pytest.mark.parametrize("setter", ["setGaugeLength", "setWidth", "setThickness"])
 def test_b12_ui_tensile_geometry_starts_empty(setter):
     assert _initial_state(setter) in ('""', "''", "null", "undefined", "")
 
 
-@xfail("P1-1: UI frequency unit is pre-selected as Hz with no 'Choose unit' option")
 def test_b13_ui_frequency_unit_starts_unselected():
     assert _initial_state("setFrequencyUnit") in ('""', "''", "null", "undefined", "")
 

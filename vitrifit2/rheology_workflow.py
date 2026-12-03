@@ -12,6 +12,7 @@ import math
 from uuid import uuid4
 
 from .frequency_sweep import analyze_frequency_sweep
+from .header_units import check_declared
 from .lvr_screening import assess_oscillatory_lvr
 from .sample_profile import (
     attach_measurement_file, ensure_sample_profile_schema, get_measurement_file,
@@ -19,7 +20,7 @@ from .sample_profile import (
 from .persistence import _json, _now
 
 
-def _parse_columns(raw_bytes, columns):
+def _parse_columns(raw_bytes, columns, *, with_lines=False):
     if not isinstance(columns, dict) or not columns:
         raise ValueError("Explicit column mapping is required")
     if not isinstance(raw_bytes, bytes):
@@ -37,8 +38,11 @@ def _parse_columns(raw_bytes, columns):
         raise ValueError("Duplicate mapped CSV columns")
     if any(c not in reader.fieldnames for c in columns.values()):
         raise ValueError("Mapped CSV columns missing")
+    rows, lines = [], []
     try:
-        rows = list(reader)
+        for row in reader:
+            rows.append(row)
+            lines.append(reader.line_num)       # physical CSV line (header = line 1)
     except csv.Error as exc:
         raise ValueError("Malformed CSV rows") from exc
     if any(None in row for row in rows):
@@ -52,7 +56,7 @@ def _parse_columns(raw_bytes, columns):
         raise ValueError("Non-numeric or missing mapped CSV values") from exc
     if any(not math.isfinite(v) for values in data.values() for v in values):
         raise ValueError("CSV contains NaN or infinite mapped observations")
-    return data
+    return (data, lines) if with_lines else data
 
 
 def _ensure_analysis_schema(store):
@@ -74,9 +78,55 @@ def _ensure_analysis_schema(store):
         """)
 
 
+FREQUENCY_UNITS = ("Hz", "rad/s")
+MODULUS_UNITS = {"Pa": 1.0, "kPa": 1e3, "MPa": 1e6}
+STRAIN_UNITS = {"%": 1.0, "fraction": 100.0}       # stored as strain_percent
+
+
+def resolve_units(method, columns, *, frequency_unit, modulus_unit, strain_unit):
+    """Explicit units only (CL-50 P1-1, P1-2, P2-3, P2-4); returns (units, declared headers).
+
+    Frequency and modulus units must be chosen; they are never defaulted. Strain may be
+    chosen, or confirmed by a header that declares percent (the only unit before CX-69).
+    A header that declares a different unit from the choice is refused.
+    """
+    if modulus_unit in (None, ""):
+        raise ValueError("Choose the modulus unit (Pa, kPa or MPa); it is never assumed.")
+    if modulus_unit not in MODULUS_UNITS:
+        raise ValueError("modulus_unit must be Pa, kPa or MPa")
+    declared = {}
+    for key in ("storage_modulus", "loss_modulus"):
+        if key in columns:
+            declared[columns[key]] = check_declared(columns[key], modulus_unit, "modulus")
+    units = {"modulus_unit": modulus_unit, "frequency_unit": None, "strain_unit": None,
+             "strain_unit_source": None}
+    if method == "frequency_sweep":
+        if frequency_unit in (None, ""):
+            raise ValueError("Choose the frequency unit (Hz or rad/s); it is never assumed.")
+        if frequency_unit not in FREQUENCY_UNITS:
+            raise ValueError("frequency_unit must be Hz or rad/s")
+        declared[columns["frequency"]] = check_declared(columns["frequency"], frequency_unit, "frequency")
+        units["frequency_unit"] = frequency_unit
+    else:
+        header = columns["strain_percent"]
+        if strain_unit in (None, ""):
+            found = check_declared(header, "%", "strain")
+            if found != "%":
+                raise ValueError(f"Choose the strain unit (% or fraction) for column '{header}'; it is never assumed.")
+            strain_unit, source = "%", "declared_header"
+        else:
+            if strain_unit not in STRAIN_UNITS:
+                raise ValueError("strain_unit must be % or fraction")
+            check_declared(header, strain_unit, "strain")
+            source = "chosen"
+        declared[header] = check_declared(header, strain_unit, "strain")
+        units.update(strain_unit=strain_unit, strain_unit_source=source)
+    return units, declared
+
+
 def analyze_rheology_csv(store, measurement_id, filename, raw_bytes, *,
-                         method, columns, frequency_unit="Hz",
-                         modulus_unit="Pa", plateau_points=5,
+                         method, columns, frequency_unit=None,
+                         modulus_unit=None, strain_unit=None, plateau_points=5,
                          departure_fraction=0.05, max_plateau_cv=0.03):
     """Validate/compute before committing file and analysis records.
 
@@ -93,30 +143,33 @@ def analyze_rheology_csv(store, measurement_id, filename, raw_bytes, *,
         measurement = store._require(db, "v2_measurements", measurement_id)
         if measurement["technique"] != "Rheology" or measurement["method"] != method:
             raise ValueError("Measurement technique/method mismatch")
-    data = _parse_columns(raw_bytes, columns)
+    units, declared = resolve_units(method, columns, frequency_unit=frequency_unit,
+                                    modulus_unit=modulus_unit, strain_unit=strain_unit)
+    data, lines = _parse_columns(raw_bytes, columns, with_lines=True)
     if method == "frequency_sweep":
         result = analyze_frequency_sweep(
             data["frequency"], data["storage_modulus"], data["loss_modulus"],
-            frequency_unit=frequency_unit, modulus_unit=modulus_unit)
+            frequency_unit=units["frequency_unit"], modulus_unit=modulus_unit)
+        # Stored arrays are in ascending frequency; map each point to its physical CSV line (P2-4).
+        order = sorted(range(len(lines)), key=lambda i: data["frequency"][i])
+        result["source_rows"] = [lines[i] for i in order]
+        result["source_rows_convention"] = "csv_file_line_1based_header_is_line_1"
     else:
-        scale = {"Pa": 1, "kPa": 1e3, "MPa": 1e6}
-        if modulus_unit not in scale:
-            raise ValueError("Unsupported modulus unit")
+        scale = MODULUS_UNITS[modulus_unit]
+        strain = [v * STRAIN_UNITS[units["strain_unit"]] for v in data["strain_percent"]]
         result = assess_oscillatory_lvr(
-            data["strain_percent"],
-            [v * scale[modulus_unit] for v in data["storage_modulus"]],
+            strain, [v * scale for v in data["storage_modulus"]],
             plateau_points=plateau_points,
             departure_fraction=departure_fraction,
             max_plateau_cv=max_plateau_cv)
-    # Preserve original observation order in analysis results for inspectable
-    # browser plots. Raw bytes remain the authoritative immutable source.
-    if method == "amplitude_sweep":
-        scale = {"Pa": 1, "kPa": 1e3, "MPa": 1e6}[modulus_unit]
+        # Preserve original observation order in analysis results for inspectable
+        # browser plots. Raw bytes remain the authoritative immutable source.
         result["observations"] = {
-            "strain_percent": data["strain_percent"],
-            "storage_modulus_pa": [v * scale for v in data["storage_modulus"]]}
-    config = {"columns": columns, "frequency_unit": frequency_unit,
-              "modulus_unit": modulus_unit, "plateau_points": plateau_points,
+            "strain_percent": strain,
+            "storage_modulus_pa": [v * scale for v in data["storage_modulus"]],
+            "source_rows": lines}
+    config = {"columns": columns, **units,
+              "declared_header_units": declared, "plateau_points": plateau_points,
               "departure_fraction": departure_fraction,
               "max_plateau_cv": max_plateau_cv}
     file_id = attach_measurement_file(store, measurement_id, filename, raw_bytes,

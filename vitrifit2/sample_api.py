@@ -173,8 +173,9 @@ async def import_rheology(
     file: UploadFile = File(...),
     method: str = Form(...),
     columns_json: str = Form(...),
-    frequency_unit: str = Form("Hz"),
-    modulus_unit: str = Form("Pa"),
+    frequency_unit: str | None = Form(None),
+    modulus_unit: str | None = Form(None),
+    strain_unit: str | None = Form(None),
     plateau_points: int = Form(5),
     departure_fraction: float = Form(.05),
     max_plateau_cv: float = Form(.03),
@@ -193,7 +194,7 @@ async def import_rheology(
         store, measurement_id, Path(file.filename or "upload.csv").name,
         content, method=method, columns=columns,
         frequency_unit=frequency_unit, modulus_unit=modulus_unit,
-        plateau_points=plateau_points,
+        strain_unit=strain_unit, plateau_points=plateau_points,
         departure_fraction=departure_fraction,
         max_plateau_cv=max_plateau_cv)
     return get_rheology_analysis(store, analysis_id)
@@ -255,6 +256,8 @@ async def import_tensile(
     modulus_fit_strain_min: float = Form(.0005),
     modulus_fit_strain_max: float = Form(.005),
     calculate_true: bool = Form(True),
+    force_unit: str | None = Form(None),
+    displacement_unit: str | None = Form(None),
     store: VitriFitStore = Depends(store_dependency),
 ):
     content = await file.read(MAX_UPLOAD + 1)
@@ -272,7 +275,8 @@ async def import_tensile(
         width_mm=width_mm, thickness_mm=thickness_mm,
         modulus_fit_strain_min=modulus_fit_strain_min,
         modulus_fit_strain_max=modulus_fit_strain_max,
-        calculate_true=calculate_true)
+        calculate_true=calculate_true, force_unit=force_unit,
+        displacement_unit=displacement_unit, require_unit_choice=True)
     return get_tensile_analysis(store, aid)
 
 
