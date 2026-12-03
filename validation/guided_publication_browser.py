@@ -78,6 +78,7 @@ def main():
                         errors=[]
                         page.on("pageerror",lambda e: errors.append(str(e)))
                         page.goto(base)
+                        page.get_by_role("button",name="Figure Studio",exact=True).click()
                         page.get_by_role("button",name="Multi-panel Studio",exact=True).click()
                         panels=page.locator(".composer-panel")
                         panels.nth(0).get_by_label("Panel content").select_option("dma_storage")
@@ -108,6 +109,7 @@ def main():
                         svg=Path(dl.value.path()).read_text()
                         assert "cooling" in svg and "heating" in svg and "Storage modulus" in svg and "Heat flow" in svg
                         page.reload()
+                        page.get_by_role("button",name="Figure Studio",exact=True).click()
                         page.get_by_role("button",name="Multi-panel Studio",exact=True).click()
                         page.get_by_label("Reopen composition").select_option(saved_id)
                         expect(page.get_by_text("Saved publication project",exact=True)).to_be_visible(timeout=45_000)

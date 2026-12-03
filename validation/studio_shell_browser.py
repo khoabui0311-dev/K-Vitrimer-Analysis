@@ -1,0 +1,116 @@
+"""Navigation smoke for the owner-approved Studio shell on the current schema.
+
+Run against the production build: python -m validation.studio_shell_browser
+All records are synthetic in a temporary local library.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import Request, urlopen
+
+from playwright.sync_api import expect, sync_playwright
+
+BASE = "http://127.0.0.1:8000"
+
+
+def post(path, payload):
+    req = Request(BASE + "/api" + path, data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json", "Origin": BASE}, method="POST")
+    with urlopen(req, timeout=10) as response:
+        return json.load(response)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "vitrifit2.api:app", "--host", "127.0.0.1", "--port", "8000"],
+            env={**os.environ, "VITRIFIT2_DATA_DIR": tmp},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            for _ in range(120):
+                if proc.poll() is not None:
+                    raise RuntimeError("Local API failed to start")
+                try:
+                    urlopen(BASE + "/api/health", timeout=1).close()
+                    break
+                except OSError:
+                    time.sleep(.25)
+            else:
+                raise RuntimeError("Local API startup timed out")
+            pid = post("/projects", {"name": "Synthetic project"})["id"]
+            sid = post(f"/projects/{pid}/samples", {"name": "Synthetic sample"})["id"]
+            with sync_playwright() as pw:
+                options = {"args": ["--no-sandbox"]}
+                if os.environ.get("CHROMIUM_EXECUTABLE"):
+                    options["executable_path"] = os.environ["CHROMIUM_EXECUTABLE"]
+                browser = pw.chromium.launch(**options)
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(BASE)
+                button = lambda name: page.get_by_role("button", name=name, exact=True)
+                heading = lambda name: page.get_by_role("heading", level=1, name=name, exact=True)
+                expect(heading("Quick Analysis")).to_be_visible()
+                expect(page.get_by_text("currently require a saved sample", exact=False)).to_be_visible()
+                expect(page.get_by_label("Project", exact=True)).to_have_count(0)
+                for label in ("IR / FTIR", "TGA", "LCE Actuation"):
+                    button(label).click()
+                    expect(heading(label)).to_be_visible()
+                    expect(page.get_by_label("Project", exact=True)).to_have_count(0)
+                    button("Quick Analysis").click()
+                button("Research Workspace").click()
+                expect(heading("Overview")).to_be_visible()
+                page.get_by_label("Project", exact=True).select_option(pid)
+                page.get_by_label("Sample", exact=True).select_option(sid)
+                expect(page.get_by_text("Synthetic project / Synthetic sample", exact=True)).to_be_visible()
+                expect(page.get_by_label("Relaxation run", exact=True)).to_have_count(0)
+                button("DMA · DSC · Rheology · Tensile").click()
+                expect(heading("DMA · DSC · Rheology · Tensile")).to_be_visible()
+                expect(page.get_by_label("Curve", exact=True)).to_have_count(0)
+                button("Prepare relaxation curves").click()
+                expect(page.get_by_label("Relaxation run", exact=True)).to_be_visible()
+                expect(page.get_by_label("Curve", exact=True)).to_be_visible()
+                button("Compare").click()
+                expect(page.get_by_label("Relaxation run", exact=True)).to_have_count(0)
+                page.locator("summary", has_text="Advanced").focus()
+                page.keyboard.press("Enter")
+                expect(button("Network Density")).to_be_visible()
+                button("Notes").click()
+                expect(heading("Notes")).to_be_visible()
+                expect(button("Reliability")).to_be_visible()
+                button("Hide Data Explorer").click()
+                expect(page.get_by_label("Project", exact=True)).to_have_count(0)
+                expect(button("DMA · DSC · Rheology · Tensile")).to_be_visible()
+                button("Figure Studio").click()
+                expect(heading("Saved publication figures")).to_be_visible()
+                button("Multi-panel Studio").click()
+                expect(heading("Multi-panel Studio")).to_be_visible()
+                button("Research Workspace").click()
+                button("Show Data Explorer").click()
+                expect(page.get_by_label("Sample", exact=True)).to_have_value(sid)
+                # Plot area remains usable at a small laptop viewport; explorer can collapse.
+                page.set_viewport_size({"width": 1024, "height": 768})
+                button("Hide Data Explorer").click()
+                assert page.locator("main").bounding_box()["width"] >= 980
+                button("Quick Analysis").click()
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                # Navigation does not create, migrate, or attach any record.
+                with urlopen(BASE + "/api/projects", timeout=10) as response:
+                    assert [p["id"] for p in json.load(response)] == [pid]
+                with urlopen(BASE + f"/api/projects/{pid}/samples", timeout=10) as response:
+                    assert [s["id"] for s in json.load(response)] == [sid]
+                assert not errors, errors
+                print("PASS Studio shell: independent Quick Analysis, research context, scoped relaxation selectors, "
+                      "advanced keyboard access, figures, narrow viewport and unchanged records")
+                browser.close()
+        finally:
+            proc.terminate()
+            proc.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    main()

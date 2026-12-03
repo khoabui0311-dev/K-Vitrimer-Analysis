@@ -42,17 +42,39 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
-type Tab = "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio";
-const navGroups:{title:string;items:{tab:Tab;label?:string}[]}[]=[
-  {title:"Data & samples",items:[{tab:"Library",label:"Library / import"},{tab:"Sample Profile",label:"DMA · DSC · Rheology · Tensile"},{tab:"Notes"}]},
-  {title:"Relaxation & kinetics",items:[{tab:"Preparation"},{tab:"Analysis"},{tab:"Reliability"},{tab:"Advanced Relaxation"},{tab:"Comparison"},{tab:"Network Density"}]},
-  {title:"Other measurements",items:[{tab:"FTIR",label:"IR / FTIR"},{tab:"TGA"},{tab:"LCE Actuation"}]},
-  {title:"Results & figures",items:[{tab:"Material Matrix"},{tab:"Figure Studio"},{tab:"Multi-panel Studio"}]}
+type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio";
+type Mode = "Quick Analysis" | "Research Workspace" | "Figure Studio";
+type ToolLink = {tab:Tab; label:string; description?:string};
+const quickTools:ToolLink[] = [
+  {tab:"FTIR",label:"IR / FTIR",description:"Inspect, analyse and compare spectra"},
+  {tab:"TGA",label:"TGA",description:"Mass loss, decomposition and onsets"},
+  {tab:"LCE Actuation",label:"LCE Actuation",description:"Thermomechanical length cycles"},
 ];
-/** Visible name of a page: the same text in the sidebar, the page heading and the accessible name. */
-const pageLabel=(t:Tab)=>navGroups.flatMap(g=>g.items).find(i=>i.tab===t)?.label??t;
-/** Sidebar Experiment/Curve selectors belong to the relaxation-curve pages only (state is kept when hidden). */
-const usesCurveSelectors=(t:Tab)=>!["Sample Profile","Notes","FTIR","TGA","LCE Actuation"].includes(t);
+const researchTools:ToolLink[] = [
+  {tab:"Library",label:"Overview"},
+  {tab:"Sample Profile",label:"DMA · DSC · Rheology · Tensile"},
+  {tab:"Preparation",label:"Prepare relaxation curves"},
+  {tab:"Analysis",label:"Relaxation fitting"},
+  {tab:"Comparison",label:"Compare"},
+];
+const advancedTools:ToolLink[] = [
+  {tab:"Notes",label:"Notes"},
+  {tab:"Reliability",label:"Reliability"},
+  {tab:"Advanced Relaxation",label:"Advanced Relaxation"},
+  {tab:"Network Density",label:"Network Density"},
+  {tab:"Material Matrix",label:"Material Matrix"},
+];
+const figureTools:ToolLink[] = [
+  {tab:"Figure Studio",label:"Saved publication figures"},
+  {tab:"Multi-panel Studio",label:"Multi-panel Studio"},
+];
+const modes:Mode[]=["Quick Analysis","Research Workspace","Figure Studio"];
+const entry:Record<Mode,Tab>={"Quick Analysis":"Quick Analysis","Research Workspace":"Library","Figure Studio":"Figure Studio"};
+const modeOf=(t:Tab):Mode=>t==="Quick Analysis"||quickTools.some(x=>x.tab===t)?"Quick Analysis":
+  figureTools.some(x=>x.tab===t)?"Figure Studio":"Research Workspace";
+const pageLabel=(t:Tab)=>[...quickTools,...researchTools,...advancedTools,...figureTools].find(x=>x.tab===t)?.label??t;
+/** Run/curve context is meaningful only on the two individual relaxation pages. */
+const usesCurveSelectors=(t:Tab)=>t==="Preparation"||t==="Analysis";
 const initialStyle: Record<string, unknown> = {
   pub_preset: "ACS/RSC Single-Column (85 x 75 mm)", pub_w: 8.5, pub_h: 7.5,
   pub_relfont_family: "Arial", pub_rel_lbl_sz: 12, pub_rel_num_sz: 10,
@@ -73,7 +95,13 @@ const initialStyle: Record<string, unknown> = {
   pl_4: "d", plx_4: -0.12, ply_4: 1.02
 };
 export default function App() {
-  const [tab, setTab] = useState<Tab>("Library");
+  const [tab, setTab] = useState<Tab>("Quick Analysis");
+  const [explorerOpen,setExplorerOpen]=useState(()=>typeof window==="undefined"||window.innerWidth>=1100);
+  const mode=modeOf(tab);
+  function openTab(next:Tab){
+    setTab(next);setError("");
+    if(modeOf(next)==="Research Workspace"&&!sampleId) setExplorerOpen(true);
+  }
   const [projects, setProjects] = useState<Item[]>([]);
   const [projectId, setProjectId] = useState("");
   const [samples, setSamples] = useState<Item[]>([]);
@@ -530,14 +558,21 @@ export default function App() {
       value={Number(style[key]||0)} onChange={e=>setStyle(s=>({...s,[key]:Number(e.target.value)}))}/></label>;
   }
 
-  return <div className="app">
-    <header className="topbar"><div className="brand"><span className="brand-icon">V</span>
-      <strong>VitriFit</strong><span className="version">2.0 • Development</span></div>
-      <div className="head-note"><span className="dot"/> Local research workspace · <a href="/api/docs" target="_blank" rel="noreferrer">API docs</a></div>
+  const navButton=({tab:t,label}:ToolLink)=> <button key={t} className={"studio-tool "+(tab===t?"active":"")}
+    onClick={()=>openTab(t)} aria-current={tab===t?"page":undefined}>{label}</button>;
+  return <div className="app studio-app">
+    <header className="topbar studio-topbar">
+      <div className="brand"><span className="brand-icon" aria-hidden="true">V</span>
+        <div className="studio-brand-name"><small>VITRIFIT</small><strong>Studio</strong></div></div>
+      <nav className="studio-modes" aria-label="Workspace">
+        {modes.map(m=><button key={m} className={mode===m?"active":""}
+          aria-current={mode===m?"page":undefined} onClick={()=>openTab(entry[m])}>{m}</button>)}
+      </nav>
+      <div className="head-note"><span className="dot"/> Local library</div>
     </header>
-    <div className="shell">
-      <aside className="sidebar">
-        <p className="section-label">ACTIVE PROJECT / SAMPLE</p>
+    <div className={"shell studio-shell "+(mode==="Research Workspace"&&explorerOpen?"with-explorer":"without-explorer")}>
+      {mode==="Research Workspace"&&explorerOpen&&<aside className="sidebar studio-explorer" id="data-explorer" aria-label="Data Explorer">
+        <p className="section-label">DATA EXPLORER</p>
         <label className="field">Project<select aria-label="Project" value={projectId} disabled={busy} onChange={e=>setProjectId(e.target.value)}>
           <option value="">Choose project</option>{projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}
         </select></label>
@@ -546,24 +581,23 @@ export default function App() {
           <option value="">Choose sample</option>{samples.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}
         </select></label>
         <button className="subtle" disabled={busy||!projectId} onClick={addSample}>+ Add sample</button>
-        {usesCurveSelectors(tab)&&<>
-        <label className="field">Experiment<select aria-label="Experiment" value={experimentId} disabled={busy||!sampleId} onChange={e=>setExperimentId(e.target.value)}>
-          <option value="">Choose experiment</option>{experiments.map(e=><option value={e.id} key={e.id}>{e.original_filename}</option>)}
-        </select></label>
-        <label className="field">Curve<select aria-label="Curve" value={curveId} disabled={busy||!experimentId} onChange={e=>setCurveId(e.target.value)}>
-          <option value="">Choose curve</option>{curves.map(c=><option value={c.id} key={c.id}>{c.temperature_c}°C · {c.source_curve_id}</option>)}
-        </select></label></>}
-        <div className="nav-groups">{navGroups.map(group=><div key={group.title} className="nav-group">
-          <p className="section-label">{group.title}</p>
-          {group.items.map(({tab:t,label})=><button key={t} className={"nav "+(tab===t?"active":"")}
-            onClick={()=>{setTab(t);setError("");}} aria-current={tab===t?"page":undefined}>{label??t}</button>)}
-        </div>)}</div>
-        <p className="sidebar-hint">Your original file, processing revisions, fits and figure configurations are saved locally.</p>
-      </aside>
-
-      <main className="main">
-        <p className="eyebrow">SCIENTIFIC DATA WORKSPACE</p><h1>{pageLabel(tab)}</h1>
-        <p className="lead">{tab==="Library"?"Manage persistent scientific records":
+        <p className="sidebar-hint">Original files and saved analyses stay in your local library. Current library structure is unchanged.</p>
+        <a className="studio-backup" href="/api/backup" download>Download library backup</a>
+      </aside>}
+      <main className="main studio-main">
+        {mode==="Research Workspace"&&<nav className="studio-toolbar" aria-label="Research tools">
+          <button className="studio-tool explorer-toggle" aria-expanded={explorerOpen} aria-controls={explorerOpen?"data-explorer":undefined}
+            onClick={()=>setExplorerOpen(v=>!v)}>{explorerOpen?"Hide Data Explorer":"Show Data Explorer"}</button>
+          {researchTools.map(navButton)}
+          <details className="studio-advanced" key={tab} open={advancedTools.some(x=>x.tab===tab)||undefined}><summary>Advanced</summary>
+            <div className="studio-advanced-menu">{advancedTools.map(navButton)}</div>
+          </details>
+        </nav>}
+        {mode==="Figure Studio"&&<nav className="studio-toolbar" aria-label="Figure tools">{figureTools.map(navButton)}</nav>}
+        {mode==="Quick Analysis"&&tab!=="Quick Analysis"&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{quickTools.map(navButton)}</nav>}
+        {mode==="Research Workspace"&&<p className="studio-breadcrumb">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>}
+        <p className="eyebrow">{mode.toUpperCase()}</p><h1>{pageLabel(tab)}</h1>
+        <p className="lead">{tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?"Find your measurement tools and persistent scientific records":
           tab==="Sample Profile"?"Specimen-centred DMA, DSC, rheology and tensile records with traceable raw data":
           tab==="Notes"?"Record specimen history and analysis decisions":
           tab==="Preparation"?"Edit individual relaxation curves without deleting raw measurements":
@@ -580,16 +614,43 @@ export default function App() {
           "Save publication styles without changing the original v1 rendering standards"}</p>
         {error&&<div className="error"><strong>Action failed:</strong> {error}<button onClick={()=>setError("")}>×</button></div>}
         {busy&&<p className="loading">Processing…</p>}
+        {tab==="Quick Analysis"&&<section className="card studio-entry">
+          <div className="card-head"><h2>Choose a technique</h2></div>
+          <p className="muted">These tools can start from a local file, without a project.</p>
+          <div className="studio-techniques">
+            {quickTools.map(tool=><button key={tool.tab} className="studio-technique" aria-label={tool.label} onClick={()=>openTab(tool.tab)}>
+              <strong>{tool.label}</strong><span>{tool.description}</span><small>Open tool →</small>
+            </button>)}
+          </div>
+          <div className="studio-research-bridge">
+            <h2>Project-linked analysis</h2>
+            <p className="muted">DMA, DSC, rheology, tensile and stress relaxation currently require a saved sample. Use Research Workspace to open or create one.</p>
+            <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
+          </div>
+        </section>}
+        {usesCurveSelectors(tab)&&<section className="card studio-context" aria-label="Relaxation source">
+          <h2>Relaxation source</h2>
+          {!sampleId&&<p className="hint">Choose a project and sample in Data Explorer to open a relaxation run.</p>}
+          <div className="controls">
+            <label className="field">Relaxation run<select aria-label="Relaxation run" value={experimentId} disabled={busy||!sampleId} onChange={e=>setExperimentId(e.target.value)}>
+              <option value="">Choose relaxation run</option>{experiments.map(e=><option value={e.id} key={e.id}>{e.original_filename}</option>)}
+            </select></label>
+            <label className="field">Curve<select aria-label="Curve" value={curveId} disabled={busy||!experimentId} onChange={e=>setCurveId(e.target.value)}>
+              <option value="">Choose curve</option>{curves.map(c=><option value={c.id} key={c.id}>{c.temperature_c} °C · {c.source_curve_id}</option>)}
+            </select></label>
+          </div>
+        </section>}
         {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId}/>}
         <div hidden={tab!=="Notes"}><SampleNotes sampleId={sampleId}/></div>
         <section hidden={tab!=="Library"} className="card">
-          <h2>Choose a measurement workspace</h2>
-          <div className="quick-workspaces">
-            <button className="subtle" onClick={()=>setTab("Sample Profile")}><strong>DMA / DSC / Rheology / Tensile</strong><small>Sample-linked measurements and original files</small></button>
-            <button className="subtle" onClick={()=>setTab("FTIR")}><strong>IR / FTIR</strong><small>Import and compare spectra</small></button>
-            <button className="subtle" onClick={()=>setTab("TGA")}><strong>TGA</strong><small>Mass loss and decomposition</small></button>
-            <button className="subtle" onClick={()=>setTab("LCE Actuation")}><strong>LCE actuation</strong><small>Thermomechanical cycles</small></button>
-          </div><h2>Import relaxation experiments</h2>
+          <h2>Measurement workspaces</h2>
+          <p className="muted">Choose your technique. Measurements linked to a sample and standalone tools are kept distinct.</p>
+          {!sampleId&&<p className="hint">Choose or create a project and sample in Data Explorer before starting project-linked analysis.</p>}
+          <div className="studio-techniques">
+            <button className="studio-technique" onClick={()=>openTab("Sample Profile")}><strong>DMA / DSC / Rheology / Tensile</strong><span>Open specimen measurements and saved results</span><small>Project-linked</small></button>
+            {quickTools.map(tool=><button key={tool.tab} className="studio-technique" onClick={()=>openTab(tool.tab)}><strong>{tool.label}</strong><span>{tool.description}</span><small>Standalone workspace</small></button>)}
+          </div>
+          <h2>Import relaxation runs</h2>
           <RelaxationImport key={projectId} samples={samples} defaultSampleId={sampleId}
             onSaved={()=>setExperimentRefresh(count=>count+1)}/>
           <p className="hint"><a href="/api/backup" download>Download complete local-library backup (SQLite + original uploads)</a></p>
@@ -916,7 +977,7 @@ export default function App() {
           </div>
           <p className="hint">Saving a style does not alter current v1 exports. Figure snapshots and presets are stored separately.</p>
         </section>}
-        <footer>VitriFit 2.0 experimental local browser interface · built on the existing validated scientific core</footer>
+        <footer>VitriFit Studio · Local-first · Original data preserved</footer>
       </main>
     </div>
   </div>;

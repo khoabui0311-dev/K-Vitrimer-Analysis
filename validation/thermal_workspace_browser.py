@@ -93,11 +93,13 @@ def main():
 
                 def open_measurement(label):
                     page.goto(BASE)
+                    page.get_by_role("button", name="Research Workspace", exact=True).click()
                     page.get_by_role("combobox", name="Project").select_option(label="Synthetic project")
                     page.get_by_role("combobox", name="Sample").select_option(label="Synthetic sample")
                     page.get_by_role("button", name="DMA · DSC · Rheology · Tensile", exact=True).click()
                     assert page.get_by_role("heading", level=1).inner_text()=="DMA · DSC · Rheology · Tensile"
                     assert page.get_by_role("combobox", name="Experiment", exact=True).count()==0
+                    assert page.get_by_role("combobox", name="Relaxation run", exact=True).count()==0
                     assert page.get_by_role("combobox", name="Curve", exact=True).count()==0
                     page.get_by_role("combobox", name="Specimen").select_option(label="Synthetic specimen")
                     page.get_by_role("button", name=label).click()
