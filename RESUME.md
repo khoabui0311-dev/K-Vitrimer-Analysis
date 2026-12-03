@@ -1,19 +1,24 @@
-# RESUME — Claude takeover of CX-69 (Codex usage-limited)
+# RESUME — Claude work while Codex is usage-limited (ledger: issue #6)
 
-Branch `claude/cx-69-rheology-tensile-safety`, based on CX-68 `6eb42d4`. Ledger: issue #6, claim 7394988647.
+## Candidates awaiting independent review (none self-approved)
+| Item | Branch @ head | Validation (local) |
+|---|---|---|
+| CL-52 relaxation units and VFT bound | `claude/cl-52-relaxation-unit-safety` @ `10edb6b` | full suite 1866 passed; 2 browser gates PASS |
+| CL-53 reopen on saved result | `claude/cl-53-reopen-saved-result` @ `d3558a8` | 4 gates and a new check PASS |
+| CX-69 rheology/tensile safety | `claude/cx-69-rheology-tensile-safety` @ `ab483f2` | **1852 passed, 0 failed**; 8 CI gates, a new check and JS smokes PASS |
+| CL-54 beta preparation (test/docs) | `claude/cl-54-beta-preparation` (this branch, on top of `ab483f2`) | backup/restore tests 12 passed, 4 strict-xfail |
 
-## Status
-- [x] Recovery: no remote CX-69 or CL-54 work existed; Codex local state was inaccessible (documented in #6).
-- [x] CL-50 tests integrated (`e2b9851`, cherry-pick of `29d5f0e`, unchanged)
-- [x] Backend: explicit units (frequency, modulus, strain, tensile force/displacement), header contradictions, method-minimum comparison keys, type-strict equality, frequency-sweep `source_rows`, compression refusal, 422 for unitless reanalysis
-- [x] UI (`SampleProfile.tsx`): no pre-selected units, empty geometry, strain/force/displacement selectors, Import gated
-- [x] CL-50 B markers removed: 49/49 pass
-- [x] Existing tests adapted with explicit units (5 files); CL-51 still 34 passed, 14 xfailed on this branch
-- [x] New browser check `validation/cx69_rheology_tensile_browser.py` PASS, with 2 screenshots
-- [ ] Handover doc and #6 post
-- [ ] Phase 3: Material/Batch/Formulation proposal (no migration), Data Explorer hierarchy proposal, backup/restore acceptance tests, CL-51 priorities
+## Not run here
+- Windows native smoke.
+- GitHub CI on the candidate heads.
+- The installer (deferred to CX-71/72 by instruction).
 
-## Open decisions
-- GPa for rheology: requested by the owner, but CL-50 A3 requires its refusal. A3 is kept, so this needs an owner decision.
-- CL-50 R1 (earlier-version unit notice), R3 (minimum key sets; implemented as the method-defining key only, because of A8).
-- CL-52 D-2. CL-52 and CL-53 await Codex review.
+## Waiting on the owner
+- D-1: hierarchy and migration (CL-54 §1).
+- D-2: CL-52 acknowledgement gate.
+- D-3: DMA aggregation criteria.
+- CX-69: GPa for rheology (CL-50 A3 refuses it), R1 earlier-version notice, R3 minimum keys.
+
+## Next eligible work (no schema)
+1. CX-70 U-1: read-only Data Explorer tree, Proposal A (CL-54 §2). This is a UI change to the Codex-owned explorer, so coordinate first.
+2. Integration order for Codex: CX-68 → CL-51 → CL-52 → CL-53 → CX-69 → CL-54. The branches are independent, apart from CL-51 commits included in CL-52.
