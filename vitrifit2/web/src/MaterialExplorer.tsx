@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api";
+import type { BatchRef } from "./FormulationEditor";
 
 // CL-59: Project › Material › Synthesis batch › Sample tree in the Data Explorer (CL-57 API).
 // Samples are only ever assigned by an explicit action; each change appends a link revision.
@@ -12,9 +13,10 @@ export type ResearchContext = { material?: string; batch?: string; unassigned?: 
 
 const UNASSIGNED = "__unassigned__";
 
-export default function MaterialExplorer({ projectId, sampleId, samplesVersion, onSelectSample, onContext }: {
+export default function MaterialExplorer({ projectId, sampleId, samplesVersion, onSelectSample, onContext, onOpenBatch, openBatchId }: {
   projectId: string; sampleId: string; samplesVersion: unknown;
   onSelectSample: (id: string) => void; onContext: (ctx: ResearchContext) => void;
+  onOpenBatch?: (batch: BatchRef) => void; openBatchId?: string;
 }) {
   const [tree, setTree] = useState<Hierarchy | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -91,6 +93,9 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
                 <summary title={b.notes || b.label}><span className="mb-name">{b.label}</span><span className="mb-count">{b.samples.length}</span></summary>
                 <p className="mb-meta">Synthesised {b.synthesis_date ?? "date not recorded"}{b.notes && <><br />{b.notes}</>}</p>
                 {b.samples.length ? <ul>{b.samples.map(sampleButton)}</ul> : <p className="mb-meta">No samples assigned.</p>}
+                {onOpenBatch && <button className={"subtle mb-add" + (openBatchId === b.batch_id ? " active" : "")} aria-current={openBatchId === b.batch_id ? "true" : undefined}
+                  aria-label={`Open formulation for ${m.name} ${b.label}`}
+                  onClick={() => onOpenBatch({ batch_id: b.batch_id, label: b.label, material: m.name, synthesis_date: b.synthesis_date })}>Open formulation</button>}
               </details></li>)}
             <li>{form === m.material_id ? <div className="mb-form">
               <label className="field">Batch label<input value={label} maxLength={200} onChange={e => setLabel(e.target.value)} /></label>

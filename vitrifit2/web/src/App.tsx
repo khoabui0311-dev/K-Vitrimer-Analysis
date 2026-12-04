@@ -7,6 +7,7 @@ import RelaxationImport from "./RelaxationImport";
 import SampleNotes from "./SampleNotes";
 import BackupRestore from "./BackupRestore";
 import MaterialExplorer, { type ResearchContext } from "./MaterialExplorer";
+import FormulationEditor, { type BatchRef } from "./FormulationEditor";
 import FitReliability from "./FitReliability";
 import AdvancedRelaxation from "./AdvancedRelaxation";
 import FtirWorkspace from "./FtirWorkspace";
@@ -46,7 +47,7 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
-type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio";
+type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation";
 type Mode = "Quick Analysis" | "Research Workspace" | "Figure Studio";
 type ToolLink = {tab:Tab; label:string; description?:string};
 const quickTools:ToolLink[] = [
@@ -102,7 +103,12 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Quick Analysis");
   const [explorerOpen,setExplorerOpen]=useState(()=>typeof window==="undefined"||window.innerWidth>=1100);
   const mode=modeOf(tab);
+  const [formulationBatch,setFormulationBatch]=useState<BatchRef|null>(null);
+  const [formulationDirty,setFormulationDirty]=useState(false);
+  // Unsaved formulation edits are never discarded silently by in-app navigation (CL-60).
+  const leaveFormulationOk=()=>!formulationDirty||window.confirm("Discard unsaved formulation changes?");
   function openTab(next:Tab){
+    if(tab==="Synthesis formulation"&&next!==tab&&!leaveFormulationOk())return;
     setTab(next);setError("");
     if(modeOf(next)==="Research Workspace"&&!sampleId) setExplorerOpen(true);
   }
@@ -579,7 +585,7 @@ export default function App() {
     <div className={"shell studio-shell "+(mode==="Research Workspace"&&explorerOpen?"with-explorer":"without-explorer")}>
       {mode==="Research Workspace"&&explorerOpen&&<aside className="sidebar studio-explorer" id="data-explorer" aria-label="Data Explorer">
         <p className="section-label">DATA EXPLORER</p>
-        <label className="field">Project<select aria-label="Project" value={projectId} disabled={busy} onChange={e=>setProjectId(e.target.value)}>
+        <label className="field">Project<select aria-label="Project" value={projectId} disabled={busy} onChange={e=>{if(tab==="Synthesis formulation"&&!leaveFormulationOk())return;if(tab==="Synthesis formulation")setTab("Library");setFormulationBatch(null);setProjectId(e.target.value);}}>
           <option value="">Choose project</option>{projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}
         </select></label>
         <button className="subtle" disabled={busy} onClick={addProject}>+ Create project</button>
@@ -588,7 +594,9 @@ export default function App() {
         </select></label>
         <button className="subtle" disabled={busy||!projectId} onClick={addSample}>+ Add sample</button>
         <MaterialExplorer projectId={projectId} sampleId={sampleId} samplesVersion={samples}
-          onSelectSample={setSampleId} onContext={setResearchContext}/>
+          onSelectSample={setSampleId} onContext={setResearchContext} openBatchId={tab==="Synthesis formulation"?formulationBatch?.batch_id:undefined}
+          onOpenBatch={b=>{if(tab==="Synthesis formulation"&&b.batch_id!==formulationBatch?.batch_id&&!leaveFormulationOk())return;
+            setFormulationBatch(b);openTab("Synthesis formulation");}}/>
         <p className="sidebar-hint">Original files and saved analyses stay in your local library. Current library structure is unchanged.</p>
         <a className="studio-backup" href="/api/backup" download>Download library backup</a>
       </aside>}
@@ -647,6 +655,8 @@ export default function App() {
           </div>
         </section>}
         {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId}/>}
+        {tab==="Synthesis formulation"&&(formulationBatch?<FormulationEditor key={formulationBatch.batch_id} batch={formulationBatch} onDirtyChange={setFormulationDirty}/>
+          :<section className="card"><p className="muted">Choose a synthesis batch in Data Explorer › Materials and batches, then “Open formulation”.</p></section>)}
         <div hidden={tab!=="Notes"}><SampleNotes sampleId={sampleId}/></div>
         <section hidden={tab!=="Library"} className="card">
           <h2>Measurement workspaces</h2>
