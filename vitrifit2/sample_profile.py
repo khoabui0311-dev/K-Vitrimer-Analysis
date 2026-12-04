@@ -10,6 +10,7 @@ import json
 from uuid import uuid4
 
 from .persistence import _json, _now
+from .record_immutability import trigger_sql
 
 
 TECHNIQUES = frozenset(("DMA", "DSC", "Rheology", "Tensile"))
@@ -61,7 +62,7 @@ def ensure_sample_profile_schema(store):
             ON v2_specimens(sample_id);
         CREATE INDEX IF NOT EXISTS idx_v2_measurements_specimen
             ON v2_measurements(specimen_id);
-        """)
+        """ + trigger_sql("v2_measurement_files"))
 
 
 def create_specimen(store, sample_id, label, metadata=None):

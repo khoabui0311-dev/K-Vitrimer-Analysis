@@ -25,6 +25,7 @@ from vitrifit2.rheology_history import compare_rheology_analyses, reanalyze_rheo
 from vitrifit2.rheology_workflow import analyze_rheology_csv, get_rheology_analysis
 from vitrifit2.sample_profile import create_measurement, create_specimen
 from vitrifit2.tensile_workflow import get_tensile_analysis, import_tensile_csv
+from tests.out_of_band import edited_outside_the_app
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "docs" / "v2" / "acceptance" / "fixtures" / "cl50"
@@ -296,7 +297,8 @@ def test_b11_reanalysis_of_a_unitless_record_is_a_clear_422(env):
     with env.store._db() as db:
         cfg = json.loads(db.execute("SELECT config_json FROM v2_measurement_analyses WHERE id=?", (aid,)).fetchone()[0])
         cfg.pop("modulus_unit")
-        db.execute("UPDATE v2_measurement_analyses SET config_json=? WHERE id=?", (json.dumps(cfg), aid))
+        with edited_outside_the_app(db, "v2_measurement_analyses"):
+            db.execute("UPDATE v2_measurement_analyses SET config_json=? WHERE id=?", (json.dumps(cfg), aid))
     r = env.client.post(f"/api/v2/rheology/analyses/{aid}/reanalyze", json={})
     assert r.status_code == 422 and "unit" in r.text.lower()
 
@@ -331,7 +333,8 @@ def _force_legacy_shape(store, aid, keys):
     with store._db() as db:
         cfg = json.loads(db.execute("SELECT config_json FROM v2_measurement_analyses WHERE id=?", (aid,)).fetchone()[0])
         legacy = {k: cfg[k] for k in keys}
-        db.execute("UPDATE v2_measurement_analyses SET config_json=? WHERE id=?", (json.dumps(legacy), aid))
+        with edited_outside_the_app(db, "v2_measurement_analyses"):
+            db.execute("UPDATE v2_measurement_analyses SET config_json=? WHERE id=?", (json.dumps(legacy), aid))
     return legacy
 
 

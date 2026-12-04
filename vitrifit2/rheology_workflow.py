@@ -18,6 +18,7 @@ from .sample_profile import (
     attach_measurement_file, ensure_sample_profile_schema, get_measurement_file,
 )
 from .persistence import _json, _now
+from .record_immutability import trigger_sql
 
 
 def _parse_columns(raw_bytes, columns, *, with_lines=False):
@@ -75,7 +76,7 @@ def _ensure_analysis_schema(store):
         );
         CREATE INDEX IF NOT EXISTS idx_v2_analyses_measurement
             ON v2_measurement_analyses(measurement_id);
-        """)
+        """ + trigger_sql("v2_measurement_analyses"))
 
 
 FREQUENCY_UNITS = ("Hz", "rad/s")

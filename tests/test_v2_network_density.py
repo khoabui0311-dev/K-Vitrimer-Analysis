@@ -16,6 +16,7 @@ from vitrifit2.persistence import VitriFitStore
 from vitrifit2.rheology_workflow import analyze_rheology_csv
 from vitrifit2.sample_profile import create_measurement, create_specimen
 from vitrifit2.thermal_workflow import import_thermal_csv
+from tests.out_of_band import edited_outside_the_app
 
 
 def csv_bytes(headers, *columns):
@@ -161,7 +162,8 @@ def test_snapshot_tamper_and_immutability(lab):
     with store._db() as db:
         data=json.loads(store._require(db,"v2_measurement_analyses",aid)["results_json"])
         data["storage_modulus_pa"][2]*=1.01
-        db.execute("UPDATE v2_measurement_analyses SET results_json=? WHERE id=?",(json.dumps(data),aid))
+        with edited_outside_the_app(db,"v2_measurement_analyses"):
+            db.execute("UPDATE v2_measurement_analyses SET results_json=? WHERE id=?",(json.dumps(data),aid))
     with pytest.raises(IOError,match="integrity"):
         get_network_estimate(store,report["id"])
 

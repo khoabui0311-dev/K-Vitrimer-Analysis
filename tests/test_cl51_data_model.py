@@ -183,7 +183,6 @@ def test_g3_sample_note_history_is_retained(env):
     assert texts, "previous note revision must remain retrievable"
 
 
-@xfail("G4: raw-file and analysis rows rely on application code only; no DB trigger refuses UPDATE/DELETE")
 @pytest.mark.parametrize("table", ["v2_measurement_files", "v2_measurement_analyses"])
 def test_g4_raw_and_analysis_rows_are_immutable_at_database_level(env, table):
     _, store = env
