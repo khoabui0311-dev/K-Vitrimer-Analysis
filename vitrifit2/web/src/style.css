@@ -382,3 +382,8 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .formulation-history ol{list-style:none;margin:6px 0 0;padding:0;max-width:760px}
 .formulation-history .mb-sample{white-space:normal}
 .mb-add.active{border-color:#96b9b8;color:var(--studio-accent)}
+/* CL-62A audited material/batch corrections */
+.mb-correct{margin:2px 0 4px}
+.mb-history summary{font-size:11.5px;font-weight:600;color:#7a5a12;cursor:pointer;padding:2px 4px}
+.mb-history ol{list-style:none;margin:2px 0 4px;padding:0 0 0 6px;border-left:2px solid #efe2bd}
+.mb-history li{margin-bottom:5px}.mb-history .mb-meta{display:block;margin:0 4px}

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api";
 import type { BatchRef } from "./FormulationEditor";
+import { BatchCorrection, MaterialCorrection } from "./MetadataCorrection";
 
 // CL-59: Project › Material › Synthesis batch › Sample tree in the Data Explorer (CL-57 API).
 // Samples are only ever assigned by an explicit action; each change appends a link revision.
 type SampleRef = { sample_id: string; name: string };
-type Batch = { batch_id: string; label: string; synthesis_date: string | null; notes: string; samples: SampleRef[] };
-type Material = { material_id: string; name: string; description: string; batches: Batch[] };
+type Batch = { batch_id: string; label: string; synthesis_date: string | null; notes: string; samples: SampleRef[]; revision?: number };
+type Material = { material_id: string; name: string; description: string; batches: Batch[]; revision?: number };
 type Hierarchy = { materials: Material[]; unassigned_samples: { label: string; samples: SampleRef[] } };
 type Link = { assigned: boolean; current: { batch_id: string; revision: number } | null; history: unknown[] };
 export type ResearchContext = { material?: string; batch?: string; unassigned?: boolean } | null;
@@ -73,6 +74,14 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
     setNotice(l.assigned ? `Sample assigned (revision ${l.current!.revision}).` : "Sample marked unassigned.");
   });
 
+  // After a correction, reload the tree and refresh an open formulation header for the same batch.
+  async function corrected(message: string) {
+    const fresh = await api<Hierarchy>(`/v2/projects/${projectId}/hierarchy`);
+    setTree(fresh); setError(""); setNotice(message);
+    for (const m of fresh.materials) for (const b of m.batches)
+      if (b.batch_id === openBatchId && onOpenBatch)
+        onOpenBatch({ batch_id: b.batch_id, label: b.label, material: m.name, synthesis_date: b.synthesis_date });
+  }
   if (!projectId) return null;
   const sampleButton = (s: SampleRef) => <li key={s.sample_id}>
     <button className={"mb-sample" + (s.sample_id === sampleId ? " active" : "")} aria-current={s.sample_id === sampleId ? "true" : undefined}
@@ -87,11 +96,14 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
       {tree?.materials.map(m => <li key={m.material_id}>
         <details open={open.has(m.material_id)} onToggle={e => toggle(m.material_id, (e.target as HTMLDetailsElement).open)}>
           <summary title={m.description || m.name}><span className="mb-name">{m.name}</span><span className="mb-count">{m.batches.length} batch{m.batches.length === 1 ? "" : "es"}</span></summary>
+          {m.description && <p className="mb-meta">{m.description}</p>}
+          <MaterialCorrection m={m} onCorrected={corrected} />
           <ul>
             {m.batches.map(b => <li key={b.batch_id}>
               <details open={open.has(b.batch_id)} onToggle={e => toggle(b.batch_id, (e.target as HTMLDetailsElement).open)}>
                 <summary title={b.notes || b.label}><span className="mb-name">{b.label}</span><span className="mb-count">{b.samples.length}</span></summary>
                 <p className="mb-meta">Synthesised {b.synthesis_date ?? "date not recorded"}{b.notes && <><br />{b.notes}</>}</p>
+                <BatchCorrection b={b} onCorrected={corrected} />
                 {b.samples.length ? <ul>{b.samples.map(sampleButton)}</ul> : <p className="mb-meta">No samples assigned.</p>}
                 {onOpenBatch && <button className={"subtle mb-add" + (openBatchId === b.batch_id ? " active" : "")} aria-current={openBatchId === b.batch_id ? "true" : undefined}
                   aria-label={`Open formulation for ${m.name} ${b.label}`}
