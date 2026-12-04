@@ -14,6 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.request import urlopen
+from validation.workspace_nav import choose_sample, open_explorer_details  # CL-67: the tree is the one navigator
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:8000"
@@ -105,12 +106,13 @@ def main():
 
                 # Navigation: selecting a legacy sample from the tree drives the existing Sample selector.
                 tree.get_by_role("button", name="Legacy 1", exact=True).click()
-                expect(page.get_by_role("combobox", name="Sample", exact=True)).to_have_value(s1)
+                expect(page.locator(f'button.mb-sample[data-sample-id="{s1}"]')).to_have_attribute("aria-current", "true")
                 expect(crumb).to_have_text("CL-59 QA / Legacy 1")
                 expect(ctx).to_contain_text("Unassigned (legacy sample)")
                 expect(tree.get_by_role("button", name="Assign sample")).to_be_disabled()   # no change chosen yet
 
                 # Explicit assignment.
+                open_explorer_details(page)
                 tree.get_by_label("Assign to batch").select_option(label="System A › A-1")
                 tree.get_by_role("button", name="Assign sample").click()
                 expect(status()).to_have_text("Sample assigned (revision 1).")
@@ -124,6 +126,7 @@ def main():
                     page.screenshot(path=str(shots / "material-batch-tree-1366x768.png"))
 
                 # Reassignment with a reason appends a revision; the old batch becomes empty again.
+                open_explorer_details(page)
                 tree.get_by_label("Assign to batch").select_option(label="System B › B-1")
                 tree.get_by_label("Reason (optional)").fill("label mix-up corrected")
                 tree.get_by_role("button", name="Reassign sample").click()

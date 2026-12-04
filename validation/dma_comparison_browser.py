@@ -7,6 +7,7 @@ from pathlib import Path
 from vitrifit2.sample_profile import create_measurement, create_specimen
 from vitrifit2.thermal_workflow import attach_thermal_workspace_file, create_thermal_workspace_analysis
 from vitrifit2.material_publication import WORKSPACE_SOURCE_PREFIX
+from validation.workspace_nav import choose_sample, open_explorer_details  # CL-67: the tree is the one navigator
 
 
 def seed_comparison(store):
@@ -100,7 +101,7 @@ def exercise_comparison(page, base):
     if page.get_by_role("button", name="Show Data Explorer", exact=True).is_visible():
         page.get_by_role("button", name="Show Data Explorer", exact=True).click()
     page.get_by_label("Project", exact=True).select_option(label="DMA comparison QA")
-    page.get_by_label("Sample", exact=True).select_option(label="Batch A")
+    choose_sample(page, name="Batch A")
     page.get_by_role("button", name="DMA · DSC · Rheology · Tensile", exact=True).click()
     page.get_by_role("combobox", name="Specimen", exact=True).select_option(label="P-02")
     page.get_by_label("Technique", exact=True).select_option("DMA")

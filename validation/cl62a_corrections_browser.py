@@ -15,6 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.request import urlopen
+from validation.workspace_nav import choose_sample, open_explorer_details  # CL-67: the tree is the one navigator
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:8000"
@@ -75,6 +76,7 @@ def main():
                 tree.locator("summary", has_text="System A").first.click()
                 tree.locator("summary", has_text="A-1").first.click()
                 # Open the formulation page so a correction must refresh its header.
+                open_explorer_details(page)
                 tree.get_by_role("button", name="Open formulation for System A A-1").click()
                 expect(page.get_by_role("heading", name="System A › A-1")).to_be_visible()
                 tree.get_by_role("button", name="Bar 1", exact=True).click()
@@ -82,6 +84,7 @@ def main():
                 expect(crumb).to_have_text("CL-62A QA / System A / A-1 / Bar 1")
 
                 # --- Material: reason required, unchanged form cannot be saved.
+                open_explorer_details(page)
                 tree.get_by_role("button", name="Correct details of System A").click()
                 form = tree.get_by_role("group", name="Correct System A")
                 save = form.get_by_role("button", name="Save correction")
@@ -103,6 +106,7 @@ def main():
                 expect(page.get_by_role("heading", name="System A (DGEBA/GA) › A-1")).to_be_visible()
 
                 # --- Batch: date and label correction; history shows original values and reasons.
+                open_explorer_details(page)
                 tree.get_by_role("button", name="Correct details of A-1").click()
                 bform = tree.get_by_role("group", name="Correct A-1")
                 bform.get_by_label("Batch label").fill("A-1b")
@@ -129,6 +133,7 @@ def main():
                     page.screenshot(path=str(shots / "batch-correction-history-1366x768.png"))
 
                 # --- Stale revision: another client corrected the batch meanwhile.
+                open_explorer_details(page)
                 tree.get_by_role("button", name="Correct details of A-1b").click()
                 bform = tree.get_by_role("group", name="Correct A-1b")
                 bform.get_by_label("Batch notes").fill("cured 4 h at 150 °C")
@@ -153,6 +158,7 @@ def main():
 
                 # --- Narrow window: the correction form fits without page overflow.
                 page.set_viewport_size({"width": 390, "height": 844})
+                open_explorer_details(page)
                 tree.get_by_role("button", name="Correct details of A-1b").click()
                 page.wait_for_timeout(150)
                 assert page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth") <= 0

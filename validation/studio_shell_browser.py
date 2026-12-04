@@ -12,6 +12,7 @@ import time
 from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
+from validation.workspace_nav import choose_sample, open_explorer_details  # CL-67: the tree is the one navigator
 
 BASE = "http://127.0.0.1:8000"
 
@@ -67,15 +68,16 @@ def main():
                 button("Research Workspace").click()
                 expect(heading("Overview")).to_be_visible()
                 expect(page.locator("#library-backup-download")).to_be_visible()
-                lce_card = page.locator(".studio-technique", has_text="LCE Actuation")
-                expect(lce_card).to_contain_text("Project-linked")
-                lce_card.click()
+                button("+ New measurement").click()   # CL-67: techniques are chosen in New measurement
+                page.get_by_role("radio", name="LCE actuation").check()
+                expect(page.get_by_role("region", name="New measurement")).to_contain_text("project-linked")
+                button("Open LCE actuation").click()
                 expect(heading("LCE Actuation")).to_be_visible()
                 expect(page.get_by_label("Project", exact=True)).to_be_visible()
                 expect(page.get_by_role("group", name="1 · Specimen-linked original data").get_by_text(
                     "Create a specimen with a DMA / other measurement", exact=False)).to_be_visible()
                 page.get_by_label("Project", exact=True).select_option(pid)
-                page.get_by_label("Sample", exact=True).select_option(sid)
+                choose_sample(page, sample_id=sid)
                 expect(page.get_by_text("Synthetic project / Synthetic sample", exact=True)).to_be_visible()
                 expect(page.get_by_label("Relaxation run", exact=True)).to_have_count(0)
                 button("DMA · DSC · Rheology · Tensile").click()
@@ -119,7 +121,7 @@ def main():
                 expect(heading("Multi-panel Studio")).to_be_visible()
                 button("Research Workspace").click()
                 button("Show Data Explorer").click()
-                expect(page.get_by_label("Sample", exact=True)).to_have_value(sid)
+                expect(page.locator(f'button.mb-sample[data-sample-id="{sid}"]')).to_have_attribute("aria-current", "true")
                 # Plot area remains usable at a small laptop viewport; explorer can collapse.
                 page.set_viewport_size({"width": 1024, "height": 768})
                 button("Hide Data Explorer").click()

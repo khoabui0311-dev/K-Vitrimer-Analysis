@@ -18,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.request import urlopen
+from validation.workspace_nav import choose_sample, open_explorer_details  # CL-67: the tree is the one navigator
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:8000"
@@ -87,7 +88,7 @@ def main():
                 page.goto(BASE)
                 page.get_by_role("button", name="Research Workspace", exact=True).click()
                 page.get_by_role("combobox", name="Project", exact=True).select_option(pid)
-                page.get_by_role("combobox", name="Sample", exact=True).select_option(sid)
+                choose_sample(page, sample_id=sid)
 
                 # --- D-2: assumed units named, acknowledgement required, persisted.
                 page.get_by_label("Relaxation files").set_input_files(str(unitless))

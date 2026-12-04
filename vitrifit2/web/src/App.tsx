@@ -5,6 +5,8 @@ import type { Data, Layout, PlotRelayoutEvent, Shape } from "plotly.js";
 import SampleProfile from "./SampleProfile";
 import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
+import NewMeasurement from "./NewMeasurement";
+import MeasurementList from "./MeasurementList";
 import RelaxationSpecimenLink from "./RelaxationSpecimenLink";
 import SampleNotes from "./SampleNotes";
 import BackupRestore from "./BackupRestore";
@@ -49,7 +51,7 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
-type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation";
+type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation" | "New Measurement";
 type Mode = "Quick Analysis" | "Research Workspace" | "Figure Studio";
 type ToolLink = {tab:Tab; label:string; description?:string};
 const quickTools:ToolLink[] = [
@@ -79,7 +81,7 @@ const modes:Mode[]=["Quick Analysis","Research Workspace","Figure Studio"];
 const entry:Record<Mode,Tab>={"Quick Analysis":"Quick Analysis","Research Workspace":"Library","Figure Studio":"Figure Studio"};
 const modeOf=(t:Tab):Mode=>t==="Quick Analysis"||quickTools.some(x=>x.tab===t)?"Quick Analysis":
   figureTools.some(x=>x.tab===t)?"Figure Studio":"Research Workspace";
-const pageLabel=(t:Tab)=>[...quickTools,...researchTools,...advancedTools,...figureTools].find(x=>x.tab===t)?.label??t;
+const pageLabel=(t:Tab)=>t==="New Measurement"?"New measurement":[...quickTools,...researchTools,...advancedTools,...figureTools].find(x=>x.tab===t)?.label??t;
 /** Run/curve context is meaningful only on the two individual relaxation pages. */
 const usesCurveSelectors=(t:Tab)=>t==="Preparation"||t==="Analysis";
 const initialStyle: Record<string, unknown> = {
@@ -119,6 +121,13 @@ export default function App() {
   const [samples, setSamples] = useState<Item[]>([]);
   const [sampleId, setSampleId] = useState("");
   const [researchContext, setResearchContext] = useState<ResearchContext>(null);
+  // CL-67: a measurement chosen in the Overview list or created by New measurement opens here.
+  const [profileTarget, setProfileTarget] = useState<{specimenId:string;measurementId:string;nonce:number}|null>(null);
+  const [listRefresh, setListRefresh] = useState(0);
+  function openMeasurement(specimenId:string, measurementId:string){
+    setProfileTarget({specimenId,measurementId,nonce:Date.now()});setListRefresh(n=>n+1);openTab("Sample Profile");
+  }
+  function openRelaxation(id:string){setExperimentId(id);openTab("Preparation");}
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [experimentRefresh, setExperimentRefresh] = useState(0);
   const [experimentId, setExperimentId] = useState("");
@@ -586,26 +595,24 @@ export default function App() {
     </header>
     <div className={"shell studio-shell "+(mode==="Research Workspace"&&explorerOpen?"with-explorer":"without-explorer")}>
       {mode==="Research Workspace"&&explorerOpen&&<aside className="sidebar studio-explorer" id="data-explorer" aria-label="Data Explorer">
-        <p className="section-label">DATA EXPLORER</p>
+        <p className="section-label">PROJECT EXPLORER</p>
         <label className="field">Project<select aria-label="Project" value={projectId} disabled={busy} onChange={e=>{if(tab==="Synthesis formulation"&&!leaveFormulationOk())return;if(tab==="Synthesis formulation")setTab("Library");setFormulationBatch(null);setProjectId(e.target.value);}}>
           <option value="">Choose project</option>{projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}
         </select></label>
         <button className="subtle" disabled={busy} onClick={addProject}>+ Create project</button>
-        <label className="field">Sample<select aria-label="Sample" value={sampleId} disabled={busy||!projectId} onChange={e=>setSampleId(e.target.value)}>
-          <option value="">Choose sample</option>{samples.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}
-        </select></label>
-        <button className="subtle" disabled={busy||!projectId} onClick={addSample}>+ Add sample</button>
-        <MaterialExplorer projectId={projectId} sampleId={sampleId} samplesVersion={samples}
+        <MaterialExplorer projectId={projectId} sampleId={sampleId} samplesVersion={samples} onNewSample={busy?undefined:addSample}
           onSelectSample={setSampleId} onContext={setResearchContext} openBatchId={tab==="Synthesis formulation"?formulationBatch?.batch_id:undefined}
           onOpenBatch={b=>{if(tab==="Synthesis formulation"&&b.batch_id!==formulationBatch?.batch_id&&!leaveFormulationOk())return;
             setFormulationBatch(b);openTab("Synthesis formulation");}}/>
-        <p className="sidebar-hint">Original files and saved analyses stay in your local library. Current library structure is unchanged.</p>
+        <p className="sidebar-hint">Original files and saved analyses stay in your local library. Samples are only placed in a batch when you assign them.</p>
         <a className="studio-backup" href="/api/backup" download>Download library backup</a>
       </aside>}
       <main className="main studio-main">
         {mode==="Research Workspace"&&<nav className="studio-toolbar" aria-label="Research tools">
           <button className="studio-tool explorer-toggle" aria-expanded={explorerOpen} aria-controls={explorerOpen?"data-explorer":undefined}
             onClick={()=>setExplorerOpen(v=>!v)}>{explorerOpen?"Hide Data Explorer":"Show Data Explorer"}</button>
+          <button className={"studio-tool studio-new-measurement"+(tab==="New Measurement"?" active":"")} aria-current={tab==="New Measurement"?"page":undefined}
+            onClick={()=>openTab("New Measurement")}>+ New measurement</button>
           {researchTools.map(navButton)}
           <StudioAdvanced tools={advancedTools} activeTab={tab} onSelect={openTab}/>
         </nav>}
@@ -613,7 +620,7 @@ export default function App() {
         {mode==="Quick Analysis"&&tab!=="Quick Analysis"&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{quickTools.map(navButton)}</nav>}
         {mode==="Research Workspace"&&<div className="studio-context-line" aria-label="Research context"><p className="studio-breadcrumb">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId&&researchContext?.material?" / "+researchContext.material+" / "+researchContext.batch:""}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>{sampleId&&researchContext?.unassigned&&<span className="tag">Unassigned (legacy sample)</span>}</div>}
         <p className="eyebrow">{mode.toUpperCase()}</p><h1>{pageLabel(tab)}</h1>
-        <p className="lead">{tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?"Find your measurement tools and persistent scientific records":
+        <p className="lead">{tab==="New Measurement"?"Choose what you measured, the physical specimen, then import the original file":tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?(sampleId?"Saved measurements for the selected sample":"Choose a sample in the explorer, then add measurements"):
           tab==="Sample Profile"?"Specimen-centred DMA, DSC, rheology and tensile records with traceable raw data":
           tab==="Notes"?"Record specimen history and analysis decisions":
           tab==="Preparation"?"Edit individual relaxation curves without deleting raw measurements":
@@ -658,27 +665,42 @@ export default function App() {
           </div>
           {experimentId&&<RelaxationSpecimenLink experimentId={experimentId} curveId={curveId}/>}
         </section>}
-        {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId}/>}
+        {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId} open={profileTarget}/>}
+        {tab==="New Measurement"&&<NewMeasurement sample={sampleId?{id:sampleId,name:samples.find(s=>s.id===sampleId)?.name??"Sample"}:null}
+          context={researchContext?.material?`${researchContext.material} › ${researchContext.batch}`:researchContext?.unassigned?"Unassigned (legacy sample)":""}
+          samples={samples} onOpenMeasurement={openMeasurement} onOpenTool={openTab}
+          onRelaxationSaved={()=>{setExperimentRefresh(n=>n+1);setListRefresh(n=>n+1);}}/>}
         {tab==="Synthesis formulation"&&(formulationBatch?<FormulationEditor key={formulationBatch.batch_id} batch={formulationBatch} onDirtyChange={setFormulationDirty}/>
           :<section className="card"><p className="muted">Choose a synthesis batch in Data Explorer › Materials and batches, then “Open formulation”.</p></section>)}
         <div hidden={tab!=="Notes"}><SampleNotes sampleId={sampleId}/></div>
-        <section hidden={tab!=="Library"} className="card">
-          <h2>Measurement workspaces</h2>
-          <p className="muted">Choose your technique. Measurements linked to a sample and standalone tools are kept distinct.</p>
-          {!sampleId&&<p className="hint">Choose or create a project and sample in Data Explorer before starting project-linked analysis.</p>}
-          <div className="studio-techniques">
-            <button className="studio-technique" onClick={()=>openTab("Sample Profile")}><strong>DMA / DSC / Rheology / Tensile</strong><span>Open specimen measurements and saved results</span><small>Project-linked</small></button>
-            <button className="studio-technique" onClick={()=>openTab("LCE Actuation")}><strong>LCE Actuation</strong><span>Create a specimen with a DMA / other measurement in the measurement workspace first</span><small>Project-linked</small></button>
-            {quickTools.map(tool=><button key={tool.tab} className="studio-technique" onClick={()=>openTab(tool.tab)}><strong>{tool.label}</strong><span>{tool.description}</span><small>Standalone workspace</small></button>)}
-          </div>
-          <h2>Import relaxation runs</h2>
-          <RelaxationImport key={projectId} samples={samples} defaultSampleId={sampleId}
-            onSaved={()=>setExperimentRefresh(count=>count+1)}/>
+        <section hidden={tab!=="Library"} className="card overview-sample" aria-label="Sample overview">
+          {sampleId?<>
+            <div className="card-head"><div><h2>{samples.find(s=>s.id===sampleId)?.name??"Sample"}</h2>
+              <p className="muted">{researchContext?.material?`${researchContext.material} › batch ${researchContext.batch}`:researchContext?.unassigned?"Unassigned (legacy sample) — not linked to a material or batch":""}</p></div>
+              <button className="primary" onClick={()=>openTab("New Measurement")}>+ New measurement</button></div>
+            <h3>Saved measurements</h3>
+            {tab==="Library"&&<MeasurementList sampleId={sampleId} experiments={experiments} refresh={listRefresh}
+              onOpenMeasurement={openMeasurement} onOpenRelaxation={openRelaxation}/>}
+          </>:<>
+            <h2>Start here</h2>
+            <ol className="getting-started">
+              <li><strong>Choose or create a project</strong> at the top of the explorer.</li>
+              <li><strong>Choose a sample</strong> in the explorer tree. Samples without a material or batch are listed under “Unassigned (legacy sample)”. Use “+ New sample” to add one.</li>
+              <li><strong>New measurement</strong>: choose the technique, the specimen, then import the original file.</li>
+            </ol>
+            <button className="primary" onClick={()=>openTab("New Measurement")}>+ New measurement</button>
+          </>}
+          <details className="overview-more"><summary>Import stress-relaxation runs for several samples</summary>
+            <RelaxationImport key={projectId} samples={samples} defaultSampleId={sampleId}
+              onSaved={()=>{setExperimentRefresh(count=>count+1);setListRefresh(n=>n+1);}}/>
+          </details>
+          <details className="overview-more"><summary>Library summary</summary>
+            <div className="stats"><div><strong>{projects.length}</strong><small>Projects</small></div>
+              <div><strong>{samples.length}</strong><small>Samples in this project</small></div>
+              <div><strong>{experiments.length}</strong><small>Relaxation runs for this sample</small></div>
+              <div><strong>{runs.length}</strong><small>Saved fits</small></div></div>
+          </details>
           <p className="hint"><a id="library-backup-download" href="/api/backup" download>Download complete local-library backup (SQLite + original uploads)</a></p>
-          <div className="stats"><div><strong>{projects.length}</strong><small>Projects</small></div>
-            <div><strong>{samples.length}</strong><small>Samples</small></div>
-            <div><strong>{experiments.length}</strong><small>Experiments</small></div>
-            <div><strong>{runs.length}</strong><small>Saved fits</small></div></div>
         </section>
         {tab==="Library"&&<BackupRestore/>}
         {tab==="Preparation"&&<section className="card"><div className="card-head"><h2>Individual curve editor</h2><span className="tag">Non-destructive</span></div>

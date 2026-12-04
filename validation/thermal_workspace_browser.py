@@ -31,6 +31,7 @@ import json
 
 from openpyxl import Workbook
 from playwright.sync_api import sync_playwright
+from validation.workspace_nav import choose_sample, open_explorer_details  # CL-67: the tree is the one navigator
 
 BASE = "http://127.0.0.1:8000"
 T = [20 + i for i in range(101)]
@@ -95,7 +96,7 @@ def main():
                     page.goto(BASE)
                     page.get_by_role("button", name="Research Workspace", exact=True).click()
                     page.get_by_role("combobox", name="Project").select_option(label="Synthetic project")
-                    page.get_by_role("combobox", name="Sample").select_option(label="Synthetic sample")
+                    choose_sample(page, name="Synthetic sample")
                     page.get_by_role("button", name="DMA · DSC · Rheology · Tensile", exact=True).click()
                     assert page.get_by_role("heading", level=1).inner_text()=="DMA · DSC · Rheology · Tensile"
                     assert page.get_by_role("combobox", name="Experiment", exact=True).count()==0

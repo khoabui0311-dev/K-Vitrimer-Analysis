@@ -15,6 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.request import urlopen
+from validation.workspace_nav import choose_sample, open_explorer_details  # CL-67: the tree is the one navigator
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:8000"
@@ -81,6 +82,7 @@ def main():
                     tree = page.get_by_role("navigation", name="Materials and synthesis batches")
                     tree.locator("summary", has_text="System A").first.click()
                     tree.locator("summary", has_text=label).first.click()
+                    open_explorer_details(page)
                     tree.get_by_role("button", name=f"Open formulation for System A {label}").click()
                     expect(page.get_by_role("heading", level=1, name="Synthesis formulation")).to_be_visible()
                     expect(page.get_by_role("heading", name=f"System A › {label}")).to_be_visible()
@@ -151,6 +153,7 @@ def main():
                 page.get_by_role("button", name="Overview", exact=True).click()
                 expect(page.get_by_role("heading", level=1, name="Synthesis formulation")).to_be_visible()
                 page.get_by_role("navigation", name="Materials and synthesis batches").locator("summary", has_text="A-2").first.click()
+                open_explorer_details(page)
                 page.get_by_role("button", name="Open formulation for System A A-2").click()   # another batch
                 expect(page.get_by_role("heading", name="System A › A-1")).to_be_visible()
                 assert [t for t, _ in dialogs].count("confirm") == 3, dialogs
@@ -216,6 +219,7 @@ def main():
                     page.screenshot(path=str(shots / "formulation-reopened-1366x768.png"))
 
                 # --- Another batch is independent (and empty).
+                open_explorer_details(page)
                 a2_button = page.get_by_role("button", name="Open formulation for System A A-2")
                 if not a2_button.is_visible():
                     page.get_by_role("navigation", name="Materials and synthesis batches").locator("summary", has_text="A-2").first.click()

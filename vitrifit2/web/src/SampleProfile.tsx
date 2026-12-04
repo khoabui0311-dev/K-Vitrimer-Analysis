@@ -43,7 +43,7 @@ const columnFields: Record<string, {key:string; label:string; example:string}[]>
   ],
 };
 
-export default function SampleProfile({sampleId}:{sampleId:string}){
+export default function SampleProfile({sampleId,open}:{sampleId:string;open?:{specimenId:string;measurementId:string;nonce:number}|null}){
   const [profile,setProfile]=useState<Profile|null>(null);
   const [specimenId,setSpecimenId]=useState("");
   const [measurementId,setMeasurementId]=useState("");
@@ -98,6 +98,12 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
     }
     return ()=>{ current = false; };
   },[measurementId]);
+  // CL-67: open the measurement chosen in Overview or created by New measurement.
+  useEffect(()=>{
+    if(!open||!profile)return;
+    const spec=profile.specimens.find(s=>s.specimen_id===open.specimenId);
+    if(spec&&spec.measurements.some(m=>m.measurement_id===open.measurementId)){setSpecimenId(open.specimenId);setMeasurementId(open.measurementId);}
+  },[open?.nonce,profile?.sample_id]);
   async function execute(task:()=>Promise<void>){
     setBusy(true);setError("");setNotice("");
     try{await task();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}

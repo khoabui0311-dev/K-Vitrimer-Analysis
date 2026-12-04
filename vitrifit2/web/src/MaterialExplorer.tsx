@@ -14,8 +14,8 @@ export type ResearchContext = { material?: string; batch?: string; unassigned?: 
 
 const UNASSIGNED = "__unassigned__";
 
-export default function MaterialExplorer({ projectId, sampleId, samplesVersion, onSelectSample, onContext, onOpenBatch, openBatchId }: {
-  projectId: string; sampleId: string; samplesVersion: unknown;
+export default function MaterialExplorer({ projectId, sampleId, samplesVersion, onSelectSample, onContext, onOpenBatch, openBatchId, onNewSample }: {
+  projectId: string; sampleId: string; samplesVersion: unknown; onNewSample?: () => void;
   onSelectSample: (id: string) => void; onContext: (ctx: ResearchContext) => void;
   onOpenBatch?: (batch: BatchRef) => void; openBatchId?: string;
 }) {
@@ -85,7 +85,7 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
   if (!projectId) return null;
   const sampleButton = (s: SampleRef) => <li key={s.sample_id}>
     <button className={"mb-sample" + (s.sample_id === sampleId ? " active" : "")} aria-current={s.sample_id === sampleId ? "true" : undefined}
-      title={s.name} onClick={() => onSelectSample(s.sample_id)}>{s.name}</button></li>;
+      data-sample-id={s.sample_id} title={s.name} onClick={() => onSelectSample(s.sample_id)}>{s.name}</button></li>;
   const currentTarget = link?.current?.batch_id ?? UNASSIGNED;
   const allBatches = (tree?.materials ?? []).flatMap(m => m.batches.map(b => ({ id: b.batch_id, text: `${m.name} › ${b.label}` })));
 
@@ -97,17 +97,19 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
         <details open={open.has(m.material_id)} onToggle={e => toggle(m.material_id, (e.target as HTMLDetailsElement).open)}>
           <summary title={m.description || m.name}><span className="mb-name">{m.name}</span><span className="mb-count">{m.batches.length} batch{m.batches.length === 1 ? "" : "es"}</span></summary>
           {m.description && <p className="mb-meta">{m.description}</p>}
-          <MaterialCorrection m={m} onCorrected={corrected} />
+          <details className="mb-more"><summary>Details and history</summary><MaterialCorrection m={m} onCorrected={corrected} /></details>
           <ul>
             {m.batches.map(b => <li key={b.batch_id}>
               <details open={open.has(b.batch_id)} onToggle={e => toggle(b.batch_id, (e.target as HTMLDetailsElement).open)}>
                 <summary title={b.notes || b.label}><span className="mb-name">{b.label}</span><span className="mb-count">{b.samples.length}</span></summary>
                 <p className="mb-meta">Synthesised {b.synthesis_date ?? "date not recorded"}{b.notes && <><br />{b.notes}</>}</p>
-                <BatchCorrection b={b} onCorrected={corrected} />
                 {b.samples.length ? <ul>{b.samples.map(sampleButton)}</ul> : <p className="mb-meta">No samples assigned.</p>}
+                <details className="mb-more" open={openBatchId === b.batch_id || undefined}><summary>Formulation, details and history</summary>
+                <BatchCorrection b={b} onCorrected={corrected} />
                 {onOpenBatch && <button className={"subtle mb-add" + (openBatchId === b.batch_id ? " active" : "")} aria-current={openBatchId === b.batch_id ? "true" : undefined}
                   aria-label={`Open formulation for ${m.name} ${b.label}`}
                   onClick={() => onOpenBatch({ batch_id: b.batch_id, label: b.label, material: m.name, synthesis_date: b.synthesis_date })}>Open formulation</button>}
+                </details>
               </details></li>)}
             <li>{form === m.material_id ? <div className="mb-form">
               <label className="field">Batch label<input value={label} maxLength={200} onChange={e => setLabel(e.target.value)} /></label>
@@ -122,6 +124,7 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
         <summary><span className="mb-name">{tree.unassigned_samples.label}</span><span className="mb-count">{tree.unassigned_samples.samples.length}</span></summary>
         {tree.unassigned_samples.samples.length ? <ul>{tree.unassigned_samples.samples.map(sampleButton)}</ul> : <p className="mb-meta">Every sample is assigned.</p>}
       </details></li>}
+      {onNewSample !== undefined && <li><button className="subtle mb-add" onClick={onNewSample} title="Creates an unassigned sample; assign it to a batch explicitly afterwards">+ New sample</button></li>}
     </ul>
     {form === "material" ? <div className="mb-form">
       <label className="field">Material name<input value={name} maxLength={200} onChange={e => setName(e.target.value)} /></label>
@@ -130,7 +133,7 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
         <button className="subtle" disabled={busy} onClick={() => setForm("")}>Cancel</button></div>
     </div> : <button className="subtle" disabled={busy} onClick={() => { setForm("material"); setName(""); setDescription(""); }}>+ Add material</button>}
 
-    {sampleId && link && <div className="mb-form mb-assign" aria-label="Batch assignment">
+    {sampleId && link && <details className="mb-assign-panel"><summary>Batch assignment and history</summary><div className="mb-form mb-assign" aria-label="Batch assignment">
       <p className="mb-meta"><strong>Selected sample batch:</strong> {place ? `${place.m.name} › ${place.b.label}` : "Unassigned"}
         {link.history.length > 0 && ` · ${link.history.length} recorded change${link.history.length === 1 ? "" : "s"}`}</p>
       <label className="field">Assign to batch<select value={target} disabled={busy} onChange={e => setTarget(e.target.value)}>
@@ -140,7 +143,7 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
       <label className="field">Reason (optional)<input value={linkNote} maxLength={4000} onChange={e => setLinkNote(e.target.value)} /></label>
       <button className="subtle" disabled={busy || target === currentTarget} onClick={assign}>
         {link.assigned ? "Reassign sample" : "Assign sample"}</button>
-    </div>}
+    </div></details>}
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="ok-text" role="status">{notice}</p>}
   </nav>;
