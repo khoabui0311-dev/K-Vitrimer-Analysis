@@ -28,6 +28,7 @@ from .observed_crossings import saved_crossing_comparison, crossing_csv
 from .observed_kinetics import observed_kinetics_catalog, observed_kinetics, observed_kinetics_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
 from .record_provenance import experiment_with_provenance
+from .relaxation_specimens import relaxation_context
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
 from .science import fit_saved_curve, suggest_automatic_trim
@@ -330,7 +331,9 @@ def list_analyses(project_id: str | None = None,
 
 @app.get("/api/analyses/{run_id}")
 def analysis(run_id: str, store: VitriFitStore = Depends(get_store)):
-    return store.get_analysis(run_id)
+    run = store.get_analysis(run_id)
+    # CL-63 (WG-3): the run reports the specimen its curve is explicitly linked to (null if unassigned).
+    return {**run, "specimen_context": relaxation_context(store, run["curve_id"])}
 
 
 @app.get("/api/analyses/{run_id}/reliability")

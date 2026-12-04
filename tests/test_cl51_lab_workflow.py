@@ -242,7 +242,6 @@ def test_wg2_rheology_and_tensile_revisions_carry_parent_links(lab):
     assert "parent_id" in rec
 
 
-@xfail("WG-3: relaxation runs are not linked to the specimen whose metadata/formulation they belong to")
 def test_wg3_relaxation_run_resolves_to_a_specimen(lab):
     run = lab["runs"]["A"][0][2]
     assert any("specimen" in k for k in ok(lab["client"].get(f"/api/analyses/{run['run_id']}")))

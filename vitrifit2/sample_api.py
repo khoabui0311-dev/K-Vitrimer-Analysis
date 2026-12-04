@@ -7,9 +7,11 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, StrictInt, ConfigDict
+from pydantic import BaseModel, Field, StrictBool, StrictInt, ConfigDict
 
 from .record_provenance import with_provenance
+from .relaxation_specimens import (experiment_specimen_links, link_curves_to_specimen, relaxation_context,
+                                   specimen_relaxation)
 from .persistence import VitriFitStore
 from .sample_profile import (
     create_specimen, create_measurement, get_sample_profile,
@@ -584,3 +586,37 @@ def new_batch_correction(batch_id: str, req: BatchCorrectionInput, store: VitriF
 @router.get("/batches/{batch_id}/history")
 def get_batch_history(batch_id: str, store: VitriFitStore = Depends(store_dependency)):
     return batch_history(store, batch_id)
+
+
+# ---------------------------------------------------------------- CL-63 specimen-scoped stress relaxation
+class RelaxationSpecimenLinkInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    curve_ids: list[str] = Field(min_length=1)
+    specimen_id: str | None
+    expected_revisions: dict[str, StrictInt]
+    confirm_multiple_curves: StrictBool = False
+    note: str = Field(default="", max_length=2000)
+
+
+@router.get("/experiments/{experiment_id}/specimen-links")
+def get_relaxation_specimen_links(experiment_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return experiment_specimen_links(store, experiment_id)
+
+
+@router.post("/experiments/{experiment_id}/specimen-links", status_code=201)
+def new_relaxation_specimen_links(experiment_id: str, req: RelaxationSpecimenLinkInput,
+                                  store: VitriFitStore = Depends(store_dependency)):
+    return _conflict(lambda: link_curves_to_specimen(
+        store, experiment_id, curve_ids=req.curve_ids, specimen_id=req.specimen_id,
+        expected_revisions=req.expected_revisions, confirm_multiple_curves=req.confirm_multiple_curves,
+        note=req.note))
+
+
+@router.get("/specimens/{specimen_id}/relaxation")
+def get_specimen_relaxation(specimen_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return specimen_relaxation(store, specimen_id)
+
+
+@router.get("/curves/{curve_id}/context")
+def get_relaxation_context(curve_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return relaxation_context(store, curve_id)

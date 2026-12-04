@@ -198,7 +198,6 @@ def test_g5_tga_ftir_results_are_saved_in_the_hierarchy(technique):
     assert any(p.startswith(f"/api/v2/measurements/{{measurement_id}}/{technique}") for p in app.openapi()["paths"])
 
 
-@xfail("G6: stress-relaxation experiments hang off samples (legacy), not specimens; cannot sit beside DMA/tensile of the same specimen")
 def test_g6_relaxation_is_specimen_scoped():
     assert any("specimen" in p and "relax" in p or "/v2/measurements/{measurement_id}/relaxation" in p
                for p in app.openapi()["paths"])
