@@ -10,7 +10,8 @@
 | CL-55 backup restore (new library only) | `claude/cl-54-beta-preparation` @ `1bda063` | CL-54 file 17 passed (R1–R3 un-xfailed, R4 added); backup/restore focused set 41 passed |
 | CL-56 Backup & Restore UI | `claude/cl-54-beta-preparation` @ `a775b70` | `validation/cl56_backup_restore_browser.py` PASS; `studio_shell_browser` PASS; screenshots in `docs/v2/acceptance/cl56/` |
 | CL-57 Material/Batch backend (no formulation, no UI) | `claude/cl-54-beta-preparation` @ `d29566d` | `tests/test_cl57_material_batches.py` 15 passed; focused backup/profile/matrix/DMA/project set 107 passed |
-| CL-58 formulation backend (no UI, no calculator) | `claude/cl-54-beta-preparation` (on top of `d29566d`) | `tests/test_cl58_formulations.py` 24 passed; with CL-57 and backup/restore set 80 passed |
+| CL-58 formulation backend (no UI, no calculator) | `claude/cl-54-beta-preparation` @ `87daef5` | `tests/test_cl58_formulations.py` 24 passed; with CL-57 and backup/restore set 80 passed |
+| CL-59 Material/Batch explorer UI | `claude/cl-54-beta-preparation` (on top of `87daef5`) | `validation/cl59_material_batch_explorer_browser.py` PASS; studio_shell, cx69, cl56, thermal_workspace, thermal_import_studio, dma_comparison browser gates PASS; screenshots in `docs/v2/acceptance/cl59/` |
 
 ## Not run here
 - Windows native smoke.

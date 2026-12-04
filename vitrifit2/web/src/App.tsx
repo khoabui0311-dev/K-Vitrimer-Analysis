@@ -601,7 +601,7 @@ export default function App() {
         </nav>}
         {mode==="Figure Studio"&&<nav className="studio-toolbar" aria-label="Figure tools">{figureTools.map(navButton)}</nav>}
         {mode==="Quick Analysis"&&tab!=="Quick Analysis"&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{quickTools.map(navButton)}</nav>}
-        {mode==="Research Workspace"&&<p className="studio-breadcrumb" aria-label="Research context">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId&&researchContext?.material?" / "+researchContext.material+" / "+researchContext.batch:""}{sampleId&&researchContext?.unassigned?" / Unassigned (legacy sample)":""}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>}
+        {mode==="Research Workspace"&&<div className="studio-context-line" aria-label="Research context"><p className="studio-breadcrumb">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId&&researchContext?.material?" / "+researchContext.material+" / "+researchContext.batch:""}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>{sampleId&&researchContext?.unassigned&&<span className="tag">Unassigned (legacy sample)</span>}</div>}
         <p className="eyebrow">{mode.toUpperCase()}</p><h1>{pageLabel(tab)}</h1>
         <p className="lead">{tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?"Find your measurement tools and persistent scientific records":
           tab==="Sample Profile"?"Specimen-centred DMA, DSC, rheology and tensile records with traceable raw data":
