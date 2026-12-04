@@ -32,8 +32,8 @@ from .sample_manifest import export_sample_analysis_manifest
 from .backup_verify import verify_backup_bytes
 from .backup_restore import RestoreConflict, restore_backup_bytes
 from .material_batches import (
-    Conflict as MaterialConflict, create_batch, create_material, link_sample_to_batch, list_batches,
-    list_materials, project_hierarchy, sample_batch_link)
+    Conflict as MaterialConflict, batch_history, correct_batch, correct_material, create_batch, create_material,
+    link_sample_to_batch, list_batches, list_materials, material_history, project_hierarchy, sample_batch_link)
 from .formulations import add_formulation, batch_formulations, get_formulation
 
 router = APIRouter(prefix="/api/v2", tags=["Sample profiles and rheology"])
@@ -527,3 +527,59 @@ def list_batch_formulations(batch_id: str, store: VitriFitStore = Depends(store_
 @router.get("/formulations/{formulation_id}")
 def one_formulation(formulation_id: str, store: VitriFitStore = Depends(store_dependency)):
     return get_formulation(store, formulation_id)
+
+
+
+# ---------------------------------------------------------------- CL-62A audited material/batch corrections
+class MaterialCorrectionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: StrictInt
+    reason: str = Field(min_length=1, max_length=4000)
+    name: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+
+
+class BatchCorrectionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: StrictInt
+    reason: str = Field(min_length=1, max_length=4000)
+    label: str | None = Field(default=None, max_length=200)
+    synthesis_date: str | None = None          # explicit null records "date not recorded"
+    notes: str | None = Field(default=None, max_length=20000)
+
+
+def _supplied(req, fields, nullable=()):
+    """Only fields present in the request are corrected; null is meaningful only where allowed."""
+    out = {}
+    for f in fields:
+        if f in req.model_fields_set:
+            value = getattr(req, f)
+            if value is None and f not in nullable:
+                raise HTTPException(422, f"{f} cannot be null")
+            out[f] = value
+    return out
+
+
+@router.post("/materials/{material_id}/corrections", status_code=201)
+def new_material_correction(material_id: str, req: MaterialCorrectionInput,
+                            store: VitriFitStore = Depends(store_dependency)):
+    fields = _supplied(req, ("name", "description"))
+    return _conflict(lambda: correct_material(store, material_id, expected_revision=req.expected_revision,
+                                              reason=req.reason, **fields))
+
+
+@router.get("/materials/{material_id}/history")
+def get_material_history(material_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return material_history(store, material_id)
+
+
+@router.post("/batches/{batch_id}/corrections", status_code=201)
+def new_batch_correction(batch_id: str, req: BatchCorrectionInput, store: VitriFitStore = Depends(store_dependency)):
+    fields = _supplied(req, ("label", "synthesis_date", "notes"), nullable=("synthesis_date",))
+    return _conflict(lambda: correct_batch(store, batch_id, expected_revision=req.expected_revision,
+                                           reason=req.reason, **fields))
+
+
+@router.get("/batches/{batch_id}/history")
+def get_batch_history(batch_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return batch_history(store, batch_id)
