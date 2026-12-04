@@ -133,7 +133,8 @@ Windows scaling is emulated as a CSS viewport of physical size ÷ scale with the
 | P2 | X-P2-2 VFT T0 on bound not flagged | CL-51 | CX-70 | open |
 | P2 | G1/G2 material, batch and formulation levels | CL-51 | D-1 → CX-71 | open |
 | P2 | G4 DB triggers for files and analyses | CL-51 | CL-62B | implemented, pending independent review |
-| P2 | G5 TGA/FTIR not persisted; G6/WG-3 relaxation not specimen-scoped | CL-51 | D-1 → CX-71 | open |
+| P2 | G5 TGA/FTIR not persisted | CL-51 | D-1 → CX-71 | open |
+| P2 | G6/WG-3 relaxation not specimen-scoped | CL-51 | CL-63 | implemented, pending independent review |
 | P2 | WG-1 no in-app restore | CL-51 | CX-71 | open |
 | P2 | U-1 hierarchy not visible; U-2 reopen lands on import | CL-51 | CX-70 | open |
 | P2 | CL50 P2-1..4 (comparison keys, strain %, sweep source rows, header contradictions) | CL-50 | CX-69 | open |

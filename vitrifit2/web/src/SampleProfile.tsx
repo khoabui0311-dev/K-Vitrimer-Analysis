@@ -1,3 +1,4 @@
+import { SpecimenRelaxation } from "./SpecimenRelaxation";
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useRef, useState } from "react";
 import Plot from "react-plotly.js";
@@ -248,6 +249,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
         <button className="primary" disabled={busy} onClick={()=>quickMeasurement("DMA")}>New DMA measurement (temperature ramp)</button>
         <button className="primary" disabled={busy} onClick={()=>quickMeasurement("DSC")}>New DSC measurement (calorimetry)</button>
       <p className="hint">Quick entry starts with no assumed measurement conditions. To record conditions, use the generic form below.</p></div>:<p className="hint">Choose a specimen (or create one with “+ New specimen”) to add DMA, DSC, rheology or tensile measurements.</p>}
+      {specimenId&&<SpecimenRelaxation specimenId={specimenId}/>}
     </section>
     {specimenId&&<section className="card">
       <h2>Create measurement with optional conditions</h2><div className="controls">

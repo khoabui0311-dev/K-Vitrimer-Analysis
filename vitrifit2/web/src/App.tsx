@@ -5,6 +5,7 @@ import type { Data, Layout, PlotRelayoutEvent, Shape } from "plotly.js";
 import SampleProfile from "./SampleProfile";
 import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
+import RelaxationSpecimenLink from "./RelaxationSpecimenLink";
 import SampleNotes from "./SampleNotes";
 import BackupRestore from "./BackupRestore";
 import MaterialExplorer, { type ResearchContext } from "./MaterialExplorer";
@@ -655,6 +656,7 @@ export default function App() {
               <option value="">Choose curve</option>{curves.map(c=><option value={c.id} key={c.id}>{c.temperature_c} °C · {c.source_curve_id}</option>)}
             </select></label>
           </div>
+          {experimentId&&<RelaxationSpecimenLink experimentId={experimentId} curveId={curveId}/>}
         </section>}
         {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId}/>}
         {tab==="Synthesis formulation"&&(formulationBatch?<FormulationEditor key={formulationBatch.batch_id} batch={formulationBatch} onDirtyChange={setFormulationDirty}/>

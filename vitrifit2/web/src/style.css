@@ -391,3 +391,11 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .provenance-notice{border-left:3px solid #b45309;background:#fffbeb;color:#78350f;padding:8px 12px;margin:8px 0;border-radius:4px;font-size:.88rem}
 .provenance-notice ul{margin:4px 0 4px 18px;padding:0}
 .provenance-notice .hint{margin:2px 0 0;color:#92400e}
+/* CL-63 specimen-scoped relaxation */
+.relaxation-specimen{margin-top:8px}
+.relaxation-context{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0;font-size:12.5px}
+.relaxation-link-panel>summary,.relaxation-link-history>summary{cursor:pointer;font-weight:600;font-size:13px;margin:4px 0}
+.relaxation-curves{border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px;margin:6px 0;display:grid;gap:4px;min-width:0}
+.relaxation-curve{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;font-size:13px}
+.relaxation-link-history ul,.specimen-relaxation ul{margin:4px 0 4px 18px;padding:0;font-size:12.5px;overflow-wrap:anywhere}
+.specimen-relaxation{margin-top:10px;font-size:13px}
