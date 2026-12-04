@@ -12,7 +12,8 @@
 | CL-57 Material/Batch backend (no formulation, no UI) | `claude/cl-54-beta-preparation` @ `d29566d` | `tests/test_cl57_material_batches.py` 15 passed; focused backup/profile/matrix/DMA/project set 107 passed |
 | CL-58 formulation backend (no UI, no calculator) | `claude/cl-54-beta-preparation` @ `87daef5` | `tests/test_cl58_formulations.py` 24 passed; with CL-57 and backup/restore set 80 passed |
 | CL-59 Material/Batch explorer UI | `claude/cl-54-beta-preparation` @ `12abc6f` | `validation/cl59_material_batch_explorer_browser.py` PASS; studio_shell, cx69, cl56, thermal_workspace, thermal_import_studio, dma_comparison browser gates PASS; screenshots in `docs/v2/acceptance/cl59/` |
-| CL-60 synthesis formulation editor | `claude/cl-54-beta-preparation` (on top of `12abc6f`) | `validation/cl60_formulation_editor_browser.py` PASS; `node validation/js/run_cl60_smoke.cjs` PASS; cl59 + studio_shell gates PASS; CL-57/58 API tests 39 passed; screenshots in `docs/v2/acceptance/cl60/` |
+| CL-60 synthesis formulation editor | `claude/cl-54-beta-preparation` @ `7bb5f97` | `validation/cl60_formulation_editor_browser.py` PASS; `node validation/js/run_cl60_smoke.cjs` PASS; cl59 + studio_shell gates PASS; CL-57/58 API tests 39 passed; screenshots in `docs/v2/acceptance/cl60/` |
+| CL-61 bounded beta integration (CL-52 + CL-51 tests + CL-53 onto CL-60) | `claude/cl-61-beta-integration` | focused 883 passed / 8 xfailed; end-to-end workflow pass; 8 browser gates PASS. Decisions and blockers: `docs/v2/acceptance/cl61/README.md` |
 
 ## Not run here
 - Windows native smoke.
