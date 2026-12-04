@@ -5,6 +5,7 @@ import { useState } from "react";
 type Verified = { status: string; format: string; raw_blob_count: number; database_integrity: string };
 type Restored = Verified & { target_dir: string };
 
+const files = (n: number) => `${n} original file${n === 1 ? "" : "s"}`;
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 
 async function post<T>(url: string, body: FormData, action: "verify" | "restore"): Promise<T> {
@@ -63,26 +64,26 @@ export default function BackupRestore() {
         disabled={busy} onChange={e => chooseFile(e.target.files?.[0] || null)} /></label>
       <button className="subtle" disabled={!file || busy} onClick={verify}>Verify backup</button>
     </div>
-    {report && <p className="ok-text" role="status" id="restore-verified">Verified: {report.format} · {report.raw_blob_count} original files · database integrity {report.database_integrity}. Nothing has been restored yet.</p>}
+    {report && <p className="ok-text" role="status" id="restore-verified">Verified: {report.format} · {files(report.raw_blob_count)} · database integrity {report.database_integrity}. Nothing has been restored yet.</p>}
 
     <h3 className="small-heading">2. Choose a new destination folder</h3>
     <label className="field">Destination folder (full path; must not exist yet, or be empty)
       <input type="text" aria-label="Destination folder" value={target} disabled={busy || !report} spellCheck={false}
         placeholder="C:\Users\you\Documents\VitriFit-restored"
-        onChange={e => { setTarget(e.target.value); setConfirmed(false); setRestored(null); }} /></label>
+        onChange={e => { setTarget(e.target.value); setConfirmed(false); setRestored(null); setError(""); }} /></label>
     {pathProblem && <p className="warn-text">{pathProblem}</p>}
 
     <h3 className="small-heading">3. Confirm and restore</h3>
-    <label className="figure-check"><input type="checkbox" checked={confirmed} disabled={busy || !report || !path || !!pathProblem}
+    <label className="figure-check" style={{ maxWidth: "none" }}><input type="checkbox" checked={confirmed} disabled={busy || !report || !path || !!pathProblem}
       onChange={e => setConfirmed(e.target.checked)} />
-      {" "}I understand a new library will be created at <code>{path || "(choose a folder)"}</code>, and that the active library is left unchanged.</label>
+      <span>I understand a new library will be created at <code>{path || "(choose a folder)"}</code>, and that the active library is left unchanged.</span></label>
     <div className="controls">
       <button className="primary" disabled={busy || !report || !confirmed || !path || !!pathProblem} onClick={restore}>Restore into new library</button>
     </div>
 
     {error && <p className="error" role="alert">{error}</p>}
     {restored && <div role="status" id="restore-done">
-      <p className="ok-text">Restored and verified: {restored.raw_blob_count} original files and the database were written to <code>{restored.target_dir}</code>. The library open now is unchanged.</p>
+      <p className="ok-text">Restored and verified: {files(restored.raw_blob_count)} and the database were written to <code>{restored.target_dir}</code>. The library open now is unchanged.</p>
       <p><strong>To open the restored library</strong></p>
       <ol className="muted">
         <li>Close VitriFit.</li>
