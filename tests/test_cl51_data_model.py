@@ -164,12 +164,10 @@ xfail = lambda reason: pytest.mark.xfail(strict=True, reason=reason)
 PATHS = lambda: "\n".join(app.openapi()["paths"])
 
 
-@xfail("G1: no Material/System level distinct from Synthesis Batch; 'sample' must stand for one of them")
 def test_g1_material_and_batch_are_distinct_levels():
     assert "batch" in PATHS().lower() and "material" in PATHS().replace("material-matrices", "").replace("material-sources", "").lower()
 
 
-@xfail("G2: no structured theoretical vs actual formulation record (only free-text sample notes / specimen metadata)")
 def test_g2_formulation_record_exists():
     assert "formulation" in PATHS().lower()
 

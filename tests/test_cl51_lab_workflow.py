@@ -232,7 +232,6 @@ def test_w12_backup_verifies_and_restores_into_an_empty_workspace(lab, tmp_path,
 xfail = lambda reason: pytest.mark.xfail(strict=True, reason=reason)
 
 
-@xfail("WG-1: no in-app restore; a backup can only be restored by stopping the app and extracting the ZIP by hand")
 def test_wg1_backup_can_be_restored_in_app():
     assert any("restore" in p and "backup" in p for p in app.openapi()["paths"])
 
