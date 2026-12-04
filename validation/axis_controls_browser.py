@@ -6,6 +6,9 @@ from playwright.sync_api import expect
 
 
 def open_axis(scope, index):
+    props = scope if (scope.get_attribute("class") or "").find("axis-properties") >= 0 else None
+    if props is not None and props.get_attribute("open") is None:   # CL-66: FTIR Axis Properties start collapsed
+        props.locator("summary").first.click()
     editor = scope.locator(".axis-editor").nth(index)
     if editor.get_attribute("open") is None:
         editor.locator("summary").click()

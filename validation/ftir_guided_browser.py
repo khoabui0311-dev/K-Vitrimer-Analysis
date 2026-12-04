@@ -72,6 +72,7 @@ def main():
                 combo("Axis unit").select_option("cm-1"); combo("Signal").select_option("absorbance")
                 page.get_by_role("button", name="Confirm units & preview").click()
                 page.get_by_text("37 points", exact=False).first.wait_for(timeout=15000)
+                page.evaluate("document.querySelectorAll('details.ftir-manual').forEach(d=>d.open=true)")  # CL-66: manual entry is under Advanced
                 for name, v in (("Target anchors lower (cm⁻¹)", 1500), ("Target anchors upper (cm⁻¹)", 1900), ("Target band lower (cm⁻¹)", 1600), ("Target band upper (cm⁻¹)", 1800)):
                     page.get_by_label(name, exact=True).fill(str(v))
                 page.get_by_label("Relative tie tolerance", exact=False).fill("0")

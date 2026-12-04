@@ -19,10 +19,10 @@ export function usePlotProperties(datasets:PlotDataset[],defaults:PlotSettings,s
   return {...current,update,apply,reset,view,pending:JSON.stringify(current.draft)!==JSON.stringify(current.applied),uirevision:sourceKey+":"+current.revision};
 }
 export type PlotController=ReturnType<typeof usePlotProperties>;
-export default function AxisProperties({controller,datasets}:{controller:PlotController;datasets:PlotDataset[]}){
+export default function AxisProperties({controller,datasets,collapsed=false}:{controller:PlotController;datasets:PlotDataset[];collapsed?:boolean}){
   const c=controller,catalog=datasets[0]?.variables??[];
   function change(key:keyof PlotSettings,patch:Partial<AxisChoice>){c.update({...c.draft,[key]:{...c.draft[key],...patch}});}
-  return <details className="axis-properties" open><summary>Axis Properties</summary>
+  return <details className="axis-properties" open={!collapsed}><summary>Axis Properties</summary>
     <p className="hint">Display only. Analysis columns, selected source rows and results stay unchanged.</p>
     {(["x","y1","y2"] as const).map(key=>{
       const axis=c.draft[key],label=key.toUpperCase(),unit=axis.unit||catalog.find(v=>v.id===axis.variables[0])?.unit||"";

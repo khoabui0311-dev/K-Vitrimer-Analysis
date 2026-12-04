@@ -45,6 +45,7 @@ def main():
                 page.get_by_label("Header rows").fill("1")
                 page.get_by_role("button",name="Confirm units & preview").click()
                 page.get_by_text("5 points ·",exact=False).wait_for()
+                page.evaluate("document.querySelectorAll('details.ftir-manual').forEach(d=>d.open=true)")  # CL-66: manual entry is under Advanced
                 for label,value in (("Target anchors lower (cm⁻¹)","100"),("Target anchors upper (cm⁻¹)","104"),("Target band lower (cm⁻¹)","100"),("Target band upper (cm⁻¹)","104")):
                     page.get_by_label(label,exact=True).fill(value)
                 page.get_by_label("Relative tie tolerance",exact=False).fill("0")
@@ -88,6 +89,7 @@ def main():
                     page.get_by_text("5 points ·",exact=False).wait_for()
                     assert ("descending" if descending else "ascending") in page.get_by_text("5 points ·",exact=False).inner_text()
                     assert page.locator(".js-plotly-plot").first.evaluate("el=>Array.from(el.data[0].x)")==([104,103,102,101,100] if descending else [100,101,102,103,104])
+                    page.evaluate("document.querySelectorAll('details.ftir-manual').forEach(d=>d.open=true)")  # CL-66: manual entry is under Advanced
                     for label,value in (("Target anchors lower (cm⁻¹)","100"),("Target anchors upper (cm⁻¹)","104"),
                                         ("Target band lower (cm⁻¹)","100.5"),("Target band upper (cm⁻¹)","103.5")):
                         page.get_by_label(label,exact=True).fill(value)

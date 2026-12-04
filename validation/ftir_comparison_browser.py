@@ -53,6 +53,7 @@ def main():
                 load("synthetic-a.csv",D(1))
                 page.get_by_role("button",name="Pin spectrum for comparison").click()
                 page.get_by_text("Spectrum comparison (1/8)").wait_for()
+                page.evaluate("document.querySelectorAll('details.ftir-manual').forEach(d=>d.open=true)")  # CL-66: manual entry is under Advanced
                 for name,value in zip(("Target anchors lower (cm⁻¹)","Target anchors upper (cm⁻¹)","Target band lower (cm⁻¹)","Target band upper (cm⁻¹)",
                     "Reference anchors lower (cm⁻¹)","Reference anchors upper (cm⁻¹)","Reference band lower (cm⁻¹)","Reference band upper (cm⁻¹)"),(1008,1020,1010,1018,1034,1046,1036,1044)):
                     page.get_by_label(name,exact=True).fill(str(value))
@@ -105,6 +106,7 @@ def main():
                 restore(saved)
                 page.get_by_text("Spectrum comparison (2/8)").wait_for()
                 page.get_by_role("button",name="Use trace_1 for analysis").click()
+                page.evaluate("document.querySelectorAll('details.ftir-manual').forEach(d=>d.open=true)")  # CL-66: manual entry is under Advanced
                 for name,value in zip(("Target anchors lower (cm⁻¹)","Target anchors upper (cm⁻¹)","Target band lower (cm⁻¹)","Target band upper (cm⁻¹)",
                     "Reference anchors lower (cm⁻¹)","Reference anchors upper (cm⁻¹)","Reference band lower (cm⁻¹)","Reference band upper (cm⁻¹)"),(1008,1020,1010,1018,1034,1046,1036,1044)):
                     page.get_by_label(name,exact=True).fill(str(value))
