@@ -121,6 +121,8 @@ Windows scaling is emulated as a CSS viewport of physical size ÷ scale with the
 
 ## 6. Findings register (P0–P3)
 
+> **Superseded for release purposes by `docs/v2/release/BETA1_RC_HANDOVER.md` §4 (CL-64).** The rows below keep their original CL-51 wording.
+
 | Sev | ID | Source | Owner | Status |
 |---|---|---|---|---|
 | P0 | — | — | — | none found |

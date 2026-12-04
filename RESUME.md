@@ -17,6 +17,7 @@
 | CL-62A audited material/batch metadata corrections (owner decision D-7); all 7 owner decisions recorded in `docs/v2/policy/BETA1_OWNER_DECISIONS.md` | `claude/cl-62a-material-batch-corrections` | 23 API/persistence tests pass; CL-57/58/61/62A 63 passed; browser gates CL-62A, CL-59, CL-60, studio shell PASS. Aggregation unchanged (still disabled). D-2, D-3, D-5, D-6 pending |
 | CL-62B integrity and provenance: G4 DB triggers, D-2 assumed-unit acknowledgement on every path (persisted), D-5 provenance notices | `claude/cl-62b-integrity-provenance` | 31 new tests; focused 478 passed / 6 xfailed; browser gates CL-62B, CX-69, studio shell, CL-56, thermal workspace PASS. Record: `docs/v2/acceptance/cl62b/README.md` |
 | CL-63 specimen-scoped stress relaxation (G6, WG-3): explicit per-curve specimen links, confirmation for several curves, context in Relaxation source and Sample Profile | `claude/cl-63-specimen-relaxation` | 21 new tests; focused 497 passed / 4 xfailed; browser CL-63, studio shell, CL-59, CX-69, CL-62B PASS. Record: `docs/v2/acceptance/cl63/README.md` |
+| CL-64 Beta 1 RC preparation (docs only): scope freeze, readiness checklist, blockers vs Beta 2, Codex review plan, installer criteria, lab UAT | `claude/cl-64-beta1-rc` | candidate code commit `6ee211a`; no code change. `docs/v2/release/BETA1_RC_HANDOVER.md` |
 
 ## Not run here
 - Windows native smoke.
