@@ -5,6 +5,7 @@ import SampleProfile from "./SampleProfile";
 import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
 import SampleNotes from "./SampleNotes";
+import BackupRestore from "./BackupRestore";
 import FitReliability from "./FitReliability";
 import AdvancedRelaxation from "./AdvancedRelaxation";
 import FtirWorkspace from "./FtirWorkspace";
@@ -661,6 +662,7 @@ export default function App() {
             <div><strong>{experiments.length}</strong><small>Experiments</small></div>
             <div><strong>{runs.length}</strong><small>Saved fits</small></div></div>
         </section>
+        {tab==="Library"&&<BackupRestore/>}
         {tab==="Preparation"&&<section className="card"><div className="card-head"><h2>Individual curve editor</h2><span className="tag">Non-destructive</span></div>
           {!curve?<p className="muted">Choose a relaxation run and curve in Relaxation source above.</p>:<>
             {(()=>{
