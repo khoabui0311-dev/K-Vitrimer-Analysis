@@ -1,3 +1,4 @@
+import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
@@ -9,7 +10,7 @@ type Measurement = {measurement_id:string;specimen_id:string;technique:string;me
 type Specimen = {specimen_id:string;label:string;metadata:Record<string,unknown>;measurements:Measurement[]};
 type Profile = {sample_id:string;name:string;specimens:Specimen[];
   techniques:Record<string,Measurement[]>};
-type Analysis = {analysis_id:string;measurement_id:string;file_id:string;method:string;
+type Analysis = {provenance?:Provenance;analysis_id:string;measurement_id:string;file_id:string;method:string;
   source_sha256:string;algorithm_version:string;config:Record<string,any>;
   results:Record<string,any>};
 
@@ -352,6 +353,7 @@ export default function SampleProfile({sampleId}:{sampleId:string}){
         <details><summary>Comparison provenance</summary><pre className="profile-json">{JSON.stringify(comparison,null,2)}</pre></details>
       </div>}
       {active&&<div className="profile-analysis">
+        <ProvenanceNotice provenance={active.provenance}/>
         <div className="controls"><button className="subtle" disabled={busy} onClick={manifest}>
           Export provenance JSON</button>
           {active.method==="amplitude_sweep"&&<>

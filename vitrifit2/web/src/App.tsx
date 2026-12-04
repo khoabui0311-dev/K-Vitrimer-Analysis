@@ -1,3 +1,4 @@
+import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useMemo, useState } from "react";
 import Plot from "react-plotly.js";
 import type { Data, Layout, PlotRelayoutEvent, Shape } from "plotly.js";
@@ -30,7 +31,7 @@ type Item = { id: string; name: string };
 type SavedComparison = Item & { mode: string };
 type Experiment = { id: string; original_filename: string; metadata?: {
   curve_quality?: {source_curve_id: string;temperature_c:number;warnings:string[]}[];
-  import_warnings?: string[]; import_requires_review?: boolean; }; };
+  import_warnings?: string[]; import_requires_review?: boolean; }; provenance?: Provenance; };
 type CurveSummary = { id: string; temperature_c: number; source_curve_id: string };
 type Curve = { curve_id: string; source_curve_id: string; temperature_c: number; time_s: number[];
   modulus_mpa: number[]; mask: boolean[]; active_revision_id: string; can_undo: boolean; can_redo: boolean };
@@ -683,11 +684,11 @@ export default function App() {
             {(()=>{
               const imported=experiments.find(e=>e.id===experimentId);
               const quality=imported?.metadata?.curve_quality?.find(q=>q.source_curve_id===curve.source_curve_id);
-              return quality?.warnings?.length?<div className="import-warnings">
+              return <><ProvenanceNotice provenance={imported?.provenance}/>{quality?.warnings?.length?<div className="import-warnings">
                 <strong>Original-file data-quality warnings for this curve</strong>
                 <ul>{quality.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>
                 <p className="hint">These are historical import observations. Trimming or excluding points does not overwrite the original instrument record.</p>
-              </div>:null;
+              </div>:null}</>;
             })()}
             <div className="row compact"><label><input type="checkbox" checked={normalized} onChange={e=>setNormalized(e.target.checked)}/> Normalized modulus</label>
               <label><input type="checkbox" checked={timeLog} onChange={e=>setTimeLog(e.target.checked)}/> Log time</label></div>

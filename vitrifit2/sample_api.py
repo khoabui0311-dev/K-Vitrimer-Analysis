@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, StrictInt, ConfigDict
 
+from .record_provenance import with_provenance
 from .persistence import VitriFitStore
 from .sample_profile import (
     create_specimen, create_measurement, get_sample_profile,
@@ -208,13 +209,13 @@ async def import_rheology(
 @router.get("/measurements/{measurement_id}/rheology/analyses")
 def analysis_history(measurement_id: str,
                      store: VitriFitStore = Depends(store_dependency)):
-    return list_rheology_analyses(store, measurement_id)
+    return [with_provenance(a) for a in list_rheology_analyses(store, measurement_id)]
 
 
 @router.get("/rheology/analyses/{analysis_id}")
 def load_analysis(analysis_id: str,
                   store: VitriFitStore = Depends(store_dependency)):
-    return get_rheology_analysis(store, analysis_id)
+    return with_provenance(get_rheology_analysis(store, analysis_id))
 
 
 @router.post("/rheology/analyses/{analysis_id}/reanalyze", status_code=201)
@@ -288,13 +289,13 @@ async def import_tensile(
 @router.get("/measurements/{measurement_id}/tensile/analyses")
 def tensile_history(measurement_id: str,
                     store: VitriFitStore = Depends(store_dependency)):
-    return list_tensile_analyses(store, measurement_id)
+    return [with_provenance(a) for a in list_tensile_analyses(store, measurement_id)]
 
 
 @router.get("/tensile/analyses/{analysis_id}")
 def tensile_analysis(analysis_id: str,
                      store: VitriFitStore = Depends(store_dependency)):
-    return get_tensile_analysis(store, analysis_id)
+    return with_provenance(get_tensile_analysis(store, analysis_id))
 
 
 @router.post("/measurements/{measurement_id}/thermal/import", status_code=201)
@@ -328,13 +329,13 @@ async def import_thermal(
 @router.get("/measurements/{measurement_id}/thermal/analyses")
 def thermal_history(measurement_id: str,
                     store: VitriFitStore = Depends(store_dependency)):
-    return list_thermal_analyses(store, measurement_id)
+    return [with_provenance(a) for a in list_thermal_analyses(store, measurement_id)]
 
 
 @router.get("/thermal/analyses/{analysis_id}")
 def thermal_analysis(analysis_id: str,
                      store: VitriFitStore = Depends(store_dependency)):
-    return get_thermal_analysis(store, analysis_id)
+    return with_provenance(get_thermal_analysis(store, analysis_id))
 
 
 @router.post("/measurements/{measurement_id}/thermal/workspace/files", status_code=201)

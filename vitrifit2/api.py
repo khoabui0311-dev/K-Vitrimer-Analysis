@@ -27,6 +27,7 @@ from .parameter_trends import saved_parameter_trends, parameter_trends_csv
 from .observed_crossings import saved_crossing_comparison, crossing_csv
 from .observed_kinetics import observed_kinetics_catalog, observed_kinetics, observed_kinetics_csv
 from .import_adapter import import_relaxation_upload, preview_relaxation_upload
+from .record_provenance import experiment_with_provenance
 from .persistence import NotesConflict, VitriFitStore
 from .publication_export import export_publication_figure, figure_eligibility
 from .science import fit_saved_curve, suggest_automatic_trim
@@ -247,7 +248,8 @@ def update_sample_notes(sample_id: str, data: SampleNotesUpdate,
 
 @app.get("/api/samples/{sample_id}/experiments")
 def list_experiments(sample_id: str, store: VitriFitStore = Depends(get_store)):
-    return store.list_experiments(sample_id)
+    # D-5: provenance notice derived from the saved import record only; never stored.
+    return [experiment_with_provenance(e) for e in store.list_experiments(sample_id)]
 
 
 @app.post("/api/import-preview")

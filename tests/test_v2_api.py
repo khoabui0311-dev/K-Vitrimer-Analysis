@@ -33,7 +33,9 @@ def test_api_import_trim_undo_fit_and_reopen(env):
     sample = client.post("/api/projects/" + project + "/samples", json={"name": "VUGT"}).json()["id"]
     content = make_csv()
     response = client.post("/api/samples/" + sample + "/experiments",
-                           files={"file": ("raw.csv", content, "text/csv")})
+                           files={"file": ("raw.csv", content, "text/csv")},
+                           # The header declares no unit; D-2 requires acknowledging the assumed s/MPa.
+                           data={"metadata": '{"review_warnings_acknowledged": true}'})
     assert response.status_code == 201, response.text
     exp = response.json()
     assert store.get_original_file(exp["experiment_id"]) == content

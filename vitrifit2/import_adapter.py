@@ -13,9 +13,14 @@ import tempfile
 import numpy as np
 
 from can_relax.io.parser import parse_curve_records
-from .persistence import VitriFitStore
+from .persistence import VitriFitStore, _now
 
 SUPPORTED_SUFFIXES = {".csv", ".txt", ".xls", ".xlsx"}
+
+
+def _assumptions(summaries: list[dict]) -> dict:
+    """Owner decision D-2: units the parser assumed, per source curve (empty when all declared)."""
+    return {c["source_curve_id"]: dict(c["assumed_units"]) for c in summaries if c["assumed_units"]}
 
 
 def _parse_relaxation_file(filename: str, original_bytes: bytes) -> list[dict]:
@@ -114,6 +119,7 @@ def preview_relaxation_upload(filename: str, original_bytes: bytes) -> dict:
         },
         "warnings": warnings,
         "needs_review": bool(warnings),
+        "assumed_units": _assumptions(curves),
         "saved": False,
     }
 
@@ -151,6 +157,15 @@ def import_relaxation_upload(store: VitriFitStore, sample_id: str,
             raise ValueError("Inspect this file before importing")
         if import_warnings and metadata.get("review_warnings_acknowledged") is not True:
             raise ValueError("Review and acknowledge the warnings before importing")
+    # D-2: assumed units need explicit acknowledgement on every import path (guided or not),
+    # and the acknowledgement is persisted together with the exact assumptions it covers.
+    assumed = _assumptions(summaries)
+    acknowledged = bool(metadata) and metadata.get("review_warnings_acknowledged") is True
+    if assumed and not acknowledged:
+        listed = "; ".join(f"{curve}: " + ", ".join(f"{k} as {v}" for k, v in units.items())
+                           for curve, units in assumed.items())
+        raise ValueError("No unit is declared in this file, so units were assumed (" + listed + "). "
+                         "Review and acknowledge the assumed units before importing.")
     audit = {
         **(metadata or {}),
         "technique": "stress_relaxation",
@@ -160,6 +175,12 @@ def import_relaxation_upload(store: VitriFitStore, sample_id: str,
         "curve_quality": summaries,
         "import_warnings": import_warnings,
         "import_requires_review": bool(import_warnings),
+        "unit_assumptions": {
+            "assumed_units": assumed,
+            "acknowledgement_required": bool(assumed),
+            "acknowledged": acknowledged if assumed else None,
+            "acknowledged_at": _now() if assumed else None,
+        },
     }
     return store.import_experiment(sample_id, filename, original_bytes, curves,
                                    metadata=audit, request_id=request_id)

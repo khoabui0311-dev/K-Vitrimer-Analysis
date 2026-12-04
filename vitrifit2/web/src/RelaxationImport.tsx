@@ -11,7 +11,8 @@ type ImportPreview = { filename: string; file_sha256: string; file_bytes: number
   curve_count: number; curves: PreviewCurve[]; temperatures_c: number[];
   replicates_per_temperature: Record<string, number>;
   canonical_units: Record<string, string>; warnings: string[];
-  needs_review: boolean; saved: boolean; };
+  needs_review: boolean; saved: boolean;
+  assumed_units?: Record<string, Record<string, string>>; };
 
 type Sample = { id: string; name: string };
 type Entry = {
@@ -38,6 +39,9 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
   const active = entries.find(entry=>entry.id===activeId);
   const importPreview = active?.preview;
   const importAcknowledged = active?.acknowledged ?? false;
+  // D-2: name the assumed units explicitly next to the acknowledgement (one entry per distinct assumption).
+  const assumedUnits = [...new Set(Object.values(active?.preview?.assumed_units ?? {})
+    .flatMap(units=>Object.entries(units).map(([name,unit])=>`${name} in ${unit}`)))];
 
   function update(id: string, changes: Partial<Entry>) {
     setEntries(previous=>previous.map(entry=>entry.id===id?{...entry,...changes}:entry));
@@ -171,9 +175,12 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
             {importPreview.warnings.length>0&&<div className="import-warnings">
               <strong>Scientific review required</strong>
               <ul>{importPreview.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>
+              {assumedUnits.length>0&&<p className="hint" role="note">Assumed units (no unit declared in the file): {assumedUnits.join(", ")}.
+                Your acknowledgement and these assumptions are saved with the import.</p>}
               <label><input type="checkbox" checked={importAcknowledged}
                 disabled={busy||active.saved} onChange={e=>update(active.id,{acknowledged:e.target.checked})}/>
-                I have reviewed these warnings. Keep the original points and correct them in Data Preparation.
+                {assumedUnits.length>0?"I confirm the assumed units above and have reviewed these warnings. ":"I have reviewed these warnings. "}
+                Keep the original points and correct them in Data Preparation.
               </label>
             </div>}
           </div>}
