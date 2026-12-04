@@ -343,3 +343,21 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 }
 .studio-main:has(.dma-comparison)>.controls .field {display:flex;flex-direction:row;align-items:center;gap:12px;}
 .studio-main:has(.dma-comparison)>.controls {margin:8px 0;}
+/* CL-59 Materials and batches tree (Data Explorer) */
+.mb-explorer{margin-top:18px;padding-top:14px;border-top:1px solid var(--studio-line)}
+.mb-tree,.mb-tree ul{list-style:none;margin:0;padding:0}
+.mb-tree ul{padding-left:12px;border-left:1px solid var(--studio-line);margin-left:6px}
+.mb-tree summary{display:flex;align-items:center;gap:6px;padding:5px 4px;border-radius:4px;cursor:pointer;font-size:13px;font-weight:600;color:#2d4a55;min-width:0}
+.mb-tree summary:hover{background:#edf4f4}
+.mb-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mb-count{flex:none;font-size:11px;font-weight:600;color:#52707a;background:#f1f6f6;border-radius:9px;padding:1px 7px}
+.mb-meta{font-size:11.5px;color:#58717d;margin:3px 4px 5px;overflow-wrap:anywhere}
+.mb-sample{display:block;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:4px;padding:4px 6px;font-size:12.5px;color:#365b66;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mb-sample:hover{background:#edf4f4}
+.mb-sample.active{background:var(--studio-tint);border-color:#d4e6e5;color:var(--studio-accent);font-weight:600}
+.mb-add{font-size:12px;margin:4px 0 6px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mb-form{display:flex;flex-direction:column;gap:6px;margin:8px 0;padding:9px;border:1px solid var(--studio-line);border-radius:6px;background:#fbfdfd}
+.mb-form .field{margin:0}.mb-form textarea,.mb-form input,.mb-form select{width:100%;box-sizing:border-box}
+.mb-actions{display:flex;gap:6px;flex-wrap:wrap}
+.mb-assign{margin-top:12px}
+.mb-explorer .error,.mb-explorer .ok-text{font-size:12px;overflow-wrap:anywhere}

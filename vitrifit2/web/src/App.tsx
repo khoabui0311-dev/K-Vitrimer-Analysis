@@ -6,6 +6,7 @@ import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
 import SampleNotes from "./SampleNotes";
 import BackupRestore from "./BackupRestore";
+import MaterialExplorer, { type ResearchContext } from "./MaterialExplorer";
 import FitReliability from "./FitReliability";
 import AdvancedRelaxation from "./AdvancedRelaxation";
 import FtirWorkspace from "./FtirWorkspace";
@@ -109,6 +110,7 @@ export default function App() {
   const [projectId, setProjectId] = useState("");
   const [samples, setSamples] = useState<Item[]>([]);
   const [sampleId, setSampleId] = useState("");
+  const [researchContext, setResearchContext] = useState<ResearchContext>(null);
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [experimentRefresh, setExperimentRefresh] = useState(0);
   const [experimentId, setExperimentId] = useState("");
@@ -585,6 +587,8 @@ export default function App() {
           <option value="">Choose sample</option>{samples.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}
         </select></label>
         <button className="subtle" disabled={busy||!projectId} onClick={addSample}>+ Add sample</button>
+        <MaterialExplorer projectId={projectId} sampleId={sampleId} samplesVersion={samples}
+          onSelectSample={setSampleId} onContext={setResearchContext}/>
         <p className="sidebar-hint">Original files and saved analyses stay in your local library. Current library structure is unchanged.</p>
         <a className="studio-backup" href="/api/backup" download>Download library backup</a>
       </aside>}
@@ -597,7 +601,7 @@ export default function App() {
         </nav>}
         {mode==="Figure Studio"&&<nav className="studio-toolbar" aria-label="Figure tools">{figureTools.map(navButton)}</nav>}
         {mode==="Quick Analysis"&&tab!=="Quick Analysis"&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{quickTools.map(navButton)}</nav>}
-        {mode==="Research Workspace"&&<p className="studio-breadcrumb">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>}
+        {mode==="Research Workspace"&&<p className="studio-breadcrumb" aria-label="Research context">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId&&researchContext?.material?" / "+researchContext.material+" / "+researchContext.batch:""}{sampleId&&researchContext?.unassigned?" / Unassigned (legacy sample)":""}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>}
         <p className="eyebrow">{mode.toUpperCase()}</p><h1>{pageLabel(tab)}</h1>
         <p className="lead">{tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?"Find your measurement tools and persistent scientific records":
           tab==="Sample Profile"?"Specimen-centred DMA, DSC, rheology and tensile records with traceable raw data":
