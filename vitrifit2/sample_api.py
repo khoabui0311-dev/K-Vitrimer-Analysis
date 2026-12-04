@@ -34,6 +34,7 @@ from .backup_restore import RestoreConflict, restore_backup_bytes
 from .material_batches import (
     Conflict as MaterialConflict, create_batch, create_material, link_sample_to_batch, list_batches,
     list_materials, project_hierarchy, sample_batch_link)
+from .formulations import add_formulation, batch_formulations, get_formulation
 
 router = APIRouter(prefix="/api/v2", tags=["Sample profiles and rheology"])
 MAX_UPLOAD = 50 * 1024 * 1024
@@ -501,3 +502,28 @@ def get_batch_link(sample_id: str, store: VitriFitStore = Depends(store_dependen
 @router.get("/projects/{project_id}/hierarchy")
 def get_project_hierarchy(project_id: str, store: VitriFitStore = Depends(store_dependency)):
     return project_hierarchy(store, project_id)
+
+
+# ---------------------------------------------------------------- CL-58 synthesis formulations
+class FormulationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["theoretical", "actual"]
+    components: list[dict]
+    parent_id: str | None = None
+    note: str = Field(default="", max_length=4000)
+
+
+@router.post("/batches/{batch_id}/formulations", status_code=201)
+def new_formulation(batch_id: str, req: FormulationInput, store: VitriFitStore = Depends(store_dependency)):
+    return _conflict(lambda: add_formulation(store, batch_id, req.kind, req.components,
+                                             parent_id=req.parent_id, note=req.note))
+
+
+@router.get("/batches/{batch_id}/formulations")
+def list_batch_formulations(batch_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return batch_formulations(store, batch_id)
+
+
+@router.get("/formulations/{formulation_id}")
+def one_formulation(formulation_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return get_formulation(store, formulation_id)
