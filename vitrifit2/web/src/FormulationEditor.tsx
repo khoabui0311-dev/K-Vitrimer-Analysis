@@ -1,60 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api";
+import { ABSOLUTE, KIND_LABEL, RELATIVE, ROLES, blankRow, toComponents, toRows, validateRows, type Component, type Kind, type Row } from "./formulationRows";
 
 // CL-60: theoretical and actual synthesis formulations for one batch (CL-58 API).
 // Saved revisions are immutable; a correction is a new revision whose parent is the current one.
 // Actual quantities are always typed in: nothing is copied from the theoretical formulation.
 export type BatchRef = { batch_id: string; label: string; material: string; synthesis_date: string | null };
-type Kind = "theoretical" | "actual";
-type Component = { name: string; role: string; amount: number; unit: string; basis: string | null };
 type Revision = { formulation_id: string; revision: number; parent_id: string | null; components: Component[]; note: string; created_at: string };
 type Chain = { current: Revision | null; history: Revision[] };
 type Formulations = { batch_id: string; theoretical: Chain; actual: Chain };
-type Row = { name: string; role: string; amount: string; unit: string; basis: string };
 type Draft = { kind: Kind; parentId: string | null; rows: Row[]; note: string };
-
-const ROLES = ["monomer", "crosslinker", "hardener", "catalyst", "initiator", "solvent", "filler", "additive", "other"];
-const ABSOLUTE = ["g", "mg", "mol", "mmol"];
-const RELATIVE = ["eq", "wt%", "mol%", "phr"];
-const KIND_LABEL: Record<Kind, string> = { theoretical: "Theoretical formulation", actual: "Actual formulation" };
-const blankRow = (): Row => ({ name: "", role: "", amount: "", unit: "", basis: "" });
-
-export function validateRows(rows: Row[]): string[] {
-  const problems: string[] = [];
-  if (!rows.length) problems.push("Add at least one component.");
-  const seen = new Set<string>();
-  const totals = new Map<string, number>();
-  rows.forEach((r, i) => {
-    const at = `Row ${i + 1}${r.name.trim() ? ` (${r.name.trim()})` : ""}`;
-    const key = r.name.trim().toLowerCase();
-    if (!key) problems.push(`${at}: enter the chemical name.`);
-    else if (seen.has(key)) problems.push(`${at}: this component is listed twice.`);
-    seen.add(key);
-    if (!r.role) problems.push(`${at}: choose a role.`);
-    if (!r.unit) problems.push(`${at}: choose a unit.`);
-    const text = r.amount.trim();
-    const value = Number(text);
-    if (!text) problems.push(`${at}: enter the quantity.`);
-    else if (!Number.isFinite(value)) problems.push(`${at}: quantity must be a number.`);
-    else if (value <= 0) problems.push(`${at}: quantity must be positive (remove components that were not added).`);
-    else if ((r.unit === "wt%" || r.unit === "mol%") && value > 100) problems.push(`${at}: ${r.unit} cannot exceed 100.`);
-    if (RELATIVE.includes(r.unit) && !r.basis.trim()) problems.push(`${at}: ${r.unit} needs a calculation basis, e.g. “relative to epoxide groups”.`);
-    if ((r.unit === "wt%" || r.unit === "mol%") && Number.isFinite(value) && value > 0) {
-      const k = `${r.unit} on basis “${r.basis.trim()}”`;
-      totals.set(k, (totals.get(k) ?? 0) + value);
-    }
-  });
-  totals.forEach((total, k) => { if (total > 100 + 1e-9) problems.push(`${k} sums to ${total}, above 100.`); });
-  return problems;
-}
-
-const toRows = (components: Component[]): Row[] =>
-  components.map(c => ({ name: c.name, role: c.role, amount: String(c.amount), unit: c.unit, basis: c.basis ?? "" }));
-const toComponents = (rows: Row[]) => rows.map(r => {
-  const c: Record<string, unknown> = { name: r.name.trim(), role: r.role, amount: Number(r.amount.trim()), unit: r.unit };
-  if (RELATIVE.includes(r.unit)) c.basis = r.basis.trim();
-  return c;
-});
 
 export default function FormulationEditor({ batch, onDirtyChange }: { batch: BatchRef; onDirtyChange: (dirty: boolean) => void }) {
   const [data, setData] = useState<Formulations | null>(null);

@@ -625,6 +625,7 @@ export default function App() {
           tab==="Material Matrix"?"Compare material properties across saved specimen analyses":
           tab==="LCE Actuation"?"Review thermomechanical length cycles and thermal stability":
           tab==="Network Density"?"Estimate apparent elastic network strand concentration from a confirmed rubbery window":
+          tab==="Synthesis formulation"?"Record planned and as-made synthesis quantities for a batch as immutable revisions":
           "Save publication styles without changing the original v1 rendering standards"}</p>
         {error&&<div className="error"><strong>Action failed:</strong> {error}<button onClick={()=>setError("")}>×</button></div>}
         {busy&&<p className="loading">Processing…</p>}
