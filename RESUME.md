@@ -18,6 +18,7 @@
 | CL-62B integrity and provenance: G4 DB triggers, D-2 assumed-unit acknowledgement on every path (persisted), D-5 provenance notices | `claude/cl-62b-integrity-provenance` | 31 new tests; focused 478 passed / 6 xfailed; browser gates CL-62B, CX-69, studio shell, CL-56, thermal workspace PASS. Record: `docs/v2/acceptance/cl62b/README.md` |
 | CL-63 specimen-scoped stress relaxation (G6, WG-3): explicit per-curve specimen links, confirmation for several curves, context in Relaxation source and Sample Profile | `claude/cl-63-specimen-relaxation` | 21 new tests; focused 497 passed / 4 xfailed; browser CL-63, studio shell, CL-59, CX-69, CL-62B PASS. Record: `docs/v2/acceptance/cl63/README.md` |
 | CL-64 Beta 1 RC preparation (docs only): scope freeze, readiness checklist, blockers vs Beta 2, Codex review plan, installer criteria, lab UAT | `claude/cl-64-beta1-rc` | candidate code commit `6ee211a`; no code change. `docs/v2/release/BETA1_RC_HANDOVER.md` |
+| CL-65 private Windows Early Beta installer (one build, existing workflow) | `claude/cl-64-beta1-rc` (docs) | built from `6ee211a`; run 47368289549 success; artifact 15859330243. `docs/v2/release/EARLY_BETA_WINDOWS_CL65.md` |
 
 ## Not run here
 - Windows native smoke.

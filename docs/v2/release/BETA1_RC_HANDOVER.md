@@ -76,8 +76,8 @@ Recorded focused evidence (per task, synthetic data; not a substitute for R2):
 | B-2 | No CI, Windows native smoke or installer evidence at the candidate SHA | R2, R3 |
 | B-3 | Preview 66 → Beta 1 upgrade has not been exercised on Windows with a real (private) library | R4 |
 | B-4 | No lab UAT with real instrument exports | R5 |
-| B-5 | **Owner confirmation needed:** is it acceptable for Beta 1 that Quick Analysis FTIR/TGA results are not saved or backed up (G5)? If not, G5 becomes a blocker and needs a scoped task. | Owner decision |
-| B-6 | **Owner confirmation needed:** the data folder name for Beta 1. Preview uses `%LOCALAPPDATA%/VitriFit2-Preview/library`. Keeping it gives an in-place upgrade; changing it needs a documented backup/restore path. | Owner decision before R3 |
+| B-5 | ~~Is it acceptable that Quick Analysis FTIR/TGA results are not saved or backed up (G5)?~~ **Resolved (owner, CL-65):** standalone FTIR/TGA Quick Analysis is accepted for Beta 1, with clear disclosure that results are not persisted. | Disclosure in the release notes and the Early Beta notes |
+| B-6 | ~~Data folder name for Beta 1.~~ **Resolved (owner, CL-65):** keep Preview 66 upgrade compatibility, meaning the same product ID and default library. Early Beta testing uses an isolated test library (`--data-dir`) and must never modify the production research library. | Early Beta instructions (`EARLY_BETA_WINDOWS_CL65.md`) |
 
 ### 4.2 Beta 2 improvements (not blocking)
 
@@ -86,7 +86,7 @@ Recorded focused evidence (per task, synthetic data; not a substitute for R2):
 | E-1 | Aggregation eligibility: same batch, full condition match, one representative measurement per specimen, n and sample SD (D-3). Rheology statistical rules (D-6, CX-69 R3). | Owner decisions |
 | E-2 | Cross-batch pooling after formulation and protocol equivalence (D-8) | Owner decision |
 | E-3 | Explicit GPa conversion for rheology (D-4) | Owner decision |
-| E-4 | TGA/FTIR saved to specimens and the backup (G5, X-P3-1), unless promoted by B-5 | CL-51 |
+| E-4 | TGA/FTIR saved to specimens and the backup (G5, X-P3-1); deferred to Beta 2 by the owner (B-5) | CL-51 |
 | E-5 | Sample-note history (G3); parent links for rheology and tensile re-analysis (WG-2) | CL-51 |
 | E-6 | Relaxation import directly to a specimen. Specimen context in Advanced Relaxation, Material Matrix and figures. | CL-63 limitations |
 | E-7 | DB triggers for `v2_measurements`, `v2_specimens` and the legacy `experiments` table | CL-62B limitations |
@@ -101,7 +101,7 @@ Recorded focused evidence (per task, synthetic data; not a substitute for R2):
 - Comparisons are descriptive. No averaging, n or SD is reported.
 - Results whose units are unverified carry a provenance notice and are flagged for exclusion from future aggregation.
 - Relaxation is imported per sample and linked to specimens afterwards. One specimen per curve.
-- Quick Analysis FTIR/TGA results must be exported by the user, subject to B-5.
+- Quick Analysis FTIR/TGA results are **not saved** to the library or backup and must be exported by the user (B-5, accepted by the owner).
 - The installer is unsigned, so Windows may warn about an unknown publisher.
 
 ## 5. Codex review plan
