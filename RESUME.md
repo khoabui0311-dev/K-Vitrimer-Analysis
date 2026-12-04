@@ -14,6 +14,7 @@
 | CL-59 Material/Batch explorer UI | `claude/cl-54-beta-preparation` @ `12abc6f` | `validation/cl59_material_batch_explorer_browser.py` PASS; studio_shell, cx69, cl56, thermal_workspace, thermal_import_studio, dma_comparison browser gates PASS; screenshots in `docs/v2/acceptance/cl59/` |
 | CL-60 synthesis formulation editor | `claude/cl-54-beta-preparation` @ `7bb5f97` | `validation/cl60_formulation_editor_browser.py` PASS; `node validation/js/run_cl60_smoke.cjs` PASS; cl59 + studio_shell gates PASS; CL-57/58 API tests 39 passed; screenshots in `docs/v2/acceptance/cl60/` |
 | CL-61 bounded beta integration (CL-52 + CL-51 tests + CL-53 onto CL-60) | `claude/cl-61-beta-integration` | focused 883 passed / 8 xfailed; end-to-end workflow pass; 8 browser gates PASS. Decisions and blockers: `docs/v2/acceptance/cl61/README.md` |
+| CL-62A audited material/batch metadata corrections (owner decision D-7); all 7 owner decisions recorded in `docs/v2/policy/BETA1_OWNER_DECISIONS.md` | `claude/cl-62a-material-batch-corrections` | 23 API/persistence tests pass; CL-57/58/61/62A 63 passed; browser gates CL-62A, CL-59, CL-60, studio shell PASS. Aggregation unchanged (still disabled). D-2, D-3, D-5, D-6 pending |
 
 ## Not run here
 - Windows native smoke.

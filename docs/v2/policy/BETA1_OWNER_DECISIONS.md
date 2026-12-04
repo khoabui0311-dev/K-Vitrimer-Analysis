@@ -9,7 +9,7 @@ Status: **decided by the owner.** Each decision is implemented in its own bounde
 | D-4 | Rheology GPa | **Keep the current restriction** (GPa refused for rheology) for Beta 1. Explicit GPa conversion support is recorded as a **future improvement**. | in force (CX-69, CL-50 A3) |
 | D-5 | Earlier-version results | Show a **non-blocking provenance notice**. Saved records are **not** recalculated or invalidated. Results whose units are **unverified are excluded from automatic aggregation**. | pending |
 | D-6 | Rheology comparison | **Descriptive overlays** are allowed, with condition differences shown visibly. **Statistical aggregation** requires stronger condition compatibility. | pending (overlay and aggregation rules) |
-| D-7 | Material and batch corrections | **Audited metadata revisions** are allowed. Stable IDs, original metadata, links and scientific records are preserved. History is never silently overwritten or deleted. | **CL-62A** |
+| D-7 | Material and batch corrections | **Audited metadata revisions** are allowed. Stable IDs, original metadata, links and scientific records are preserved. History is never silently overwritten or deleted. | **CL-62A — implemented** (branch `claude/cl-62a-material-batch-corrections`) |
 | D-8 | Cross-batch pooling | **Disabled by default.** Explicit batch-level aggregation may be allowed in future, but only after **formulation and protocol equivalence** is established. Batch-level statistics are preserved, and specimen count is distinguished from independent batch count. | in force (disabled); future |
 
 Numbering: D-2 and D-3 keep their earlier ledger names. D-4 to D-8 are the five further questions raised in CL-61, numbered here for reference.
