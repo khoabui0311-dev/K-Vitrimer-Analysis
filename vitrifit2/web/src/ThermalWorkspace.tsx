@@ -96,7 +96,8 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   }
   const refresh=async()=>setHistory(await thermalRequest<Saved[]>("history",measurementId));
   useEffect(()=>{let live=true;
-    thermalRequest<Saved[]>("history",measurementId).then(h=>{if(live)setHistory(h);}).catch(e=>{if(live)setError(errorMessage(e));});
+    // Reopening a measurement shows its most recent saved result (display only; records are immutable).
+    thermalRequest<Saved[]>("history",measurementId).then(h=>{if(live){setHistory(h);if(h.length)setActive(a=>a??h[h.length-1]);}}).catch(e=>{if(live)setError(errorMessage(e));});
     return()=>{live=false;};},[measurementId]);
   function showRecord(record:Saved|null){
     setActive(record);setVerdict(null);
@@ -288,7 +289,7 @@ export default function ThermalWorkspace({measurementId,technique}:{measurementI
   };
   return <section className="thermal-studio" aria-label="Thermal analysis workspace">
     <div className="thermal-title"><h2>{technique} · Import &amp; Data Mapping</h2><span className="hint">Original data preserved</span></div>
-    <ol className="workspace-steps" aria-label="Analysis progress"><li>1 Import</li><li className={!trace?"current":""}>2 Confirm mapping</li><li className={trace&&!active?"current":""}>3 Analyse</li><li className={active?"current":""}>4 Review &amp; export</li></ol>
+    <ol className="workspace-steps" aria-label="Analysis progress"><li>1 Import</li><li className={!trace&&!active?"current":""}>2 Confirm mapping</li><li className={trace&&!active?"current":""}>3 Analyse</li><li className={active?"current":""}>4 Review &amp; export</li></ol>
     <StudioWorkspace explorer={<details className="source-drawer" open={sourceOpen} onToggle={e=>setSourceOpen(e.currentTarget.open)}>
       <summary>Source file · {file?.name??(bound?"Stored original":"Choose a file")}</summary>
     <div className="controls">
