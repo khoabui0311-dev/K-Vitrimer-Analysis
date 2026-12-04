@@ -6,6 +6,15 @@ No earlier CL-54 work existed: no branch, commit or ledger entry. This document 
 
 ## 1. Material / Batch / Formulation (CL-51 G1, G2, G3) — implementation design for approval
 
+**CL-57 status (owner-authorised for development and synthetic testing):** materials, batches and sample-batch links are implemented in `vitrifit2/material_batches.py` with tests in `tests/test_cl57_material_batches.py`. Differences from the sketch below:
+- Batch notes are a column named `notes`, not `operator_note`.
+- Links carry an explicit `revision` that is UNIQUE per sample, and a note.
+- Materials and batches are immutable after creation; there is no UPDATE.
+- Names are unique per parent: material name per project, batch label per material.
+- A database trigger also refuses cross-project links.
+
+Formulations and `v2_note_revisions` are **not** implemented.
+
 ### 1.1 Principles
 1. **Additive only.**
    - New tables are created with `CREATE TABLE IF NOT EXISTS`.
