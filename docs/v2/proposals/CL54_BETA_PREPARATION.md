@@ -13,7 +13,14 @@ No earlier CL-54 work existed: no branch, commit or ledger entry. This document 
 - Names are unique per parent: material name per project, batch label per material.
 - A database trigger also refuses cross-project links.
 
-Formulations and `v2_note_revisions` are **not** implemented.
+**CL-58 status:** formulations are implemented in `vitrifit2/formulations.py` with tests in `tests/test_cl58_formulations.py`. Changes from the sketch:
+- Each revision carries an explicit `revision`, UNIQUE per batch and kind.
+- `parent_id` must be the current head of the same batch and kind. A stale head gives 409, and another kind or batch gives 422. A trigger enforces this in the database too.
+- Roles come from a closed list: monomer, crosslinker, hardener, catalyst, initiator, solvent, filler, additive, other.
+- `basis` is required for `eq`, `wt%`, `mol%` and `phr`, and refused for absolute units.
+- Percentages may not exceed 100, individually or summed on the same basis.
+
+`v2_note_revisions` is **not** implemented.
 
 ### 1.1 Principles
 1. **Additive only.**

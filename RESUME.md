@@ -9,7 +9,8 @@
 | CL-54 beta preparation (test/docs) | `claude/cl-54-beta-preparation` @ `d2fcb87` | backup/restore tests 12 passed, 4 strict-xfail |
 | CL-55 backup restore (new library only) | `claude/cl-54-beta-preparation` @ `1bda063` | CL-54 file 17 passed (R1–R3 un-xfailed, R4 added); backup/restore focused set 41 passed |
 | CL-56 Backup & Restore UI | `claude/cl-54-beta-preparation` @ `a775b70` | `validation/cl56_backup_restore_browser.py` PASS; `studio_shell_browser` PASS; screenshots in `docs/v2/acceptance/cl56/` |
-| CL-57 Material/Batch backend (no formulation, no UI) | `claude/cl-54-beta-preparation` (on top of `a775b70`) | `tests/test_cl57_material_batches.py` 15 passed; focused backup/profile/matrix/DMA/project set 107 passed |
+| CL-57 Material/Batch backend (no formulation, no UI) | `claude/cl-54-beta-preparation` @ `d29566d` | `tests/test_cl57_material_batches.py` 15 passed; focused backup/profile/matrix/DMA/project set 107 passed |
+| CL-58 formulation backend (no UI, no calculator) | `claude/cl-54-beta-preparation` (on top of `d29566d`) | `tests/test_cl58_formulations.py` 24 passed; with CL-57 and backup/restore set 80 passed |
 
 ## Not run here
 - Windows native smoke.
@@ -17,7 +18,7 @@
 - The installer (deferred to CX-71/72 by instruction).
 
 ## Waiting on the owner
-- D-1: hierarchy and migration (CL-54 §1). Material/Batch part authorised for development (CL-57); formulations still pending.
+- D-1: hierarchy and migration (CL-54 §1). Material/Batch (CL-57) and formulations (CL-58) authorised for development and synthetic testing; note revisions pending.
 - D-2: CL-52 acknowledgement gate.
 - D-3: DMA aggregation criteria.
 - CX-69: GPa for rheology (CL-50 A3 refuses it), R1 earlier-version notice, R3 minimum keys.
