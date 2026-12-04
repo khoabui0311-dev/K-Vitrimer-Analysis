@@ -355,6 +355,8 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
                 yfit = params["A"] + params["B"]/(tc+273.15-params["T0"])
                 description = ("VFT B=%.0f K, T0=%.1f °C" %
                                (params["B"], params["T0"]-273.15))
+                if fit.get("T0_at_bound"):
+                    description += " (T0 at fit bound)"
             ax.plot(1000/(tc+273.15), yfit, "--", color=color,
                     linewidth=_validated_number(style, "pub_kin_lw", 1.5, .5, 6),
                     label=f"{name} fit: {description}", zorder=2)

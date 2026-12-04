@@ -39,6 +39,13 @@ def _curve_quality(item: dict) -> dict:
     duplicates = int(np.sum(delta == 0))
     backwards = int(np.sum(delta < 0))
     warnings = list(item.get("Import_Warnings", []))
+    assumed = item.get("Assumed_Units") or {}
+    if assumed:
+        listed = ", ".join(f"{name} as {unit}" for name, unit in assumed.items())
+        warnings.append(
+            f"{item['Curve_ID']}: no unit declared for {' and '.join(assumed)}; values were read "
+            f"assuming {listed}. Confirm the instrument export units before fitting, "
+            "or declare them in the header, e.g. 'Time (s)', 'Modulus (MPa)'.")
     if nonpositive:
         warnings.append(
             f"{item['Curve_ID']}: {nonpositive} non-positive modulus points; "
@@ -67,6 +74,7 @@ def _curve_quality(item: dict) -> dict:
         "nonpositive_modulus_points": nonpositive,
         "duplicate_time_steps": duplicates,
         "decreasing_time_steps": backwards,
+        "assumed_units": dict(assumed),
         "warnings": warnings,
     }
 

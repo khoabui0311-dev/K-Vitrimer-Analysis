@@ -36,6 +36,14 @@ def _validated_inputs(temps_C, values, minimum):
     return temperatures + 273.15, values
 
 
+def _vft_t0_bound(t0, lower, upper, tolerance_k=1e-3):
+    if abs(t0 - lower) <= tolerance_k:
+        return "lower"
+    if abs(t0 - upper) <= tolerance_k:
+        return "upper"
+    return None
+
+
 class KineticsEngine:
     def __init__(self):
         pass
@@ -187,12 +195,20 @@ class KineticsEngine:
             ss_tot = np.sum((ln_tau - np.mean(ln_tau))**2)
             r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
             
-            return {
+            result = {
                 "Type": "VFT",
                 "R2": r2,
                 "Params": {"A": popt[0], "B": popt[1], "T0": popt[2]},
                 "Plot": {"x": 1.0/T_K, "y": ln_tau, "y_pred": pred} # Plotted vs 1/T for comparison
             }
+            # Disclosure only: a T0 pinned on a bound is a constrained boundary solution
+            # (e.g. Arrhenius-like data give T0 = 0 K); parameters are not changed.
+            bound = _vft_t0_bound(popt[2], bounds[0][2], bounds[1][2])
+            result["T0_at_bound"] = bound
+            if bound:
+                result["Warning"] = (f"VFT T0 is at its {bound} fit bound ({popt[2]:.3g} K); boundary "
+                                     "solution, T0 is not determined by the data.")
+            return result
         except (RuntimeError, ValueError, FloatingPointError):
             return None
 
