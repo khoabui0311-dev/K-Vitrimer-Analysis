@@ -1,5 +1,5 @@
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import type { Data, Layout, PlotRelayoutEvent, Shape } from "plotly.js";
 import SampleProfile from "./SampleProfile";
@@ -7,6 +7,8 @@ import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
 import NewMeasurement from "./NewMeasurement";
 import MeasurementList from "./MeasurementList";
+import RelaxationFitOverlay from "./RelaxationFitOverlay";
+import RelaxationKinetics from "./RelaxationKinetics";
 import RelaxationSpecimenLink from "./RelaxationSpecimenLink";
 import SampleNotes from "./SampleNotes";
 import BackupRestore from "./BackupRestore";
@@ -51,7 +53,7 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
-type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation" | "New Measurement";
+type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation" | "New Measurement" | "Relaxation Kinetics";
 type Mode = "Quick Analysis" | "Research Workspace" | "Figure Studio";
 type ToolLink = {tab:Tab; label:string; description?:string};
 const quickTools:ToolLink[] = [
@@ -62,8 +64,7 @@ const researchTools:ToolLink[] = [
   {tab:"Library",label:"Overview"},
   {tab:"Sample Profile",label:"DMA · DSC · Rheology · Tensile"},
   {tab:"LCE Actuation",label:"LCE Actuation",description:"Thermomechanical length cycles"},
-  {tab:"Preparation",label:"Prepare relaxation curves"},
-  {tab:"Analysis",label:"Relaxation fitting"},
+  {tab:"Preparation",label:"Stress relaxation"},
   {tab:"Comparison",label:"Compare"},
 ];
 const advancedTools:ToolLink[] = [
@@ -81,9 +82,12 @@ const modes:Mode[]=["Quick Analysis","Research Workspace","Figure Studio"];
 const entry:Record<Mode,Tab>={"Quick Analysis":"Quick Analysis","Research Workspace":"Library","Figure Studio":"Figure Studio"};
 const modeOf=(t:Tab):Mode=>t==="Quick Analysis"||quickTools.some(x=>x.tab===t)?"Quick Analysis":
   figureTools.some(x=>x.tab===t)?"Figure Studio":"Research Workspace";
-const pageLabel=(t:Tab)=>t==="New Measurement"?"New measurement":[...quickTools,...researchTools,...advancedTools,...figureTools].find(x=>x.tab===t)?.label??t;
+// CL-68: Prepare Data, Fit & Overlay and Kinetics are three views of one Stress Relaxation Analysis workspace.
+const relaxationViews:{tab:Tab;label:string}[]=[{tab:"Preparation",label:"1 · Prepare Data"},{tab:"Analysis",label:"2 · Fit & Overlay"},{tab:"Relaxation Kinetics",label:"3 · Kinetics"}];
+const isRelaxation=(t:Tab)=>relaxationViews.some(v=>v.tab===t);
+const pageLabel=(t:Tab)=>isRelaxation(t)?"Stress Relaxation Analysis":t==="New Measurement"?"New measurement":[...quickTools,...researchTools,...advancedTools,...figureTools].find(x=>x.tab===t)?.label??t;
 /** Run/curve context is meaningful only on the two individual relaxation pages. */
-const usesCurveSelectors=(t:Tab)=>t==="Preparation"||t==="Analysis";
+const usesCurveSelectors=(t:Tab)=>isRelaxation(t);
 const initialStyle: Record<string, unknown> = {
   pub_preset: "ACS/RSC Single-Column (85 x 75 mm)", pub_w: 8.5, pub_h: 7.5,
   pub_relfont_family: "Arial", pub_rel_lbl_sz: 12, pub_rel_num_sz: 10,
@@ -113,7 +117,7 @@ export default function App() {
   const leaveFormulationOk=()=>!formulationDirty||window.confirm("Discard unsaved formulation changes?");
   function openTab(next:Tab){
     if(tab==="Synthesis formulation"&&next!==tab&&!leaveFormulationOk())return;
-    setTab(next);setError("");
+    setTab(next);setError("");if(isRelaxation(next))setLastRelaxationView(next);
     if(modeOf(next)==="Research Workspace"&&!sampleId) setExplorerOpen(true);
   }
   const [projects, setProjects] = useState<Item[]>([]);
@@ -128,6 +132,9 @@ export default function App() {
     setProfileTarget({specimenId,measurementId,nonce:Date.now()});setListRefresh(n=>n+1);openTab("Sample Profile");
   }
   function openRelaxation(id:string){setExperimentId(id);openTab("Preparation");}
+  const [lastRelaxationView,setLastRelaxationView]=useState<Tab>("Preparation");
+  const [kineticsPreset,setKineticsPreset]=useState<string[]>([]);
+  const pendingFit=useRef<any>(null);
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [experimentRefresh, setExperimentRefresh] = useState(0);
   const [experimentId, setExperimentId] = useState("");
@@ -211,7 +218,8 @@ export default function App() {
     if (!curveId) return;
     let current = true;
     api<Curve>("/curves/" + curveId).then(data=>{
-      if (current) { loadCurve(data); setTimeLog(!data.time_s.includes(0)); }
+      if (current) { loadCurve(data); setTimeLog(!data.time_s.includes(0));
+        if (pendingFit.current?.curve_id===curveId) { setFit(pendingFit.current); pendingFit.current=null; } }
     }).catch(e=>{ if (current) setError(errorMessage(e)); });
     return ()=>{ current = false; };
   }, [curveId]);
@@ -334,10 +342,10 @@ export default function App() {
   const [shownComparisonKey, setShownComparisonKey] = useState("");
   const comparisonIsCurrent = Boolean(comparison && shownComparisonKey===comparisonKey);
 
-  async function fitExperiment() {
+  async function fitExperiment(selected:CurveSummary[]=curves) {
     setBatchFits([]);
     await run(async ()=>{
-      for (const item of curves) {
+      for (const item of selected) {
         try {
           const result = await api<{run_id:string}>("/curves/"+item.id+"/fit","POST",fitSettings);
           setBatchFits(previous=>[...previous,{curve:item,id:result.run_id}]);
@@ -581,8 +589,11 @@ export default function App() {
       value={Number(style[key]||0)} onChange={e=>setStyle(s=>({...s,[key]:Number(e.target.value)}))}/></label>;
   }
 
-  const navButton=({tab:t,label}:ToolLink)=> <button key={t} className={"studio-tool "+(tab===t?"active":"")}
-    onClick={()=>openTab(t)} aria-current={tab===t?"page":undefined}>{label}</button>;
+  const navButton=({tab:t,label}:ToolLink)=>{
+    const active=t==="Preparation"?isRelaxation(tab):tab===t;
+    return <button key={t} className={"studio-tool "+(active?"active":"")}
+      onClick={()=>openTab(t==="Preparation"?lastRelaxationView:t)} aria-current={active?"page":undefined}>{label}</button>;
+  };
   return <div className="app studio-app" id="vitrifit-studio" data-workspace={mode}>
     <header className="topbar studio-topbar">
       <div className="brand"><span className="brand-icon" aria-hidden="true">V</span>
@@ -623,8 +634,7 @@ export default function App() {
         <p className="lead">{tab==="New Measurement"?"Choose what you measured, the physical specimen, then import the original file":tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?(sampleId?"Saved measurements for the selected sample":"Choose a sample in the explorer, then add measurements"):
           tab==="Sample Profile"?"Specimen-centred DMA, DSC, rheology and tensile records with traceable raw data":
           tab==="Notes"?"Record specimen history and analysis decisions":
-          tab==="Preparation"?"Edit individual relaxation curves without deleting raw measurements":
-          tab==="Analysis"?"Fit individual curves or entire experiments and preserve each analysis revision":
+          isRelaxation(tab)?"Prepare data, fit and overlay curves, and run kinetics for one relaxation run. Raw measurements and every saved revision are kept.":
           tab==="Reliability"?"Inspect optimizer evidence, residuals, uncertainty and controlled window sensitivity":
           tab==="Advanced Relaxation"?"Explore TTS master curve candidates and regularized relaxation spectra":
           tab==="Multi-panel Studio"?"Compose publication-ready panels from pinned fits and advanced relaxation sessions":
@@ -652,6 +662,9 @@ export default function App() {
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>
         </section>}
+        {isRelaxation(tab)&&<nav className="relaxation-views" aria-label="Stress relaxation views">{relaxationViews.map(v=>
+          <button key={v.tab} className={"studio-tool"+(tab===v.tab?" active":"")} aria-current={tab===v.tab?"page":undefined} onClick={()=>openTab(v.tab)}>{v.label}</button>)}
+          <span className="hint">Cross-sample and cross-material comparisons: <button className="link-button" onClick={()=>openTab("Comparison")}>open Compare</button></span></nav>}
         {usesCurveSelectors(tab)&&<section className="card studio-context" aria-label="Relaxation source">
           <h2>Relaxation source</h2>
           {!sampleId&&<p className="hint">Choose a project and sample in Data Explorer to open a relaxation run.</p>}
@@ -703,6 +716,8 @@ export default function App() {
           <p className="hint"><a id="library-backup-download" href="/api/backup" download>Download complete local-library backup (SQLite + original uploads)</a></p>
         </section>
         {tab==="Library"&&<BackupRestore/>}
+        {tab==="Preparation"&&sampleId&&<details className="card relaxation-import" open={!experiments.length}><summary>Import relaxation runs for this sample</summary>
+          <RelaxationImport key={sampleId} samples={samples} defaultSampleId={sampleId} onSaved={()=>{setExperimentRefresh(n=>n+1);setListRefresh(n=>n+1);}}/></details>}
         {tab==="Preparation"&&<section className="card"><div className="card-head"><h2>Individual curve editor</h2><span className="tag">Non-destructive</span></div>
           {!curve?<p className="muted">Choose a relaxation run and curve in Relaxation source above.</p>:<>
             {(()=>{
@@ -747,7 +762,7 @@ export default function App() {
               {plateau==="Fixed"&&<label className="field">G∞ (MPa)<input type="number" step="any" value={fixedPlateau}
                 onChange={e=>setFixedPlateau(Number(e.target.value))}/></label>}
               <button className="primary" disabled={busy||!curve} onClick={fitCurve}>Fit this curve</button>
-              <button className="subtle" disabled={busy||curves.length<2} onClick={fitExperiment}>Fit all {curves.length} curves in experiment</button>
+              <button className="subtle" disabled={busy||curves.length<2} onClick={()=>fitExperiment()}>Fit all {curves.length} curves in experiment</button>
             </div>
             {batchFits.length>0&&<div>
               <p role="status">{batchFits.filter(item=>!item.error).length} fits saved · {batchFits.filter(item=>item.error).length} failed</p>
@@ -759,7 +774,10 @@ export default function App() {
                 setComparison(null);
                 setActiveComparisonId("");
                 setTab("Comparison");
-              }}>Select these fits in Comparison</button>
+              }}>Select these fits in Comparison</button>{" "}
+              <button className="primary" disabled={busy||batchFits.every(item=>!item.id)} onClick={()=>{
+                setKineticsPreset(batchFits.flatMap(item=>item.id?[item.id]:[]));openTab("Relaxation Kinetics");
+              }}>Use these fits in Kinetics</button>
             </div>}
             {curve&&<label className="field" style={{maxWidth:380}}>Reopen saved analysis for this curve
               <select key={curve.active_revision_id} defaultValue="" onChange={e=>{
@@ -783,6 +801,14 @@ export default function App() {
             </>}
           </>}
         </section>}
+        {tab==="Analysis"&&experimentId&&<RelaxationFitOverlay curves={curves} runs={runs} busy={busy}
+          onFitCurves={ids=>void fitExperiment(curves.filter(c=>ids.includes(c.id)))}
+          onShowFit={r=>{if(r.curve_id===curveId)setFit(r);else{pendingFit.current=r;setCurveId(r.curve_id);}window.scrollTo({top:0,behavior:"smooth"});}}
+          onUseInKinetics={ids=>{setKineticsPreset(ids);openTab("Relaxation Kinetics");}}
+          onReliability={id=>{setReliabilityRun(id);openTab("Reliability");}}/>}
+        {tab==="Relaxation Kinetics"&&(experimentId?<RelaxationKinetics curves={curves} runs={runs} preset={kineticsPreset} busy={busy}
+          onOpenCompare={id=>{setComparisonTechnique("relaxation");void refreshComparisons().then(()=>reopenComparison(id));openTab("Comparison");}}/>
+          :<section className="card"><p className="muted">Choose a relaxation run in Relaxation source above.</p></section>)}
         {tab==="Reliability"&&<FitReliability runs={runs} selected={reliabilityRun} onSelect={setReliabilityRun}/>}
         {tab==="Advanced Relaxation"&&<><AdvancedRelaxation runs={runs}/><MaxwellTvCalculator/></>}
         {tab==="FTIR"&&<FtirWorkspace/>}

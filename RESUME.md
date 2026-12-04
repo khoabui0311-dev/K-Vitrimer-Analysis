@@ -21,6 +21,7 @@
 | CL-65 private Windows Early Beta installer (one build, existing workflow) | `claude/cl-64-beta1-rc` (docs) | built from `6ee211a`; run 47368289549 success; artifact 15859330243. `docs/v2/release/EARLY_BETA_WINDOWS_CL65.md` |
 | CL-66 FTIR interactive band selection (UAT fix, UI only) | `claude/cl-66-ftir-band-selection` | drag band/anchors, snap via CL-43 mapping, Advanced manual entry, baseline preview, Axis Properties collapsed. `docs/v2/acceptance/cl66/` |
 | CL-67 Research Workspace UX simplification (UI only) | `claude/cl-67-workspace-ux` | tree-only explorer, New measurement wizard, readable saved-measurement list, collapsed details/assignment. `docs/v2/acceptance/cl67/` |
+| CL-68 Unified Stress Relaxation Analysis workspace (UI only) | `claude/cl-68-relaxation-workspace` | Prepare Data / Fit & Overlay / Kinetics views with shared context, fit-results table, overlay, include/exclude kinetics. `docs/v2/acceptance/cl68/` |
 
 ## Not run here
 - Windows native smoke.

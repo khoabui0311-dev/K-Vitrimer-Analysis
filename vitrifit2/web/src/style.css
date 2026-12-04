@@ -440,3 +440,13 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
   .measurement-table td[data-label]::before{content:attr(data-label) ": ";color:#667;font-size:12px}
   .measurement-file{max-width:none}
 }
+/* CL-68: Stress Relaxation Analysis views */
+.relaxation-views{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 12px}
+.relaxation-views .hint{margin-left:auto}
+.link-button{background:none;border:0;padding:0;color:var(--studio-accent,#1b6b6f);text-decoration:underline;cursor:pointer;font:inherit}
+.relaxation-import>summary{cursor:pointer;font-weight:600}
+.fit-results td,.fit-results th{white-space:nowrap}
+.kinetics-fits{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:8px;margin:8px 0}
+.kinetics-temperature{border:1px solid var(--studio-line,#e3e7ea);border-radius:6px;padding:6px 10px;min-width:0}
+.kinetics-temperature legend{font-weight:600}
+.axis-trace.stale{color:#8a5a00}

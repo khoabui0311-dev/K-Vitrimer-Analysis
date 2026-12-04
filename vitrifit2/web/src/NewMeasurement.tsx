@@ -98,7 +98,7 @@ export default function NewMeasurement({ sample, context, samples, onOpenMeasure
     </div>}
 
     {picked?.group === "sample" && sample && <div className="wizard-import"><h3>2 · Import relaxation files</h3>
-      <p className="hint">Relaxation runs are saved for the sample. Each curve stays “Unassigned (sample-level)” until you link it to a specimen in Prepare relaxation curves.</p>
+      <p className="hint">Relaxation runs are saved for the sample. Each curve stays “Unassigned (sample-level)” until you link it to a specimen in Stress relaxation → Prepare Data.</p>
       <RelaxationImport key={sample.id} samples={samples} defaultSampleId={sample.id} onSaved={onRelaxationSaved} />
     </div>}
 

@@ -83,7 +83,7 @@ def main():
                 button("DMA · DSC · Rheology · Tensile").click()
                 expect(heading("DMA · DSC · Rheology · Tensile")).to_be_visible()
                 expect(page.get_by_label("Curve", exact=True)).to_have_count(0)
-                button("Prepare relaxation curves").click()
+                button("Stress relaxation").click()
                 expect(page.get_by_label("Relaxation run", exact=True)).to_be_visible()
                 expect(page.get_by_label("Curve", exact=True)).to_be_visible()
                 button("Compare").click()

@@ -83,7 +83,7 @@ def main():
                     page.get_by_role("button", name="Research Workspace", exact=True).click()
                     page.get_by_role("combobox", name="Project", exact=True).select_option(pid)
                     choose_sample(page, sample_id=sid)
-                    page.get_by_role("button", name="Prepare relaxation curves", exact=True).click()
+                    page.get_by_role("button", name="Stress relaxation", exact=True).click()
                     page.get_by_role("combobox", name="Relaxation run").select_option(eid)
                     curve = page.get_by_role("combobox", name="Curve")
                     expect(curve.locator("option")).to_have_count(3)
