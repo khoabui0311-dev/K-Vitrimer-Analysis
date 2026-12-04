@@ -31,6 +31,9 @@ from .thermal_workflow import (
 from .sample_manifest import export_sample_analysis_manifest
 from .backup_verify import verify_backup_bytes
 from .backup_restore import RestoreConflict, restore_backup_bytes
+from .material_batches import (
+    Conflict as MaterialConflict, create_batch, create_material, link_sample_to_batch, list_batches,
+    list_materials, project_hierarchy, sample_batch_link)
 
 router = APIRouter(prefix="/api/v2", tags=["Sample profiles and rheology"])
 MAX_UPLOAD = 50 * 1024 * 1024
@@ -436,3 +439,65 @@ async def restore_uploaded_backup(file: UploadFile = File(...), target_dir: str 
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+# ---------------------------------------------------------------- CL-57 materials and synthesis batches
+class MaterialInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+
+
+class BatchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=1, max_length=200)
+    synthesis_date: str | None = None
+    notes: str = Field(default="", max_length=20000)
+
+
+class BatchLinkInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    batch_id: str | None
+    note: str = Field(default="", max_length=4000)
+
+
+def _conflict(call):
+    try:
+        return call()
+    except MaterialConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/materials", status_code=201)
+def new_material(project_id: str, req: MaterialInput, store: VitriFitStore = Depends(store_dependency)):
+    return {"id": _conflict(lambda: create_material(store, project_id, req.name, req.description))}
+
+
+@router.get("/projects/{project_id}/materials")
+def project_materials(project_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return list_materials(store, project_id)
+
+
+@router.post("/materials/{material_id}/batches", status_code=201)
+def new_batch(material_id: str, req: BatchInput, store: VitriFitStore = Depends(store_dependency)):
+    return {"id": _conflict(lambda: create_batch(store, material_id, req.label, req.synthesis_date, req.notes))}
+
+
+@router.get("/materials/{material_id}/batches")
+def material_batches(material_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return list_batches(store, material_id)
+
+
+@router.post("/samples/{sample_id}/batch-link", status_code=201)
+def new_batch_link(sample_id: str, req: BatchLinkInput, store: VitriFitStore = Depends(store_dependency)):
+    return _conflict(lambda: link_sample_to_batch(store, sample_id, req.batch_id, req.note))
+
+
+@router.get("/samples/{sample_id}/batch-link")
+def get_batch_link(sample_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return sample_batch_link(store, sample_id)
+
+
+@router.get("/projects/{project_id}/hierarchy")
+def get_project_hierarchy(project_id: str, store: VitriFitStore = Depends(store_dependency)):
+    return project_hierarchy(store, project_id)
