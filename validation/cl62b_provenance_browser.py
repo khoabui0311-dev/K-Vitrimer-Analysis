@@ -91,6 +91,7 @@ def main():
                 choose_sample(page, sample_id=sid)
 
                 # --- D-2: assumed units named, acknowledgement required, persisted.
+                page.locator("details.overview-more", has_text="Import stress-relaxation runs").evaluate("d => d.open = true")   # CL-67: collapsed on Overview
                 page.get_by_label("Relaxation files").set_input_files(str(unitless))
                 page.get_by_role("button", name="Inspect files").click()
                 note = page.get_by_role("note").filter(has_text="Assumed units")

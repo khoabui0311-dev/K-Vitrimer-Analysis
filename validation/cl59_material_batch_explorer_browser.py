@@ -109,6 +109,7 @@ def main():
                 expect(page.locator(f'button.mb-sample[data-sample-id="{s1}"]')).to_have_attribute("aria-current", "true")
                 expect(crumb).to_have_text("CL-59 QA / Legacy 1")
                 expect(ctx).to_contain_text("Unassigned (legacy sample)")
+                open_explorer_details(page)   # CL-67: batch assignment is collapsed by default
                 expect(tree.get_by_role("button", name="Assign sample")).to_be_disabled()   # no change chosen yet
 
                 # Explicit assignment.

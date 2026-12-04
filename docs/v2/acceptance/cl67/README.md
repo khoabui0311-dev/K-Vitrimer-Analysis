@@ -21,7 +21,9 @@ Branch `claude/cl-67-workspace-ux`, based on CL-66 (`31343e3`). **UI only.** It 
 - Existing gates adapted for the removed Sample selector and the collapsed sections. The changes are navigation only, through `validation/workspace_nav.py` (`choose_sample`, `open_explorer_details`). Two assertions were rewritten in equivalent form:
   - `cl59` and `studio_shell`: "selected sample shown in the Sample drop-down" becomes "selected sample marked `aria-current` in the tree";
   - `studio_shell`: "LCE card on Overview is project-linked" becomes "New measurement › LCE actuation says it is project-linked", then opens LCE.
-- Gate results are listed in the issue #6 update for this commit.
+- **PASS** on the final build: `cl67_workspace_ux_browser`, `studio_shell_browser`, `cl59_material_batch_explorer_browser`, `cl60_formulation_editor_browser`, `cl62a_corrections_browser`, `cl62b_provenance_browser`, `cl63_specimen_relaxation_browser`, `cl53_reopen_saved_result_browser`, `cx69_rheology_tensile_browser`, `thermal_import_studio_browser`, `thermal_workspace_browser`, `dma_comparison_browser`.
+- `dma_comparison_browser` now honours the optional `CHROMIUM_EXECUTABLE`, as the other gates already do. Without it, the gate could not start a browser in this container. Assertions are unchanged.
+- In the explorer, the batch *Formulation, details and history* section no longer auto-opens or closes when a formulation is opened. Users' open/closed choices are kept.
 
 ## Screenshots
 

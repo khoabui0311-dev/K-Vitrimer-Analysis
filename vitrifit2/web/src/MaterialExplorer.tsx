@@ -104,7 +104,7 @@ export default function MaterialExplorer({ projectId, sampleId, samplesVersion, 
                 <summary title={b.notes || b.label}><span className="mb-name">{b.label}</span><span className="mb-count">{b.samples.length}</span></summary>
                 <p className="mb-meta">Synthesised {b.synthesis_date ?? "date not recorded"}{b.notes && <><br />{b.notes}</>}</p>
                 {b.samples.length ? <ul>{b.samples.map(sampleButton)}</ul> : <p className="mb-meta">No samples assigned.</p>}
-                <details className="mb-more" open={openBatchId === b.batch_id || undefined}><summary>Formulation, details and history</summary>
+                <details className="mb-more"><summary>Formulation, details and history</summary>
                 <BatchCorrection b={b} onCorrected={corrected} />
                 {onOpenBatch && <button className={"subtle mb-add" + (openBatchId === b.batch_id ? " active" : "")} aria-current={openBatchId === b.batch_id ? "true" : undefined}
                   aria-label={`Open formulation for ${m.name} ${b.label}`}

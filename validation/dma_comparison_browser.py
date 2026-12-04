@@ -155,7 +155,7 @@ def main():
                 else:
                     raise RuntimeError("Local API startup timed out")
                 with sync_playwright() as pw:
-                    browser = pw.chromium.launch(args=["--no-sandbox"])
+                    browser = pw.chromium.launch(args=["--no-sandbox"], **({"executable_path": os.environ["CHROMIUM_EXECUTABLE"]} if os.environ.get("CHROMIUM_EXECUTABLE") else {}))
                     page = browser.new_page(viewport={"width": 1366, "height": 768}, accept_downloads=True)
                     page.goto(base)
                     try:

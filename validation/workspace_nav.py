@@ -19,4 +19,5 @@ def choose_sample(page, sample_id=None, name=None):
 
 def open_explorer_details(page):
     """Open the collapsed details/formulation/history and batch-assignment sections in the explorer."""
-    page.evaluate("document.querySelectorAll('.mb-explorer details').forEach(d=>d.open=true)")
+    # Tree nodes and the CL-67 collapsible sections only; history disclosures keep their own state.
+    page.evaluate("document.querySelectorAll('.mb-explorer details:not(.mb-history)').forEach(d=>d.open=true)")

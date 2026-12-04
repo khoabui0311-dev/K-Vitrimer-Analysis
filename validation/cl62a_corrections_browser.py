@@ -117,6 +117,7 @@ def main():
                 expect(tree).to_contain_text("Synthesised 2026-03-03")
                 expect(crumb).to_have_text("CL-62A QA / System A (DGEBA/GA) / A-1b / Bar 1")
                 expect(page.get_by_role("heading", name="System A (DGEBA/GA) › A-1b")).to_be_visible()
+                open_explorer_details(page)
                 history = tree.locator(".mb-history").filter(has=page.locator("summary", has_text="Corrected · 1 revision"))
                 expect(history).to_have_count(2)
                 for h in range(2):
@@ -148,6 +149,7 @@ def main():
                 tree = open_tree()
                 tree.locator("summary", has_text="System A (DGEBA/GA)").first.click()
                 tree.locator("summary", has_text="A-1b").first.click()
+                open_explorer_details(page)   # CL-67: details and history are collapsed by default
                 expect(tree.locator("summary", has_text="Corrected · 2 revisions")).to_be_visible()
                 expect(tree).to_contain_text("other window")
                 assert c.get(f"/api/v2/samples/{sid}/batch-link").json() == link_before

@@ -157,6 +157,7 @@ def main():
                 choose_sample(page, sample_id=ids["sample"])
                 page.wait_for_timeout(400)
                 assert page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth") <= 0
+                overview.scroll_into_view_if_needed()
                 shot("after-05-overview-390x844.png")
                 browser.close()
         finally:

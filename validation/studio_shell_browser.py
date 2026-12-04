@@ -68,7 +68,7 @@ def main():
                 button("Research Workspace").click()
                 expect(heading("Overview")).to_be_visible()
                 expect(page.locator("#library-backup-download")).to_be_visible()
-                button("+ New measurement").click()   # CL-67: techniques are chosen in New measurement
+                page.get_by_role("navigation", name="Research tools").get_by_role("button", name="+ New measurement").click()   # CL-67: techniques are chosen in New measurement
                 page.get_by_role("radio", name="LCE actuation").check()
                 expect(page.get_by_role("region", name="New measurement")).to_contain_text("project-linked")
                 button("Open LCE actuation").click()
