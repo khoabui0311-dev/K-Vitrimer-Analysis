@@ -1,7 +1,7 @@
 """CL-54: backup and restore acceptance (test/docs only, synthetic data).
 
   B  implemented backup/verify behaviour that must not regress
-  R  strict-xfail contract for the proposed in-app restore (CL-51 WG-1; docs/v2/proposals/CL54_BETA_PREPARATION.md §3)
+  R  in-app restore into a new library (CL-55; contract from CL-51 WG-1, docs/v2/proposals/CL54_BETA_PREPARATION.md §3)
 
 The manual extract-and-reopen round trip is covered by tests/test_cl51_lab_workflow.py (w12); not repeated here.
 """
@@ -161,8 +161,7 @@ def test_b5_backup_snapshot_reopens_read_only_with_identical_record_counts(libra
             assert n_live > 0 and n_live == copy.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0], t
 
 
-# ============================================================ R. proposed restore contract (strict xfail)
-xfail = lambda reason: pytest.mark.xfail(strict=True, reason=reason)
+# ============================================================ R. restore contract (CL-55)
 RESTORE = "/api/v2/backup/restore"
 
 
@@ -170,7 +169,6 @@ def _restore(c, payload, target):
     return c.post(RESTORE, files={"file": ("b.zip", payload, "application/zip")}, data={"target_dir": str(target)})
 
 
-@xfail("WG-1: no in-app restore; restore is a manual extraction into VITRIFIT2_DATA_DIR")
 def test_r1_restore_creates_a_new_library_that_verifies_and_matches(library, tmp_path):
     c, store, _ = library
     payload = c.get("/api/backup").content
@@ -189,7 +187,6 @@ def test_r1_restore_creates_a_new_library_that_verifies_and_matches(library, tmp
         os.environ["VITRIFIT2_DATA_DIR"] = str(store.root if hasattr(store, "root") else tmp_path / "ws")
 
 
-@xfail("WG-1: restore must never overwrite the current or a non-empty library")
 @pytest.mark.parametrize("where", ["current_library", "non_empty_directory"])
 def test_r2_restore_refuses_to_overwrite(library, tmp_path, where):
     c, _, root = library
@@ -202,7 +199,6 @@ def test_r2_restore_refuses_to_overwrite(library, tmp_path, where):
     assert r.status_code == 409 and sorted(p.name for p in target.iterdir()) == before
 
 
-@xfail("WG-1: restore must verify first and write nothing for a damaged archive")
 def test_r3_restore_of_a_damaged_archive_writes_nothing(library, tmp_path):
     c, _, _ = library
     payload = c.get("/api/backup").content
@@ -210,3 +206,19 @@ def test_r3_restore_of_a_damaged_archive_writes_nothing(library, tmp_path):
     target = tmp_path / "restored"
     r = _restore(c, bad, target)
     assert r.status_code == 422 and not target.exists()
+
+
+def test_r4_restore_preserves_database_and_saved_analyses_byte_for_byte(library, tmp_path):
+    """CL-55: an empty target directory is accepted; the snapshot and originals are copied unchanged."""
+    c, _, _ = library
+    payload = c.get("/api/backup").content
+    target = tmp_path / "empty"
+    target.mkdir()
+    assert _restore(c, payload, target).status_code == 201
+    z = ZipFile(io.BytesIO(payload))
+    assert (target / "vitrifit.sqlite3").read_bytes() == z.read("vitrifit.sqlite3")
+    for h in json.loads(z.read("manifest.json"))["original_file_hashes"]:
+        assert (target / "raw_blobs" / h).read_bytes() == z.read("raw_blobs/" + h)
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".")) == []   # no staging left
+    with sqlite3.connect(f"file:{target / 'vitrifit.sqlite3'}?mode=ro", uri=True) as db:
+        assert db.execute("SELECT COUNT(*) FROM v2_measurement_analyses").fetchone()[0] > 0

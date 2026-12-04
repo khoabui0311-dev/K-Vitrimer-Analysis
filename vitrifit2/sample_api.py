@@ -30,6 +30,7 @@ from .thermal_workflow import (
 )
 from .sample_manifest import export_sample_analysis_manifest
 from .backup_verify import verify_backup_bytes
+from .backup_restore import RestoreConflict, restore_backup_bytes
 
 router = APIRouter(prefix="/api/v2", tags=["Sample profiles and rheology"])
 MAX_UPLOAD = 50 * 1024 * 1024
@@ -417,5 +418,21 @@ async def verify_uploaded_backup(file: UploadFile = File(...)):
         raise HTTPException(413, "Backup exceeds 512 MiB verification limit")
     try:
         return verify_backup_bytes(payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/backup/restore", status_code=201)
+async def restore_uploaded_backup(file: UploadFile = File(...), target_dir: str = Form(...),
+                                  store: VitriFitStore = Depends(store_dependency)):
+    """Verify, then restore into a new empty directory; never overwrites or merges."""
+    max_archive_bytes = 512 * 1024 * 1024
+    payload = await file.read(max_archive_bytes + 1)
+    if len(payload) > max_archive_bytes:
+        raise HTTPException(413, "Backup exceeds 512 MiB restore limit")
+    try:
+        return restore_backup_bytes(payload, target_dir, store.root)
+    except RestoreConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

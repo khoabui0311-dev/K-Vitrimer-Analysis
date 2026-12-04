@@ -82,7 +82,7 @@ Formulation component units are restricted to a closed list: `g`, `mg`, `mol`, `
 
 ## 3. Backup and restore — tests and restore design
 
-`tests/test_cl54_backup_restore.py`: **12 passed and 4 strict-xfail** at `ab483f2`.
+`tests/test_cl54_backup_restore.py`: 12 passed and 4 strict-xfail at `ab483f2`. **CL-55 implements restore** (`vitrifit2/backup_restore.py`, `POST /api/v2/backup/restore`): R1–R3 now pass unchanged, plus R4 (byte-identical copy). 17 passed.
 
 | ID | Guard | Status |
 |---|---|---|
@@ -91,9 +91,9 @@ Formulation component units are restricted to a closed list: `g`, `mg`, `mol`, `
 | B3 | Verify refuses a tampered blob, a missing blob, a `../` path entry, an extra entry, a declared but unreferenced hash, a corrupt DB, a missing manifest, or an unknown format. The API gives 422 for each. | pass (8 cases) |
 | B4 | Export refuses a library whose original file is corrupt, so no backup is produced. | pass |
 | B5 | The DB snapshot opens read-only, with identical counts in all core tables. | pass |
-| R1 | **Proposed:** `POST /api/v2/backup/restore` (`file`, `target_dir`) creates a new library that verifies and has identical original-file hashes. | strict xfail (WG-1) |
-| R2 | Restore refuses the current library or any non-empty directory (409), and nothing changes. | strict xfail |
-| R3 | A damaged archive is verified first and refused (422), and the target directory is never created. | strict xfail |
+| R1 | **Proposed:** `POST /api/v2/backup/restore` (`file`, `target_dir`) creates a new library that verifies and has identical original-file hashes. | pass (CL-55) |
+| R2 | Restore refuses the current library or any non-empty directory (409), and nothing changes. | pass (CL-55) |
+| R3 | A damaged archive is verified first and refused (422), and the target directory is never created. | pass (CL-55) |
 
 **Restore design:**
 1. Verify with the existing `verify_backup_bytes`.

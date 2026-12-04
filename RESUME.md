@@ -6,7 +6,8 @@
 | CL-52 relaxation units and VFT bound | `claude/cl-52-relaxation-unit-safety` @ `10edb6b` | full suite 1866 passed; 2 browser gates PASS |
 | CL-53 reopen on saved result | `claude/cl-53-reopen-saved-result` @ `d3558a8` | 4 gates and a new check PASS |
 | CX-69 rheology/tensile safety | `claude/cx-69-rheology-tensile-safety` @ `ab483f2` | **1852 passed, 0 failed**; 8 CI gates, a new check and JS smokes PASS |
-| CL-54 beta preparation (test/docs) | `claude/cl-54-beta-preparation` (this branch, on top of `ab483f2`) | backup/restore tests 12 passed, 4 strict-xfail |
+| CL-54 beta preparation (test/docs) | `claude/cl-54-beta-preparation` @ `d2fcb87` | backup/restore tests 12 passed, 4 strict-xfail |
+| CL-55 backup restore (new library only) | `claude/cl-54-beta-preparation` (on top of `d2fcb87`) | CL-54 file 17 passed (R1–R3 un-xfailed, R4 added); backup/restore focused set 41 passed |
 
 ## Not run here
 - Windows native smoke.
