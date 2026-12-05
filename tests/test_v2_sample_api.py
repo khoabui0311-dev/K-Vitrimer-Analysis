@@ -37,7 +37,7 @@ def test_profile_rheology_import_reanalysis_and_manifest(client):
     response = client.post(
         f"/api/v2/measurements/{mid}/rheology/import",
         files={"file": ("lvr.csv", raw, "text/csv")},
-        data={"method": "amplitude_sweep",
+        data={"method": "amplitude_sweep", "modulus_unit": "Pa", "strain_unit": "%",
               "columns_json": json.dumps({
                   "strain_percent": "strain", "storage_modulus": "Gp"})})
     assert response.status_code == 201, response.text
@@ -78,7 +78,7 @@ def test_invalid_csv_does_not_create_raw_attachment(client):
     response = client.post(
         f"/api/v2/measurements/{mid}/rheology/import",
         files={"file": ("bad.csv", b"f,Gp,Gp\n1,1000,200\n", "text/csv")},
-        data={"method": "frequency_sweep",
+        data={"method": "frequency_sweep", "frequency_unit": "Hz", "modulus_unit": "Pa",
               "columns_json": json.dumps({
                   "frequency": "f", "storage_modulus": "Gp",
                   "loss_modulus": "Gpp"})})

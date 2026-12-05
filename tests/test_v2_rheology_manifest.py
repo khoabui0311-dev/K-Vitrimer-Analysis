@@ -23,7 +23,7 @@ def test_manifest_roundtrip_and_raw_integrity(tmp_path):
     aid = analyze_rheology_csv(
         store, measurement, "raw.csv", raw, method="frequency_sweep",
         columns={"frequency": "f", "storage_modulus": "Gp",
-                 "loss_modulus": "Gpp"})
+                 "loss_modulus": "Gpp"}, frequency_unit="Hz", modulus_unit="Pa")
     exported = export_rheology_manifest_json(VitriFitStore(tmp_path), [aid])
     manifest = json.loads(exported)
     entry = manifest["analyses"][0]

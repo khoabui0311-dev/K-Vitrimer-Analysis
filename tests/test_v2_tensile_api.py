@@ -23,7 +23,8 @@ def test_tensile_http_roundtrip(tmp_path, monkeypatch):
         files={"file": ("tensile.csv", raw, "text/csv")},
         data={"columns_json": json.dumps({
             "displacement_mm": "extension", "force_n": "load"}),
-              "gauge_length_mm": "10", "width_mm": "2", "thickness_mm": "1"})
+              "gauge_length_mm": "10", "width_mm": "2", "thickness_mm": "1",
+              "force_unit": "N", "displacement_unit": "mm"})
     assert response.status_code == 201, response.text
     result = response.json()
     assert result["results"]["youngs_modulus_mpa"] == pytest.approx(500)
