@@ -19,6 +19,8 @@ import AdvancedRelaxation from "./AdvancedRelaxation";
 import FtirWorkspace from "./FtirWorkspace";
 import TgaWorkspace from "./TgaWorkspace";
 import FigureComposer from "./FigureComposer";
+import FigureGallery, { figureContext, savedAt, type SavedFigure } from "./FigureGallery";
+import { canChooseFolder, chooseDestination, exportFileName, formatBytes, sendToDownloads, writeToDestination, type ExportFormat } from "./figureExport";
 import MaterialMatrix from "./MaterialMatrix";
 import DmaComparison from "./DmaComparison";
 import NetworkDensity from "./NetworkDensity";
@@ -178,6 +180,14 @@ export default function App() {
   const [savedEligibility, setSavedEligibility] = useState<Eligibility|null>(null);
   const [exportFormat, setExportFormat] = useState("tiff");
   const [exportDpi, setExportDpi] = useState(1200);
+  // CL-69 Figure Studio state: what the open saved figure looked like when saved/reopened, export naming and result.
+  const [savedFigureKey, setSavedFigureKey] = useState("");
+  const [captureSaved, setCaptureSaved] = useState(0);
+  const [figureSource, setFigureSource] = useState<string|null>(null);
+  const [autoPreview, setAutoPreview] = useState(0);
+  const [exportName, setExportName] = useState("");
+  const [exportDest, setExportDest] = useState<"picker"|"downloads">("picker");
+  const [exportResult, setExportResult] = useState<{ok:boolean;text:string}|null>(null);
 
   useEffect(()=>()=>{
     if (draftFigure) URL.revokeObjectURL(draftFigure.url);
@@ -408,6 +418,18 @@ export default function App() {
     overrides:style,
   };
   const figureKey = JSON.stringify(figureSettings);
+  const figureDirty = !!activeFigureId && !!savedFigureKey && figureKey !== savedFigureKey;
+  useEffect(()=>{ if(captureSaved) setSavedFigureKey(figureKey); },[captureSaved]);
+  useEffect(()=>{ if(autoPreview) void previewFigure(); },[autoPreview]);
+  function newFigure() {
+    setActiveFigureId(""); setDraftFigure(null); setSavedFigureKey(""); setFigureSource(null); setExportResult(null);
+  }
+  /** CL-69: open the given saved analyses as a new, unsaved figure draft and render its preview. */
+  function sendToFigureStudio(runIds:string[], kind:string, source:string, model?:string) {
+    setSelectedRuns(runIds); setFigureKind(kind); if(model) setKineticModel(model);
+    setFitWindows({}); setArrheniusPolicy("equal_temperature_mean_ln_tau_v1");
+    newFigure(); setFigureSource(source); setExportName(""); openTab("Figure Studio"); setAutoPreview(n=>n+1);
+  }
 
   async function previewFigure() {
     await run(async()=>{
@@ -424,7 +446,7 @@ export default function App() {
     await run(async()=>{
       const created = await api<{id:string}>("/figures","POST",{name,...figureSettings});
       setDraftFigure(null);
-      setActiveFigureId(created.id);
+      setActiveFigureId(created.id); setCaptureSaved(n=>n+1); setExportName(name.trim()); setExportResult(null);
       setSavedEligibility(await api<Eligibility|null>("/figures/"+created.id+"/eligibility"));
       await refreshFigures();
     });
@@ -465,12 +487,19 @@ export default function App() {
       setFitWindows(saved.composition.windows || {});
       setArrheniusPolicy(saved.composition.arrhenius_policy || "equal_temperature_mean_ln_tau_v1");
       setDraftFigure(null);
-      setActiveFigureId(id);
+      setActiveFigureId(id); setCaptureSaved(n=>n+1); setExportName(saved.name); setExportResult(null); setFigureSource(null);
       setSavedEligibility(await api<Eligibility|null>("/figures/"+id+"/eligibility"));
     });
   }
   async function exportFigure() {
     if (!activeFigureId) return;
+    const fmt = exportFormat as ExportFormat, fileName = exportFileName(exportName, fmt);
+    setExportResult(null); setError("");
+    let handle: any = null;
+    if (exportDest === "picker" && canChooseFolder()) {
+      try { handle = await chooseDestination(fileName, fmt); } catch (e) { setError(errorMessage(e)); return; }
+      if (!handle) { setExportResult({ok:false,text:"Export cancelled. No file was written."}); return; }
+    }
     await run(async () => {
       const query = new URLSearchParams({fmt:exportFormat,dpi:String(exportDpi)});
       const response = await fetch("/api/figures/"+activeFigureId+"/export?"+query);
@@ -479,15 +508,13 @@ export default function App() {
         throw new Error(detail.detail || "Publication export failed");
       }
       const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = "VitriFit_Figure_"+activeFigureId.slice(0,8)+
-                      "."+(exportFormat==="jpeg"?"jpg":exportFormat);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+      if (handle) {
+        const written = await writeToDestination(handle, blob);
+        setExportResult({ok:true,text:`Saved “${written}” (${formatBytes(blob.size)}) in the folder you chose in the Save As dialog. The browser does not reveal the full folder path.`});
+      } else {
+        sendToDownloads(blob, fileName);
+        setExportResult({ok:true,text:`Handed “${fileName}” (${formatBytes(blob.size)}) to your browser’s downloads. The browser chooses the downloads folder and may rename the file if that name is taken; open the browser’s downloads list to see where it was saved.`});
+      }
     });
   }
   function comparisonGraph() {
@@ -805,9 +832,11 @@ export default function App() {
           onFitCurves={ids=>void fitExperiment(curves.filter(c=>ids.includes(c.id)))}
           onShowFit={r=>{if(r.curve_id===curveId)setFit(r);else{pendingFit.current=r;setCurveId(r.curve_id);}window.scrollTo({top:0,behavior:"smooth"});}}
           onUseInKinetics={ids=>{setKineticsPreset(ids);openTab("Relaxation Kinetics");}}
-          onReliability={id=>{setReliabilityRun(id);openTab("Reliability");}}/>}
+          onReliability={id=>{setReliabilityRun(id);openTab("Reliability");}}
+          onSendToFigure={ids=>sendToFigureStudio(ids,"curves","Stress relaxation · Fit & Overlay")}/>}
         {tab==="Relaxation Kinetics"&&(experimentId?<RelaxationKinetics curves={curves} runs={runs} preset={kineticsPreset} busy={busy}
-          onOpenCompare={id=>{setComparisonTechnique("relaxation");void refreshComparisons().then(()=>reopenComparison(id));openTab("Comparison");}}/>
+          onOpenCompare={id=>{setComparisonTechnique("relaxation");void refreshComparisons().then(()=>reopenComparison(id));openTab("Comparison");}}
+          onSendToFigure={(ids,model)=>sendToFigureStudio(ids,"kinetics","Stress relaxation · Kinetics",model)}/>
           :<section className="card"><p className="muted">Choose a relaxation run in Relaxation source above.</p></section>)}
         {tab==="Reliability"&&<FitReliability runs={runs} selected={reliabilityRun} onSelect={setReliabilityRun}/>}
         {tab==="Advanced Relaxation"&&<><AdvancedRelaxation runs={runs}/><MaxwellTvCalculator/></>}
@@ -852,6 +881,7 @@ export default function App() {
               onChange={e=>setTemperature(Number(e.target.value))}/></label>}
             <button className="primary" disabled={busy||selectedRuns.length<2} onClick={doComparison}>Compare</button>
             <button className="subtle" disabled={busy||!comparisonIsCurrent} onClick={saveComparison}>Save comparison</button>
+            <button className="subtle" disabled={busy||!comparisonIsCurrent} onClick={()=>sendToFigureStudio(selectedRuns,compareMode,"Compare · "+(compareMode==="curves"?"relaxation overlay":compareMode==="kinetics"?kineticModel+" kinetics":"τ at "+temperature+" °C"),compareMode==="kinetics"?kineticModel:undefined)}>Send to Figure Studio</button>
           </div>
           {compareMode==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">
             {arrheniusPolicy==="legacy_all_observations_v0"?
@@ -895,160 +925,161 @@ export default function App() {
         {tab==="Network Density"&&<NetworkDensity/>}
         {tab==="LCE Actuation"&&<Actuation/>}
         {tab==="Multi-panel Studio"&&<FigureComposer runs={runs} presets={presets}/>}
-        {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>
-          <p className="muted">Select saved analyses, preview your settings, and save a figure to export with its source revisions.</p>
-          {figureKind==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">
-            {arrheniusPolicy==="legacy_all_observations_v0"?
-              <>Historical all-observation regression. <button className="subtle" onClick={()=>setArrheniusPolicy("equal_temperature_mean_ln_tau_v1")}>Use current policy for new preview</button></>:
-              "Arrhenius: equal-weight mean ln(τ) per temperature; individual replicates remain plotted."}
-          </p>}
-          <label className="field" style={{maxWidth:360}}>Reopen figure project
-            <select aria-label="Reopen figure project" value={activeFigureId} onChange={e=>{
-              if (e.target.value) void reopenFigure(e.target.value);
-              else setActiveFigureId("");
-            }}><option value="">Choose saved figure</option>
-              {savedFigures.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
-            </select>
-          </label>
-          <div className="controls"><label className="field">Saved preset<select defaultValue="" onChange={e=>{
-            const preset=presets.find(p=>p.id===e.target.value);
-            if(preset)setStyle({...initialStyle,...preset.settings});
-          }}><option value="">Choose a saved style</option>{presets.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
-            <label className="field">Journal size<select value={String(style.pub_preset)} onChange={e=>{
-              const p=e.target.value;setStyle(s=>({...s,pub_preset:p,pub_w:p.includes("Single")?8.5:p.includes("Double")?17:12.7,
-                pub_h:p.includes("Single")?7.5:p.includes("Double")?14:10}));
-            }}><option>ACS/RSC Single-Column (85 x 75 mm)</option><option>ACS/RSC Double-Column (170 x 140 mm)</option>
-              <option>Custom</option></select></label>
-            {numberStyle("pub_w","Width (cm)",0.1)}{numberStyle("pub_h","Height (cm)",0.1)}
-            <label className="field">Font<select value={String(style.pub_relfont_family)} onChange={e=>setStyle(s=>({...s,pub_relfont_family:e.target.value}))}>
-              {["Arial","Times New Roman","Courier New","DejaVu Sans"].map(s=><option key={s}>{s}</option>)}</select></label>
-            {numberStyle("pub_rel_lbl_sz","Labels (pt)",1)}{numberStyle("pub_rel_num_sz","Ticks (pt)",1)}
-            {numberStyle("pub_rel_lw","Line width (pt)")}
-            <label className="field">Color space<select value={String(style.pub_colorspace)} onChange={e=>setStyle(s=>({...s,pub_colorspace:e.target.value}))}>
-              <option>RGB</option><option>CMYK (for Print/Publication)</option></select></label>
-          </div>
-          <div className="controls"><label className="field">Figure content
-            <select aria-label="Figure content" value={figureKind} onChange={e=>setFigureKind(e.target.value)}>
-              <option value="curves">Relaxation curves</option>
-              <option value="kinetics">Arrhenius / VFT kinetics</option>
-              <option value="eyring">Eyring activation kinetics (Fig. 3)</option>
-              <option value="van_t_hoff">Observed G₀ — empirical Van 't Hoff (Fig. 4)</option>
-              <option value="fixed_temperature">τ at measured temperature</option>
-            </select></label>
-            {figureKind==="kinetics"&&<label className="field">Kinetic model
-              <select value={kineticModel} onChange={e=>setKineticModel(e.target.value)}>
-                <option>Arrhenius</option><option>VFT</option>
-              </select></label>}
-            {figureKind==="fixed_temperature"&&<label className="field">Measured temperature (°C)
-              <input type="number" value={temperature} onChange={e=>setTemperature(Number(e.target.value))}/>
-              </label>}
-          </div>
+        {tab==="Figure Studio"&&(()=>{
+          const activeFigure=(savedFigures as SavedFigure[]).find(f=>f.id===activeFigureId);
+          const ctx=figureContext(selectedRuns,runs);
+          const draftCurrent=!!draftFigure&&draftFigure.key===figureKey;
+          const p=figureKind==="eyring"?"eyr":"vh";
+          const panel=figureKind==="eyring"?3:4;
+          const advanced=figureKind==="eyring"||figureKind==="van_t_hoff";
+          const where=ctx.projects.length?`${ctx.projects.join(", ")} · ${ctx.samples.join(", ")}`:"no analyses selected";
+          return <div className="figure-studio">
+          <FigureGallery figures={savedFigures as SavedFigure[]} runs={runs} activeId={activeFigureId}
+            onOpen={id=>void reopenFigure(id)} onNew={newFigure}/>
 
-          {figureKind==="curves"&&<div className="controls">
-            {advancedStyleSelect("pub_xscale","Time axis",["Linear","Log"],"Log")}
-            {advancedStyleSelect("pub_yscale","Modulus axis",["Linear","Log"],"Linear")}
-            {advancedStyleToggle("pub_relleg","Show legend",true)}
-          </div>}
-          {(figureKind==="kinetics"||figureKind==="eyring"||figureKind==="van_t_hoff")&&selectedRuns.length>0&&
-            kineticWindowEditor()}
-          {(figureKind==="eyring"||figureKind==="van_t_hoff")&&(()=>{
-            const p=figureKind==="eyring"?"eyr":"vh";
-            const panel=figureKind==="eyring"?3:4;
-            return <div className="advanced-figure-controls">
-              <h3>{figureKind==="eyring"?"Eyring (Figure 3)":"Empirical Van 't Hoff (Figure 4)"} — v1 publication formatting</h3>
-              <p className="hint">{figureKind==="eyring"?
-                "ln(τ·T) versus 1000/T. Apparent activation parameters assume that τ is proportional to an inverse rate.":
-                "Observed reference modulus G₀ versus 1000/T. This is an empirical trend, not independent evidence of equilibrium network dissociation."}</p>
-              <div className="controls">
-                {advancedStyleNumber(p+"_lw","Fit line width (pt)",1.5)}
-                {advancedStyleNumber(p+"_ms","Marker size (pt)",6,1)}
-                {advancedStyleSelect(p+"_ff","Font family",
-                  ["Arial","Times New Roman","Courier New","DejaVu Sans"],"Arial")}
+          <section className="figure-stage" aria-label="Figure preview">
+            <div className="figure-status" aria-label="Figure status">
+              <div className="figure-status-title"><h2>{activeFigure?activeFigure.name:"Unsaved figure"}</h2>
+                <span className={"tag "+(!activeFigure?"draft":figureDirty?"changed":"saved")}>{!activeFigure?"Not saved":figureDirty?"Unsaved changes":"Saved"}</span></div>
+              <p className="hint">{activeFigure
+                ?<>Saved {savedAt(activeFigure.created_at)} in the local VitriFit library (Figure Studio › Saved figures) · belongs to {where} · {ctx.analyses} pinned analys{ctx.analyses===1?"is":"es"}</>
+                :<>Not saved yet · will belong to {where} · {ctx.analyses} analys{ctx.analyses===1?"is":"es"}</>}</p>
+              {figureSource&&<p className="hint">Sent from {figureSource}.</p>}
+            </div>
+            <div className="figure-canvas">
+              {draftCurrent?<><EligibilityNotes data={draftFigure!.eligibility}/>
+                  <img alt="Draft publication figure" src={draftFigure!.url}/>
+                  <p className="hint">Preview of the current settings{activeFigure?" (not saved)":""}.</p></>
+                :activeFigure?<><EligibilityNotes data={savedEligibility}/>
+                  <img alt="Saved publication figure" src={"/api/figures/"+activeFigureId+"/export?fmt=svg&dpi=300&inline=true"} className={figureDirty?"outdated":undefined}/>
+                  <p className="hint">{figureDirty?"Showing the saved figure. Your changes are not shown yet: Update preview.":"Rendered from the saved source-analysis revisions and stored settings."}</p></>
+                :<p className="muted figure-empty">{selectedRuns.length?"Press “Update preview” to render this figure.":"No data selected. Use “Send to Figure Studio” on a relaxation plot, choose analyses in Compare, or open a saved figure."}</p>}
+              {String(style.pub_colorspace).startsWith("CMYK")&&<p className="hint">The browser preview uses RGB. TIFF, JPEG and PDF exports use the saved CMYK setting.</p>}
+              <button className="primary" disabled={!selectedRuns.length||busy||draftCurrent} onClick={previewFigure}>Update preview</button>
+            </div>
+
+            <div className="figure-actions">
+              <div className="figure-action" aria-label="Save figure" role="group">
+                <h3>Save figure</h3>
+                <p className="hint">Stores this figure (data selection and all settings) in the local library, pinned to the current analysis revisions. A saved figure is never overwritten.</p>
+                <button className="primary" disabled={!selectedRuns.length||busy||(!!activeFigure&&!figureDirty)} onClick={saveFigure}>
+                  {!activeFigure?"Save figure":figureDirty?"Save as new figure":"Saved"}</button>
+              </div>
+              <div className="figure-action" aria-label="Save style preset" role="group">
+                <h3>Save style preset</h3>
+                <p className="hint">Stores only the styling (sizes, fonts, lines, journal format) to reuse on other figures. No data is stored.</p>
+                <button className="subtle" disabled={busy} onClick={savePreset}>Save style preset</button>
+              </div>
+              <div className="figure-action" aria-label="Export figure" role="group">
+                <h3>Export figure</h3>
+                <p className="hint">Writes a file from the saved figure, using its exact source revisions.</p>
+                {!activeFigure&&<p className="muted">Save the figure first: exports always come from a saved figure so they can be reproduced.</p>}
+                {activeFigure&&figureDirty&&<p className="warning">Exports the saved version, not your unsaved changes.</p>}
+                <div className="controls">
+                  <label className="field">Format<select aria-label="Format" value={exportFormat} onChange={e=>{setExportFormat(e.target.value);setExportDpi(e.target.value==="tiff"?1200:e.target.value==="jpeg"?600:300);}}>
+                    <option value="tiff">TIFF (publication)</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option>
+                    <option value="svg">SVG</option><option value="png">PNG</option></select></label>
+                  <label className="field">Resolution<select aria-label="Resolution" value={exportDpi} onChange={e=>setExportDpi(Number(e.target.value))}>
+                    <option value={300}>300 DPI</option><option value={600}>600 DPI</option><option value={1200}>1200 DPI</option></select></label>
+                </div>
+                <label className="field">File name<input aria-label="Export file name" value={exportName} maxLength={160}
+                  onChange={e=>setExportName(e.target.value)}/></label>
+                <p className="hint">Will be saved as <strong>{exportFileName(exportName,exportFormat as ExportFormat)}</strong></p>
+                <fieldset className="figure-destination"><legend>Destination</legend>
+                  {canChooseFolder()&&<label><input type="radio" name="figure-destination" checked={exportDest==="picker"} onChange={()=>setExportDest("picker")}/>
+                    Choose folder (Save As dialog)</label>}
+                  <label><input type="radio" name="figure-destination" checked={exportDest==="downloads"||!canChooseFolder()} onChange={()=>setExportDest("downloads")}/>
+                    Browser downloads folder</label>
+                </fieldset>
+                <button className="primary" disabled={!activeFigure||busy} onClick={exportFigure}>Export figure</button>
+                {exportResult&&<p className={exportResult.ok?"ok-text":"warning"} role="status">{exportResult.text}</p>}
+              </div>
+            </div>
+          </section>
+
+          <aside className="figure-controls" aria-label="Figure settings">
+            <label className="field">Apply a saved style<select aria-label="Apply a saved style" defaultValue="" key={presets.length} onChange={e=>{
+              const preset=presets.find(x=>x.id===e.target.value);
+              if(preset)setStyle({...initialStyle,...preset.settings});
+            }}><option value="">Choose a style preset</option>{presets.map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label>
+            <details className="figure-section" open><summary>Data</summary>
+              <label className="field">Figure content
+                <select aria-label="Figure content" value={figureKind} onChange={e=>setFigureKind(e.target.value)}>
+                  <option value="curves">Relaxation curves</option>
+                  <option value="kinetics">Arrhenius / VFT kinetics</option>
+                  <option value="eyring">Eyring activation kinetics (Fig. 3)</option>
+                  <option value="van_t_hoff">Observed G₀ — empirical Van 't Hoff (Fig. 4)</option>
+                  <option value="fixed_temperature">τ at measured temperature</option>
+                </select></label>
+              {figureKind==="kinetics"&&<label className="field">Kinetic model
+                <select aria-label="Kinetic model" value={kineticModel} onChange={e=>setKineticModel(e.target.value)}><option>Arrhenius</option><option>VFT</option></select></label>}
+              {figureKind==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">
+                {arrheniusPolicy==="legacy_all_observations_v0"?
+                  <>Historical all-observation regression. <button className="subtle" onClick={()=>setArrheniusPolicy("equal_temperature_mean_ln_tau_v1")}>Use current policy for new preview</button></>:
+                  "Arrhenius: equal-weight mean ln(τ) per temperature; individual replicates remain plotted."}</p>}
+              {figureKind==="fixed_temperature"&&<label className="field">Measured temperature (°C)
+                <input type="number" value={temperature} onChange={e=>setTemperature(Number(e.target.value))}/></label>}
+              <p className="small-heading">Source analyses ({selectedRuns.length})</p>
+              <ul className="figure-sources" aria-label="Source analyses">{selectedRuns.map(id=>{const r=runs.find(x=>x.id===id);
+                return <li key={id}>{r?<>{r.sample_name} · {r.temperature_c} °C · {r.model}{r.is_current?"":<span className="warning-text"> · stale revision (pinned)</span>}</>:<span className="warning-text">Analysis {id.slice(0,8)} not found</span>}</li>;})}</ul>
+              <button className="link-button" onClick={()=>{setComparisonTechnique("relaxation");openTab("Comparison");}}>Change analyses in Compare</button>
+              {(figureKind==="kinetics"||advanced)&&selectedRuns.length>0&&kineticWindowEditor()}
+            </details>
+            <details className="figure-section"><summary>Axes</summary>
+              {figureKind==="curves"&&<>{advancedStyleSelect("pub_xscale","Time axis",["Linear","Log"],"Log")}
+                {advancedStyleSelect("pub_yscale","Modulus axis",["Linear","Log"],"Linear")}</>}
+              {advanced&&<>{figureKind==="van_t_hoff"&&advancedStyleSelect("vh_yscale","Modulus scale",["Linear","Log"],"Linear")}
+                {advancedStyleToggle(p+"_mir","Mirror ticks")}
+                {advancedStyleToggle(p+"_clim","Manual axis limits")}
+                {Boolean(style[p+"_clim"])&&<>{advancedStyleNumber(p+"_xmin","X min",0,.1)}{advancedStyleNumber(p+"_xmax","X max",5,.1)}
+                  {advancedStyleNumber(p+"_ymin","Y min",0,.1)}{advancedStyleNumber(p+"_ymax","Y max",1,.1)}</>}</>}
+              {(figureKind==="kinetics"||figureKind==="fixed_temperature")&&<p className="hint">Axes for this figure type follow the existing publication layout; no axis options are stored for it.</p>}
+            </details>
+            <details className="figure-section"><summary>Colors &amp; Lines</summary>
+              {numberStyle("pub_rel_lw","Line width (pt)")}
+              {advanced&&<>{advancedStyleNumber(p+"_lw","Fit line width (pt)",1.5)}{advancedStyleNumber(p+"_ms","Marker size (pt)",6,1)}</>}
+              <label className="field">Color space<select aria-label="Color space" value={String(style.pub_colorspace)} onChange={e=>setStyle(s=>({...s,pub_colorspace:e.target.value}))}>
+                <option>RGB</option><option>CMYK (for Print/Publication)</option></select></label>
+            </details>
+            <details className="figure-section"><summary>Labels</summary>
+              <label className="field">Font<select aria-label="Font" value={String(style.pub_relfont_family)} onChange={e=>setStyle(s=>({...s,pub_relfont_family:e.target.value}))}>
+                {["Arial","Times New Roman","Courier New","DejaVu Sans"].map(s=><option key={s}>{s}</option>)}</select></label>
+              {numberStyle("pub_rel_lbl_sz","Labels (pt)",1)}{numberStyle("pub_rel_num_sz","Ticks (pt)",1)}
+              {figureKind==="curves"&&advancedStyleToggle("pub_relleg","Show legend",true)}
+              {advanced&&<>
+                <p className="hint">{figureKind==="eyring"?"Eyring (Figure 3): ln(τ·T) versus 1000/T. Apparent activation parameters assume that τ is proportional to an inverse rate.":
+                  "Empirical Van 't Hoff (Figure 4): observed G₀ versus 1000/T. This is an empirical trend, not independent evidence of equilibrium network dissociation."}</p>
+                {advancedStyleSelect(p+"_ff","Font family",["Arial","Times New Roman","Courier New","DejaVu Sans"],"Arial")}
                 {advancedStyleNumber(p+"_lsz","Label size (pt)",12,1)}
                 {advancedStyleSelect(p+"_lwt","Label weight",["normal","bold"],"normal")}
                 {advancedStyleSelect(p+"_lst","Label style",["normal","italic"],"normal")}
-                {advancedStyleSelect(p+"_nf","Tick font",
-                  ["Same as Label","Arial","Times New Roman"],"Same as Label")}
+                {advancedStyleSelect(p+"_nf","Tick font",["Same as Label","Arial","Times New Roman"],"Same as Label")}
                 {advancedStyleNumber(p+"_nsz","Tick size (pt)",10,1)}
                 {advancedStyleSelect(p+"_nwt","Tick weight",["normal","bold"],"normal")}
                 {advancedStyleSelect(p+"_nst","Tick style",["normal","italic"],"normal")}
-                {advancedStyleToggle(p+"_mir","Mirror ticks")}
-                {figureKind==="van_t_hoff"&&advancedStyleSelect("vh_yscale","Modulus scale",
-                  ["Linear","Log"],"Linear")}
-              </div>
-              <div className="controls">
                 {advancedStyleToggle(p+"_leg","Show legend",true)}
                 {Boolean(style[p+"_leg"]??true)&&<>
-                  {advancedStyleSelect(p+"_legpos","Legend position",
-                    ["Best (Auto)","Upper Right","Upper Left","Lower Left",
-                     "Lower Right","Right (Outside)"],"Best (Auto)")}
+                  {advancedStyleSelect(p+"_legpos","Legend position",["Best (Auto)","Upper Right","Upper Left","Lower Left","Lower Right","Right (Outside)"],"Best (Auto)")}
                   {advancedStyleNumber(p+"_legfont","Legend font (pt)",8,1)}
                   {advancedStyleNumber(p+"_legncol","Legend columns",1,1)}
-                  {advancedStyleToggle(p+"_legbox","Legend box")}
-                </>}
-                {advancedStyleToggle(p+"_clim","Manual axis limits")}
-                {Boolean(style[p+"_clim"])&&<>
-                  {advancedStyleNumber(p+"_xmin","X min",0,.1)}
-                  {advancedStyleNumber(p+"_xmax","X max",5,.1)}
-                  {advancedStyleNumber(p+"_ymin","Y min",0,.1)}
-                  {advancedStyleNumber(p+"_ymax","Y max",1,.1)}
-                </>}
-              </div>
-              <div className="controls">
-                <label className="field">Panel letter<input type="text" maxLength={3}
-                  value={String(style["pl_"+panel]??(panel===3?"c":"d"))}
+                  {advancedStyleToggle(p+"_legbox","Legend box")}</>}
+                <label className="field">Panel letter<input type="text" maxLength={3} value={String(style["pl_"+panel]??(panel===3?"c":"d"))}
                   onChange={e=>setStyle(s=>({...s,["pl_"+panel]:e.target.value}))}/></label>
                 {advancedStyleNumber("plx_"+panel,"Panel letter X",-0.12,.01)}
-                {advancedStyleNumber("ply_"+panel,"Panel letter Y",1.02,.01)}
-              </div>
-            </div>;
-          })()}
-          <div className="row">
-            <button className="primary" disabled={!selectedRuns.length||busy} onClick={previewFigure}>Preview current settings</button>
-            <button className="subtle" disabled={busy} onClick={savePreset}>Save style preset</button>
-            <button className="subtle" disabled={!selectedRuns.length||busy} onClick={saveFigure}>Save figure project ({selectedRuns.length} analyses)</button>
-          </div>
-          {draftFigure&&<div className="saved-figure-preview">
-            <h3>Draft figure preview</h3>
-            {draftFigure.key===figureKey&&<EligibilityNotes data={draftFigure.eligibility}/>}
-            {draftFigure.key===figureKey?<img alt="Draft publication figure" src={draftFigure.url}/>:
-              <p className="hint">Settings changed. Preview again to see the updated figure.</p>}
-            {String(style.pub_colorspace).startsWith("CMYK")&&<p className="hint">
-              The browser preview uses RGB. TIFF, JPEG, and PDF exports use the saved CMYK setting.
-            </p>}
-          </div>}
-          {activeFigureId&&<div className="saved-figure-preview">
-            <h3>Saved-figure preview</h3>
-            <EligibilityNotes data={savedEligibility}/>
-            <p className="hint">This preview comes from the saved source-analysis revisions and stored figure settings. To use new controls, save a new figure project.</p>
-            <img alt="Saved publication figure" loading="lazy"
-              src={"/api/figures/"+activeFigureId+"/export?fmt=svg&dpi=300&inline=true"}/>
-          </div>}
-          <div className="export-panel">
-            <h3>Export saved figure</h3>
-            <p className="hint">Saved figures use the exact processing revision of each analysis, even if you later trim the source data. Journal dimensions, typefaces and export conversion follow the existing Publication implementation.</p>
-            <div className="controls">
-              <label className="field">Format<select aria-label="Format" value={exportFormat} onChange={e=>{setExportFormat(e.target.value);setExportDpi(e.target.value==="tiff"?1200:e.target.value==="jpeg"?600:300);}}>
-                <option value="tiff">TIFF (publication)</option>
-                <option value="jpeg">JPEG</option>
-                <option value="pdf">PDF</option>
-                <option value="svg">SVG</option>
-                <option value="png">PNG</option>
-              </select></label>
-              <label className="field">Resolution<select value={exportDpi} onChange={e=>setExportDpi(Number(e.target.value))}>
-                <option value={300}>300 DPI</option>
-                <option value={600}>600 DPI</option>
-                <option value={1200}>1200 DPI</option>
-              </select></label>
-              <button className="primary" disabled={!activeFigureId||busy} onClick={exportFigure}>
-                Download figure
-              </button>
-            </div>
-            {!activeFigureId&&<p className="muted">Save or reopen a figure project to enable export.</p>}
-            <p className="hint">Default TIFF resolution is 1200 DPI and JPEG is 600 DPI, matching v1. The existing 40-megapixel limit still applies. CMYK is supported for TIFF/JPEG/PDF, RGB for PNG/SVG. Eyring and Van 't Hoff now export from saved analyses; visual parity and advanced controls still require further qualification.</p>
-          </div>
-          <p className="hint">Saving a style does not alter current v1 exports. Figure snapshots and presets are stored separately.</p>
-        </section>}
+                {advancedStyleNumber("ply_"+panel,"Panel letter Y",1.02,.01)}</>}
+            </details>
+            <details className="figure-section"><summary>Publication Format</summary>
+              <label className="field">Journal size<select aria-label="Journal size" value={String(style.pub_preset)} onChange={e=>{
+                const v=e.target.value;setStyle(s=>({...s,pub_preset:v,pub_w:v.includes("Single")?8.5:v.includes("Double")?17:12.7,
+                  pub_h:v.includes("Single")?7.5:v.includes("Double")?14:10}));
+              }}><option>ACS/RSC Single-Column (85 x 75 mm)</option><option>ACS/RSC Double-Column (170 x 140 mm)</option><option>Custom</option></select></label>
+              {numberStyle("pub_w","Width (cm)",0.1)}{numberStyle("pub_h","Height (cm)",0.1)}
+              <p className="hint">Journal dimensions, typefaces and export conversion follow the existing v1 Publication implementation. TIFF defaults to 1200 DPI and JPEG to 600 DPI; the 40-megapixel limit applies. CMYK applies to TIFF/JPEG/PDF, RGB to PNG/SVG. Eyring and Van 't Hoff visual parity still requires further qualification.</p>
+            </details>
+            <p className="hint">Style presets and saved figures are stored separately; saving a style never changes a saved figure.</p>
+          </aside>
+          </div>;
+        })()}
         <footer>VitriFit Studio · Local-first · Original data preserved</footer>
       </main>
     </div>

@@ -562,7 +562,7 @@ class VitriFitStore:
                     "run_ids": json.loads(row["run_ids_json"]),
                     "preset_id": row["preset_id"],
                     "overrides": json.loads(row["overrides_json"]),
-                    "composition": composition}
+                    "composition": composition, "created_at": row["created_at"]}
 
     def save_figure_template(self, name: str, design: dict) -> dict:
         """Save a reusable source-free layout; validate again at persistence boundary."""
@@ -702,9 +702,13 @@ class VitriFitStore:
 
     def list_saved_figures(self) -> list[dict]:
         with self._db() as db:
-            return [{"id": row["id"], "name": row["name"], "preset_id": row["preset_id"]}
+            # CL-69: read-only additions for the Figure Studio gallery (no schema change).
+            return [{"id": row["id"], "name": row["name"], "preset_id": row["preset_id"],
+                     "run_ids": json.loads(row["run_ids_json"]), "created_at": row["created_at"],
+                     "plot_type": json.loads(row["composition_json"]).get("plot_type", "curves")}
                     for row in db.execute(
-                        "SELECT id, name, preset_id FROM saved_figures ORDER BY created_at, id")]
+                        "SELECT id, name, preset_id, run_ids_json, composition_json, created_at "
+                        "FROM saved_figures ORDER BY created_at, id")]
 
     def export_backup_bytes(self) -> bytes:
         """Export a consistent SQLite snapshot plus referenced original uploads.

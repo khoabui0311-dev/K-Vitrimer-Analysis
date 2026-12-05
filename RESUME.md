@@ -22,6 +22,7 @@
 | CL-66 FTIR interactive band selection (UAT fix, UI only) | `claude/cl-66-ftir-band-selection` | drag band/anchors, snap via CL-43 mapping, Advanced manual entry, baseline preview, Axis Properties collapsed. `docs/v2/acceptance/cl66/` |
 | CL-67 Research Workspace UX simplification (UI only) | `claude/cl-67-workspace-ux` | tree-only explorer, New measurement wizard, readable saved-measurement list, collapsed details/assignment. `docs/v2/acceptance/cl67/` |
 | CL-68 Unified Stress Relaxation Analysis workspace (UI only) | `claude/cl-68-relaxation-workspace` | Prepare Data / Fit & Overlay / Kinetics views with shared context, fit-results table, overlay, include/exclude kinetics. `docs/v2/acceptance/cl68/` |
+| CL-69 Figure Studio UX — **WIP checkpoint, paused by owner UX review (issuecomment-7438345486)** | `claude/cl-69-figure-studio` | gallery (FigureGallery.tsx), figure-first layout, Save/Style/Export split, explicit file name + Save As/downloads (figureExport.ts), Send to Figure Studio from Fit & Overlay/Kinetics/Compare. Type-checks and builds; NO browser gate, NO layout CSS, NO after screenshots. Before screenshots in `docs/v2/acceptance/cl69/`. |
 
 ## Not run here
 - Windows native smoke.

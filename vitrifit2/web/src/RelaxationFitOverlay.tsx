@@ -16,10 +16,10 @@ export function latestCurrent(runs: FitRun[], curveId: string) {
   return runs.filter(r => r.curve_id === curveId && r.is_current).at(-1) ?? null;
 }
 
-export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, onShowFit, onUseInKinetics, onReliability }: {
+export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, onShowFit, onUseInKinetics, onReliability, onSendToFigure }: {
   curves: Curve[]; runs: FitRun[]; busy: boolean;
   onFitCurves: (curveIds: string[]) => void; onShowFit: (run: FitRun) => void;
-  onUseInKinetics: (runIds: string[]) => void; onReliability: (runId: string) => void;
+  onUseInKinetics: (runIds: string[]) => void; onReliability: (runId: string) => void; onSendToFigure?: (runIds: string[]) => void;
 }) {
   const [toFit, setToFit] = useState<string[]>([]);
   const [overlay, setOverlay] = useState<string[]>([]);
@@ -79,6 +79,7 @@ export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, 
       <button className="subtle" disabled={busy || curves.every(c => !latest[c.id])}
         onClick={() => setOverlay(curves.flatMap(c => latest[c.id] ? [latest[c.id]!.id] : []))}>Overlay all latest fits</button>
       <button className="subtle" disabled={busy || overlay.length < 2} onClick={() => onUseInKinetics(overlay)}>Use overlaid fits in Kinetics</button>
+      {onSendToFigure && <button className="subtle" disabled={busy || !overlay.length} onClick={() => onSendToFigure(overlay)}>Send to Figure Studio</button>}
     </div>
     <h3>Measured and fitted curves</h3>
     <label className="field" style={{ maxWidth: 320 }}>Curve display<select value={display} onChange={e => setDisplay(e.target.value as CurveDisplay)}>

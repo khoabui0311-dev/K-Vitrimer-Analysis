@@ -11,8 +11,8 @@ import { latestCurrent, type FitRun } from "./RelaxationFitOverlay";
 type Curve = { id: string; temperature_c: number; source_curve_id: string };
 const POLICY = "equal_temperature_mean_ln_tau_v1";
 
-export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenCompare }: {
-  curves: Curve[]; runs: FitRun[]; preset: string[]; busy: boolean; onOpenCompare: (comparisonId: string) => void;
+export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenCompare, onSendToFigure }: {
+  curves: Curve[]; runs: FitRun[]; preset: string[]; busy: boolean; onOpenCompare: (comparisonId: string) => void; onSendToFigure?: (runIds: string[], model: string) => void;
 }) {
   const fits = runs.filter(r => curves.some(c => c.id === r.curve_id));
   const [chosen, setChosen] = useState<string[]>([]);
@@ -75,6 +75,7 @@ export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenC
       <label className="field">Kinetic model<select aria-label="Kinetic model" value={model} onChange={e => setModel(e.target.value)}><option>Arrhenius</option><option>VFT</option></select></label>
       <button className="primary" disabled={busy || working || chosen.length < 2} onClick={calculate}>Calculate {model}</button>
       <button className="subtle" disabled={busy || working || !current} onClick={save}>Save kinetic analysis</button>
+      {onSendToFigure && <button className="subtle" disabled={busy || working || chosen.length < 2} onClick={() => onSendToFigure(chosen, model)}>Send to Figure Studio</button>}
     </div>
     {model === "Arrhenius" && <p className="hint">Equal-weight mean ln(τ) per exact stored temperature; all replicates remain visible. The confidence interval is conditional on fitted τ.</p>}
     {error && <p className="error" role="alert">{error}</p>}
