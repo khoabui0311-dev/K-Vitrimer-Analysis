@@ -450,3 +450,7 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .kinetics-temperature{border:1px solid var(--studio-line,#e3e7ea);border-radius:6px;padding:6px 10px;min-width:0}
 .kinetics-temperature legend{font-weight:600}
 .axis-trace.stale{color:#8a5a00}
+/* Structural Alpha M1 numeric workspace */
+.numeric-workspace textarea{width:100%;font-family:monospace;border:1px solid #d8e1ec;border-radius:7px;padding:9px}
+.numeric-grid{border-collapse:collapse;margin:8px 0}.numeric-grid td,.numeric-grid th{border:1px solid #dce5e8;padding:3px 6px;font-size:12px}
+.numeric-grid input{width:110px;border:0;padding:4px}.numeric-columns{border:1px solid #dce5e8;border-radius:7px;margin:8px 0;padding:10px}

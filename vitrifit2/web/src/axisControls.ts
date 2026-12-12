@@ -33,7 +33,9 @@ export function displayValues(values:readonly number[],axis:Pick<CoreAxis,"scale
   return {y,hidden};
 }
 const numeric=(s:string)=>s.trim()!==""&&Number.isFinite(Number(s))?Number(s):NaN;
-const dimension=(unit:string)=>Object.keys(groups).find(k=>unit in groups[k])??"unknown";
+// Units outside the registered groups (generic numeric data, M1) are their own dimension:
+// identity display only, and never mixed with a different unit on one axis.
+const dimension=(unit:string)=>Object.keys(groups).find(k=>unit in groups[k])??"unit:"+unit;
 export function validateAxisSettings(settings:CoreSettings,variables:Record<string,Variable>){
   const errors:{axis:string;code:string}[]=[];
   const add=(axis:string,code:string)=>errors.push({axis,code});
@@ -46,7 +48,7 @@ export function validateAxisSettings(settings:CoreSettings,variables:Record<stri
     const dims=new Set(known.map(id=>variables[id].dimension));
     if(dims.size>1)add(key,"mixed_dimensions_on_axis");
     else if(dims.size===1){
-      const units=groups[[...dims][0]],unit=axis.unit??variables[known[0]].unit;
+      const dim=[...dims][0],units=groups[dim]??{[dim.slice(5)]:1},unit=axis.unit??variables[known[0]].unit;
       if(!units||!(unit in units))add(key,"unit_not_valid_for_variable");
     }
     if(!["linear","log"].includes(axis.scale))add(key,"unknown_scale");

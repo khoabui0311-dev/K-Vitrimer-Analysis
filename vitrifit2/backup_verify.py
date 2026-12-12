@@ -14,6 +14,30 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 _SHA = re.compile(r"^[a-f0-9]{64}$")
+GENERIC_FORMAT = "vitrifit2-backup-v3-alpha-generic"
+
+
+def _verify_generic(connection, tables: set, generic_format: bool, manifest: dict) -> int:
+    """Structural Alpha M1: generic datasets travel only in the v3 alpha format.
+
+    Fails closed: an older-format archive that nevertheless holds generic
+    datasets, a count mismatch, or a payload whose hash differs is refused.
+    """
+    count = (connection.execute("SELECT COUNT(*) FROM generic_datasets").fetchone()[0]
+             if "generic_datasets" in tables else 0)
+    if not generic_format:
+        if count:
+            raise ValueError("Archive declares an older format but contains generic datasets")
+        return 0
+    if not count or manifest.get("generic_dataset_count") != count:
+        raise ValueError("Generic dataset count does not match the archive manifest")
+    for payload_json, digest in connection.execute(
+            "SELECT payload_json, payload_sha256 FROM generic_datasets"):
+        canonical = json.dumps(json.loads(payload_json), allow_nan=False,
+                               separators=(",", ":"), sort_keys=True)
+        if hashlib.sha256(canonical.encode()).hexdigest() != digest:
+            raise ValueError("Generic dataset payload does not match its recorded hash")
+    return count
 
 
 def verify_backup_bytes(payload: bytes) -> dict:
@@ -41,8 +65,9 @@ def verify_backup_bytes(payload: bytes) -> dict:
             if not isinstance(manifest, dict):
                 raise ValueError("Backup manifest must be a JSON object")
             if manifest.get("format") not in (
-                    "vitrifit2-backup-v1", "vitrifit2-backup-v2"):
+                    "vitrifit2-backup-v1", "vitrifit2-backup-v2", GENERIC_FORMAT):
                 raise ValueError("Unsupported backup format")
+            generic_format = manifest["format"] == GENERIC_FORMAT
             declared = manifest.get("original_file_hashes")
             if not isinstance(declared, list):
                 raise ValueError("Invalid backup hash manifest")
@@ -76,12 +101,17 @@ def verify_backup_bytes(payload: bytes) -> dict:
                     if "v2_measurement_files" in tables:
                         referenced.update(r[0] for r in connection.execute(
                             "SELECT DISTINCT sha256 FROM v2_measurement_files"))
+                    generic_count = _verify_generic(connection, tables, generic_format, manifest)
+                    if generic_count:
+                        referenced.update(r[0] for r in connection.execute(
+                            "SELECT DISTINCT source_sha256 FROM generic_datasets"))
                 finally:
                     connection.close()
             if referenced != set(declared):
                 raise ValueError("Database references do not match archived raw files")
             return {"status": "verified", "format": manifest["format"],
                     "raw_blob_count": len(declared),
+                    **({"generic_dataset_count": generic_count} if generic_format else {}),
                     "database_integrity": "ok",
                     "safe_to_consider_restore": True,
                     "warning": "Verification does not perform a restore."}

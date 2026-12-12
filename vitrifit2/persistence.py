@@ -298,6 +298,29 @@ class VitriFitStore:
                 db.execute("INSERT INTO import_requests VALUES (?, ?)", (request_id, experiment_id))
         return {"experiment_id": experiment_id, "curve_ids": curve_ids, "file_sha256": digest}
 
+    def put_blob(self, raw_bytes: bytes) -> str:
+        """Store bytes content-addressed in raw_blobs (same convention as imports)."""
+        if not isinstance(raw_bytes, bytes) or not raw_bytes:
+            raise ValueError("Nonempty source bytes are required")
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        target = self.blobs / digest
+        if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+            raise IOError("Existing content-addressed raw blob is corrupt")
+        if not target.exists():
+            temp_file = self.blobs / f".{digest}.{_id()}.tmp"
+            try:
+                temp_file.write_bytes(raw_bytes)
+                temp_file.replace(target)
+            finally:
+                temp_file.unlink(missing_ok=True)
+        return digest
+
+    def get_blob(self, digest: str) -> bytes:
+        content = (self.blobs / digest).read_bytes()
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise IOError("Source file integrity check failed")
+        return content
+
     def get_original_file(self, experiment_id: str) -> bytes:
         with self._db() as db:
             experiment = self._require(db, "experiments", experiment_id)
@@ -731,6 +754,14 @@ class VitriFitStore:
                 if "v2_measurement_files" in tables:
                     hashes.update(row[0] for row in db.execute(
                         "SELECT DISTINCT sha256 FROM v2_measurement_files"))
+                # Structural Alpha M1: generic numeric datasets. A library holding
+                # any is written as a distinct archive format, so readers that do
+                # not know generic datasets refuse it instead of omitting them.
+                generic = 0
+                if "generic_datasets" in tables:
+                    generic = db.execute("SELECT COUNT(*) FROM generic_datasets").fetchone()[0]
+                    hashes.update(row[0] for row in db.execute(
+                        "SELECT DISTINCT source_sha256 FROM generic_datasets"))
                 hashes = sorted(hashes)
             buffer = BytesIO()
             with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
@@ -741,7 +772,9 @@ class VitriFitStore:
                         raise IOError(f"Corrupt or missing raw upload {digest}")
                     archive.writestr("raw_blobs/" + digest, raw)
                 archive.writestr("manifest.json", _json({
-                    "format": "vitrifit2-backup-v2", "created_at": _now(),
+                    "format": "vitrifit2-backup-v3-alpha-generic" if generic else "vitrifit2-backup-v2",
+                    **({"generic_dataset_count": generic} if generic else {}),
+                    "created_at": _now(),
                     "original_file_hashes": hashes, "database": "vitrifit.sqlite3",
                     "restore": "Stop the app, then extract this archive into the configured VITRIFIT2_DATA_DIR."
                 }))
