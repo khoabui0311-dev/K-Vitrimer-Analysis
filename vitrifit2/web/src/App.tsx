@@ -670,7 +670,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           </div>
           {alpha?<div className="studio-research-bridge">
             <h2>Research Workbook</h2>
-            <p className="muted">Open the same numeric workspace inside a project and sample to save, reopen and back up datasets. Scientific analysis methods are not enabled in this Structural Alpha.</p>
+            <p className="muted">Open Workbook in a project to save, reopen and back up sample datasets. The Structural Alpha includes single KWW and Maxwell fits on synthetic data.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>:<div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
@@ -680,7 +680,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         </section>}
         {tab==="Numeric Data"&&<NumericWorkspace context={null}/>}
         {tab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace key={sampleId} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
-          :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open the numeric data workspace with that context.</p></section>)}
+          :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open its workbook.</p></section>)}
         {isRelaxation(tab)&&<nav className="relaxation-views" aria-label="Stress relaxation views">{relaxationViews.map(v=>
           <button key={v.tab} className={"studio-tool"+(tab===v.tab?" active":"")} aria-current={tab===v.tab?"page":undefined} onClick={()=>openTab(v.tab)}>{v.label}</button>)}
           <span className="hint">Cross-sample and cross-material comparisons: <button className="link-button" onClick={()=>openTab("Comparison")}>open Compare</button></span></nav>}
@@ -709,7 +709,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           {sampleId?<>
             <div className="card-head"><div><h2>{samples.find(s=>s.id===sampleId)?.name??"Sample"}</h2>
               <p className="muted">{researchContext?.material?`${researchContext.material} › batch ${researchContext.batch}`:researchContext?.unassigned?"Unassigned (legacy sample) — not linked to a material or batch":""}</p></div>
-              {alpha?<button className="primary" onClick={()=>openTab("Sample Numeric Data")}>Open numeric data</button>:<button className="primary" onClick={()=>openTab("New Measurement")}>+ New measurement</button>}</div>
+              {alpha?<button className="primary" onClick={()=>openTab("Sample Numeric Data")}>Open Workbook</button>:<button className="primary" onClick={()=>openTab("New Measurement")}>+ New measurement</button>}</div>
             {!alpha&&<h3>Saved measurements</h3>}
             {tab==="Library"&&!alpha&&<MeasurementList sampleId={sampleId} experiments={experiments} refresh={listRefresh}
               onOpenMeasurement={openMeasurement} onOpenRelaxation={openRelaxation}/>}

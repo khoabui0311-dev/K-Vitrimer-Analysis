@@ -10,8 +10,9 @@ export type WbColumn = {key: string; name: string; quantity: string; unit: strin
 export type WbPlot = {x: string | null; y: string[]; y2: string[]};
 export type WbSaved = {id: string; title: string; sampleId: string; dataset_sha256: string; created_at: string};
 export type WbDataset = {key: string; title: string; columns: WbColumn[]; cells: string[][]; plot: WbPlot;
+  logX?: boolean; logY?: boolean; overlays?: string[];
   source: string; saved: WbSaved | null; dirty: boolean; rev: number};
-export type Workbook = {datasets: WbDataset[]; active: string; overlay: string[]};
+export type Workbook = {datasets: WbDataset[]; active: string};
 export type ContractColumn = {id: string; name: string; unit: string; quantity?: string};
 export type ContractDataset = {format: string; columns: ContractColumn[]; rows: number[][]; display: {x: string; y1: string; y2: string | null}};
 
@@ -52,7 +53,7 @@ export function parseClipboard(text: string): string[][] {
   while (lines.length && lines[lines.length - 1] === "") lines.pop();
   const sep = text.includes("\t") ? "\t" : text.includes(";") && !text.includes(",") ? ";" : ",";
   const rows = lines.map(l => sep === "," ? splitCsvLine(l) : l.split(sep));
-  const width = Math.max(0, ...rows.map(r => r.length));
+  const width = rows.reduce((w, row) => Math.max(w, row.length), 0);
   return rows.map(r => [...r, ...Array(width - r.length).fill("")]);
 }
 function splitCsvLine(line: string): string[] {
@@ -90,7 +91,7 @@ export const hasUnitsInNames = (grid: string[][], layout: HeaderLayout) =>
   layout.namesRow !== null && (grid[layout.namesRow] ?? []).some(h => splitNameUnit(h) !== null);
 
 export function datasetFromGrid(grid: string[][], layout: HeaderLayout, title: string, source: string): WbDataset {
-  const width = Math.max(2, ...grid.map(r => r.length));
+  const width = grid.reduce((w, row) => Math.max(w, row.length), 2);
   const pad = (r: string[] | undefined) => [...(r ?? []), ...Array(width)].slice(0, width).map(c => (c ?? "").trim());
   const names = layout.namesRow === null ? Array(width).fill("") : pad(grid[layout.namesRow]);
   const units = layout.unitsRow === null ? Array(width).fill("") : pad(grid[layout.unitsRow]);
@@ -112,7 +113,7 @@ export const setColumn = (d: WbDataset, c: number, patch: Partial<Omit<WbColumn,
   touched(d, {columns: d.columns.map((col, j) => j === c ? {...col, ...patch} : col)});
 /** Pastes a rectangular block at (r, c), growing the grid as needed (as a spreadsheet does). */
 export function pasteBlock(d: WbDataset, r: number, c: number, block: string[][]): WbDataset {
-  const width = Math.max(d.columns.length, c + Math.max(0, ...block.map(b => b.length)));
+  const width = block.reduce((w, row) => Math.max(w, c + row.length), d.columns.length);
   const columns = [...d.columns, ...Array.from({length: width - d.columns.length}, () => ({key: newKey("k"), name: "", quantity: "", unit: ""}))];
   const height = Math.max(d.cells.length, r + block.length);
   const cells = Array.from({length: height}, (_, i) => {
@@ -158,9 +159,13 @@ const plotUnit = (c: WbColumn) => c.unit.trim() || NO_UNIT;
  * otherwise the same column name. Never by position. */
 export function matchColumn(target: WbColumn, other: WbDataset): number {
   const q = target.quantity.trim().toLowerCase();
-  if (q) { const j = other.columns.findIndex(c => c.quantity.trim().toLowerCase() === q); if (j >= 0) return j; }
   const n = target.name.trim().toLowerCase();
-  return n ? other.columns.findIndex(c => c.name.trim().toLowerCase() === n) : -1;
+  const sameQuantity = other.columns.filter(c => q && c.quantity.trim().toLowerCase() === q);
+  if (sameQuantity.length === 1) return other.columns.indexOf(sameQuantity[0]);
+  // A name can disambiguate replicates, but cannot override a conflicting declared quantity.
+  const candidates = sameQuantity.length ? sameQuantity : other.columns.filter(c => !q || !c.quantity.trim());
+  const named = candidates.filter(c => n && c.name.trim().toLowerCase() === n);
+  return named.length === 1 ? other.columns.indexOf(named[0]) : -1;
 }
 export function plotDatasets(active: WbDataset, overlays: WbDataset[]): {datasets: PlotDataset[]; skipped: string[]} {
   const keys = [active.plot.x, ...active.plot.y, ...active.plot.y2].filter((k): k is string => !!k);
@@ -173,10 +178,15 @@ export function plotDatasets(active: WbDataset, overlays: WbDataset[]): {dataset
     sourceRows: active.cells.map((_, i) => i + 1), variables: variables(active, own)}];
   const skipped: string[] = [];
   for (const o of overlays) {
-    const missing = keys.filter(k => matchColumn(active.columns[own(k)], o) < 0);
-    if (missing.length) { skipped.push(`${o.title}: no column matching ${missing.map(k => "“" + columnLabel(active.columns[own(k)], own(k)) + "”").join(", ")} (matched by quantity, otherwise by name)`); continue; }
+    const matches = new Map(keys.map(k => [k, matchColumn(active.columns[own(k)], o)]));
+    const missing = keys.filter(k => matches.get(k)! < 0);
+    if (missing.length) { skipped.push(`${o.title}: no column matching ${missing.map(k => "“" + columnLabel(active.columns[own(k)], own(k)) + "”").join(", ")} unambiguously. Check names and quantities.`); continue; }
+    if (new Set(matches.values()).size !== keys.length) {
+      skipped.push(`${o.title}: multiple signals would use the same column. Give each a distinct name or quantity.`);
+      continue;
+    }
     datasets.push({id: o.key, label: o.title, mode: "lines+markers", sourceRows: o.cells.map((_, i) => i + 1),
-      variables: variables(o, k => matchColumn(active.columns[own(k)], o))});
+      variables: variables(o, k => matches.get(k)!)});
   }
   return {datasets, skipped};
 }
@@ -189,6 +199,8 @@ export function checkDataset(d: WbDataset): {blocking: Issue[]; info: Issue[]; t
   let end = d.cells.length;
   while (end > 1 && d.cells[end - 1].every(c => c.trim() === "")) end--;
   const trailingEmpty = d.cells.length - end;
+  if (d.columns.length > 32) blocking.push({kind: "name", text: "Saving supports up to 32 columns. Remove extra columns to save."});
+  if (end > 100000) blocking.push({kind: "cell", text: "Saving supports up to 100,000 rows."});
   d.columns.forEach((c, j) => {
     const label = columnLabel(c, j);
     if (!c.name.trim()) blocking.push({kind: "name", text: `Column ${columnLetter(j)} needs a name.`});
@@ -205,8 +217,7 @@ export function checkDataset(d: WbDataset): {blocking: Issue[]; info: Issue[]; t
   return {blocking, info, trailingEmpty};
 }
 /** The manual-table payload of the existing save route (cells stay text; the server applies the strict contract). */
-export function manualTable(d: WbDataset) {
-  const {trailingEmpty} = checkDataset(d);
+export function manualTable(d: WbDataset, {trailingEmpty} = checkDataset(d)) {
   const rows = d.cells.slice(0, d.cells.length - trailingEmpty);
   return {names: d.columns.map(c => c.name.trim()), units: d.columns.map(c => c.unit.trim()),
     quantities: d.columns.map(c => c.quantity.trim()), cells: rows.map(r => r.map(v => v.trim()))};
@@ -218,9 +229,9 @@ export function displayMapping(d: WbDataset): {x: string; y1: string; y2: string
   return x && y1 ? {x, y1, y2: y2 && y2 !== y1 ? y2 : null} : null;
 }
 /** Contract dataset for analysis panels, only when every cell is a number and every column has a name and unit. */
-export function contractDataset(d: WbDataset): ContractDataset | null {
-  if (checkDataset(d).blocking.length) return null;
-  const t = manualTable(d);
+export function contractDataset(d: WbDataset, check = checkDataset(d)): ContractDataset | null {
+  if (check.blocking.length) return null;
+  const t = manualTable(d, check);
   const display = displayMapping(d) ?? {x: "c1", y1: "c2", y2: null};
   return {format: "vitrifit-numeric-dataset-v1",
     columns: d.columns.map((c, j) => ({id: `c${j + 1}`, name: t.names[j], unit: t.units[j], ...(t.quantities[j] ? {quantity: t.quantities[j]} : {})})),

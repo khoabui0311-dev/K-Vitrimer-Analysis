@@ -78,6 +78,18 @@ def test_read_xlsx_sheet_choice_keeps_text_and_blanks():
         nd.read_sheet("x.raw", b"1")
 
 
+def test_empty_first_sheet_and_sparse_columns_past_limit():
+    book = Workbook()
+    book.active.title = "Empty"
+    book.create_sheet("Sparse").cell(1, nd.MAX_SHEET_COLUMNS + 2, "Signal")
+    data = io.BytesIO()
+    book.save(data)
+    result = nd.read_sheet("example.xlsx", data.getvalue())
+    assert result["cells"] == [] and result["sheets"] == ["Empty", "Sparse"]
+    with pytest.raises(ValueError, match="at most 256 columns"):
+        nd.read_sheet("example.xlsx", data.getvalue(), "Sparse")
+
+
 def test_workbook_read_route_and_save_reopen_with_quantities(client):
     r = client.post("/api/v2/numeric/workbook/read", files={"file": ("dma.xlsx", _xlsx())}, data={"sheet": "DMA"})
     assert r.status_code == 200, r.text

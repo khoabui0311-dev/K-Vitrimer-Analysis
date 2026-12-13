@@ -22,19 +22,34 @@ type SavedRecord = SavedMeta & {dataset: ContractDataset};
 
 const newRequestId = () => (crypto.randomUUID?.() ?? String(Date.now()) + Math.random().toString(16).slice(2)).replace(/[^A-Za-z0-9_-]/g, "");
 const storageKey = (context: NumericContext) => context ? `vitrifit.workbook.sample.${context.sampleId}` : "vitrifit.workbook.quick";
+// Keep oversized sheets available on tool switches even if the browser refuses session storage.
+const memoryDrafts = new Map<string, Workbook>();
 function loadWorkbook(key: string): Workbook {
+  const draft = memoryDrafts.get(key);
+  if (draft) return draft;
   try { const raw = sessionStorage.getItem(key); if (raw) { const wb = JSON.parse(raw); if (Array.isArray(wb?.datasets)) return wb; } } catch { /* start empty */ }
-  return {datasets: [], active: "", overlay: []};
+  return {datasets: [], active: ""};
+}
+function storeWorkbook(key: string, wb: Workbook) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(wb));
+    memoryDrafts.delete(key);
+  } catch {
+    memoryDrafts.set(key, wb);
+    try { sessionStorage.removeItem(key); } catch { /* storage disabled */ }
+  }
 }
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) || d.columns.some(c => c.name.trim());
+const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) || d.columns.some(c => c.name.trim() || c.unit.trim() || c.quantity.trim());
 
 export default function NumericWorkspace({context}: {context: NumericContext}) {
   const key = storageKey(context);
   const [wb, setWb] = useState<Workbook>(() => loadWorkbook(key));
+  const [memoryOnly, setMemoryOnly] = useState(() => memoryDrafts.has(key));
+  const pending = useRef<Workbook | null>(null);
   const [importing, setImporting] = useState<ImportSource | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -47,23 +62,45 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
   const [saved, setSaved] = useState<SavedMeta[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const guard = useRef(createRequestGuard()).current;
+  const listing = useRef(createRequestGuard()).current;
   const sampleId = context?.sampleId ?? targetSample;
   const sampleLabel = context?.label ?? [projects.find(p => p.id === projectId)?.name, samples.find(s => s.id === targetSample)?.name].filter(Boolean).join(" / ");
 
-  // Temporary work survives switching tools and datasets (browser-tab session storage, never the library).
-  useEffect(() => { const t = setTimeout(() => { try { sessionStorage.setItem(key, JSON.stringify(wb)); } catch { /* too large: kept in memory */ } }, 300); return () => clearTimeout(t); }, [wb, key]);
+  // Debounce large grids, but flush the latest edit before a tool or sample switch.
   useEffect(() => {
-    if (context) return;
+    pending.current = wb;
+    const timer = setTimeout(() => {
+      storeWorkbook(key, wb);
+      pending.current = null;
+      setMemoryOnly(memoryDrafts.has(key));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [wb, key]);
+  useEffect(() => {
+    const flush = () => { if (pending.current) storeWorkbook(key, pending.current); };
+    window.addEventListener("pagehide", flush);
+    return () => { flush(); window.removeEventListener("pagehide", flush); };
+  }, [key]);
+  useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (wb.datasets.some(d => hasContent(d) && (!d.saved || d.dirty))) { e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
-  }, [wb, context]);
+  }, [wb]);
   useEffect(() => { if (!context) api<Item[]>("/projects").then(setProjects).catch(e => setError(errorMessage(e))); }, [context]);
   useEffect(() => {
     setSamples([]); setTargetSample("");
-    if (!context && projectId) api<Item[]>(`/projects/${projectId}/samples`).then(setSamples).catch(e => setError(errorMessage(e)));
+    let current = true;
+    if (!context && projectId) api<Item[]>(`/projects/${projectId}/samples`)
+      .then(items => { if (current) setSamples(items); }).catch(e => { if (current) setError(errorMessage(e)); });
+    return () => { current = false; };
   }, [projectId, context]);
-  const refreshSaved = (id = sampleId) => id ? api<SavedMeta[]>(`/v2/numeric/samples/${id}/datasets`).then(setSaved) : Promise.resolve(setSaved([]));
-  useEffect(() => { refreshSaved().catch(e => setError(errorMessage(e))); }, [sampleId]);
+  useEffect(() => {
+    setSaved([]);
+    if (!sampleId) return;
+    const current = listing.begin();
+    api<SavedMeta[]>(`/v2/numeric/samples/${sampleId}/datasets`)
+      .then(items => { if (current()) setSaved(items); }).catch(e => { if (current()) setError(errorMessage(e)); });
+    return () => listing.invalidate();
+  }, [sampleId, listing]);
 
   const active = wb.datasets.find(d => d.key === wb.active) ?? wb.datasets[0] ?? null;
   const update = (d: WbDataset) => setWb(w => ({...w, datasets: w.datasets.map(x => x.key === d.key ? d : x)}));
@@ -73,7 +110,8 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
   function closeDataset(d: WbDataset) {
     if (hasContent(d) && (!d.saved || d.dirty) && !window.confirm(`Close “${d.title}”? Its unsaved data will be discarded.`)) return;
     setWb(w => { const datasets = w.datasets.filter(x => x.key !== d.key);
-      return {datasets, active: w.active === d.key ? datasets[0]?.key ?? "" : w.active, overlay: w.overlay.filter(k => k !== d.key)}; });
+      return {datasets: datasets.map(x => x.overlays?.includes(d.key) ? {...x, overlays: x.overlays.filter(k => k !== d.key)} : x),
+        active: w.active === d.key ? datasets[0]?.key ?? "" : w.active}; });
   }
   async function run(task: (isCurrent: () => boolean) => Promise<void>) {
     const isCurrent = guard.begin();
@@ -87,7 +125,7 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
       const form = new FormData(); form.append("file", file); if (sheet) form.append("sheet", sheet);
       const r = await api<{sheets: string[]; sheet: string | null; cells: string[][]; notes: string[]}>("/v2/numeric/workbook/read", "POST", form);
       if (!isCurrent()) return;
-      if (!r.cells.length) throw new Error(`${sheet ? `Sheet “${sheet}”` : "The file"} contains no cells.`);
+      if (!r.cells.length && r.sheets.length < 2) throw new Error("The file contains no cells.");
       setImporting({grid: r.cells, title: file.name.replace(/\.[^.]+$/, "") + (r.sheets.length > 1 && r.sheet ? ` · ${r.sheet}` : ""),
         source: file.name + (r.sheet ? ` · ${r.sheet}` : ""), file, sheets: r.sheets, sheet: r.sheet, notes: r.notes, replace});
     });
@@ -105,8 +143,8 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
     return run(async isCurrent => {
       const rec = await api<SavedRecord>(`/v2/numeric/samples/${target.sampleId}/datasets`, "POST",
         {kind: "manual", manual: manualTable(d), display, request_id: newRequestId(), title: d.title.trim() || "Untitled dataset"});
-      await refreshSaved(target.sampleId);
       if (!isCurrent()) return;
+      setSaved(items => [...items.filter(x => x.id !== rec.id), rec]);
       setWb(w => ({...w, datasets: w.datasets.map(x => x.key === d.key && x.rev === d.rev
         ? {...x, title: rec.title, dirty: false, saved: {id: rec.id, title: rec.title, sampleId: target.sampleId, dataset_sha256: rec.dataset_sha256, created_at: rec.created_at}} : x)}));
       setNotice(`Saved “${rec.title}” to ${target.label || "the research library"}${check.trailingEmpty ? ` (${check.trailingEmpty} empty row${check.trailingEmpty > 1 ? "s" : ""} at the end not included)` : ""}. A saved dataset is never changed; later edits are saved as a new dataset.`);
@@ -130,53 +168,56 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
   }
 
   // ---------------------------------------------------------------- plot
-  const overlays = wb.datasets.filter(d => active && d.key !== active.key && wb.overlay.includes(d.key));
-  const plotReady = !!active && !!active.plot.x && active.plot.y.length + active.plot.y2.length > 0;
+  const overlays = wb.datasets.filter(d => active?.overlays?.includes(d.key));
+  const plotReady = !!active && !!active.plot.x && active.plot.y.length > 0;
   const overlayKey = overlays.map(o => `${o.key}:${o.rev}:${o.title}:${JSON.stringify(o.columns)}`).join("|");
   const built = useMemo(() => active && plotReady ? plotDatasets(active, overlays) : {datasets: [], skipped: []},
     [active, plotReady, overlayKey]);
-  const defaults = useMemo(() => active && plotReady ? initialPlotSettings(active.plot.x!, active.plot.y, active.plot.y2) : initialPlotSettings("", []),
-    [active?.key, JSON.stringify(active?.plot)]);
-  const plot = usePlotProperties(built.datasets, defaults, (active?.key ?? "none") + JSON.stringify(active?.plot) + overlays.map(o => o.key).join(","));
-  const check = active ? checkDataset(active) : null;
-  const contract = active ? contractDataset(active) : null;
+  const defaults = active && plotReady ? initialPlotSettings(active.plot.x!, active.plot.y, active.plot.y2, active.logY) : initialPlotSettings("", []);
+  if (active?.logX) defaults.x.scale = "log";
+  const plot = usePlotProperties(built.datasets, defaults, (active?.key ?? "none") + JSON.stringify(active?.plot), applied => {
+    if (active) update({...active, logX: applied.x.scale === "log", logY: applied.y1.scale === "log"});
+  });
+  const check = useMemo(() => active ? checkDataset(active) : null, [active?.cells, active?.columns]);
+  const contract = useMemo(() => active && check ? contractDataset(active, check) : null, [check, active?.plot]);
   const status = !active ? "" : active.saved ? (active.dirty ? "Edited since saved · save as a new dataset" : "Saved in research library") : context ? "Not saved yet" : "Temporary · not saved";
 
   const empty = !wb.datasets.length;
   return <section className="card numeric-workspace workbook" aria-label="Workbook" data-context={context ? "research" : "quick"}>
     <div className="wb-toolbar" role="toolbar" aria-label="Workbook actions">
-      <button className="subtle" onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>
-      <button className="subtle" onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}>Paste data…</button>
-      <button className="subtle" onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>
+      <button className="subtle" disabled={busy || !!importing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>
+      <button className="subtle" disabled={busy || !!importing} onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}>Paste data…</button>
+      <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>
       <input ref={fileInput} type="file" hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f); }}/>
       <button className={"subtle" + (showLibrary ? " active" : "")} aria-expanded={showLibrary} onClick={() => setShowLibrary(v => !v)}>Library</button>
-      <span className="wb-context">{context ? <>Research · <strong>{context.label}</strong></> : <>Quick Analysis · temporary until saved</>}</span>
+      <span className="wb-context">{context ? <>Research · <strong>{context.label}</strong></> : sampleId ? <>Save to <strong>{sampleLabel}</strong></> : "Quick Analysis · temporary until saved"}</span>
     </div>
     {error && <div className="error" role="alert">{error}<button aria-label="Dismiss" onClick={() => setError("")}>×</button></div>}
     {notice && <p className="success" role="status">{notice}</p>}
     {busy && <p className="loading">Working…</p>}
+    {memoryOnly && <p className="warning" role="alert">Browser storage is full or unavailable. Save your data before refreshing or closing this tab.</p>}
 
     {showLibrary && <div className="wb-library" aria-label="Research library">
       {!context && <div className="controls">
-        <label className="field">Project<select aria-label="Library project" value={projectId} onChange={e => setProjectId(e.target.value)}>
+        <label className="field">Project<select aria-label="Library project" value={projectId} disabled={busy} onChange={e => setProjectId(e.target.value)}>
           <option value="">Choose project</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-        <label className="field">Sample<select aria-label="Library sample" value={targetSample} disabled={!projectId} onChange={e => setTargetSample(e.target.value)}>
+        <label className="field">Sample<select aria-label="Library sample" value={targetSample} disabled={busy || !projectId} onChange={e => setTargetSample(e.target.value)}>
           <option value="">Choose sample</option>{samples.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
         <p className="hint">Saving needs a project and a sample. Create them in Research Workspace → Data Explorer.</p>
       </div>}
       {sampleId ? <>
         <h3>Saved datasets in {sampleLabel || "this sample"}</h3>
-        {saved.length ? <ul className="wb-saved">{saved.map(s => <li key={s.id}><button className="link-button" onClick={() => reopen(s.id)}>{s.title}</button>
+        {saved.length ? <ul className="wb-saved">{saved.map(s => <li key={s.id}><button className="link-button" disabled={busy || !!importing} onClick={() => reopen(s.id)}>{s.title}</button>
           <small> · {new Date(s.created_at).toLocaleString()}</small></li>)}</ul> : <p className="muted">No saved datasets yet.</p>}
       </> : null}
     </div>}
 
-    {importing && <WorkbookImport source={importing} onCancel={() => setImporting(null)}
+    {importing && <WorkbookImport source={importing} busy={busy} onCancel={() => { guard.invalidate(); setBusy(false); setImporting(null); setError(""); }}
       onSheet={sheet => importing.file && openFile(importing.file, sheet, importing.replace)}
       onCreate={(grid, layout, title) => { add(datasetFromGrid(grid, layout, title, importing.source), importing.replace); setImporting(null); setNotice(""); }}/>}
 
-    {empty && !importing && <div className="wb-start">
+    {empty && !importing && !busy && <div className="wb-start">
       <h2>Start a workbook</h2>
       <p className="muted">Bring in numeric data, then plot it straight away. Each column has a name, a physical quantity and a unit that you define; nothing is guessed.</p>
       <div className="studio-techniques">
@@ -187,29 +228,28 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
       </div>
     </div>}
 
-    {!empty && <nav className="wb-tabs" aria-label="Datasets" role="tablist">
+    {!empty && !importing && <nav className="wb-tabs" aria-label="Datasets" role="tablist">
       {wb.datasets.map(d => <span key={d.key} className={"wb-tab" + (active?.key === d.key ? " active" : "")}>
         <button role="tab" aria-selected={active?.key === d.key} onClick={() => setWb(w => ({...w, active: d.key}))}>
           {d.title || "Untitled"}{(!d.saved || d.dirty) && hasContent(d) ? <span className="wb-dot" title="Not saved">•</span> : null}</button>
-        <button className="wb-close" aria-label={`Close ${d.title}`} onClick={() => closeDataset(d)}>×</button></span>)}
+        <button className="wb-close" disabled={busy} aria-label={`Close ${d.title}`} onClick={() => closeDataset(d)}>×</button></span>)}
     </nav>}
 
-    {active && <>
+    {active && !importing && <>
       <div className="wb-head">
         <label className="field wb-title">Dataset name<input aria-label="Dataset name" value={active.title} maxLength={200}
-          onChange={e => update({...active, title: e.target.value, dirty: active.saved ? true : active.dirty})}/></label>
+          onChange={e => update({...active, title: e.target.value, rev: active.rev + 1, dirty: true})}/></label>
         <span className="wb-meta">{active.cells.length} rows × {active.columns.length} columns · {active.source}<br/><span className={active.saved && !active.dirty ? "ok-text" : "warn-text"}>{status}</span></span>
         <div className="wb-actions">
           <button className="primary" disabled={busy || (!!active.saved && !active.dirty)} onClick={() => save(active)}
             title={sampleId ? `Save into ${sampleLabel}` : "Choose a project and sample first"}>{active.saved && !active.dirty ? "Saved" : "Save to library"}</button>
-          <button className="subtle" disabled={busy} onClick={() => exportCsv(active)}>Export CSV</button>
+          <button className="subtle" disabled={busy} title="CSV template v1 includes names, units and values. Save to the library to keep physical quantities." onClick={() => exportCsv(active)}>Export CSV</button>
         </div>
       </div>
-      {!context && !sampleId && (!active.saved || active.dirty) && <p className="hint">To save, open <button className="link-button" onClick={() => setShowLibrary(true)}>Library</button> and choose a project and sample.</p>}
 
       <div className="wb-body">
         <div className="wb-data">
-          <WorkbookGrid dataset={active} onChange={update} onPasteIntoEmpty={grid => pasteIntoEmpty(active, grid)}/>
+          <WorkbookGrid key={active.key} dataset={active} onChange={update} onPasteIntoEmpty={grid => pasteIntoEmpty(active, grid)}/>
           {check && <div className="wb-checks" aria-label="Dataset check">
             {check.info.length > 0 && <p className="hint">Physical quantity not defined for {check.info.map(i => "“" + i.text + "”").join(", ")}. Plotting works without it; define it before scientific analysis.</p>}
             {check.blocking.length > 0 && <ul className="wb-issues">{check.blocking.map(i => <li key={i.text}>{i.text}</li>)}</ul>}
@@ -228,9 +268,9 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
           </div>
           {wb.datasets.length > 1 && <details className="wb-overlay"><summary>Overlay other datasets ({overlays.length})</summary>
             {wb.datasets.filter(d => d.key !== active.key).map(d => <label key={d.key} className="axis-trace">
-              <input type="checkbox" aria-label={`Overlay ${d.title}`} checked={wb.overlay.includes(d.key)}
-                onChange={e => setWb(w => ({...w, overlay: e.target.checked ? [...w.overlay, d.key] : w.overlay.filter(k => k !== d.key)}))}/>{d.title}</label>)}
-            <p className="hint">Columns are matched by their physical quantity, otherwise by name. Units of the same kind (e.g. MPa and GPa) are converted for display only.</p>
+              <input type="checkbox" aria-label={`Overlay ${d.title}`} checked={!!active.overlays?.includes(d.key)}
+                onChange={e => update({...active, overlays: e.target.checked ? [...(active.overlays ?? []), d.key] : active.overlays?.filter(k => k !== d.key)})}/>{d.title}</label>)}
+            <p className="hint">Match by quantity, then name. Compatible units convert for display only.</p>
           </details>}
           {built.skipped.map(s => <p className="warning" key={s}>Not overlaid · {s}</p>)}
           {plotReady ? <>
@@ -238,10 +278,11 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
               <input type="checkbox" aria-label={`Log ${k === "x" ? "X" : "Y"}`} checked={plot.applied[k].scale === "log"}
                 onChange={e => plot.apply({...plot.draft, [k]: {...plot.draft[k], scale: e.target.checked ? "log" : "linear", rangeMode: "auto", min: "", max: ""}})}/>
               Log {k === "x" ? "X" : "Y"}</label>)}</div>
-            <ScientificPlot controller={plot} filename={(active.title || "dataset").replace(/[^\w.-]+/g, "_")}/>
-            <AxisProperties controller={plot} datasets={built.datasets} collapsed/>
-          </> : <p className="muted wb-plot-empty">Choose an X column and at least one Y column to plot.</p>}
-          <p className="hint">Hover over the plot to read values and their source row. Right axis, log scales, ranges and units: Axis Properties. SVG: camera button.</p>
+            {plot.view.errors.length ? <div className="warning" role="alert">{plot.view.errors.join(" ")} Check the column units or assign a different quantity to Y right.</div>
+              : <ScientificPlot controller={plot} filename={(active.title || "dataset").replace(/[^\w.-]+/g, "_")}/>}
+            <AxisProperties controller={plot} datasets={built.datasets} collapsed fixedVariables/>
+          </> : <p className="muted wb-plot-empty">Choose an X column and at least one left Y column. Assign additional signals to Y right in the table.</p>}
+          <p className="hint">Hover for values and source rows. Use the camera icon to download SVG.</p>
         </div>
       </div>
 

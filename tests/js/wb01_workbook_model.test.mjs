@@ -85,6 +85,19 @@ test("overlay matches by explicit quantity, then by name, and converts compatibl
   assert.deepEqual(view.data[1].y, [1, 2]);          // 0.001 GPa shown as 1 MPa (display only)
 });
 
+test("overlays cannot silently match conflicting quantities or ambiguous replicates", () => {
+  const grid = wb.parseClipboard(PASTE);
+  const raw = wb.datasetFromGrid(grid, wb.suggestLayout(grid), "A", "paste");
+  const a = wb.setColumn(raw, 1, {quantity:"Relaxation modulus"});
+  const b = wb.setColumn({...raw, title:"B"}, 1, {quantity:"Storage modulus"});
+  assert.equal(wb.matchColumn(a.columns[1], b), -1);
+  assert.equal(wb.plotDatasets(a, [b]).datasets.length, 1);
+  const replicated = wb.setColumn(wb.insertColumn(a, 2), 2, {quantity:"Relaxation modulus", name:"Repeat"});
+  assert.equal(wb.matchColumn(a.columns[1], replicated), 1);
+  assert.equal(wb.matchColumn({...a.columns[1], name:"Unknown"}, replicated), -1);
+  assert.equal(wb.plotDatasets(wb.setRole(replicated, replicated.columns[2].key, "y"), [a]).datasets.length, 1);
+});
+
 test("library payload and round trip through a saved record keep names, quantities and units", () => {
   let d = wb.datasetFromGrid(wb.parseClipboard(PASTE), wb.suggestLayout(wb.parseClipboard(PASTE)), "SR", "p");
   d = wb.setColumn(d, 0, {quantity: "Time"});

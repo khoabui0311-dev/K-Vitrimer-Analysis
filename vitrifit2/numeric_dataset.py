@@ -465,13 +465,17 @@ def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
         except Exception:
             raise ValueError("This .xlsx file could not be opened. Re-save it from Excel as .xlsx or CSV.") from None
         try:
-            names = list(book.sheetnames)
+            names = [ws.title for ws in book.worksheets]
+            if not names:
+                raise ValueError("This workbook has no data sheets")
             chosen = sheet or names[0]
             if chosen not in names:
                 raise ValueError(f"The workbook has no sheet named '{chosen}'")
             grid = []
             for row in book[chosen].iter_rows(values_only=True):
-                grid.append([_cell_text(v) for v in row[:MAX_SHEET_COLUMNS + 1]])
+                if any(v is not None and str(v).strip() for v in row[MAX_SHEET_COLUMNS:]):
+                    raise ValueError(f"The workbook reads at most {MAX_SHEET_COLUMNS} columns")
+                grid.append([_cell_text(v) for v in row[:MAX_SHEET_COLUMNS]])
                 if len(grid) > MAX_ROWS + 20:
                     break
         finally:

@@ -14,7 +14,7 @@ export default function WorkbookGrid({dataset: d, onChange, onPasteIntoEmpty}: {
   const windowed = d.cells.length > WINDOW_FROM;
   const first = windowed ? Math.max(0, Math.floor(top / ROW_H) - OVERSCAN) : 0;
   const last = windowed ? Math.min(d.cells.length, Math.ceil((top + VIEW_H) / ROW_H) + OVERSCAN) : d.cells.length;
-  const isEmpty = d.cells.every(r => r.every(c => !c.trim())) && d.columns.every(c => !c.name.trim() && !c.unit.trim());
+  const isEmpty = d.cells.every(r => r.every(c => !c.trim())) && d.columns.every(c => !c.name.trim() && !c.unit.trim() && !c.quantity.trim());
   const r = Math.min(sel.r, d.cells.length - 1), c = Math.min(sel.c, d.columns.length - 1);
 
   function focus(row: number, col: number) {
@@ -37,7 +37,7 @@ export default function WorkbookGrid({dataset: d, onChange, onPasteIntoEmpty}: {
     if (!/[\t\n]/.test(text.replace(/\r?\n$/, ""))) return;          // one value: the normal input paste
     e.preventDefault();
     const block = parseClipboard(text);
-    if (isEmpty) onPasteIntoEmpty(block);                              // a whole table: confirm its header rows first
+    if (isEmpty && row === 0 && col === 0) onPasteIntoEmpty(block);   // a whole table: confirm its header rows first
     else onChange(pasteBlock(d, row, col, block));
   }
   const head = (label: string, render: (j: number) => React.ReactNode, cls = "") =>
@@ -55,13 +55,13 @@ export default function WorkbookGrid({dataset: d, onChange, onPasteIntoEmpty}: {
     </div>
     <datalist id="wb-quantities">{QUANTITY_SUGGESTIONS.map(q => <option key={q} value={q}/>)}</datalist>
     <datalist id="wb-units">{UNIT_SUGGESTIONS.map(u => <option key={u} value={u}/>)}</datalist>
-    <div className="wb-grid-scroll" ref={box} style={{maxHeight: VIEW_H + 170}} onScroll={e => windowed && setTop(Math.max(0, e.currentTarget.scrollTop - 170))}>
-      <table className="data-table wb-table" aria-label={`Data table ${d.title}`}>
+    <div className="wb-grid-scroll" ref={box} onScroll={e => windowed && setTop(Math.max(0, e.currentTarget.scrollTop - 170))}>
+      <table className="data-table wb-table" style={{minWidth: 78 + 132 * d.columns.length}} aria-label={`Data table ${d.title}`}>
         <thead>
           <tr className="wb-letters"><th></th>{d.columns.map((col, j) => <th key={col.key} className={j === c ? "sel" : ""}>{columnLetter(j)}</th>)}</tr>
           {head("Plot", j => { const key = d.columns[j].key, role = roleOf(d, key);
             return <select className={"wb-role role-" + (role || "none")} aria-label={`Plot role column ${columnLetter(j)}`} value={role}
-              onChange={e => onChange(setRole(d, key, e.target.value as Role))}>
+              onFocus={() => setSel({r, c: j})} onChange={e => onChange(setRole(d, key, e.target.value as Role))}>
               <option value="">—</option><option value="x">X</option><option value="y">Y</option><option value="y2">Y right</option></select>; })}
           {head("Name", j => <input size={8} aria-label={`Name column ${columnLetter(j)}`} value={d.columns[j].name} placeholder={`Column ${columnLetter(j)}`}
             onFocus={() => setSel({r, c: j})} onChange={e => onChange(setColumn(d, j, {name: e.target.value}))}/>)}
@@ -83,6 +83,6 @@ export default function WorkbookGrid({dataset: d, onChange, onPasteIntoEmpty}: {
         </tbody>
       </table>
     </div>
-    <p className="hint">Type or paste values (a block copied from Excel or Origin fills from the selected cell). Enter moves down. Red cells are not numbers and appear as gaps in the plot.</p>
+    <p className="hint">Paste at the selected cell. Enter moves down. Red cells appear as gaps.</p>
   </div>;
 }
