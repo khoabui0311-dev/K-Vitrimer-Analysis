@@ -3,7 +3,7 @@ import {type HeaderLayout, cellState, columnLetter, hasUnitsInNames, parseClipbo
 
 /** WB-01: one confirmation step between pasted or opened cells and a workbook dataset. The researcher sees which
  * rows become names, units and data; every choice is prefilled from the layout only and can be changed. */
-export type ImportSource = {grid: string[][]; title: string; source: string; file?: File; sheets: string[]; sheet: string | null;
+export type ImportSource = {grid: string[][]; title: string; source: string; file?: File; sha256?: string; sheets: string[]; sheet: string | null;
   notes: string[]; replace?: string};
 
 const rowOptions = (n: number) => Array.from({length: Math.min(n, 10)}, (_, i) => i);

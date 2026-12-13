@@ -1,8 +1,7 @@
 """CHP-ASSEMBLY-02 (M2): stress-relaxation fit through the shared numeric workspace.
 
-The user maps two columns of a generic numeric dataset explicitly: elapsed time (unit exactly "s") and absolute
-relaxation modulus (unit exactly "MPa"), states the test temperature in °C and the inclusive time window to fit.
-Nothing is inferred from column names, converted, normalized at the source or fabricated.
+Explicitly selected observations are converted to seconds, absolute MPa and °C for the existing engine.
+The source dataset, original file, selected workbook rows and conversion factors stay pinned to the run.
 
 * Quick (unsaved): the checked dataset is re-validated and fitted by the existing engine (science.fit_selected:
   CurveAnalyzer.fit_retained via SelectionProcessor). Nothing is written.
@@ -34,48 +33,87 @@ MAPPING_KEYS = {"time", "modulus", "temperature_c", "start_s", "end_s", "model",
 
 
 def check_mapping(mapping, dataset):
-    """Explicit scientific mapping, separate from the display mapping. Returns (mapping, t, g, mask)."""
-    if not isinstance(mapping, dict) or set(mapping) != MAPPING_KEYS:
-        raise ValueError("A relaxation mapping needs exactly: " + ", ".join(sorted(MAPPING_KEYS)))
-    cols = {c["id"]: c for c in dataset["columns"]}
+    """Select workbook rows in source order. The existing engine receives seconds, MPa and °C."""
+    if not isinstance(mapping, dict) or set(mapping) - MAPPING_KEYS - {
+            "temperature", "temperature_unit", "first_row", "last_row"
+    } or not MAPPING_KEYS - {"temperature_c"} <= mapping.keys():
+        raise ValueError("Invalid relaxation mapping")
+    columns = {c["id"]: c for c in dataset["columns"]}
     time_id, mod_id = mapping["time"], mapping["modulus"]
-    if time_id not in cols or mod_id not in cols:
+    if time_id not in columns or mod_id not in columns:
         raise ValueError("The relaxation mapping names an unknown column")
     if time_id == mod_id:
         raise ValueError("Time and modulus must be different columns")
-    if cols[time_id]["unit"] != TIME_UNIT:
-        raise ValueError(f"The time column must be elapsed time in '{TIME_UNIT}' (column '{cols[time_id]['name']}' is "
-                         f"'{cols[time_id]['unit']}'); no unit conversion is applied")
-    if cols[mod_id]["unit"] != MODULUS_UNIT:
-        raise ValueError(f"The modulus column must be absolute relaxation modulus in '{MODULUS_UNIT}' (column "
-                         f"'{cols[mod_id]['name']}' is '{cols[mod_id]['unit']}'); no conversion or normalization is "
-                         "applied")
-    values = {}
-    for key in ("temperature_c", "start_s", "end_s"):
-        v = mapping[key]
-        if type(v) not in (int, float) or not math.isfinite(v):
-            raise ValueError(f"{key} must be a finite number")
-        values[key] = float(v)
-    if values["temperature_c"] <= -273.15:
+    legacy = "workbook" not in dataset and set(mapping) == MAPPING_KEYS
+    time = nd.scientific_column(columns[time_id], "Time", legacy=legacy)
+    modulus = nd.scientific_column(columns[mod_id], "Relaxation modulus", legacy=legacy)
+    if "temperature_c" in mapping:
+        if "temperature" in mapping or "temperature_unit" in mapping:
+            raise ValueError("Conflicting temperature declarations. Supply one temperature and unit.")
+        temp, unit = mapping["temperature_c"], "°C"
+    else:
+        temp, unit = mapping.get("temperature"), mapping.get("temperature_unit")
+        if temp is None or unit is None:
+            raise ValueError("Supply the experimental temperature and its unit (°C or K)")
+    temperature = {"value": temp, **nd.conversion("Temperature", unit)}
+    temp_c = nd.convert_value(temp, temperature, "Temperature")
+    if temp_c <= -273.15:
         raise ValueError("Temperature (°C) must be above absolute zero")
-    if values["start_s"] > values["end_s"]:
+    start, end = mapping["start_s"], mapping["end_s"]
+    if any(type(x) not in (int, float) or not math.isfinite(x) for x in (start, end)):
+        raise ValueError("The time interval needs two finite limits in seconds")
+    if start > end:
         raise ValueError("The fit window start must not be after its end")
     if mapping["model"] not in MODELS:
         raise ValueError("This model is not available here; available: " + ", ".join(MODELS))
     if mapping["plateau_mode"] not in PLATEAU_MODES:
         raise ValueError("Only plateau mode Zero is available here")
-    ti, gi = list(cols).index(time_id), list(cols).index(mod_id)
-    t = np.array([r[ti] for r in dataset["rows"]], dtype=float)
-    g = np.array([r[gi] for r in dataset["rows"]], dtype=float)
-    if np.any(t < 0):
-        raise ValueError("The time column has negative values; it must be canonical elapsed seconds")
-    # Same inclusive keep-window semantics as store.apply_region (row order is never changed).
-    mask = (t >= values["start_s"]) & (t <= values["end_s"])
+
+    rows = dataset["rows"]
+    first, last = mapping.get("first_row", 1), mapping.get("last_row", len(rows))
+    if type(first) is not int or type(last) is not int or not 1 <= first <= last <= len(rows):
+        raise ValueError(f"Choose an inclusive row range between 1 and {len(rows)}")
+    ti, gi = list(columns).index(time_id), list(columns).index(mod_id)
+    clean = {"time": time_id, "modulus": mod_id, "temperature_c": temp_c, "start_s": float(start),
+             "end_s": float(end), "model": mapping["model"], "plateau_mode": mapping["plateau_mode"]}
+    # Preserve the old full-curve + region representation and request hashes for strict v1 inputs.
+    if legacy and time["from"] == TIME_UNIT and modulus["from"] == MODULUS_UNIT:
+        t = np.array([r[ti] for r in rows], dtype=float)
+        g = np.array([r[gi] for r in rows], dtype=float)
+        if np.any(t < 0):
+            raise ValueError("The time column has negative values; it must be canonical elapsed seconds")
+        mask = (t >= start) & (t <= end)
+    else:
+        # The store requires finite pairs. Project only the explicit selection, retaining original
+        # row IDs and the entire immutable dataset. A missing time cannot be classified as outside.
+        selected, times, moduli = [], [], []
+        source_start, source_end = start / time["factor"], end / time["factor"]
+        for i in range(first, last + 1):
+            row = rows[i - 1]
+            seconds = nd.convert_value(row[ti], time, f"Row {i}, time")
+            # Exact bounds in source units remain inclusive despite a round-trip such as
+            # (31 / 60) * 60 == 31.000000000000004. Never widen the interval by a tolerance.
+            if seconds < start and row[ti] == source_start:
+                seconds = float(start)
+            if seconds > end and row[ti] == source_end:
+                seconds = float(end)
+            if start <= seconds <= end:
+                mpa = nd.convert_value(row[gi], modulus, f"Row {i}, relaxation modulus")
+                selected.append(i)
+                times.append(seconds)
+                moduli.append(mpa)
+        t, g = np.asarray(times), np.asarray(moduli)
+        mask = np.ones(len(selected), dtype=bool)
+        clean.update(first_row=first, last_row=last, source_rows=selected,
+                     conversions={"time": time, "modulus": modulus, "temperature": temperature})
     if int(mask.sum()) < 2:
         raise ValueError("The fit window keeps fewer than two rows")
-    clean = {"time": time_id, "modulus": mod_id, **values, "model": mapping["model"],
-             "plateau_mode": mapping["plateau_mode"]}
     return clean, t, g, mask
+
+
+def _selection(mapping, mask):
+    rows = mapping.get("source_rows") or [int(i) + 1 for i in np.flatnonzero(mask)]
+    return {"rows": rows, "count": len(rows), "start_s": mapping["start_s"], "end_s": mapping["end_s"]}
 
 
 def _fit(dataset, mapping):
@@ -87,8 +125,7 @@ def _fit(dataset, mapping):
 
 def _summary(dataset, clean, mask, definition, result, config):
     return {"mapping": clean, "tau_definition": definition, "results": result, "config": config,
-            "selection": {"rows": [int(i) + 1 for i in np.flatnonzero(mask)], "count": int(mask.sum()),
-                          "start_s": clean["start_s"], "end_s": clean["end_s"]}}
+            "selection": _selection(clean, mask)}
 
 
 def preview(dataset, mapping):
@@ -171,7 +208,8 @@ def save_fit(store, dataset_id, *, request_id, mapping):
         return get_fit(store, runs[0])
     cols = {c["id"]: c for c in rec["dataset"]["columns"]}
     meta = {"origin": ORIGIN, "dataset_id": dataset_id, "dataset_sha256": rec["dataset_sha256"],
-            "source_sha256": rec["source_sha256"], "source_kind": rec["input_kind"],
+            "source_sha256": rec["source_sha256"],
+            "source_kind": "workbook" if "workbook" in rec["dataset"] else rec["input_kind"],
             "mapping": clean, "columns": {"time": cols[clean["time"]], "modulus": cols[clean["modulus"]]},
             "payload_sha256": payload, "dataset_title": rec["title"]}
     name = rec["source_name"] or f"numeric_{dataset_id[:8]}.{'json' if rec['input_kind'] == 'manual' else 'txt'}"
@@ -203,7 +241,9 @@ def get_fit(store, run_id):
             r == run_id for _, _, r, _ in _linked_runs(store, meta.get("dataset_id"))):
         raise KeyError(f"analysis_runs: {run_id} is not a saved numeric-dataset relaxation fit")
     rec = nd.get_dataset(store, meta["dataset_id"])
-    if rec["dataset_sha256"] != meta["dataset_sha256"] or rec["source_sha256"] != exp["file_sha256"]:
+    if (rec["dataset_sha256"] != meta["dataset_sha256"] or rec["source_sha256"] != exp["file_sha256"]
+            or rec["source_sha256"] != meta["source_sha256"]
+            or _payload(rec["id"], rec, meta["mapping"]) != meta["payload_sha256"]):
         raise IOError("The saved fit no longer matches its pinned dataset")
     revision = store.get_curve_revision(run["curve_id"], run["revision_id"])
     mask = revision["mask"]
@@ -213,8 +253,7 @@ def get_fit(store, run_id):
             "time_s": revision["time_s"], "modulus_mpa": revision["modulus_mpa"], "mask": mask,
             "mapping": meta["mapping"], "tau_definition": run["tau_definition"], "results": run["results"],
             "config": run["config"],
-            "selection": {"rows": [i + 1 for i, k in enumerate(mask) if k], "count": sum(mask),
-                          "start_s": meta["mapping"]["start_s"], "end_s": meta["mapping"]["end_s"]}}
+            "selection": _selection(meta["mapping"], mask)}
 
 
 def list_fits(store, dataset_id):
@@ -228,7 +267,7 @@ def list_fits(store, dataset_id):
 
 
 def fit_csv(fit) -> str:
-    """Pinned result as CSV: method/result header, then every source row with its selection and fitted value."""
+    """Pinned result as CSV: method/result header, then curve points with their workbook row IDs."""
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
     r, m = fit["results"], fit["mapping"]
@@ -241,10 +280,17 @@ def fit_csv(fit) -> str:
                  ("engine", fit["config"]["scientific_engine"]), ("run_id", fit.get("run_id", "unsaved")),
                  ("revision_id", r.get("revision_id", "unsaved")), ("dataset_sha256", fit.get("dataset_sha256", "unsaved"))):
         w.writerow([f"# {k}", "" if v is None else v])
+    for role, rule in m.get("conversions", {}).items():
+        w.writerow([f"# {role}", rule.get("id", rule.get("value")), rule["quantity"], rule["from"], rule["to"],
+                    rule["factor"], rule["offset"]])
+    if "source_rows" in m:
+        w.writerow(["# dataset_id", fit.get("dataset_id", "unsaved")])
+        w.writerow(["# source_sha256", fit.get("source_sha256", "unsaved")])
+        w.writerow(["# workbook_row_bounds", m["first_row"], m["last_row"]])
     fitted = dict(zip(r["fit_time_s"], r["fit_normalized_prediction"]))
     w.writerow(["row", "time_s", "modulus_mpa", "selected", "fit_modulus_mpa"])
     for i, (t, g, k) in enumerate(zip(fit["time_s"], fit["modulus_mpa"], fit["mask"]), start=1):
         p = fitted.get(t) if k else None
-        w.writerow([i, repr(float(t)), repr(float(g)), int(bool(k)),
+        w.writerow([m["source_rows"][i-1] if "source_rows" in m else i, repr(float(t)), repr(float(g)), int(bool(k)),
                     "" if p is None else repr(float(p) * r["reference_modulus_mpa"])])
     return out.getvalue()

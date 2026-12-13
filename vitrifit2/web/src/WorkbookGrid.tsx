@@ -76,7 +76,7 @@ export default function WorkbookGrid({dataset: d, onChange, onPasteIntoEmpty}: {
             return <tr key={i} className={i === r ? "sel" : ""}><th scope="row">{i + 1}</th>{row.map((v, j) => {
               const state = cellState(v);
               return <td key={j} className={state === "invalid" ? "invalid" : ""}><input size={8} data-cell={`${i}:${j}`} aria-label={`Row ${i + 1} column ${columnLetter(j)}`}
-                inputMode="decimal" value={v} title={state === "invalid" ? "Not a number: shown as a gap in the plot" : undefined}
+                inputMode="decimal" value={v} title={state === "invalid" ? "Nonnumeric cell shown as a gap in the plot" : undefined}
                 onFocus={() => setSel({r: i, c: j})} onKeyDown={e => keys(e, i, j)} onPaste={e => paste(e, i, j)}
                 onChange={e => onChange(setCell(d, i, j, e.target.value))}/></td>; })}</tr>; })}
           {last < d.cells.length && <tr style={{height: (d.cells.length - last) * ROW_H}} aria-hidden="true"><td colSpan={d.columns.length + 1}/></tr>}

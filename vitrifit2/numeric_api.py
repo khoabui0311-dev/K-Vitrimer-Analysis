@@ -5,6 +5,9 @@ project/sample. Both entrances use the same parser, contract and frontend worksp
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -48,6 +51,16 @@ class TextInput(BaseModel):
 class SaveInput(TextInput):
     request_id: str = Field(min_length=8, max_length=64)
     title: str = Field(min_length=1, max_length=200)
+
+
+class WorkbookSave(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["workbook"]
+    dataset: dict
+    title: str = Field(min_length=1, max_length=200)
+    request_id: str = Field(min_length=8, max_length=64)
+    source_base64: str | None = Field(default=None, max_length=4 * ((nd.MAX_SOURCE_BYTES + 2) // 3))
+    source_dataset_id: str | None = None
 
 
 def _parse(kind, text, manual, template=None):
@@ -95,7 +108,8 @@ async def workbook_read(file: UploadFile = File(...), sheet: str | None = Form(N
     data = await file.read(nd.MAX_SOURCE_BYTES + 1)
     if len(data) > nd.MAX_SOURCE_BYTES:
         raise HTTPException(413, "The file is above the 10 MiB limit")
-    return nd.read_sheet(file.filename or "", data, sheet or None)
+    table = nd.read_sheet(file.filename or "", data, sheet or None)
+    return {**table, "sha256": hashlib.sha256(data).hexdigest()}
 
 
 @router.post("/preview")
@@ -124,7 +138,14 @@ def _save(store, sample_id, **kw):
 
 
 @router.post("/samples/{sample_id}/datasets", status_code=201)
-def save(sample_id: str, req: SaveInput, store: VitriFitStore = Depends(store_dependency)):
+def save(sample_id: str, req: SaveInput | WorkbookSave, store: VitriFitStore = Depends(store_dependency)):
+    if isinstance(req, WorkbookSave):
+        try:
+            raw = base64.b64decode(req.source_base64, validate=True) if req.source_base64 is not None else None
+        except (ValueError, binascii.Error):
+            raise ValueError("Invalid workbook file encoding") from None
+        return _save(store, sample_id, request_id=req.request_id, title=req.title, kind=req.kind,
+                     dataset=req.dataset, upload=raw, source_dataset_id=req.source_dataset_id)
     if req.kind == "paste" and req.manual is not None or req.kind == "manual" and req.text is not None:
         raise ValueError("Send only the input that matches its kind")
     return _save(store, sample_id, request_id=req.request_id, title=req.title, kind=req.kind,
@@ -160,6 +181,11 @@ def export_saved(dataset_id: str, store: VitriFitStore = Depends(store_dependenc
 @router.get("/datasets/{dataset_id}/source")
 def original_source(dataset_id: str, store: VitriFitStore = Depends(store_dependency)):
     data, rec = nd.get_source(store, dataset_id)
+    if "workbook" in rec["dataset"]:
+        from urllib.parse import quote
+        name = rec["source_name"] or f"workbook_{dataset_id[:8]}.json"
+        return Response(data, media_type="application/octet-stream", headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
     media = "application/json" if rec["input_kind"] == "manual" else "text/plain; charset=utf-8"
     return Response(data, media_type=media, headers={
         "Content-Disposition": f'attachment; filename="dataset_{dataset_id[:8]}_original.'
@@ -179,7 +205,11 @@ class RelaxationMapping(BaseModel):
     model_config = ConfigDict(extra="forbid")
     time: StrictStr
     modulus: StrictStr
-    temperature_c: StrictFloat | StrictInt          # a Boolean or text is never a physical value
+    temperature_c: StrictFloat | StrictInt | None = None  # pre-WB-02 clients
+    temperature: StrictFloat | StrictInt | None = None
+    temperature_unit: Literal["°C", "K"] | None = None
+    first_row: StrictInt | None = None
+    last_row: StrictInt | None = None
     start_s: StrictFloat | StrictInt
     end_s: StrictFloat | StrictInt
     model: StrictStr
@@ -200,12 +230,12 @@ class RelaxationSave(BaseModel):
 
 @router.post("/relaxation/preview")
 def relaxation_preview(req: RelaxationPreview):
-    return nr.preview(req.dataset, req.mapping.model_dump())
+    return nr.preview(req.dataset, req.mapping.model_dump(exclude_none=True))
 
 
 @router.post("/relaxation/export.csv")
 def relaxation_export_unsaved(req: RelaxationPreview):
-    return Response(nr.fit_csv(nr.preview(req.dataset, req.mapping.model_dump())), media_type="text/csv; charset=utf-8",
+    return Response(nr.fit_csv(nr.preview(req.dataset, req.mapping.model_dump(exclude_none=True))), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="relaxation_fit.csv"'})
 
 
@@ -217,7 +247,7 @@ def relaxation_list(dataset_id: str, store: VitriFitStore = Depends(store_depend
 @router.post("/datasets/{dataset_id}/relaxation-fits", status_code=201)
 def relaxation_save(dataset_id: str, req: RelaxationSave, store: VitriFitStore = Depends(store_dependency)):
     try:
-        return nr.save_fit(store, dataset_id, request_id=req.request_id, mapping=req.mapping.model_dump())
+        return nr.save_fit(store, dataset_id, request_id=req.request_id, mapping=req.mapping.model_dump(exclude_none=True))
     except nd.KeyConflict as exc:
         raise HTTPException(409, str(exc)) from exc
 

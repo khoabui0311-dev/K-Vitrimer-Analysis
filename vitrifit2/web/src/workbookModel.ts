@@ -3,22 +3,26 @@
  * A workbook holds several datasets. Each dataset is a grid of cell TEXT exactly as typed, pasted or read, plus
  * explicit column metadata (name, physical quantity, unit). Nothing is inferred: a quantity or unit is whatever the
  * researcher entered, and an empty one stays "not set". Cells that are not one finite number are shown as invalid
- * and plotted as gaps; saving to the library uses the strict numeric dataset contract (numeric_dataset.py). */
+ * and plotted as gaps. Strict numeric CSV v1 remains available for complete tables. */
 import type {PlotDataset} from "./axisControls.ts";
 
 export type WbColumn = {key: string; name: string; quantity: string; unit: string};
 export type WbPlot = {x: string | null; y: string[]; y2: string[]};
 export type WbSaved = {id: string; title: string; sampleId: string; dataset_sha256: string; created_at: string};
+export type WorkbookSource = {name: string; sheet: string | null; sha256: string};
 export type WbDataset = {key: string; title: string; columns: WbColumn[]; cells: string[][]; plot: WbPlot;
+  datasetId?: string; file?: WorkbookSource; sourceBase64?: string;
   logX?: boolean; logY?: boolean; overlays?: string[];
   source: string; saved: WbSaved | null; dirty: boolean; rev: number};
 export type Workbook = {datasets: WbDataset[]; active: string};
 export type ContractColumn = {id: string; name: string; unit: string; quantity?: string};
-export type ContractDataset = {format: string; columns: ContractColumn[]; rows: number[][]; display: {x: string; y1: string; y2: string | null}};
+export type ContractDataset = {format: string; columns: ContractColumn[]; rows: (number | null | string)[][];
+  workbook?: {id: string; source?: WorkbookSource}; display: {x: string; y1: string; y2: string | null}};
 
 export const NO_UNIT = "unit not set";
 export const TEMPLATE_MAGIC = "#vitrifit-numeric-template";
 export const QUANTITY_SUGGESTIONS = ["Time", "Temperature", "Relaxation modulus", "Normalized modulus", "Storage modulus",
+  "Shear modulus", "Tensile modulus", "Dimensionless",
   "Loss modulus", "Loss factor (tan δ)", "Complex viscosity", "Angular frequency", "Frequency", "Stress", "Strain",
   "Force", "Displacement", "Length", "Mass", "Mass loss", "Heat flow", "Wavenumber", "Absorbance", "Transmittance"];
 export const UNIT_SUGGESTIONS = ["s", "min", "h", "°C", "K", "Pa", "kPa", "MPa", "GPa", "Pa·s", "1", "%", "Hz", "rad/s",
@@ -193,14 +197,15 @@ export function plotDatasets(active: WbDataset, overlays: WbDataset[]): {dataset
 
 // ------------------------------------------------------------------ checks and library contract
 export type Issue = {kind: "unit" | "name" | "cell" | "quantity" | "duplicate"; text: string};
-/** Plain-language status for the researcher: what blocks saving, and what is only informative. */
-export function checkDataset(d: WbDataset): {blocking: Issue[]; info: Issue[]; trailingEmpty: number} {
+/** Only size limits block a workbook save. The strict v1 CSV still needs a complete numeric table. */
+export function checkDataset(d: WbDataset) {
   const blocking: Issue[] = [], info: Issue[] = [];
   let end = d.cells.length;
   while (end > 1 && d.cells[end - 1].every(c => c.trim() === "")) end--;
   const trailingEmpty = d.cells.length - end;
   if (d.columns.length > 32) blocking.push({kind: "name", text: "Saving supports up to 32 columns. Remove extra columns to save."});
   if (end > 100000) blocking.push({kind: "cell", text: "Saving supports up to 100,000 rows."});
+  const limits = [...blocking];
   d.columns.forEach((c, j) => {
     const label = columnLabel(c, j);
     if (!c.name.trim()) blocking.push({kind: "name", text: `Column ${columnLetter(j)} needs a name.`});
@@ -214,7 +219,7 @@ export function checkDataset(d: WbDataset): {blocking: Issue[]; info: Issue[]; t
     if (cellState(v) !== "number") { bad++; if (!first) first = `row ${i + 1}, “${columnLabel(d.columns[j], j)}”: ${v.trim() ? "“" + v.trim().slice(0, 30) + "” is not a number" : "empty cell"}`; }
   });
   if (bad) blocking.push({kind: "cell", text: `${bad} cell${bad > 1 ? "s are" : " is"} empty or not a number (first: ${first}). They appear as gaps in the plot.`});
-  return {blocking, info, trailingEmpty};
+  return {blocking, info, trailingEmpty, limits, bad};
 }
 /** The manual-table payload of the existing save route (cells stay text; the server applies the strict contract). */
 export function manualTable(d: WbDataset, {trailingEmpty} = checkDataset(d)) {
@@ -223,26 +228,30 @@ export function manualTable(d: WbDataset, {trailingEmpty} = checkDataset(d)) {
     quantities: d.columns.map(c => c.quantity.trim()), cells: rows.map(r => r.map(v => v.trim()))};
 }
 /** The saved display mapping keeps X, the first left Y and the first right Y (the contract's x/y1/y2). */
-export function displayMapping(d: WbDataset): {x: string; y1: string; y2: string | null} | null {
-  const id = (key: string | undefined | null) => { const j = d.columns.findIndex(c => c.key === key); return j >= 0 ? `c${j + 1}` : null; };
+export function displayMapping(d: WbDataset, stable = false): {x: string; y1: string; y2: string | null} | null {
+  const id = (key: string | undefined | null) => { const j = d.columns.findIndex(c => c.key === key); return j >= 0 ? (stable ? d.columns[j].key : `c${j + 1}`) : null; };
   const x = id(d.plot.x), y1 = id(d.plot.y[0]) ?? id(d.plot.y2[0]), y2 = d.plot.y.length ? id(d.plot.y2[0]) : null;
   return x && y1 ? {x, y1, y2: y2 && y2 !== y1 ? y2 : null} : null;
 }
-/** Contract dataset for analysis panels, only when every cell is a number and every column has a name and unit. */
-export function contractDataset(d: WbDataset, check = checkDataset(d)): ContractDataset | null {
-  if (check.blocking.length) return null;
+/** One dataset format. Workbook records keep column identity across insertions and preserve gaps. */
+export function contractDataset(d: WbDataset, check = checkDataset(d), mode: "template" | "workbook" = "template"): ContractDataset | null {
+  const stable = mode === "workbook";
+  if ((stable ? check.limits : check.blocking).length) return null;
   const t = manualTable(d, check);
-  const display = displayMapping(d) ?? {x: "c1", y1: "c2", y2: null};
+  const columns = d.columns.map((c, j) => ({id: stable ? c.key : `c${j + 1}`, name: t.names[j], unit: t.units[j],
+    ...(t.quantities[j] ? {quantity: t.quantities[j]} : {})}));
+  const display = displayMapping(d, stable) ?? {x: columns[0].id, y1: columns[1].id, y2: null};
   return {format: "vitrifit-numeric-dataset-v1",
-    columns: d.columns.map((c, j) => ({id: `c${j + 1}`, name: t.names[j], unit: t.units[j], ...(t.quantities[j] ? {quantity: t.quantities[j]} : {})})),
-    rows: t.cells.map(r => r.map(v => cellNumber(v)!)), display};
+    ...(stable ? {workbook: {id: d.datasetId ?? d.key, source: d.file}} : {}),
+    columns, rows: t.cells.map(r => r.map(v => v === "" ? null : cellNumber(v) ?? v)), display};
 }
 /** A dataset reopened from the library becomes a workbook sheet; cells are the stored numbers as text. */
 export function datasetFromSaved(rec: {id: string; title: string; sample_id: string; dataset_sha256: string; created_at: string; dataset: ContractDataset}): WbDataset {
-  const columns = rec.dataset.columns.map(c => ({key: newKey("k"), name: c.name, quantity: c.quantity ?? "", unit: c.unit}));
+  const columns = rec.dataset.columns.map(c => ({key: c.id, name: c.name, quantity: c.quantity ?? "", unit: c.unit}));
   const byId = (id: string | null) => id ? columns[rec.dataset.columns.findIndex(c => c.id === id)]?.key ?? null : null;
   const disp = rec.dataset.display;
-  return {key: newKey("d"), title: rec.title, columns, cells: rec.dataset.rows.map(r => r.map(v => String(v))),
+  return {key: newKey("d"), datasetId: rec.dataset.workbook?.id ?? rec.id, file: rec.dataset.workbook?.source,
+    title: rec.title, columns, cells: rec.dataset.rows.map(r => r.map(v => v === null ? "" : String(v))),
     plot: {x: byId(disp.x), y: [byId(disp.y1)].filter((k): k is string => !!k), y2: [byId(disp.y2)].filter((k): k is string => !!k)},
     source: "Research library", saved: {id: rec.id, title: rec.title, sampleId: rec.sample_id, dataset_sha256: rec.dataset_sha256, created_at: rec.created_at},
     dirty: false, rev: 0};

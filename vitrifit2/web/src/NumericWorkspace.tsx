@@ -8,7 +8,7 @@ import NumericRelaxationFit from "./NumericRelaxationFit";
 import WorkbookGrid from "./WorkbookGrid";
 import WorkbookImport, {type ImportSource} from "./WorkbookImport";
 import {type ContractDataset, type WbDataset, type Workbook, checkDataset, columnLabel, contractDataset, datasetFromGrid,
-  datasetFromSaved, displayMapping, emptyDataset, manualTable, plotDatasets, setRole} from "./workbookModel";
+  datasetFromSaved, emptyDataset, manualTable, plotDatasets, setRole} from "./workbookModel";
 
 /** WB-01: the Workbook Workspace. ONE implementation for both entrances (it grew out of the CHP-ASSEMBLY-01
  * numeric workspace and keeps its server contract, save/reopen routes, plot and relaxation fit panel).
@@ -42,6 +42,15 @@ function storeWorkbook(key: string, wb: Workbook) {
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+// Keep unsaved uploads in the same tab as their grid. The API checks the read-time digest on save.
+function originalFile(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("Could not retain the original file. Reopen it before saving."));
+    reader.readAsDataURL(file);
+  });
 }
 const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) || d.columns.some(c => c.name.trim() || c.unit.trim() || c.quantity.trim());
 
@@ -123,11 +132,11 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
   function openFile(file: File, sheet?: string, replace?: string) {
     return run(async isCurrent => {
       const form = new FormData(); form.append("file", file); if (sheet) form.append("sheet", sheet);
-      const r = await api<{sheets: string[]; sheet: string | null; cells: string[][]; notes: string[]}>("/v2/numeric/workbook/read", "POST", form);
+      const r = await api<{sheets: string[]; sheet: string | null; cells: string[][]; notes: string[]; sha256: string}>("/v2/numeric/workbook/read", "POST", form);
       if (!isCurrent()) return;
       if (!r.cells.length && r.sheets.length < 2) throw new Error("The file contains no cells.");
       setImporting({grid: r.cells, title: file.name.replace(/\.[^.]+$/, "") + (r.sheets.length > 1 && r.sheet ? ` · ${r.sheet}` : ""),
-        source: file.name + (r.sheet ? ` · ${r.sheet}` : ""), file, sheets: r.sheets, sheet: r.sheet, notes: r.notes, replace});
+        source: file.name + (r.sheet ? ` · ${r.sheet}` : ""), file, sha256: r.sha256, sheets: r.sheets, sheet: r.sheet, notes: r.notes, replace});
     });
   }
   const pasteIntoEmpty = (d: WbDataset, grid: string[][]) =>
@@ -136,17 +145,18 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
   // ---------------------------------------------------------------- library
   function save(d: WbDataset) {
     const check = checkDataset(d);
-    if (check.blocking.length) { setError("This dataset cannot be saved yet: " + check.blocking.map(i => i.text).join(" ")); return; }
+    const dataset = contractDataset(d, check, "workbook");
+    if (!dataset) { setError(check.limits.map(i => i.text).join(" ")); return; }
     if (!sampleId) { setShowLibrary(true); setError("Choose the project and sample to save into (Library panel)."); return; }
-    const display = displayMapping(d);
     const target = {sampleId, label: sampleLabel};
     return run(async isCurrent => {
       const rec = await api<SavedRecord>(`/v2/numeric/samples/${target.sampleId}/datasets`, "POST",
-        {kind: "manual", manual: manualTable(d), display, request_id: newRequestId(), title: d.title.trim() || "Untitled dataset"});
+        {kind: "workbook", dataset, source_base64: d.sourceBase64, source_dataset_id: d.file ? d.saved?.id : undefined,
+          request_id: newRequestId(), title: d.title.trim() || "Untitled dataset"});
       if (!isCurrent()) return;
       setSaved(items => [...items.filter(x => x.id !== rec.id), rec]);
       setWb(w => ({...w, datasets: w.datasets.map(x => x.key === d.key && x.rev === d.rev
-        ? {...x, title: rec.title, dirty: false, saved: {id: rec.id, title: rec.title, sampleId: target.sampleId, dataset_sha256: rec.dataset_sha256, created_at: rec.created_at}} : x)}));
+        ? {...x, title: rec.title, dirty: false, sourceBase64: undefined, saved: {id: rec.id, title: rec.title, sampleId: target.sampleId, dataset_sha256: rec.dataset_sha256, created_at: rec.created_at}} : x)}));
       setNotice(`Saved “${rec.title}” to ${target.label || "the research library"}${check.trailingEmpty ? ` (${check.trailingEmpty} empty row${check.trailingEmpty > 1 ? "s" : ""} at the end not included)` : ""}. A saved dataset is never changed; later edits are saved as a new dataset.`);
     });
   }
@@ -160,10 +170,19 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
   }
   function exportCsv(d: WbDataset) {
     const ds = contractDataset(d);
-    if (!ds) { setError("Export needs every column named with a unit and every cell a number: " + checkDataset(d).blocking.map(i => i.text).join(" ")); return; }
+    if (!ds) { setError("Use Export JSON to retain incomplete columns and gaps. CSV v1 requires a complete numeric table with names and units."); return; }
     return run(async isCurrent => {
       const blob = await apiBlob("/v2/numeric/export.csv", "POST", {kind: "manual", manual: manualTable(d), display: ds.display});
       if (isCurrent()) download(blob, (d.title.trim() || "dataset").replace(/[^\w.-]+/g, "_") + ".csv");
+    });
+  }
+  function exportJson(d: WbDataset, dataset: ContractDataset) {
+    return run(async current => {
+      const snapshot = d.saved && !d.dirty
+        ? await api<SavedRecord>(`/v2/numeric/datasets/${d.saved.id}`)
+        : {title: d.title, dataset};
+      if (current()) download(new Blob([JSON.stringify(snapshot, null, 2)], {type: "application/json"}),
+        (d.title.trim() || "dataset").replace(/[^\w.-]+/g, "_") + ".json");
     });
   }
 
@@ -179,7 +198,7 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
     if (active) update({...active, logX: applied.x.scale === "log", logY: applied.y1.scale === "log"});
   });
   const check = useMemo(() => active ? checkDataset(active) : null, [active?.cells, active?.columns]);
-  const contract = useMemo(() => active && check ? contractDataset(active, check) : null, [check, active?.plot]);
+  const contract = useMemo(() => active && check ? contractDataset(active, check, "workbook") : null, [check, active?.plot]);
   const status = !active ? "" : active.saved ? (active.dirty ? "Edited since saved · save as a new dataset" : "Saved in research library") : context ? "Not saved yet" : "Temporary · not saved";
 
   const empty = !wb.datasets.length;
@@ -215,7 +234,14 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
 
     {importing && <WorkbookImport source={importing} busy={busy} onCancel={() => { guard.invalidate(); setBusy(false); setImporting(null); setError(""); }}
       onSheet={sheet => importing.file && openFile(importing.file, sheet, importing.replace)}
-      onCreate={(grid, layout, title) => { add(datasetFromGrid(grid, layout, title, importing.source), importing.replace); setImporting(null); setNotice(""); }}/>}
+      onCreate={(grid, layout, title) => run(async current => {
+        const d = datasetFromGrid(grid, layout, title, importing.source);
+        if (importing.file && importing.sha256) {
+          d.file = {name: importing.file.name, sheet: importing.sheet, sha256: importing.sha256};
+          d.sourceBase64 = await originalFile(importing.file);
+        }
+        if (current()) { add(d, importing.replace); setImporting(null); }
+      })}/>}
 
     {empty && !importing && !busy && <div className="wb-start">
       <h2>Start a workbook</h2>
@@ -239,11 +265,15 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
       <div className="wb-head">
         <label className="field wb-title">Dataset name<input aria-label="Dataset name" value={active.title} maxLength={200}
           onChange={e => update({...active, title: e.target.value, rev: active.rev + 1, dirty: true})}/></label>
-        <span className="wb-meta">{active.cells.length} rows × {active.columns.length} columns · {active.source}<br/><span className={active.saved && !active.dirty ? "ok-text" : "warn-text"}>{status}</span></span>
+        <span className="wb-meta">{active.cells.length} rows × {active.columns.length} columns · {active.source}
+          {active.saved && active.file && <> · <a title={active.file.sha256} download={active.file.name}
+            href={`/api/v2/numeric/datasets/${active.saved.id}/source`}>Original file</a></>}
+          <br/><span className={active.saved && !active.dirty ? "ok-text" : "warn-text"}>{status}</span></span>
         <div className="wb-actions">
           <button className="primary" disabled={busy || (!!active.saved && !active.dirty)} onClick={() => save(active)}
             title={sampleId ? `Save into ${sampleLabel}` : "Choose a project and sample first"}>{active.saved && !active.dirty ? "Saved" : "Save to library"}</button>
           <button className="subtle" disabled={busy} title="CSV template v1 includes names, units and values. Save to the library to keep physical quantities." onClick={() => exportCsv(active)}>Export CSV</button>
+          <button className="subtle" disabled={busy || !contract} title="Include stable IDs, units, quantities, original values and gaps" onClick={() => contract && exportJson(active, contract)}>Export JSON</button>
         </div>
       </div>
 
@@ -251,8 +281,9 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
         <div className="wb-data">
           <WorkbookGrid key={active.key} dataset={active} onChange={update} onPasteIntoEmpty={grid => pasteIntoEmpty(active, grid)}/>
           {check && <div className="wb-checks" aria-label="Dataset check">
-            {check.info.length > 0 && <p className="hint">Physical quantity not defined for {check.info.map(i => "“" + i.text + "”").join(", ")}. Plotting works without it; define it before scientific analysis.</p>}
-            {check.blocking.length > 0 && <ul className="wb-issues">{check.blocking.map(i => <li key={i.text}>{i.text}</li>)}</ul>}
+            {check.info.length > 0 && <p className="hint">Set quantities and units only for the columns you want to analyse.</p>}
+            {check.bad > 0 && <p className="hint">{check.bad} missing or nonnumeric cells. Save or export JSON to keep gaps.</p>}
+            {check.limits.map(i => <p className="warning" key={i.text}>{i.text}</p>)}
           </div>}
         </div>
         <div className="wb-plot" aria-label="Plot preview">
@@ -289,7 +320,7 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
       <details className="wb-analysis">
         <summary>Analysis · Stress relaxation fit (KWW / Maxwell)</summary>
         {contract ? <NumericRelaxationFit key={active.key + ":" + active.rev} dataset={contract} savedDatasetId={active.saved && !active.dirty ? active.saved.id : null}/>
-          : <p className="hint">Analysis needs every column named with an explicit unit and every cell a number. See the checks under the table.</p>}
+          : <p className="hint">See the workbook size limits under the table.</p>}
       </details>
     </>}
   </section>;

@@ -1,4 +1,6 @@
-"""CHP-ASSEMBLY-01 (M1): generic numeric dataset -- explicit input, plot, save/reopen, CSV export.
+"""Generic numeric dataset. Workbook records add stable keys and optional source provenance.
+Workbook rows can contain missing values (None) and unparsed text. Only the selected observations
+are required to be numeric at the scientific boundary. The original strict input routes follow:
 
 One logical contract for three equivalent input routes (paste, manual table, documented CSV template v1):
   {format, columns: [{id, name, unit}], rows: [[finite numbers]], display: {x, y1, y2}}
@@ -19,6 +21,7 @@ import io
 import json
 import math
 import re
+import sys
 import uuid
 from datetime import datetime, timezone
 
@@ -223,9 +226,35 @@ def build_dataset(columns, rows, display=None):
             "display": validate_display(display if display is not None else default_display(columns), columns)}
 
 
+def _check_workbook(ds, cols):
+    """Validate identity and shape without assigning scientific meaning to a table."""
+    meta = ds["workbook"]
+    if (not isinstance(meta, dict) or set(meta) - {"id", "source"}
+            or not isinstance(meta.get("id"), str) or not re.fullmatch(r"[\w-]{1,64}", meta["id"])):
+        raise ValueError("Invalid workbook dataset identity")
+    src = meta.get("source")
+    if src is not None:
+        if (not isinstance(src, dict) or set(src) != {"name", "sheet", "sha256"}
+                or not isinstance(src["name"], str) or not 1 <= len(src["name"]) <= 255
+                or not src["name"].lower().endswith(SHEET_SUFFIXES) or re.search(r"[/\\\x00-\x1f]", src["name"])
+                or not isinstance(src["sha256"], str) or not re.fullmatch("[0-9a-f]{64}", src["sha256"])
+                or (src["sheet"] is not None and (not isinstance(src["sheet"], str) or len(src["sheet"]) > 255))):
+            raise ValueError("Invalid workbook source identity")
+    if not 2 <= len(cols) <= MAX_COLUMNS:
+        raise ValueError(f"A saved workbook needs 2 to {MAX_COLUMNS} columns")
+    for c in cols:
+        if (not isinstance(c["id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", c["id"])
+                or any(not isinstance(c[k], str) or c[k].strip() != c[k] or len(c[k]) > limit
+                       for k, limit in (("unit", 24), ("name", 80), ("quantity", 80)) if k in c)):
+            raise ValueError("Invalid workbook column identity or metadata")
+    if len({c["id"] for c in cols}) != len(cols):
+        raise ValueError("Duplicate column identity")
+
+
 def check_dataset(ds):
     """Full re-validation of a stored or archived dataset object (never trusts its producer)."""
-    if not isinstance(ds, dict) or set(ds) != {"format", "columns", "rows", "display"} or ds["format"] != FORMAT:
+    if (not isinstance(ds, dict) or set(ds) - {"workbook"} != {"format", "columns", "rows", "display"}
+            or ds["format"] != FORMAT):
         raise ValueError("Unknown numeric dataset format")
     cols = ds["columns"]
     if not isinstance(cols, list) or not all(isinstance(c, dict) and set(c) in (
@@ -234,22 +263,83 @@ def check_dataset(ds):
     quantities = [c.get("quantity", "") for c in cols] if any("quantity" in c for c in cols) else None
     if any("quantity" in c and (not isinstance(c["quantity"], str) or not c["quantity"].strip()) for c in cols):
         raise ValueError("Malformed dataset columns")
-    columns, _ = _table([c["name"] for c in cols], [c["unit"] for c in cols], [["0"] * len(cols)], 1, quantities)
-    if columns != cols:
-        raise ValueError("Dataset column IDs, names or units are not canonical")
+    workbook = "workbook" in ds
+    if workbook:
+        _check_workbook(ds, cols)
+    else:
+        columns, _ = _table([c["name"] for c in cols], [c["unit"] for c in cols], [["0"] * len(cols)], 1, quantities)
+        if columns != cols:
+            raise ValueError("Dataset column IDs, names or units are not canonical")
     rows = ds["rows"]
     if not isinstance(rows, list) or not rows or len(rows) > MAX_ROWS:
         raise ValueError("Dataset rows are missing or above the limit")
     for r, row in enumerate(rows, start=1):
-        if not isinstance(row, list) or len(row) != len(cols) or any(
-                type(v) not in (int, float) or not math.isfinite(v) for v in row):
-            raise ValueError(f"Dataset row {r} is not {len(cols)} finite numbers")
+        if not isinstance(row, list) or len(row) != len(cols):
+            raise ValueError(f"Dataset row {r} needs {len(cols)} cells")
+        for v in row:
+            if workbook and (v is None or isinstance(v, str)):
+                continue
+            if type(v) not in (int, float) or not -sys.float_info.max <= v <= sys.float_info.max:
+                raise ValueError(f"Dataset row {r} contains a non-finite value")
     validate_display(ds["display"], cols)
     return ds
 
 
+# Only explicit scientific declarations enter this boundary. Display axes never enter it.
+_MODULUS = ("MPa", {"Pa": 1e-6, "kPa": 1e-3, "MPa": 1., "GPa": 1000.})
+_FRACTION = ("1", {"1": 1., "%": .01})
+_UNITS = {
+    "time": ("s", {"s": 1., "min": 60., "h": 3600.}),
+    "temperature": ("°C", {"°C": 1., "K": 1.}),
+    "relaxation modulus": _MODULUS, "storage modulus": _MODULUS, "loss modulus": _MODULUS,
+    "shear modulus": _MODULUS, "tensile modulus": _MODULUS,
+    "dimensionless": _FRACTION, "normalized modulus": _FRACTION, "strain": _FRACTION,
+}
+_KNOWN_UNITS = {u for _, units in _UNITS.values() for u in units}
+
+
+def conversion(quantity, unit):
+    """Source value × factor + offset, in the engine's unit. Unit symbols are case-sensitive."""
+    spec = _UNITS.get(quantity.casefold())
+    if not spec or unit not in spec[1]:
+        raise ValueError(f"{quantity} is incompatible with unit '{unit or 'not set'}'. Correct the unit in the workbook.")
+    return {"quantity": quantity, "from": unit, "to": spec[0], "factor": spec[1][unit],
+            "offset": -273.15 if unit == "K" else 0.}
+
+
+def scientific_column(column, required, *, legacy=False):
+    """An old positional mapping can declare a missing quantity. It cannot override a declaration."""
+    quantity = column.get("quantity") or (required if legacy else "")
+    name = column["name"] or column["id"]
+    if quantity.casefold() != required.casefold():
+        raise ValueError(f"Column '{name}' requires {required}, found '{quantity or 'not set'}'. "
+                         "Correct the quantity or select a different column.")
+    if legacy and column["unit"] not in _UNITS[required.casefold()][1]:
+        if required == "Time":
+            raise ValueError("The time column must be elapsed time in 's', 'min' or 'h'")
+        raise ValueError("The modulus column must be absolute relaxation modulus in 'MPa', 'Pa', 'kPa' or 'GPa'")
+    # Only flag explicit unit labels. Never derive a unit or quantity from a name.
+    label = re.search(r"[\[(]\s*([^()\[\]]+?)\s*[\])]$", name)
+    if label and label[1] in _KNOWN_UNITS and label[1] != column["unit"]:
+        raise ValueError(f"Column '{name}' conflicts with unit '{column['unit']}'. Correct the name or unit.")
+    return {"id": column["id"], "name": name, **conversion(quantity, column["unit"])}
+
+
+def convert_value(value, rule, where):
+    if type(value) not in (float, int) or not -sys.float_info.max <= value <= sys.float_info.max:
+        raise ValueError(f"{where} needs a finite number. Correct the cell or explicitly narrow the selected rows.")
+    result = value * rule["factor"] + rule["offset"]
+    if not math.isfinite(result) or (value and not result and not rule["offset"]):
+        raise ValueError(f"{where} cannot be represented in {rule['to']}")
+    return result
+
+
 def dataset_csv(ds) -> str:
-    """CSV export = the documented template v1, so an export re-imports to an equal dataset."""
+    """Keep the original numeric-only template. Workbook JSON also preserves quantities and gaps."""
+    if "workbook" in ds and (any(not c["name"] or not c["unit"] for c in ds["columns"])
+                             or len({c["name"] for c in ds["columns"]}) != len(ds["columns"])
+                             or any(type(v) not in (int, float) for r in ds["rows"] for v in r)):
+        raise ValueError("Use JSON for incomplete datasets. CSV v1 requires named, unit-labelled numeric columns.")
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
     w.writerow([TEMPLATE_MAGIC, TEMPLATE_VERSION])
@@ -283,7 +373,7 @@ def _write_blob(store, data: bytes) -> str:
 
 
 def save_dataset(store, sample_id, *, request_id, title, kind, source_name=None, display=None, text=None,
-                 template=None, manual=None):
+                 template=None, manual=None, dataset=None, upload=None, source_dataset_id=None):
     if not isinstance(request_id, str) or not _REQUEST.fullmatch(request_id):
         raise ValueError("A save request ID (8-64 characters [A-Za-z0-9_-]) is required")
     if not isinstance(title, str) or not title.strip() or len(title) > 200:
@@ -293,8 +383,31 @@ def save_dataset(store, sample_id, *, request_id, title, kind, source_name=None,
             raise ValueError("The template file name is required")
     elif source_name is not None:
         raise ValueError("Only a template file has a source file name")
-    columns, rows, original = parse_input(kind, text=text, template=template, manual=manual)
-    ds = build_dataset(columns, rows, display)
+    if kind == "workbook":
+        ds = check_dataset(dataset)
+        if "workbook" not in ds:
+            raise ValueError("A workbook dataset identity is required")
+        src = ds["workbook"].get("source")
+        if src:
+            if source_dataset_id is not None:
+                original, prior = get_source(store, source_dataset_id)
+                if upload is not None or prior["dataset"].get("workbook") != ds["workbook"]:
+                    raise ValueError("The source does not match the previous workbook revision")
+            else:
+                original = upload
+            if not original or len(original) > MAX_SOURCE_BYTES or _sha(original) != src["sha256"]:
+                raise ValueError("Original workbook file is missing or its SHA-256 does not match")
+            source_name = src["name"]
+        else:
+            if upload is not None or source_dataset_id is not None:
+                raise ValueError("Missing workbook file identity")
+            original = canonical(ds).encode()
+        # A workbook is the editable manual table in the existing SQL contract. Its source
+        # identity lives in the hashed JSON, including for previously created libraries.
+        kind = "manual"
+    else:
+        columns, rows, original = parse_input(kind, text=text, template=template, manual=manual)
+        ds = build_dataset(columns, rows, display)
     ds_json = canonical(ds)
     payload = _sha(canonical({"sample_id": sample_id, "title": title.strip(), "kind": kind,
                               "source_name": source_name, "source_sha256": _sha(original),
@@ -356,6 +469,9 @@ def get_dataset(store, dataset_id):
     if not blob.is_file() or _sha(blob.read_bytes()) != row["source_sha256"]:
         raise IOError("The original input of this dataset is missing or corrupt")
     ds = check_dataset(json.loads(row["dataset_json"]))
+    source = ds.get("workbook", {}).get("source")
+    if source and (source["sha256"] != row["source_sha256"] or source["name"] != row["source_name"]):
+        raise IOError("Saved workbook source does not match its dataset")
     return {**_meta(row), "dataset": ds}
 
 
@@ -376,7 +492,10 @@ def verify_archived(db, blobs):
             raise ValueError("Archived numeric dataset has an unknown format or input kind")
         if _sha(row["dataset_json"].encode("utf-8")) != row["dataset_sha256"]:
             raise ValueError("Archived numeric dataset failed its digest check")
-        check_dataset(json.loads(row["dataset_json"]))
+        dataset = check_dataset(json.loads(row["dataset_json"]))
+        src = dataset.get("workbook", {}).get("source")
+        if src and (src["sha256"] != row["source_sha256"] or src["name"] != row["source_name"]):
+            raise ValueError("Archived workbook source does not match the dataset")
         if row["source_sha256"] not in blobs or len(blobs[row["source_sha256"]]) != row["source_bytes"]:
             raise ValueError("Archived numeric dataset lost its original input")
         count += 1
