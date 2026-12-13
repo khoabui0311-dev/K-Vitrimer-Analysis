@@ -536,3 +536,44 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .wb-pins div{font-family:monospace}
 @container(max-width:1050px){.wb-fit-fields{grid-template-columns:repeat(4,minmax(0,1fr))}.wb-fit-fields .field:last-child{grid-row:auto}}
 @container(max-width:570px){.wb-fit-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Workbook stress relaxation */
+.sr-toolbar,.sr{min-inline-size:0;margin:0;padding:0;border:0}
+.sr{color:#2c4453;font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums}
+.sr-title,.sr-line,.sr-actions,.sr-controls,.sr-title nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sr-title{justify-content:space-between;border-block:1px solid #dfe9eb;padding:11px 0;margin:4px 0 16px}
+.sr-title h2,.sr h3{margin:0;color:#203d49}.sr h3{font-size:13px;overflow-wrap:anywhere}
+.sr-title nav{gap:4px}.sr-title nav button{border:0;background:transparent;border-radius:6px;color:#496578;padding:7px 11px;font-weight:600}
+.sr-title nav button span{display:inline-grid;place-items:center;border:1px solid #b5c8cd;border-radius:50%;width:19px;height:19px;margin-right:7px;font-size:11px}
+.sr-title nav .current{color:#0e6466;background:#e4f4f2}.sr-title nav .current span{background:#166871;color:white;border-color:#166871}
+.sr-title nav button:hover{background:#eef6f7}.sr-line{justify-content:space-between;margin:10px 0}
+.sr select,.sr input:not([type=checkbox]){background:white;color:#243f52;border:1px solid #cedde1;border-radius:5px;max-width:100%;min-width:0;padding:7px 8px}
+.sr-title select{max-width:min(240px,100%)}.sr input[type=checkbox]{accent-color:#147078;cursor:pointer}
+.sr .field{min-width:0;font-size:11px;color:#476271;gap:5px}
+.sr .hint{color:#5d7380;font-size:12px;line-height:1.45;margin:6px 0}
+.sr-prepare,.sr-pair{display:grid;grid-template-columns:minmax(320px, .84fr) minmax(0,1.35fr);gap:22px}
+.sr-pair{grid-template-columns:minmax(0,1.65fr) minmax(275px,.9fr);margin:10px 0;align-items:start}
+.sr-prepare>section,.sr-pair>*{min-width:0}
+.sr-chart{border:1px solid #e1eaed;border-radius:8px;position:relative;overflow:hidden}
+.sr-chart>.link-button{display:block;margin:0 10px 6px auto;padding:2px 6px;background:#fff}
+.sr-scroll{overflow:auto;max-height:304px;border:1px solid #dfe8eb;border-radius:7px;margin:6px 0 14px}
+.sr .results{margin:0;white-space:nowrap}.sr .results th,.sr .results td{padding:7px 9px;font-size:12px}
+.sr .results th{background:#eff5f6;position:sticky;top:0;color:#506874;z-index:1}
+.sr .results tr:last-child td{border-bottom:0}.sr .results tr.sr-active td{background:#ecf8f6}
+.sr .results .link-button{max-width:200px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.sr .sr-temp{width:75px}.sr .results select,.sr .results .sr-temp{padding:5px}
+.sr-fields,.sr-bounds,.sr-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.sr-bounds{grid-template-columns:repeat(4,minmax(63px,1fr)) minmax(100px,1.3fr);margin:10px 0}
+.sr-actions{justify-content:flex-end;margin-top:12px}
+.sr-controls{align-items:flex-end;margin:12px 0}
+.sr details summary{color:#126b70;font-weight:600;cursor:pointer}
+.sr-advanced{padding:8px 10px;background:#f3f8f9;border-radius:6px}
+.sr-detail{border:1px solid #deeaec;background:#f7fbfb;border-radius:8px;padding:15px;overflow-wrap:anywhere}
+.sr-detail .results{white-space:normal;background:white}.sr-detail .results td,.sr-detail .results th{padding:5px}
+.sr-detail>strong{font-size:14px;color:#123e48}.sr-detail p{margin:8px 0}
+.sr .sr-warn{color:#874611;padding:5px 8px;border-left:3px solid #d4903b;background:#fffaef;font-size:11px}
+.sr-meta{color:#155f65;background:#edf8f7;padding:7px 10px;border-radius:5px;margin:7px 0}
+.sr-stats div{display:grid;gap:2px;background:#fff;border:1px solid #e0eaef;border-radius:5px;padding:7px 10px}
+.sr-stats span{color:#58717d;font-size:11px}.sr-stats b{font-size:17px;color:#145d65}
+@container(max-width:850px){.sr-prepare,.sr-pair{grid-template-columns:1fr;gap:8px}}
+@container(max-width:520px){.sr-bounds{grid-template-columns:1fr 1fr}.sr-title nav{gap:0}.sr-title nav button{padding:6px}.sr-title nav button span{display:none}}

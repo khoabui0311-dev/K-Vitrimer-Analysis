@@ -455,6 +455,8 @@ def list_comparisons(store: VitriFitStore = Depends(get_store)):
 
 @app.post("/api/comparisons", status_code=201)
 def save_comparison(req: SavedComparison, store: VitriFitStore = Depends(get_store)):
+    if {"workbook_inputs", "workbook_report"}.intersection(req.settings):
+        raise ValueError("Save workbook regressions from their verified analysis runs")
     return {"id": store.save_comparison(req.name, req.mode, req.run_ids, req.settings)}
 
 

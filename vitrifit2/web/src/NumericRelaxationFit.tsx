@@ -13,7 +13,7 @@ import type {NumericDataset} from "./NumericWorkspace";
 type Conversion = {from: string; to: string; factor: number; offset: number; id?: string; value?: number};
 type Mapping = {first_row?: number; last_row?: number; source_rows?: number[];
   conversions?: {time: Conversion; modulus: Conversion; temperature: Conversion}; time: string; modulus: string; temperature_c: number; start_s: number; end_s: number; model: string; plateau_mode: string};
-type Fit = {dataset_id?: string; source_sha256?: string; saved: boolean; run_id?: string; revision_id?: string; dataset_sha256?: string; time_s: number[]; modulus_mpa: number[];
+type Fit = {grid: {rows: number[]; absolute_mpa: number[]; status: string}; dataset_id?: string; source_sha256?: string; saved: boolean; run_id?: string; revision_id?: string; dataset_sha256?: string; time_s: number[]; modulus_mpa: number[];
   mask: boolean[]; mapping: Mapping; tau_definition: string;
   results: {tau_s: number; beta: number | null; r2: number; aicc: number; bic: number; reference_modulus_mpa: number;
     retained_points: number; fit_time_s: number[]; fit_normalized_prediction: number[]; flags: string[]; warnings: string[]; parameters: number[]};
@@ -105,15 +105,15 @@ export default function NumericRelaxationFit({dataset, savedDatasetId}: {dataset
 
   const plotData = useMemo<PlotDataset[]>(() => {
     if (!fit) return [];
-    const g0 = fit.results.reference_modulus_mpa, rows = fit.time_s.map((_, i) => i + 1);
+    const rows = fit.time_s.map((_, i) => i + 1);
     const sel = rows.filter((_, i) => fit.mask[i]);
     const v = (t: readonly number[], g: readonly number[]) => [{id: "t", name: "Elapsed time", unit: "s", values: t}, {id: "g", name: "Relaxation modulus", unit: "MPa", values: g}];
     const series: PlotDataset[] = [
       {id: "all", label: "Measured (all rows)", mode: "markers", color: "#94a3b8", sourceRows: rows, variables: v(fit.time_s, fit.modulus_mpa)},
       {id: "sel", label: `Selected (${fit.selection.count} rows)`, mode: "markers", color: "#2563eb", sourceRows: fit.selection.rows,
         variables: v(sel.map(r => fit.time_s[r - 1]), sel.map(r => fit.modulus_mpa[r - 1]))},
-      {id: "fit", label: `${fit.mapping.model} fit`, mode: "lines", color: "#b45309", sourceRows: fit.selection.rows,
-        variables: v(fit.results.fit_time_s, fit.results.fit_normalized_prediction.map(p => p * g0))}];
+      {id: "fit", label: `${fit.mapping.model} fit`, mode: "lines", color: "#b45309", sourceRows: fit.grid.rows,
+        variables: v(fit.grid.status==="available"?fit.results.fit_time_s:[], fit.grid.absolute_mpa)}];
     return fit.mapping.source_rows ? series.slice(1) : series;
   }, [fit]);
   const plot = usePlotProperties(plotData, useMemo(() => initialPlotSettings("t", ["g"]), []), fit ? (fit.run_id ?? requestId) : "none");

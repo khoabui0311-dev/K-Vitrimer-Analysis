@@ -214,6 +214,15 @@ class RelaxationMapping(BaseModel):
     end_s: StrictFloat | StrictInt
     model: StrictStr
     plateau_mode: StrictStr
+    component: Literal["characteristic", "fast", "slow"] | None = None
+    fixed_plateau_mpa: StrictFloat | StrictInt | None = None
+    excluded_rows: list[StrictInt] | None = None
+
+    def checked(self):
+        from .api import server_profile
+        if self.component is not None and server_profile() != "full":
+            raise ValueError("The relaxation series workspace requires the full profile")
+        return self.model_dump(exclude_none=True)
 
 
 class RelaxationPreview(BaseModel):
@@ -223,6 +232,7 @@ class RelaxationPreview(BaseModel):
 
 
 class RelaxationSave(BaseModel):
+    fit_digest: StrictStr | None = None
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=8, max_length=64)
     mapping: RelaxationMapping
@@ -230,12 +240,12 @@ class RelaxationSave(BaseModel):
 
 @router.post("/relaxation/preview")
 def relaxation_preview(req: RelaxationPreview):
-    return nr.preview(req.dataset, req.mapping.model_dump(exclude_none=True))
+    return nr.preview(req.dataset, req.mapping.checked())
 
 
 @router.post("/relaxation/export.csv")
 def relaxation_export_unsaved(req: RelaxationPreview):
-    return Response(nr.fit_csv(nr.preview(req.dataset, req.mapping.model_dump(exclude_none=True))), media_type="text/csv; charset=utf-8",
+    return Response(nr.fit_csv(nr.preview(req.dataset, req.mapping.checked())), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="relaxation_fit.csv"'})
 
 
@@ -247,7 +257,8 @@ def relaxation_list(dataset_id: str, store: VitriFitStore = Depends(store_depend
 @router.post("/datasets/{dataset_id}/relaxation-fits", status_code=201)
 def relaxation_save(dataset_id: str, req: RelaxationSave, store: VitriFitStore = Depends(store_dependency)):
     try:
-        return nr.save_fit(store, dataset_id, request_id=req.request_id, mapping=req.mapping.model_dump(exclude_none=True))
+        return nr.save_fit(store, dataset_id, request_id=req.request_id, mapping=req.mapping.checked(),
+                           fit_digest=req.fit_digest)
     except nd.KeyConflict as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -261,3 +272,44 @@ def relaxation_reopen(run_id: str, store: VitriFitStore = Depends(store_dependen
 def relaxation_export_saved(run_id: str, store: VitriFitStore = Depends(store_dependency)):
     return Response(nr.fit_csv(nr.get_fit(store, run_id)), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="relaxation_fit_{run_id[:8]}.csv"'})
+
+
+class QuickTime(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    workbook_id: StrictStr = Field(min_length=1)
+    title: StrictStr
+    model: StrictStr
+    component: Literal["characteristic", "fast", "slow"]
+    plateau_mode: Literal["Zero", "Fit", "Fixed"]
+    temperature_c: StrictFloat
+    tau_s: StrictFloat
+    r2: StrictFloat
+    flags: list[StrictStr]
+    flag_codes: list[StrictStr]
+
+
+class SeriesSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kinetic_model: Literal["Arrhenius", "VFT"]
+    arrhenius_policy: StrictStr = "equal_temperature_mean_ln_tau_v1"
+    run_ids: list[StrictStr] = Field(default_factory=list)
+    previews: list[QuickTime] = Field(default_factory=list)
+    name: StrictStr | None = Field(default=None, min_length=1, max_length=200)
+
+
+@router.post("/relaxation/kinetics")
+def workbook_kinetics(req: SeriesSelection):
+    from . import numeric_kinetics
+    return numeric_kinetics.kinetics(store_dependency() if req.run_ids else None, **req.model_dump())
+
+
+@router.get("/relaxation/kinetics/{key}")
+def reopen_kinetics(key: str, store: VitriFitStore = Depends(store_dependency)):
+    from . import numeric_kinetics
+    return numeric_kinetics.reopen(store, key)
+
+
+@router.get("/samples/{sample_id}/kinetics")
+def workbook_series(sample_id: str, store: VitriFitStore = Depends(store_dependency)):
+    from . import numeric_kinetics
+    return numeric_kinetics.list_saved(store, sample_id)

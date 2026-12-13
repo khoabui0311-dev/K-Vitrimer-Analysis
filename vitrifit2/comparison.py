@@ -130,6 +130,14 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
     if missing:
         raise KeyError(f"Unknown analysis run: {missing[0]}")
     records = [catalog[r] for r in run_ids]
+    return compare_records(records, mode, temperature_c, kinetic_model, windows, arrhenius_policy, store)
+
+
+def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius", windows=None,
+                    arrhenius_policy=MEAN_POLICY, store=None):
+    """Same eligibility, grouping and solvers for saved runs and unsaved workbook kinetics."""
+    if len(records) < 2:
+        raise ValueError("Select at least two different analysis runs")
     if mode != "curves":
         require_unique_curves(records)
     definitions = {r["tau_definition"] for r in records}

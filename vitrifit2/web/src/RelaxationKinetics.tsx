@@ -11,6 +11,17 @@ import { latestCurrent, type FitRun } from "./RelaxationFitOverlay";
 type Curve = { id: string; temperature_c: number; source_curve_id: string };
 const POLICY = "equal_temperature_mean_ln_tau_v1";
 
+export function kineticTraces(result: any, model: string) {
+  const obs: any[] = (result.samples ?? []).flatMap((s: any) => s.observations ?? []);
+  const traces: Data[] = [
+    { type: "scatter", mode: "markers", name: "Included τ", x: obs.map(o => 1000 / (o.temperature_c + 273.15)), y: obs.map(o => Math.log(o.tau_s)),
+      marker: { size: 9, color: "#1b528e" }, text: obs.map(o => `${o.temperature_c} °C · ${o.source_curve_id}`) },
+    ...(result.samples ?? []).filter((s: any) => s.fitted_curve).map((s: any) => ({ type: "scatter", mode: "lines", name: `${model} fit`,
+      x: s.fitted_curve.x_1000_per_k, y: s.fitted_curve.ln_tau, line: { color: "#b77924", width: 2 } } as Data)),
+  ];
+  return traces;
+}
+
 export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenCompare }: {
   curves: Curve[]; runs: FitRun[]; preset: string[]; busy: boolean; onOpenCompare: (comparisonId: string) => void;
 }) {
@@ -50,13 +61,7 @@ export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenC
 
   const sample = current ? result.samples?.[0] : null;
   const included = new Set<string>(current ? result.eligibility?.included_run_ids ?? chosen : []);
-  const obs: any[] = current ? (result.samples ?? []).flatMap((s: any) => s.observations ?? []) : [];
-  const traces: Data[] = current ? [
-    { type: "scatter", mode: "markers", name: "Included τ", x: obs.map(o => 1000 / (o.temperature_c + 273.15)), y: obs.map(o => Math.log(o.tau_s)),
-      marker: { size: 9, color: "#1b528e" }, text: obs.map(o => `${o.temperature_c} °C · ${o.source_curve_id}`) },
-    ...(result.samples ?? []).filter((s: any) => s.fitted_curve).map((s: any) => ({ type: "scatter", mode: "lines", name: `${model} fit`,
-      x: s.fitted_curve.x_1000_per_k, y: s.fitted_curve.ln_tau, line: { color: "#b77924", width: 2 } } as Data)),
-  ] : [];
+  const traces = current ? kineticTraces(result,model) : [];
   const byTemperature = [...new Set(fits.map(r => r.temperature_c))].sort((a, b) => a - b);
 
   return <section className="card" aria-label="Kinetics">

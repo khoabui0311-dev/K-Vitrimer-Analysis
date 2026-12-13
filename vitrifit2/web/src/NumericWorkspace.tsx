@@ -4,6 +4,7 @@ import ScientificPlot from "./ScientificPlot";
 import {initialPlotSettings} from "./axisControls";
 import {api, apiBlob, errorMessage} from "./api";
 import {createRequestGuard} from "./requestGuard";
+import WorkbookRelaxation from "./WorkbookRelaxation";
 import NumericRelaxationFit from "./NumericRelaxationFit";
 import WorkbookGrid from "./WorkbookGrid";
 import WorkbookImport, {type ImportSource} from "./WorkbookImport";
@@ -54,7 +55,9 @@ function originalFile(file: File) {
 }
 const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) || d.columns.some(c => c.name.trim() || c.unit.trim() || c.quantity.trim());
 
-export default function NumericWorkspace({context}: {context: NumericContext}) {
+export default function NumericWorkspace({context, alpha = false}: {context: NumericContext; alpha?: boolean}) {
+  const [relaxation, setRelaxation] = useState(false);
+  const [seriesBusy, setSeriesBusy] = useState(false);
   const key = storageKey(context);
   const [wb, setWb] = useState<Workbook>(() => loadWorkbook(key));
   const [memoryOnly, setMemoryOnly] = useState(() => memoryDrafts.has(key));
@@ -143,22 +146,44 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
     setImporting({grid, title: d.title, source: "Pasted data", sheets: [], sheet: null, notes: [], replace: d.key});
 
   // ---------------------------------------------------------------- library
-  function save(d: WbDataset) {
-    const check = checkDataset(d);
-    const dataset = contractDataset(d, check, "workbook");
-    if (!dataset) { setError(check.limits.map(i => i.text).join(" ")); return; }
-    if (!sampleId) { setShowLibrary(true); setError("Choose the project and sample to save into (Library panel)."); return; }
-    const target = {sampleId, label: sampleLabel};
-    return run(async isCurrent => {
-      const rec = await api<SavedRecord>(`/v2/numeric/samples/${target.sampleId}/datasets`, "POST",
-        {kind: "workbook", dataset, source_base64: d.sourceBase64, source_dataset_id: d.file ? d.saved?.id : undefined,
-          request_id: newRequestId(), title: d.title.trim() || "Untitled dataset"});
-      if (!isCurrent()) return;
-      setSaved(items => [...items.filter(x => x.id !== rec.id), rec]);
-      setWb(w => ({...w, datasets: w.datasets.map(x => x.key === d.key && x.rev === d.rev
-        ? {...x, title: rec.title, dirty: false, sourceBase64: undefined, saved: {id: rec.id, title: rec.title, sampleId: target.sampleId, dataset_sha256: rec.dataset_sha256, created_at: rec.created_at}} : x)}));
-      setNotice(`Saved “${rec.title}” to ${target.label || "the research library"}${check.trailingEmpty ? ` (${check.trailingEmpty} empty row${check.trailingEmpty > 1 ? "s" : ""} at the end not included)` : ""}. A saved dataset is never changed; later edits are saved as a new dataset.`);
+  function createDestination(kind:"project"|"sample") {
+    const name=window.prompt(kind==="project"?"Project name":"Sample name")?.trim();
+    if(!name) return;
+    return run(async current=>{
+      const path=kind==="project"?"/projects":"/projects/"+projectId+"/samples";
+      const item=await api<Item>(path,"POST",{name});
+      if(!current()) return;
+      if(kind==="project") {setProjects(items=>[...items,{id:item.id,name}]);setProjectId(item.id);}
+      else {setSamples(items=>[...items,{id:item.id,name}]);setTargetSample(item.id);}
     });
+  }
+  async function saveSheet(d: WbDataset, request_id = newRequestId()) {
+    if (d.saved && !d.dirty) return d.saved.id;
+    const dataset = contractDataset(d, undefined, "workbook");
+    if (!dataset) throw new Error(checkDataset(d).limits.map(i => i.text).join(" "));
+    if (!sampleId) { setShowLibrary(true); throw new Error("Choose a project and sample in Library to save."); }
+    const rec = await api<SavedRecord>(`/v2/numeric/samples/${sampleId}/datasets`, "POST",
+      {kind: "workbook", dataset, source_base64: d.sourceBase64, source_dataset_id: d.file ? d.saved?.id : undefined,
+        request_id, title: d.title.trim() || "Untitled dataset"});
+    setSaved(items => [...items.filter(x => x.id !== rec.id), rec]);
+    setWb(w => ({...w, datasets: w.datasets.map(x => x.key === d.key && x.rev === d.rev
+      ? {...x, title: rec.title, dirty: false, sourceBase64: undefined, saved: {id: rec.id, title: rec.title,
+          sampleId: rec.sample_id, dataset_sha256: rec.dataset_sha256, created_at: rec.created_at}} : x)}));
+    return rec.id;
+  }
+  function save(d: WbDataset) {
+    return run(async isCurrent => {
+      const check = checkDataset(d);
+      await saveSheet(d);
+      if (!isCurrent()) return;
+      setNotice(`Saved “${d.title.trim() || "Untitled dataset"}” to ${sampleLabel || "the research library"}${check.trailingEmpty ? ` (${check.trailingEmpty} empty row${check.trailingEmpty > 1 ? "s" : ""} at the end not included)` : ""}. A saved dataset is never changed; later edits are saved as a new dataset.`);
+    });
+  }
+  async function loadSheets(ids: string[]) {
+    const sheets = await Promise.all(ids.map(async id => wb.datasets.find(d => d.saved?.id === id && !d.dirty)
+      ?? datasetFromSaved(await api<SavedRecord>(`/v2/numeric/datasets/${id}`))));
+    setWb(w => ({active: sheets[0].key, datasets: [...w.datasets, ...sheets.filter(s => !w.datasets.some(d => d.key === s.key))]}));
+    return sheets;
   }
   function reopen(id: string) {
     const open = wb.datasets.find(d => d.saved?.id === id && !d.dirty);
@@ -203,10 +228,14 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
 
   const empty = !wb.datasets.length;
   return <section className="card numeric-workspace workbook" aria-label="Workbook" data-context={context ? "research" : "quick"}>
+    <fieldset className="sr-toolbar" disabled={seriesBusy}>
     <div className="wb-toolbar" role="toolbar" aria-label="Workbook actions">
-      <button className="subtle" disabled={busy || !!importing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>
-      <button className="subtle" disabled={busy || !!importing} onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}>Paste data…</button>
-      <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>
+      {relaxation && <button className="subtle" onClick={() => setRelaxation(false)}>← Back to workbook</button>}
+      {!relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>}
+      {!relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}>Paste data…</button>}
+      {!relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>}
+      {!alpha && !relaxation && <button className="primary" disabled={busy || !!importing}
+        onClick={() => {setRelaxation(true); setNotice(""); setError("");}}>Stress relaxation</button>}
       <input ref={fileInput} type="file" hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f); }}/>
       <button className={"subtle" + (showLibrary ? " active" : "")} aria-expanded={showLibrary} onClick={() => setShowLibrary(v => !v)}>Library</button>
@@ -223,7 +252,10 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
           <option value="">Choose project</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <label className="field">Sample<select aria-label="Library sample" value={targetSample} disabled={busy || !projectId} onChange={e => setTargetSample(e.target.value)}>
           <option value="">Choose sample</option>{samples.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-        <p className="hint">Saving needs a project and a sample. Create them in Research Workspace → Data Explorer.</p>
+        {relaxation ? <>
+          <button className="subtle" disabled={busy} onClick={()=>createDestination("project")}>New project</button>
+          <button className="subtle" disabled={busy||!projectId} onClick={()=>createDestination("sample")}>New sample</button>
+        </> : <p className="hint">Saving needs a project and a sample. Create them in Research Workspace → Data Explorer.</p>}
       </div>}
       {sampleId ? <>
         <h3>Saved datasets in {sampleLabel || "this sample"}</h3>
@@ -232,6 +264,11 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
       </> : null}
     </div>}
 
+    </fieldset>
+    {!alpha && <WorkbookRelaxation visible={relaxation} datasets={wb.datasets} active={wb.active}
+      sampleId={sampleId} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets} setBusy={setSeriesBusy}
+      chooseLibrary={() => setShowLibrary(true)} edit={key => {setWb(w => ({...w, active:key})); setRelaxation(false);}}/>}
+    {!relaxation && <>
     {importing && <WorkbookImport source={importing} busy={busy} onCancel={() => { guard.invalidate(); setBusy(false); setImporting(null); setError(""); }}
       onSheet={sheet => importing.file && openFile(importing.file, sheet, importing.replace)}
       onCreate={(grid, layout, title) => run(async current => {
@@ -317,11 +354,12 @@ export default function NumericWorkspace({context}: {context: NumericContext}) {
         </div>
       </div>
 
-      <details className="wb-analysis">
+      {alpha && <details className="wb-analysis">
         <summary>Analysis · Stress relaxation fit (KWW / Maxwell)</summary>
         {contract ? <NumericRelaxationFit key={active.key + ":" + active.rev} dataset={contract} savedDatasetId={active.saved && !active.dirty ? active.saved.id : null}/>
           : <p className="hint">See the workbook size limits under the table.</p>}
-      </details>
+      </details>}
+    </>}
     </>}
   </section>;
 }

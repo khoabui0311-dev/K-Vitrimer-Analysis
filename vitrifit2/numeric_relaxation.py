@@ -22,12 +22,14 @@ import math
 import numpy as np
 
 from . import numeric_dataset as nd
+from can_relax.core.models import PRONY
+from .comparison import _absolute_fit
 from .science import fit_selected
 
 ORIGIN = "vitrifit-numeric-dataset-v1"
-# Existing single-mode models qualified with an analytic reference for M2. Dual_KWW / Two-Maxwell are not enabled.
+# Keep the original M2 / WB-02 mapping contract. SR-01 requires an explicit workbook component.
 MODELS = ("Single_KWW", "Maxwell")
-PLATEAU_MODES = ("Zero",)
+WORKBOOK_MODELS = (*MODELS, "Dual_KWW", PRONY)
 TIME_UNIT, MODULUS_UNIT = "s", "MPa"
 MAPPING_KEYS = {"time", "modulus", "temperature_c", "start_s", "end_s", "model", "plateau_mode"}
 
@@ -35,7 +37,7 @@ MAPPING_KEYS = {"time", "modulus", "temperature_c", "start_s", "end_s", "model",
 def check_mapping(mapping, dataset):
     """Select workbook rows in source order. The existing engine receives seconds, MPa and °C."""
     if not isinstance(mapping, dict) or set(mapping) - MAPPING_KEYS - {
-            "temperature", "temperature_unit", "first_row", "last_row"
+            "temperature", "temperature_unit", "first_row", "last_row", "excluded_rows", "component", "fixed_plateau_mpa"
     } or not MAPPING_KEYS - {"temperature_c"} <= mapping.keys():
         raise ValueError("Invalid relaxation mapping")
     columns = {c["id"]: c for c in dataset["columns"]}
@@ -64,18 +66,35 @@ def check_mapping(mapping, dataset):
         raise ValueError("The time interval needs two finite limits in seconds")
     if start > end:
         raise ValueError("The fit window start must not be after its end")
-    if mapping["model"] not in MODELS:
+    series = "workbook" in dataset and "component" in mapping
+    if not series and {"component", "fixed_plateau_mpa", "excluded_rows"}.intersection(mapping):
+        raise ValueError("These options require a workbook and an explicit time component")
+    if mapping["model"] not in (WORKBOOK_MODELS if series else MODELS):
         raise ValueError("This model is not available here; available: " + ", ".join(MODELS))
-    if mapping["plateau_mode"] not in PLATEAU_MODES:
+    if not series and mapping["plateau_mode"] != "Zero":
         raise ValueError("Only plateau mode Zero is available here")
 
     rows = dataset["rows"]
     first, last = mapping.get("first_row", 1), mapping.get("last_row", len(rows))
     if type(first) is not int or type(last) is not int or not 1 <= first <= last <= len(rows):
         raise ValueError(f"Choose an inclusive row range between 1 and {len(rows)}")
+    excluded = mapping.get("excluded_rows", [])
+    if (not isinstance(excluded, list) or any(type(i) is not int or not first <= i <= last for i in excluded)
+            or len(excluded) != len(set(excluded))):
+        raise ValueError("Excluded rows must be unique workbook row numbers within the selected row bounds")
+    excluded = set(excluded)
     ti, gi = list(columns).index(time_id), list(columns).index(mod_id)
     clean = {"time": time_id, "modulus": mod_id, "temperature_c": temp_c, "start_s": float(start),
              "end_s": float(end), "model": mapping["model"], "plateau_mode": mapping["plateau_mode"]}
+    if series:
+        fixed = mapping.get("fixed_plateau_mpa")
+        if mapping["plateau_mode"] == "Fixed":
+            if type(fixed) not in (int, float) or not math.isfinite(fixed) or fixed < 0:
+                raise ValueError("Enter a nonnegative fixed plateau in MPa")
+        elif fixed is not None:
+            raise ValueError("A plateau value is only valid for a fixed plateau")
+        clean.update(component=mapping["component"], excluded_rows=sorted(excluded),
+                     fixed_plateau_mpa=float(fixed or 0))
     # Preserve the old full-curve + region representation and request hashes for strict v1 inputs.
     if legacy and time["from"] == TIME_UNIT and modulus["from"] == MODULUS_UNIT:
         t = np.array([r[ti] for r in rows], dtype=float)
@@ -89,6 +108,8 @@ def check_mapping(mapping, dataset):
         selected, times, moduli = [], [], []
         source_start, source_end = start / time["factor"], end / time["factor"]
         for i in range(first, last + 1):
+            if i in excluded:
+                continue  # explicit exclusions can also identify missing or duplicate timestamps
             row = rows[i - 1]
             seconds = nd.convert_value(row[ti], time, f"Row {i}, time")
             # Exact bounds in source units remain inclusive despite a round-trip such as
@@ -119,7 +140,8 @@ def _selection(mapping, mask):
 def _fit(dataset, mapping):
     clean, t, g, mask = check_mapping(mapping, dataset)
     definition, result, config = fit_selected(t[mask], g[mask], clean["temperature_c"], clean["model"],
-                                              clean["plateau_mode"], 0.0, "characteristic")
+                                              clean["plateau_mode"], clean.get("fixed_plateau_mpa", 0.0),
+                                              clean.get("component", "characteristic"))
     return clean, t, g, mask, definition, result, config
 
 
@@ -128,12 +150,30 @@ def _summary(dataset, clean, mask, definition, result, config):
             "selection": _selection(clean, mask)}
 
 
+def _fit_digest(mapping, results):
+    return hashlib.sha256(nd.canonical([mapping, results]).encode()).hexdigest()
+
+
+def with_grid(fit):
+    """Match measured rows to actual evaluations using the comparison engine's pinned evidence."""
+    retained = [(t, g) for t, g, keep in zip(fit["time_s"], fit["modulus_mpa"], fit["mask"]) if keep]
+    absolute, status, indices = _absolute_fit(fit, retained)
+    rows = fit["selection"]["rows"]
+    fit["grid"] = {"status": status, "rows": [rows[i] for i in indices], "absolute_mpa": absolute}
+    return fit
+
+
 def preview(dataset, mapping):
     """Quick Analysis: fit the checked dataset; nothing is written."""
     ds = nd.check_dataset(dataset)
     clean, t, g, mask, definition, result, config = _fit(ds, mapping)
-    return {"saved": False, "time_s": t.tolist(), "modulus_mpa": g.tolist(), "mask": mask.tolist(),
-            **_summary(ds, clean, mask, definition, result, config)}
+    out = with_grid({"saved": False, "time_s": t.tolist(), "modulus_mpa": g.tolist(), "mask": mask.tolist(),
+            **_summary(ds, clean, mask, definition, result, config)})
+    if "component" in clean:
+        out["workbook_id"] = ds["workbook"]["id"]
+        out["fit_digest"] = _fit_digest(clean, result)
+        out["csv"] = fit_csv(out)
+    return out
 
 
 def _payload(dataset_id, rec, clean):
@@ -154,7 +194,9 @@ def _native(store, run_id, meta, experiment_id):
     if (cfg.get("input") != ORIGIN or cfg.get("dataset_id") != meta.get("dataset_id")
             or cfg.get("dataset_sha256") != meta.get("dataset_sha256")
             or cfg.get("payload_sha256") != meta.get("payload_sha256") or not meta.get("payload_sha256")
-            or run["model"] != m.get("model") or run["tau_definition"] != f"fit:{m.get('model')}:characteristic"
+            or run["model"] != m.get("model") or run["tau_definition"] != f"fit:{m.get('model')}:{m.get('component', 'characteristic')}"
+            or cfg.get("component") != m.get("component", "characteristic")
+            or cfg.get("fixed_plateau_mpa") != m.get("fixed_plateau_mpa", 0.0)
             or cfg.get("plateau_mode") != m.get("plateau_mode")
             or run["results"].get("revision_id") != run["revision_id"]):
         return False
@@ -188,12 +230,14 @@ def _linked_runs(store, dataset_id):
     return out
 
 
-def save_fit(store, dataset_id, *, request_id, mapping):
+def save_fit(store, dataset_id, *, request_id, mapping, fit_digest=None):
     """Fit a saved dataset and store it through the existing relaxation persistence. Explicit, idempotent."""
     if not isinstance(request_id, str) or not nd._REQUEST.fullmatch(request_id):
         raise ValueError("A save request ID (8-64 characters [A-Za-z0-9_-]) is required")
     rec = nd.get_dataset(store, dataset_id)            # re-verifies dataset digest, contract and source blob
     clean, t, g, mask, definition, result, config = _fit(rec["dataset"], mapping)   # fails before any write
+    if fit_digest is not None and fit_digest != _fit_digest(clean, result):
+        raise ValueError("Saved inputs or fit differ from the displayed result. Review and fit again.")
     payload = _payload(dataset_id, rec, clean)
     with store._db() as db:
         prior = db.execute("""SELECT e.id, e.metadata_json FROM import_requests r JOIN experiments e
@@ -247,13 +291,14 @@ def get_fit(store, run_id):
         raise IOError("The saved fit no longer matches its pinned dataset")
     revision = store.get_curve_revision(run["curve_id"], run["revision_id"])
     mask = revision["mask"]
-    return {"saved": True, "run_id": run_id, "curve_id": run["curve_id"], "experiment_id": curve["experiment_id"],
+    return with_grid({"saved": True, "run_id": run_id, "sample_id": rec["sample_id"],
+            "workbook_id": rec["dataset"].get("workbook", {}).get("id", rec["id"]), "title": rec["title"], "curve_id": run["curve_id"], "experiment_id": curve["experiment_id"],
             "revision_id": run["revision_id"], "is_current": run["is_current"], "dataset_id": meta["dataset_id"],
             "dataset_sha256": meta["dataset_sha256"], "source_sha256": meta["source_sha256"],
             "time_s": revision["time_s"], "modulus_mpa": revision["modulus_mpa"], "mask": mask,
             "mapping": meta["mapping"], "tau_definition": run["tau_definition"], "results": run["results"],
             "config": run["config"],
-            "selection": _selection(meta["mapping"], mask)}
+            "selection": _selection(meta["mapping"], mask)})
 
 
 def list_fits(store, dataset_id):
@@ -287,10 +332,20 @@ def fit_csv(fit) -> str:
         w.writerow(["# dataset_id", fit.get("dataset_id", "unsaved")])
         w.writerow(["# source_sha256", fit.get("source_sha256", "unsaved")])
         w.writerow(["# workbook_row_bounds", m["first_row"], m["last_row"]])
-    fitted = dict(zip(r["fit_time_s"], r["fit_normalized_prediction"]))
+    if "component" in m:
+        evidence = r["reliability"]
+        w.writerow(["# excluded_workbook_rows", *m["excluded_rows"]])
+        w.writerow(["# evaluated_points", len(r["fit_time_s"])])
+        w.writerow(["# plateau_mpa", evidence["plateau_mpa"]])
+        w.writerow(["# observed_1e", r["raw_1e"]["status"], r["raw_1e"]["tau_s"]])
+        for name, value in zip(evidence["covariance_parameter_names"], r["parameters"]):
+            w.writerow(["# " + name, value])
+    grid = fit["grid"]
+    if grid["status"] != "available":
+        raise ValueError("Cannot match the fit to measured rows: " + grid["status"])
+    fitted = dict(zip(grid["rows"], grid["absolute_mpa"]))
     w.writerow(["row", "time_s", "modulus_mpa", "selected", "fit_modulus_mpa"])
     for i, (t, g, k) in enumerate(zip(fit["time_s"], fit["modulus_mpa"], fit["mask"]), start=1):
-        p = fitted.get(t) if k else None
-        w.writerow([m["source_rows"][i-1] if "source_rows" in m else i, repr(float(t)), repr(float(g)), int(bool(k)),
-                    "" if p is None else repr(float(p) * r["reference_modulus_mpa"])])
+        row = m["source_rows"][i-1] if "source_rows" in m else i
+        w.writerow([row, repr(float(t)), repr(float(g)), int(bool(k)), fitted.get(row, "") if k else ""])
     return out.getvalue()

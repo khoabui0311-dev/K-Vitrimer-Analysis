@@ -36,7 +36,22 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
     invalid_reason = invalid_detail = ""
     policy = comparison["settings"].get("arrhenius_policy", "") if comparison["mode"] == "kinetics" and comparison["settings"].get("kinetic_model", "Arrhenius") == "Arrhenius" else ""
     regression_metadata = {}
-    if comparison["mode"] == "kinetics":
+    frozen = comparison["settings"].get("workbook_report")
+    if comparison["mode"] == "kinetics" and frozen:
+        eligibility = frozen["eligibility"]
+        included = set(eligibility["included_run_ids"])
+        excluded = {item["run_id"]: item["reason"] for item in eligibility["excluded"]}
+        warnings = {item["run_id"]: item["reason"] for item in eligibility["warnings"]}
+        if policy:
+            for sample in frozen["samples"]:
+                means = {m["temperature_c"]: m for m in sample["temperature_means"]}
+                for row in sample["observations"]:
+                    mean = means[row["temperature_c"]]
+                    regression_metadata[row["run_id"]] = {
+                        **{k: sample.get(k) for k in ("n_distinct_temperatures", "temperature_grouping", "r2_basis",
+                                                      "r2_regression", "r2_observations", "regression_df", "ci_df")},
+                        "n_replicates_at_temperature": mean["n_replicates"], "mean_ln_tau": mean["mean_ln_tau"]}
+    elif comparison["mode"] == "kinetics":
         selected = [metadata[key] for key in comparison["run_ids"]]
         try:
             groups, eligibility = kinetic_inputs(selected, "tau", comparison["settings"].get("windows"))

@@ -1,8 +1,8 @@
 """Spreadsheet plot coordinates from an explicitly saved kinetic selection.
 
 Uses the existing comparison engine, not another scientific fitting algorithm.
-The exported line is a recalculation from saved relaxation times and settings,
-not a frozen historical kinetic regression or additional measurement.
+Workbook sessions export the pinned report. Older comparisons recalculate
+from saved relaxation times and settings.
 """
 from __future__ import annotations
 
@@ -53,6 +53,8 @@ def kinetic_plot_csv(store: VitriFitStore, comparison_id: str) -> str:
     ids = session["run_ids"]
     if len(ids) > MAX_ROWS:
         raise ValueError("Kinetic plot CSV exceeds row limit; save a smaller comparison")
+    if "workbook_report" in settings:
+        return report_csv(session, settings["workbook_report"], settings["workbook_inputs"])
     # On reopen, historical settings already supply the legacy policy.
     report = compare_runs(store, ids, "kinetics",
                           kinetic_model=settings.get("kinetic_model", "Arrhenius"),
@@ -61,6 +63,12 @@ def kinetic_plot_csv(store: VitriFitStore, comparison_id: str) -> str:
     catalog = {r["id"]: r for r in store.list_analysis_runs()}
     if any(not catalog[run_id]["is_current"] for run_id in ids):
         raise ValueError("A saved fit is stale after trimming; no kinetic plot CSV exported")
+    return report_csv(session, report, catalog)
+
+
+def report_csv(session, report, catalog):
+    """Export a supplied report verbatim, including frozen workbook comparisons."""
+    ids = session["run_ids"]
     eligibility = report["eligibility"]
     included = {r["run_id"]: r for r in eligibility["included"]}
     excluded = {r["run_id"]: r["reason"] for r in eligibility["excluded"]}

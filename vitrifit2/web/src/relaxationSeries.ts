@@ -1,0 +1,116 @@
+import {unitFactor} from "./axisControls";
+import {cellNumber, columnLetter, contractDataset, type WbDataset} from "./workbookModel";
+
+export const PRONY = "Two-Maxwell (Prony)";
+export const models = ["Single_KWW", "Maxwell", "Dual_KWW", PRONY];
+export const multi = (model: string) => model === "Dual_KWW" || model === PRONY;
+export const modelLabel = (model: string) => model.replace("_", " ");
+export const fmt = (n?: number | null, digits = 5) => n == null || !Number.isFinite(n) ? "—" : String(+n.toPrecision(digits));
+export const MEANS = "equal_temperature_mean_ln_tau_v1";
+export const LEGACY = "legacy_all_observations_v0";
+export type Method = {model: string; component: string; plateau_mode: string; fixed: string};
+export type Prep = {time: string; modulus: string; temp: string; unit: string; first: string; last: string;
+  start: string; end: string; excluded: string};
+type Rule = {value?: number; from: string; to: string; factor: number; offset: number; name?: string};
+export type Mapping = {model: string; plateau_mode: string; component?: string; fixed_plateau_mpa?: number;
+  first_row?: number; last_row?: number; start_s: number; end_s: number; excluded_rows?: number[];
+  time: string; modulus: string; temperature_c: number; conversions?: Record<string, Rule>};
+export type Fit = {
+  saved: boolean; run_id?: string; revision_id?: string; dataset_id?: string; title?: string; sample_id?: string;
+  dataset_sha256?: string; source_sha256?: string; workbook_id: string; is_current?: boolean;
+  fit_digest?: string; csv?: string; mapping: Mapping; tau_definition: string;
+  time_s: number[]; modulus_mpa: number[]; mask: boolean[]; selection: {rows: number[]; count: number};
+  grid: {rows: number[]; absolute_mpa: number[]; status: string};
+  results: {tau_s: number; beta?: number; r2: number; aicc: number; bic: number; parameters: number[];
+    flags: string[]; warnings: string[]; flag_codes: string[];
+    raw_1e: {status: string; tau_s: number | null; crossing_s: number | null};
+    reference_modulus_mpa: number; reference_time_s: number; retained_points: number;
+    fit_time_s: number[]; fit_normalized_prediction: number[];
+    reliability: {covariance_parameter_names: string[]; local_standard_errors: (number|null)[];
+      plateau_mpa: number; plateau_local_se_mpa: number | null; mode_moduli_mpa: number[] | null;
+      optimizer_method: string; optimizer?: {attempted_starts: number; converged_starts: number; near_best_tau_spread_percent: number[]};
+      residual_diagnostics: {rmse_normalized: number; lag1_correlation: number|null}; limitations: string}};
+};
+
+export function initialPrep(d: WbDataset): Prep {
+  const role = (q: string) => {
+    const cols = d.columns.filter(c => c.quantity.trim().toLowerCase() === q);
+    return cols.length === 1 ? cols[0].key : "";
+  };
+  return {time: role("time"), modulus: role("relaxation modulus"), temp: "", unit: "°C",
+    first: "", last: "", start: "", end: "", excluded: ""};
+}
+
+export function fromFit(fit: Fit): Prep {
+  const m = fit.mapping, t = m.conversions?.temperature;
+  return {time: m.time, modulus: m.modulus, temp: String(t?.value ?? m.temperature_c), unit: t?.from ?? "°C",
+    first: String(m.first_row ?? 1), last: String(m.last_row ?? fit.mask.length),
+    start: String(m.start_s), end: String(m.end_s), excluded: (m.excluded_rows ?? []).join(", ")};
+}
+
+export function columnTitle(d: WbDataset, i: number) {
+  const c = d.columns[i];
+  return columnLetter(i) + " · " + (c.name || c.quantity || "Unnamed") + " (" + (c.unit || "no unit") + ")";
+}
+
+function number(value: string, label: string) {
+  const v = cellNumber(value);
+  if (v == null) throw new Error(label + " must be a number.");
+  return v;
+}
+
+export function excludedRows(text: string) {
+  return text.trim() ? text.trim().split(/[,\s]+/).map(x => number(x, "Excluded row")) : [];
+}
+
+// Display-only projection. The original workbook contract is always validated and converted on the server.
+export function prepare(d: WbDataset, p: Prep) {
+  const ds = contractDataset(d, undefined, "workbook");
+  if (!ds) throw new Error("Review workbook limits before fitting.");
+  function col(id: string, quantity: string, unit: string) {
+    const i = d.columns.findIndex(c => c.key === id), c = d.columns[i];
+    if (!c || c.quantity.trim().toLowerCase() !== quantity.toLowerCase())
+      throw new Error("Declare " + quantity + " in the workbook or select a compatible column.");
+    return {i, factor: unitFactor(c.unit.trim(), unit)};
+  }
+  const time = col(p.time, "Time", "s"), modulus = col(p.modulus, "Relaxation modulus", "MPa");
+  const points = ds.rows.map((row, i) => {
+    const t = row[time.i], g = row[modulus.i];
+    return {row: i + 1, t: typeof t === "number" ? t * time.factor : null, g: typeof g === "number" ? g * modulus.factor : null};
+  });
+  const first = number(p.first || "1", "First row"), last = number(p.last || String(points.length), "Last row");
+  const excluded = excludedRows(p.excluded);
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > points.length || first > last)
+    throw new Error("Choose row bounds within this dataset.");
+  const omit = new Set(excluded);
+  if (omit.size !== excluded.length || excluded.some(r => !Number.isInteger(r) || r < first || r > last))
+    throw new Error("Each exclusion must be a unique row within the row bounds.");
+  const inside = (r: number) => r >= first && r <= last && !omit.has(r);
+  const validTimes = points.filter(o => inside(o.row) && o.t != null).map(o => o.t!);
+  if (!validTimes.length) throw new Error("No numeric times in these rows.");
+  const start = number(p.start || String(validTimes.reduce((a,b) => Math.min(a,b))), "Start");
+  const end = number(p.end || String(validTimes.reduce((a,b) => Math.max(a,b))), "End");
+  const selected: number[] = [];
+  let problem = start > end ? "Start must precede end." : "";
+  for (const o of points) {
+    if (!inside(o.row)) continue;
+    if (o.t == null) { problem ||= "Missing time at row " + o.row + ". Correct or exclude it."; continue; }
+    const source = ds.rows[o.row-1][time.i];
+    if (o.t < start && source === start/time.factor) o.t = start;
+    if (o.t > end && source === end/time.factor) o.t = end;
+    if (o.t < start || o.t > end) continue;
+    if (o.g == null || o.g <= 0) problem ||= "Check modulus at row " + o.row + " or explicitly exclude it.";
+    selected.push(o.row);
+  }
+  const ref = points[selected[0] - 1];
+  if (selected.length < 8) problem ||= "Select at least eight observations.";
+  return {ds, points, selected, omit, ref, problem, bounds: {first_row:first, last_row:last, start_s:start, end_s:end, excluded_rows:excluded}};
+}
+
+export function fitRequest(d: WbDataset, p: Prep, method: Method) {
+  const q = prepare(d,p);
+  if (q.problem) throw new Error(q.problem);
+  return {dataset:q.ds, mapping:{...q.bounds, time:p.time, modulus:p.modulus, temperature:number(p.temp, "Temperature"),
+    temperature_unit:p.unit, model:method.model, component:method.component, plateau_mode:method.plateau_mode,
+    ...(method.plateau_mode === "Fixed" ? {fixed_plateau_mpa:number(method.fixed,"Fixed plateau")} : {})}};
+}

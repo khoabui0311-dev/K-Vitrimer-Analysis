@@ -1,7 +1,8 @@
+import {trimRegion} from "./trimRegion";
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Plot from "react-plotly.js";
-import type { Data, Layout, PlotRelayoutEvent, Shape } from "plotly.js";
+import type { Data, Layout, PlotRelayoutEvent } from "plotly.js";
 import SampleProfile from "./SampleProfile";
 import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
@@ -274,22 +275,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     }} config={{responsive:true, displaylogo:false, scrollZoom:true}}
     style={{width:"100%"}} useResizeHandler onSelected={onSelect} onClick={onClick} onRelayout={onRelayout}/>;
   }
-  const trimShapes: (Partial<Shape> & {editable: boolean})[] = [];
-  const trimHandles: ("start"|"end"|null)[] = [];
-  const showBoundary = (time: number)=>Number.isFinite(time)&&(!timeLog||time>0);
-  if (start<end && showBoundary(start) && showBoundary(end)) {
-    trimShapes.push({type:"rect",xref:"x",yref:"paper",x0:start,x1:end,y0:0,y1:1,
-      fillcolor:trimMode==="keep"?"rgba(37,99,235,.09)":"rgba(218,113,63,.13)",
-      line:{width:0},layer:"below",editable:false});
-    trimHandles.push(null);
-  }
-  for (const [boundary, time] of [["start",start],["end",end]] as const) {
-    if (showBoundary(time)) {
-      trimShapes.push({type:"line",xref:"x",yref:"paper",x0:time,x1:time,y0:0,y1:1,
-        line:{color:boundary==="start"?"#2563eb":"#b45309",width:3,dash:"dash"},editable:true});
-      trimHandles.push(boundary);
-    }
-  }
+  const {trimShapes, trimHandles} = trimRegion(start, end, timeLog, trimMode);
   function moveTrimHandle(event: PlotRelayoutEvent) {
     const changes = event as Record<string, unknown>;
     trimHandles.forEach((boundary,index)=>{
@@ -454,7 +440,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         saved.run_ids,saved.mode,Number(saved.settings.temperature_c ?? 100),
         saved.settings.kinetic_model || "Arrhenius",saved.settings.windows || {},policy,
       ]));
-      setComparison(await api("/compare","POST",{
+      setComparison(saved.settings.workbook_report ?? await api("/compare","POST",{
         run_ids:saved.run_ids,mode:saved.mode,temperature_c:saved.settings.temperature_c,
         kinetic_model:saved.settings.kinetic_model || "Arrhenius",
         windows:saved.settings.windows || {}, arrhenius_policy:policy
@@ -674,12 +660,12 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>:<div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
-            <p className="muted">DMA, DSC, rheology, tensile, stress relaxation and LCE actuation currently require a saved sample. Use Research Workspace to open or create one. LCE also needs a specimen with a DMA / other measurement.</p>
+            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. DMA, DSC, rheology, tensile and LCE actuation require a saved sample. Use Research Workspace to open or create one. LCE also needs a specimen with a DMA / other measurement.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>}
         </section>}
-        {tab==="Numeric Data"&&<NumericWorkspace context={null}/>}
-        {tab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace key={sampleId} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
+        {tab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null}/>}
+        {tab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
           :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open its workbook.</p></section>)}
         {isRelaxation(tab)&&<nav className="relaxation-views" aria-label="Stress relaxation views">{relaxationViews.map(v=>
           <button key={v.tab} className={"studio-tool"+(tab===v.tab?" active":"")} aria-current={tab===v.tab?"page":undefined} onClick={()=>openTab(v.tab)}>{v.label}</button>)}
