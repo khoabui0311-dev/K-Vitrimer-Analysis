@@ -58,13 +58,13 @@ type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparat
 type Mode = "Quick Analysis" | "Research Workspace" | "Figure Studio";
 type ToolLink = {tab:Tab; label:string; description?:string};
 const quickTools:ToolLink[] = [
-  {tab:"Numeric Data",label:"Numeric data",description:"Paste, type or load a CSV template; plot X/Y1/Y2 with units"},
+  {tab:"Numeric Data",label:"Workbook",description:"Paste from Excel or Origin, open CSV / XLSX, edit and plot right away"},
   {tab:"FTIR",label:"IR / FTIR",description:"Inspect, analyse and compare spectra"},
   {tab:"TGA",label:"TGA",description:"Mass loss, decomposition and onsets"},
 ];
 const researchTools:ToolLink[] = [
   {tab:"Library",label:"Overview"},
-  {tab:"Sample Numeric Data",label:"Numeric data"},
+  {tab:"Sample Numeric Data",label:"Workbook"},
   {tab:"Sample Profile",label:"DMA · DSC · Rheology · Tensile"},
   {tab:"LCE Actuation",label:"LCE Actuation",description:"Thermomechanical length cycles"},
   {tab:"Preparation",label:"Stress relaxation"},
@@ -655,7 +655,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           tab==="Material Matrix"?"Compare material properties across saved specimen analyses":
           tab==="LCE Actuation"?"Review thermomechanical length cycles and thermal stability":
           tab==="Network Density"?"Estimate apparent elastic network strand concentration from a confirmed rubbery window":
-          tab==="Numeric Data"||tab==="Sample Numeric Data"?"Explicit numeric columns with names and units, plotted as X/Y1/Y2 without scientific interpretation":
+          tab==="Numeric Data"||tab==="Sample Numeric Data"?"Datasets with explicit column names, physical quantities and units. Plot raw data immediately; nothing is interpreted for you.":
           tab==="Synthesis formulation"?"Record planned and as-made synthesis quantities for a batch as immutable revisions":
           "Save publication styles without changing the original v1 rendering standards"}</p>
         {error&&<div className="error"><strong>Action failed:</strong> {error}<button onClick={()=>setError("")}>×</button></div>}
@@ -717,7 +717,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <h2>Start here</h2>
             <ol className="getting-started">
               <li><strong>Choose or create a project</strong> at the top of the explorer.</li>
-              {alpha?<li><strong>Choose or create a sample</strong> in the explorer, then open <strong>Numeric data</strong>.</li>:<>
+              {alpha?<li><strong>Choose or create a sample</strong> in the explorer, then open <strong>Workbook</strong>.</li>:<>
               <li><strong>Choose a sample</strong> in the explorer tree. Samples without a material or batch are listed under “Unassigned (legacy sample)”. Use “+ New sample” to add one.</li>
               <li><strong>New measurement</strong>: choose the technique, the specimen, then import the original file.</li></>}
             </ol>

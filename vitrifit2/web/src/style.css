@@ -450,3 +450,53 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .kinetics-temperature{border:1px solid var(--studio-line,#e3e7ea);border-radius:6px;padding:6px 10px;min-width:0}
 .kinetics-temperature legend{font-weight:600}
 .axis-trace.stale{color:#8a5a00}
+
+/* WB-01 Workbook Workspace */
+.workbook{padding:16px 18px}
+.wb-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.wb-toolbar .subtle{min-height:32px;padding:6px 11px}.wb-toolbar .subtle.active{background:#e8f2f1;border-color:#9cc6c3}
+.wb-context{margin-left:auto;font-size:12px;color:#58717d}
+.wb-library{border:1px solid #dfe8ea;border-radius:7px;padding:10px 14px;margin:0 0 12px;background:#fbfdfd}
+.wb-library h3{font-size:13px;margin:6px 0}.wb-library .controls{margin:4px 0 8px}.wb-saved{margin:0;padding-left:18px;font-size:12px;line-height:1.9}
+.wb-start{padding:8px 0 4px}.wb-start .studio-techniques{margin-top:12px}
+.wb-tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid #dbe5e7;margin:4px 0 12px}
+.wb-tab{display:inline-flex;align-items:center;border:1px solid #dbe5e7;border-bottom:0;border-radius:6px 6px 0 0;background:#f4f8f8;margin-bottom:-1px}
+.wb-tab button{border:0;background:none;padding:7px 10px;font-size:12px;color:#4f6975}
+.wb-tab.active{background:#fff;border-color:#b9d3d1}.wb-tab.active button:first-child{color:#0f5c61;font-weight:700}
+.wb-tab .wb-close{padding:7px 8px 7px 0;color:#90a3ab}.wb-dot{color:#c07a18;margin-left:4px}
+.wb-head{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-bottom:8px}
+.wb-title{flex:0 1 320px}.wb-meta{font-size:11px;color:#6b7f88;line-height:1.6;flex:1}
+.wb-actions{display:flex;gap:8px}
+.wb-body{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:1250px){.wb-body{grid-template-columns:minmax(0,1fr)}}
+.wb-grid-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.wb-grid-tools .subtle{min-height:28px;padding:4px 9px;font-size:11px}.wb-grid-tools .hint{margin-left:6px}
+.wb-grid-scroll{overflow:auto;border:1px solid #d6e1e4;border-radius:6px;background:#fff}
+.wb-table{border-collapse:separate;border-spacing:0;font-size:12px;width:max-content;min-width:100%}
+.wb-table thead{position:sticky;top:0;z-index:2}.wb-table thead th{background:#f3f7f8}.wb-letters th{height:20px}
+.wb-table th,.wb-table td{border-right:1px solid #e3eaec;border-bottom:1px solid #e3eaec;padding:0}
+.wb-table th[scope=row]{position:sticky;left:0;z-index:1;background:#f3f7f8;color:#6b7f88;font-weight:600;font-size:11px;padding:0 8px;text-align:right;min-width:62px}
+.wb-table thead th[scope=row]{z-index:3;text-align:left}
+.wb-letters th{font-size:10px;color:#8399a2;text-align:center}
+.wb-table th.sel{background:#e3efee}.wb-table tr.sel th[scope=row]{background:#e3efee;color:#0f5c61}
+.wb-table td,.wb-table thead th{min-width:104px}
+.wb-table input,.wb-table select{width:100%;min-width:0;border:0;background:transparent;padding:5px 7px;height:26px;font-size:12px;outline:none;color:#17253b}
+.wb-table thead input{font-weight:600}.wb-table input.unset::placeholder{color:#c07a18;font-style:italic;font-weight:400}
+.wb-table tbody input{text-align:right;font-variant-numeric:tabular-nums}
+.wb-table input:focus,.wb-table select:focus{background:#eef7f6;box-shadow:inset 0 0 0 2px #2b8a8f}
+.wb-table td.invalid{background:#fff0ec}.wb-table td.invalid input{color:#a2402e}
+.wb-units-row th{border-bottom:2px solid #b9d3d1}
+.wb-role{font-weight:700;color:#8399a2}.wb-role.role-x{color:#176b73}.wb-role.role-y{color:#387caa}.wb-role.role-y2{color:#b77924}
+.wb-checks{margin-top:6px}.wb-issues{margin:4px 0;padding:8px 12px 8px 28px;background:#fff7e4;border:1px solid #f1dfb7;border-radius:6px;font-size:12px;color:#7a5516;line-height:1.6}
+.wb-plot{min-width:0;border:1px solid #dfe8ea;border-radius:7px;padding:10px 12px}
+.wb-plot-picks{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}.wb-plot-picks .field{min-width:180px}
+.wb-ys{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.wb-ys legend{font-size:12px;font-weight:600;color:#52647c;margin-bottom:7px}
+.wb-overlay{margin:8px 0;font-size:12px}.wb-overlay summary{cursor:pointer;color:#365b66;font-weight:600}
+.wb-plot-empty{padding:40px 0;text-align:center}
+.wb-analysis{margin-top:16px;border-top:1px solid #e3eaec;padding-top:10px}.wb-analysis>summary{cursor:pointer;font-weight:700;font-size:13px;color:#365b66}
+.wb-import{margin-top:0}.wb-import .preview-table{width:max-content;max-width:100%}.wb-quick-scale{display:flex;gap:12px;font-size:12px;margin:8px 0 0}.wb-paste{width:100%;font-family:monospace;font-size:12px;border:1px dashed #9cc6c3;border-radius:6px;padding:10px}
+.wb-layout{margin:10px 0}.wb-preview td,.wb-preview th{padding:5px 8px;white-space:nowrap}
+.wb-preview tr.wb-role-names td{font-weight:700;background:#eef6f5}.wb-preview tr.wb-role-units td{font-style:italic;background:#f6f9f2}
+.wb-preview tr.wb-role-skipped td{color:#a5b3b9;text-decoration:line-through}
+.wb-preview tbody th{font-size:10px;color:#6b7f88;text-align:left}
+.success{background:#edf8f3;border:1px solid #bfe3d3;border-radius:7px;padding:10px 13px;font-size:12px;color:#17694f;margin:0 0 12px}

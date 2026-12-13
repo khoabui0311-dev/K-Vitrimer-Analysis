@@ -70,13 +70,18 @@ def _cell_number(text, row, col):
     return value
 
 
-def _table(names, units, cells, first_data_row):
-    """names/units: list[str]; cells: list[list[str]] in source order. Returns (columns, rows)."""
+def _table(names, units, cells, first_data_row, quantities=None):
+    """names/units: list[str]; cells: list[list[str]] in source order. Returns (columns, rows).
+
+    WB-01: optional `quantities` (one per column, "" = not defined). A defined physical quantity is stored as
+    the column's "quantity"; an undefined one is simply absent. Nothing is inferred from names or units."""
     n = len(names)
     if not 2 <= n <= MAX_COLUMNS:
         raise ValueError(f"A dataset needs 2 to {MAX_COLUMNS} columns (found {n})")
     if len(units) != n:
         raise ValueError(f"The unit row has {len(units)} cells; the name row has {n}")
+    if quantities is not None and (not isinstance(quantities, list) or len(quantities) != n):
+        raise ValueError(f"The quantity row needs exactly {n} cells (empty = not defined)")
     columns = []
     for i, (name, unit) in enumerate(zip(names, units), start=1):
         name = name.strip() if isinstance(name, str) else ""
@@ -86,7 +91,14 @@ def _table(names, units, cells, first_data_row):
         if not unit or len(unit) > 24:
             raise ValueError(f"Column {i} ('{name}') needs an explicit unit (1-24 characters; use 1 if "
                              "dimensionless)")
-        columns.append({"id": f"c{i}", "name": name, "unit": unit})
+        column = {"id": f"c{i}", "name": name, "unit": unit}
+        if quantities is not None:
+            q = quantities[i - 1]
+            if not isinstance(q, str) or len(q.strip()) > 80:
+                raise ValueError(f"Column {i} ('{name}'): the physical quantity must be text of at most 80 characters")
+            if q.strip():
+                column["quantity"] = q.strip()
+        columns.append(column)
     if len({c["name"] for c in columns}) != n:
         raise ValueError("Column names must be unique")
     if not cells:
@@ -163,14 +175,20 @@ def parse_template(data):
 
 
 def parse_manual(table):
-    """Manual table entered cell by cell: {names: [...], units: [...], cells: [[text, ...], ...]}."""
-    if not isinstance(table, dict) or set(table) != {"names", "units", "cells"}:
-        raise ValueError("A manual table needs exactly names, units and cells")
+    """Manual table entered cell by cell: {names: [...], units: [...], cells: [[text, ...], ...]} and, from the
+    WB-01 workbook, optionally quantities: [...] (one per column, "" = not defined)."""
+    if not isinstance(table, dict) or set(table) not in ({"names", "units", "cells"},
+                                                         {"names", "units", "cells", "quantities"}):
+        raise ValueError("A manual table needs exactly names, units and cells (and optionally quantities)")
     names, units, cells = table["names"], table["units"], table["cells"]
+    quantities = table.get("quantities")
     if not all(isinstance(x, list) for x in (names, units, cells)) or not all(isinstance(r, list) for r in cells):
         raise ValueError("Manual names, units and cells must be lists")
-    columns, rows = _table(names, units, cells, 1)
-    original = canonical({"names": names, "units": units, "cells": cells}).encode("utf-8")
+    columns, rows = _table(names, units, cells, 1, quantities)
+    source = {"names": names, "units": units, "cells": cells}
+    if quantities is not None:
+        source["quantities"] = quantities
+    original = canonical(source).encode("utf-8")
     return columns, rows, original
 
 
@@ -210,9 +228,13 @@ def check_dataset(ds):
     if not isinstance(ds, dict) or set(ds) != {"format", "columns", "rows", "display"} or ds["format"] != FORMAT:
         raise ValueError("Unknown numeric dataset format")
     cols = ds["columns"]
-    if not isinstance(cols, list) or not all(isinstance(c, dict) and set(c) == {"id", "name", "unit"} for c in cols):
+    if not isinstance(cols, list) or not all(isinstance(c, dict) and set(c) in (
+            {"id", "name", "unit"}, {"id", "name", "unit", "quantity"}) for c in cols):
         raise ValueError("Malformed dataset columns")
-    columns, _ = _table([c["name"] for c in cols], [c["unit"] for c in cols], [["0"] * len(cols)], 1)
+    quantities = [c.get("quantity", "") for c in cols] if any("quantity" in c for c in cols) else None
+    if any("quantity" in c and (not isinstance(c["quantity"], str) or not c["quantity"].strip()) for c in cols):
+        raise ValueError("Malformed dataset columns")
+    columns, _ = _table([c["name"] for c in cols], [c["unit"] for c in cols], [["0"] * len(cols)], 1, quantities)
     if columns != cols:
         raise ValueError("Dataset column IDs, names or units are not canonical")
     rows = ds["rows"]
@@ -359,3 +381,114 @@ def verify_archived(db, blobs):
             raise ValueError("Archived numeric dataset lost its original input")
         count += 1
     return count
+
+
+# ---------------------------------------------------------------- WB-01: workbook file reading (no interpretation)
+SHEET_SUFFIXES = (".csv", ".tsv", ".txt", ".xlsx", ".xls")
+MAX_SHEET_COLUMNS = 256
+
+
+def _cell_text(value) -> str:
+    """Spreadsheet cell -> the text a researcher sees. Numbers keep full precision; nothing else is converted."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if value.is_integer() and abs(value) < 1e15:
+            return str(int(value))
+        return repr(value)
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+def _trim_grid(grid):
+    grid = [list(r) for r in grid]
+    while grid and not any(c.strip() for c in grid[-1]):
+        grid.pop()
+    width = max((max((i + 1 for i, c in enumerate(r) if c.strip()), default=0) for r in grid), default=0)
+    if width > MAX_SHEET_COLUMNS:
+        raise ValueError(f"The sheet has {width} columns; the workbook reads at most {MAX_SHEET_COLUMNS}")
+    if len(grid) > MAX_ROWS + 20:
+        raise ValueError(f"The sheet has more than {MAX_ROWS} rows")
+    return [(r + [""] * width)[:width] for r in grid]
+
+
+def _decode_text(data: bytes):
+    """UTF-8 (with or without BOM) first; Excel's Windows CSV export (Windows-1252) is reported, never hidden."""
+    from .text_encoding import decode_instrument_text
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return decode_instrument_text(data, "utf-16"), "UTF-16"
+    try:
+        return decode_instrument_text(data, "utf-8-sig"), "UTF-8"
+    except ValueError:
+        return decode_instrument_text(data, "windows-1252"), "Windows-1252 (the file is not UTF-8)"
+
+
+def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
+    """Read a CSV/TSV/TXT or XLSX/XLS file into a rectangular grid of cell text for the workbook.
+
+    No header, unit, quantity or vendor format is recognised here: the researcher chooses which rows hold
+    names and units in the workbook import step. Returns {sheets, sheet, cells, notes}."""
+    import os
+    if not isinstance(filename, str) or not filename:
+        raise ValueError("A file name is required")
+    if not isinstance(data, bytes) or not data:
+        raise ValueError("The file is empty")
+    if len(data) > MAX_SOURCE_BYTES:
+        raise ValueError("The file is above the 10 MiB limit")
+    suffix = os.path.splitext(filename)[1].lower()
+    notes = []
+    if suffix in (".csv", ".tsv", ".txt"):
+        if sheet:
+            raise ValueError("A text file has no sheets")
+        text, encoding = _decode_text(data)
+        if encoding != "UTF-8":
+            notes.append(f"Read as {encoding}.")
+        lines = _lines(text.lstrip("\ufeff"))
+        head = "\n".join(lines[:20])
+        delimiter = "\t" if suffix == ".tsv" or "\t" in head else ";" if head.count(";") > head.count(",") else ","
+        if delimiter != ",":
+            notes.append("Columns separated by " + ("tabs." if delimiter == "\t" else "semicolons."))
+        try:
+            grid = list(csv.reader(io.StringIO("\n".join(lines)), delimiter=delimiter))
+        except csv.Error as exc:
+            raise ValueError(f"The text file could not be read as a table: {exc}") from None
+        return {"sheets": [], "sheet": None, "cells": _trim_grid(grid), "notes": notes}
+    if suffix == ".xlsx":
+        from openpyxl import load_workbook
+        try:
+            book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        except Exception:
+            raise ValueError("This .xlsx file could not be opened. Re-save it from Excel as .xlsx or CSV.") from None
+        try:
+            names = list(book.sheetnames)
+            chosen = sheet or names[0]
+            if chosen not in names:
+                raise ValueError(f"The workbook has no sheet named '{chosen}'")
+            grid = []
+            for row in book[chosen].iter_rows(values_only=True):
+                grid.append([_cell_text(v) for v in row[:MAX_SHEET_COLUMNS + 1]])
+                if len(grid) > MAX_ROWS + 20:
+                    break
+        finally:
+            book.close()
+        return {"sheets": names, "sheet": chosen, "cells": _trim_grid(grid), "notes": notes}
+    if suffix == ".xls":
+        import xlrd
+        try:
+            book = xlrd.open_workbook(file_contents=data)
+        except Exception:
+            raise ValueError("This .xls file could not be opened. Re-save it from Excel as .xlsx or CSV.") from None
+        names = book.sheet_names()
+        chosen = sheet or names[0]
+        if chosen not in names:
+            raise ValueError(f"The workbook has no sheet named '{chosen}'")
+        ws = book.sheet_by_name(chosen)
+        grid = [[_cell_text(ws.cell_value(r, c)) for c in range(min(ws.ncols, MAX_SHEET_COLUMNS + 1))]
+                for r in range(min(ws.nrows, MAX_ROWS + 21))]
+        return {"sheets": names, "sheet": chosen, "cells": _trim_grid(grid), "notes": notes}
+    raise ValueError("Open a CSV, TSV, TXT, XLSX or XLS file")

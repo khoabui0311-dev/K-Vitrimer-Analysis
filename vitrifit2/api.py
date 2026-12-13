@@ -75,7 +75,7 @@ ALPHA_ROUTES = tuple((method, re.compile(pattern)) for method, pattern in (
     ("GET", r"/api/projects"), ("POST", r"/api/projects"),
     ("GET", rf"/api/projects/{_ID}/samples"), ("POST", rf"/api/projects/{_ID}/samples"),
     ("GET", r"/api/backup"), ("POST", r"/api/v2/backup/verify"), ("POST", r"/api/v2/backup/restore"),
-    ("GET", r"/api/v2/numeric/template"),
+    ("GET", r"/api/v2/numeric/template"), ("POST", r"/api/v2/numeric/workbook/read"),
     ("POST", r"/api/v2/numeric/preview"), ("POST", r"/api/v2/numeric/preview/template"),
     ("POST", r"/api/v2/numeric/export\.csv"),
     ("GET", rf"/api/v2/numeric/samples/{_ID}/datasets"), ("POST", rf"/api/v2/numeric/samples/{_ID}/datasets"),

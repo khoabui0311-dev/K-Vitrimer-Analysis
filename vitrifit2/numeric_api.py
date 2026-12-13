@@ -34,6 +34,7 @@ class ManualTable(BaseModel):
     names: list[str]
     units: list[str]
     cells: list[list[str]]
+    quantities: list[str] | None = None        # WB-01: optional, "" = not defined
 
 
 class TextInput(BaseModel):
@@ -52,7 +53,8 @@ class SaveInput(TextInput):
 def _parse(kind, text, manual, template=None):
     if kind == "paste" and manual is not None or kind == "manual" and text is not None:
         raise ValueError("Send only the input that matches its kind")
-    return nd.parse_input(kind, text=text, manual=manual.model_dump() if manual else None, template=template)
+    return nd.parse_input(kind, text=text, manual=manual.model_dump(exclude_none=True) if manual else None,
+                          template=template)
 
 
 async def _read_template(file: UploadFile) -> bytes:
@@ -87,6 +89,15 @@ def template_documentation():
             "example": example}
 
 
+@router.post("/workbook/read")
+async def workbook_read(file: UploadFile = File(...), sheet: str | None = Form(None)):
+    """WB-01: read a CSV/XLSX sheet into cell text for the workbook. Nothing is stored or interpreted."""
+    data = await file.read(nd.MAX_SOURCE_BYTES + 1)
+    if len(data) > nd.MAX_SOURCE_BYTES:
+        raise HTTPException(413, "The file is above the 10 MiB limit")
+    return nd.read_sheet(file.filename or "", data, sheet or None)
+
+
 @router.post("/preview")
 def preview(req: TextInput):
     columns, rows, _ = _parse(req.kind, req.text, req.manual)
@@ -118,7 +129,7 @@ def save(sample_id: str, req: SaveInput, store: VitriFitStore = Depends(store_de
         raise ValueError("Send only the input that matches its kind")
     return _save(store, sample_id, request_id=req.request_id, title=req.title, kind=req.kind,
                  display=req.display.model_dump() if req.display else None, text=req.text,
-                 manual=req.manual.model_dump() if req.manual else None)
+                 manual=req.manual.model_dump(exclude_none=True) if req.manual else None)
 
 
 @router.post("/samples/{sample_id}/datasets/template", status_code=201)
