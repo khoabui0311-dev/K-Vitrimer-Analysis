@@ -19,6 +19,7 @@ import numpy as np
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
+from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
 from .publication_export import (_physical_size, _style_axes, _kinetics,
@@ -47,6 +48,23 @@ def normalize_design(design, *, template=False):
         "pub_rel_lw": 1.2, "pub_rellegfont": 7, "pub_colorspace": "RGB",
         **{k:v for k,v in design.get("style", {}).items() if k in allowed_style},
     }
+    snapshots = any(p.get("kind") == "snapshot" for p in panels)
+    if snapshots:
+        if template:
+            raise ValueError("Use a style preset to reuse the appearance of transferred plots without their data")
+        if not all(p.get("kind") == "snapshot" for p in panels):
+            raise ValueError("Keep frozen plots separate from panels calculated on demand")
+        source_style = design.get("style", {})
+        style.update(pub_dpi=source_style.get("pub_dpi", 300),
+                     pub_transparent=bool(source_style.get("pub_transparent", False)))
+        if style["pub_dpi"] not in (300, 600, 1200):
+            raise ValueError("Choose 300, 600 or 1200 DPI")
+        if style["pub_relfont_family"] not in ("DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "Arial", "Times New Roman", "Courier New"):
+            raise ValueError("Choose a supported font")
+        try:
+            mpl.font_manager.findfont(mpl.font_manager.FontProperties(family=style["pub_relfont_family"]), fallback_to_default=False)
+        except ValueError as exc:
+            raise ValueError("Font unavailable on this system. Choose an installed font.") from exc
     if not isinstance(style["pub_relfont_family"], str) or not style["pub_relfont_family"].strip():
         raise ValueError("Choose a valid font family")
     for key, default, low, high in (
@@ -82,6 +100,14 @@ def normalize_design(design, *, template=False):
         if template:
             # Never copy sample/analysis/temperature-window identities.
             run_ids, session_ids, measurement_ids = [], [], []
+        if kind == "snapshot":
+            if run_ids or session_ids or measurement_ids or not isinstance(panel.get("snapshot"), dict):
+                raise ValueError("Use only the references in the plot snapshot")
+            if panel.get("legend_position","best") not in ("best","upper left","upper right","lower left","lower right","below"):
+                raise ValueError("Unknown legend position")
+            normalized.append({"kind":kind, "snapshot":panel["snapshot"], "legend":bool(panel.get("legend",True)),
+                               "legend_position":panel.get("legend_position","best")})
+            continue
         if kind not in KINDS:
             raise ValueError("Unknown panel kind")
         ids = run_ids if kind in FIT_KINDS else measurement_ids if kind in MATERIAL_KINDS else session_ids
@@ -158,7 +184,16 @@ def _labels(sources, *, temperatures=True):
     return result
 
 
-def _series(ax, x, y, label, idx, style, *, line=False):
+def _series(ax, x, y, label, idx, style, *, line=False, trace=None):
+    if trace is not None:
+        # Validated snapshot gaps are intentional. Never connect missing values.
+        measured = trace["role"] == "measured"
+        ax.plot(x, y, color=trace["color"], linestyle=DASHES[trace["dash"]],
+                markerfacecolor="none" if measured or trace["role"] == "means" else trace["color"],
+                alpha=.68 if measured else 1.,
+                marker=MARKERS[trace["marker"]], markersize=float(trace["size"]),
+                linewidth=float(trace["width"]), label=label, markeredgewidth=.5)
+        return
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     if x.ndim != 1 or x.shape != y.shape or not len(x) or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
         raise ValueError("Panel contains invalid measured or model observations")
@@ -215,7 +250,12 @@ def _prepare(store, design):
     points = 0
     for i,panel in enumerate(design["panels"]):
         kind=panel["kind"]
-        if kind in FIT_KINDS:
+        if kind == "snapshot":
+            data, metadata, size = prepare_snapshot(panel["snapshot"], i, MAX_POINTS-points)
+            points += size
+            provenance.append(metadata)
+            prepared.append(data)
+        elif kind in FIT_KINDS:
             runs=[]
             for rid in panel["run_ids"]:
                 if rid not in run_cache:
@@ -270,6 +310,27 @@ def _prepare(store, design):
 
 def _draw(ax,panel,sources,style):
     kind=panel["kind"]
+    if kind == "snapshot":
+        axes = panel["snapshot"]["axes"]
+        right = None
+        if any(t["axis"] == "y2" for t, _, _ in sources):
+            right = ax.twinx()
+            props = _style_axes(right, style, "relaxation")
+            right.patch.set_visible(False)
+            right.tick_params(axis="y", which="both", left=False, right=True)
+            ax.tick_params(axis="y", which="both", right=False)
+        for i, (trace, x, y) in enumerate(sources):
+            target = ax if trace["axis"] == "y1" else right
+            _series(target, x, y, trace["label"] if trace.get("inLegend", True) else "_nolegend_", i, style, trace=trace)
+        apply_axis(ax, "x", axes["x"])
+        if any(t["axis"] == "y1" for t, _, _ in sources):
+            apply_axis(ax, "y", axes["y1"])
+        else:
+            ax.yaxis.set_visible(False)
+        if right is not None:
+            apply_axis(right, "y", axes["y2"])
+            right.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**props))
+        return None
     if kind in MATERIAL_KINDS:
         selected,data=sources
         names=_labels(selected,temperatures=False)
@@ -382,9 +443,14 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
     width,height=_physical_size(style)
     if (preview or style["pub_colorspace"].startswith("CMYK") or fmt not in ("pdf","svg")) and width/2.54*height/2.54*dpi*dpi>40_000_000:
         raise ValueError("Export exceeds 40 megapixels. Reduce figure dimensions or DPI.")
+    frozen = design["panels"][0]["kind"] == "snapshot"
+    transparent = style.get("pub_transparent", False)
+    if transparent and (fmt not in ("svg","png","pdf") or style["pub_colorspace"] != "RGB"):
+        raise ValueError("Choose RGB PNG, SVG or PDF for transparent output")
     columns=design["columns"]; rows=math.ceil(len(panels)/columns)
     with _RENDER_LOCK, mpl.rc_context({"font.family":style["pub_relfont_family"],
-            "svg.fonttype":"none","pdf.fonttype":42,"text.usetex":False,"axes.unicode_minus":False}):
+            "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
+            "text.usetex":False,"axes.unicode_minus":False}):
         fig=Figure(figsize=(width/2.54,height/2.54),facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
         axes=fig.subplots(rows,columns,squeeze=False).ravel()
@@ -397,19 +463,30 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
             # Clear inherited v1 custom axis limits for new independent panels.
             ps["pub_kin_cust_lims"]=False
             labels=_style_axes(ax,ps,"kinetics" if panel["kind"]=="kinetics" else "relaxation")
+            before = len(fig.axes)
             eligibility=_draw(ax,panel,src,ps)
+            twin = fig.axes[-1] if len(fig.axes)>before else None
             if eligibility is not None:
                 provenance[i]["eligibility"]=eligibility
             if panel["legend"]:
                 handles, names = ax.get_legend_handles_labels()
+                if twin is not None:
+                    extra, extra_names = twin.get_legend_handles_labels()
+                    handles.extend(extra)
+                    names.extend(extra_names)
                 if panel["kind"]=="kinetics":
                     names=[n.replace("\nMean ln(τ) per T","").replace("\nAll observations (legacy)","") for n in names]
                 position=panel["legend_position"]
                 options={"loc":"upper center","bbox_to_anchor":(.5,-.24)} if position=="below" else {"loc":position}
-                ax.legend(handles,names,fontsize=style["pub_rellegfont"],frameon=False,
-                          handletextpad=.4,columnspacing=.6,**options)
-            ax.set_title(f"({chr(97+i)})",loc="left",fontweight="bold",
-                         fontsize=_validated_number(style,"pub_rel_lbl_sz",9,4,30))
+                if handles:
+                    legend = ax.legend(handles,names,fontsize=style["pub_rellegfont"],frameon=False,
+                                       handletextpad=.4,columnspacing=.6,**options)
+                    if frozen:
+                        for label in legend.get_texts():
+                            label.set_parse_math(False)
+            if not frozen or len(panels)>1:
+                ax.set_title(f"({chr(97+i)})",loc="left",fontweight="bold",
+                             fontsize=_validated_number(style,"pub_rel_lbl_sz",9,4,30))
             ax.xaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
         for ax in axes[len(panels):]:
@@ -431,7 +508,16 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
                     or tight.y0 < -1 or tight.x1 > fig.bbox.width+1 or tight.y1 > fig.bbox.height+1):
                 raise ValueError("Panel layout is too crowded. Enlarge figure, reduce font/legend or use fewer panels.")
         fig.set_layout_engine(None)
-        content=figure_bytes(fig,fmt,dpi=dpi,colorspace="RGB" if preview else style["pub_colorspace"])
+        if frozen and not preview and fmt in ("png", "tiff", "jpg", "jpeg"):
+            # Round physical dimensions to the nearest pixel instead of truncating.
+            pixels = np.rint(fig.get_size_inches()*dpi)
+            fig.set_size_inches(np.nextafter(pixels/dpi, np.inf))
+        content=figure_bytes(fig,fmt,dpi=110 if frozen and preview else dpi,colorspace="RGB" if preview else style["pub_colorspace"])
+        # Detach twins before clearing shared logarithmic axes. Otherwise Matplotlib
+        # tries to reset one side of the still-linked X axis to a zero lower limit.
+        if frozen:
+            for twin in fig.axes[len(axes):]:
+                twin.remove()
         fig.clear()
     manifest=plain({"schema":"v2-publication-composition-provenance-1",
                     "software_version":VERSION,"matplotlib_version":mpl.__version__,

@@ -1,3 +1,4 @@
+import {SendToStudio,overlayTransfer} from "./figureTransfer";
 import Plot from "react-plotly.js";
 import {useRef, useState} from "react";
 import type {Data, Layout} from "plotly.js";
@@ -82,7 +83,8 @@ export function Overlay({items,normalized}:{items:{title:string;fit:Fit}[];norma
       name:name+" fit",showlegend:false,line:line(color),legendgroup:group,hovertemplate});
     return data;
   });
-  return <Chart title="Relaxation overlay" x="Elapsed time (s)" y={normalized?"G / G(ref)":"Relaxation modulus (MPa)"} data={traces}/>;
+  return <><Chart title="Relaxation overlay" x="Elapsed time (s)" y={normalized?"G / G(ref)":"Relaxation modulus (MPa)"} data={traces}/>
+    <SendToStudio capture={()=>overlayTransfer(items,normalized,traces)}/></>;
 }
 
 export function KineticPlot({traces,title}:{traces:Data[];title:string}) {

@@ -1,3 +1,4 @@
+import {SendPlot, type Transfer} from "./figureTransfer";
 import {trimRegion} from "./trimRegion";
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -120,12 +121,24 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   const [tab, setTab] = useState<Tab>("Quick Analysis");
   const [explorerOpen,setExplorerOpen]=useState(()=>typeof window==="undefined"||window.innerWidth>=1100);
   const mode=modeOf(tab);
+  const [incoming,setIncoming]=useState<Transfer|null>(null);
+  const [figureSource,setFigureSource]=useState<Tab|null>(null);
+  const studioOpen=tab==="Multi-panel Studio";
+  const [composerVisited,setComposerVisited]=useState(false);
+  const workbookTab=studioOpen ? figureSource : tab;
+  function sendPlot(plot:Transfer){
+    setIncoming(plot);
+    setFigureSource(tab);
+    openTab("Multi-panel Studio");
+    window.scrollTo(0,0);
+  }
   const [formulationBatch,setFormulationBatch]=useState<BatchRef|null>(null);
   const [formulationDirty,setFormulationDirty]=useState(false);
   // Unsaved formulation edits are never discarded silently by in-app navigation (CL-60).
   const leaveFormulationOk=()=>!formulationDirty||window.confirm("Discard unsaved formulation changes?");
   function openTab(next:Tab){
     if(tab==="Synthesis formulation"&&next!==tab&&!leaveFormulationOk())return;
+    if(next==="Multi-panel Studio")setComposerVisited(true);
     setTab(next);setError("");if(isRelaxation(next))setLastRelaxationView(next);
     if(modeOf(next)==="Research Workspace"&&!sampleId) setExplorerOpen(true);
   }
@@ -660,13 +673,17 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>:<div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
-            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. DMA, DSC, rheology, tensile and LCE actuation require a saved sample. Use Research Workspace to open or create one. LCE also needs a specimen with a DMA / other measurement.</p>
+            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. Send workbook plots and relaxation results directly to Figure Studio. DMA, DSC, rheology, tensile and LCE actuation currently require a saved sample. Use Research Workspace to open or create one. LCE also needs a specimen with a DMA / other measurement.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>}
         </section>}
-        {tab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null}/>}
-        {tab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
+        <SendPlot.Provider value={alpha?null:sendPlot}>
+        <div hidden={studioOpen}>
+        {workbookTab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null}/>}
+        {workbookTab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
           :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open its workbook.</p></section>)}
+        </div>
+        </SendPlot.Provider>
         {isRelaxation(tab)&&<nav className="relaxation-views" aria-label="Stress relaxation views">{relaxationViews.map(v=>
           <button key={v.tab} className={"studio-tool"+(tab===v.tab?" active":"")} aria-current={tab===v.tab?"page":undefined} onClick={()=>openTab(v.tab)}>{v.label}</button>)}
           <span className="hint">Cross-sample and cross-material comparisons: <button className="link-button" onClick={()=>openTab("Comparison")}>open Compare</button></span></nav>}
@@ -900,7 +917,10 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         {tab==="Material Matrix"&&<MaterialMatrix/>}
         {tab==="Network Density"&&<NetworkDensity/>}
         {tab==="LCE Actuation"&&<Actuation/>}
-        {tab==="Multi-panel Studio"&&<FigureComposer runs={runs} presets={presets}/>}
+        {(studioOpen || composerVisited) && <div hidden={!studioOpen}>
+          <FigureComposer visible={studioOpen} runs={runs} presets={presets} incoming={incoming} received={()=>setIncoming(null)}
+            back={figureSource?()=>{openTab(figureSource);requestAnimationFrame(()=>window.dispatchEvent(new Event("resize")));}:undefined}/>
+        </div>}
         {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>
           <p className="muted">Select saved analyses, preview your settings, and save a figure to export with its source revisions.</p>
           {figureKind==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">

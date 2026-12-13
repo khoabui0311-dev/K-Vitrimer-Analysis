@@ -2,7 +2,7 @@
 import {DMA_UNITS} from "./dmaFigure.ts";
 
 export type AxisSettings={scale:"linear"|"log";rangeMode:"auto"|"manual";min:string;max:string;tickSpacing:string;reverse:boolean};
-export type PlotVariable={id:string;name:string;unit:string;values:readonly number[];dash?:"solid"|"dot"|"dash";displayOffset?:number;unshiftedValues?:readonly number[]};
+export type PlotVariable={id:string;quantity?:string;sourceId?:string;name:string;unit:string;values:readonly number[];dash?:"solid"|"dot"|"dash";displayOffset?:number;unshiftedValues?:readonly number[]};
 export type PlotDataset={id:string;label:string;variables:PlotVariable[];sourceRows:readonly number[];physicalRows?:readonly number[];mode?:"lines"|"markers"|"lines+markers";color?:string;markerSize?:number};
 export type AxisChoice=AxisSettings&{variables:string[];unit:string};
 export type PlotSettings={x:AxisChoice;y1:AxisChoice;y2:AxisChoice};

@@ -1,5 +1,5 @@
-async function request(url: string, method = "GET", body?: unknown): Promise<Response> {
-  const options: RequestInit = { method };
+async function request(url: string, method = "GET", body?: unknown, signal?:AbortSignal): Promise<Response> {
+  const options: RequestInit = { method, signal };
   if (body instanceof FormData) options.body = body;
   else if (body !== undefined) {
     options.body = JSON.stringify(body);
@@ -17,8 +17,8 @@ export async function api<T>(url: string, method = "GET", body?: unknown): Promi
   return (await request(url,method,body)).json();
 }
 
-export async function apiBlob(url: string, method = "GET", body?: unknown) {
-  return (await request(url,method,body)).blob();
+export async function apiBlob(url: string, method = "GET", body?: unknown, signal?:AbortSignal) {
+  return (await request(url,method,body,signal)).blob();
 }
 
 export const errorMessage = (e: unknown) => e instanceof Error ? e.message : String(e);

@@ -1,0 +1,289 @@
+"""Frozen plot inputs for Figure Composer. These coordinates never invoke an analysis."""
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+
+import numpy as np
+from matplotlib import ticker
+
+from . import numeric_dataset as nd
+
+DASHES = {"solid": "-", "dash": "--", "dot": ":", "dashdot": "-.", "none": "None"}
+MARKERS = {"circle": "o", "square": "s", "diamond": "D", "triangle": "^", "cross": "x", "none": "None"}
+# Display conversions only. Keep arbitrary workbook units exact, as in axisControls.
+DISPLAY_GROUPS = [nd._UNITS[q][1] for q in ("time", "relaxation modulus", "dimensionless")] + [
+    {"W": 1, "mW": .001}, {"W/g": 1, "mW/mg": 1}, {"cm-1": 1, "cm⁻¹": 1},
+    {"1": 1, "dimensionless": 1},
+]
+
+
+def _factor(unit, target):
+    if not isinstance(unit, str) or not isinstance(target, str):
+        raise ValueError("Missing axis unit")
+    if unit == target:
+        return 1.
+    for units in DISPLAY_GROUPS:
+        if unit in units and target in units:
+            return units[unit] / units[target]
+    raise ValueError(f"Incompatible axis units {unit} and {target}")
+
+
+def _number(value):
+    try:
+        if not isinstance(value, bool) and math.isfinite(float(value)):
+            return float(value)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    raise ValueError("Enter a finite axis or curve setting")
+
+
+def _text(value):
+    if not isinstance(value, str) or len(value) > 400 or any(ord(c) < 32 for c in value):
+        raise ValueError("Invalid figure text")
+    return value
+
+
+def _values(values, unit, axis):
+    if not isinstance(values, list) or any(x is not None and type(x) not in (float, int) for x in values):
+        raise ValueError("Expected numeric coordinates or explicit gaps")
+    factor = _factor(unit, axis["unit"])
+    try:
+        raw = np.asarray(values, dtype=float)
+    except OverflowError as exc:
+        raise ValueError("Coordinate out of range") from exc
+    with np.errstate(over="ignore"):
+        result = raw * factor
+    if np.isinf(result).any() or np.any((result == 0) & (raw != 0)):
+        raise ValueError("Coordinates cannot be represented in the selected display unit")
+    if axis["scale"] == "log":
+        result[result <= 0] = np.nan
+    return result
+
+
+def _check_axis(axis):
+    if not isinstance(axis, dict) or axis.get("scale") not in ("log", "linear"):
+        raise ValueError("Choose linear or logarithmic axes")
+    _text(axis.get("unit"))
+    _text(axis.get("title"))
+    if axis.get("rangeMode") not in ("auto", "manual"):
+        raise ValueError("Choose automatic or manual limits")
+    if axis["rangeMode"] == "manual":
+        lo, hi = _number(axis.get("min")), _number(axis.get("max"))
+        if lo >= hi or (axis["scale"] == "log" and lo <= 0):
+            raise ValueError("Choose increasing limits and positive bounds on a log axis")
+    if axis.get("tickSpacing") not in (None, "") and _number(axis["tickSpacing"]) <= 0:
+        raise ValueError("Tick spacing must be positive")
+
+
+def _same(actual, expected):
+    return len(actual) == len(expected) and all(
+        a == b or (a is not None and b is not None and math.isclose(_number(a), _number(b), rel_tol=1e-13))
+        for a, b in zip(actual, expected))
+
+
+def verify_sources(store, design):
+    """Check library claims at the save boundary. Reopening uses the stored vectors alone."""
+    from .numeric_relaxation import get_fit
+
+    fits, datasets = {}, {}
+
+    def checked_fit(key, pin):
+        if key not in fits:
+            fits[key] = get_fit(store, key)
+        fit = fits[key]
+        fields = ("revision_id", "dataset_id", "dataset_sha256", "workbook_id", "source_sha256")
+        if any(pin.get(k) != fit[k] for k in fields):
+            raise ValueError("The relaxation source revision has changed")
+        return fit
+
+    for panel in design["panels"]:
+        if panel["kind"] != "snapshot":
+            continue
+        snap = panel["snapshot"]
+        comparison = snap.get("kinetics")
+        if comparison and comparison.get("id"):
+            original = store.get_comparison(comparison["id"])
+            cfg = original["settings"]
+            if (comparison.get("run_ids") != original["run_ids"]
+                    or comparison.get("report") != cfg.get("workbook_report")
+                    or comparison.get("inputs") != cfg.get("workbook_inputs")):
+                raise ValueError("Kinetic selection differs from the saved regression")
+        if comparison:
+            for key, source in comparison["inputs"].items():
+                if source.get("revision_id"):
+                    checked_fit(key, source)
+        for trace in snap["traces"]:
+            pin = trace["pin"]
+            if pin.get("run_id"):
+                f = checked_fit(pin["run_id"], pin)
+                r = f["results"]
+                if (pin.get("definition") != f["tau_definition"] or pin.get("mapping") != f["mapping"]
+                        or pin.get("reference_modulus_mpa") != r["reference_modulus_mpa"]
+                        or pin.get("reference_time_s") != r["reference_time_s"]):
+                    raise ValueError("Plotted reference or mapping differs from the pinned fit")
+                if trace["role"] == "fit":
+                    x, rows, y = r["fit_time_s"], f["grid"]["rows"], f["grid"]["absolute_mpa"]
+                    if trace["yUnit"] == "1":
+                        y = r["fit_normalized_prediction"]
+                else:
+                    rows = f["selection"]["rows"]
+                    x = [v for v, k in zip(f["time_s"], f["mask"]) if k]
+                    y = [v for v, k in zip(f["modulus_mpa"], f["mask"]) if k]
+                    if trace["yUnit"] == "1":
+                        y = [v / r["reference_modulus_mpa"] for v in y]
+                if (trace["rows"] != rows or not _same(trace["x"], x) or not _same(trace["y"], y)
+                        or trace["xUnit"] != "s" or trace["yUnit"] not in ("1", "MPa")):
+                    raise ValueError("Plotted coordinates differ from the pinned fit")
+            elif pin.get("dataset_id"):
+                key = pin["dataset_id"]
+                if key not in datasets:
+                    datasets[key] = nd.get_dataset(store, key)
+                rec = datasets[key]
+                ds = rec["dataset"]
+                if (pin.get("dataset_sha256") != rec["dataset_sha256"]
+                        or pin.get("workbook_id") != ds.get("workbook", {}).get("id", key)):
+                    raise ValueError("Dataset digest mismatch")
+                for axis in ("x", "y"):
+                    idx = next((i for i, c in enumerate(ds["columns"]) if c["id"] == pin.get(axis+"_id")), None)
+                    if idx is None:
+                        raise ValueError("Saved column not found")
+                    col = ds["columns"][idx]
+                    values = [row[idx] if type(row[idx]) in (float, int) else None for row in ds["rows"]]
+                    if (trace[axis+"Unit"] != (col["unit"] or "unit not set") or
+                            trace[axis+"Quantity"] != col.get("quantity", "") or
+                            trace[axis][:len(values)] != values or any(v is not None for v in trace[axis][len(values):]) or
+                            trace["rows"] != list(range(1, len(trace["x"])+1))):
+                        raise ValueError("Plotted column differs from the saved dataset")
+
+
+def _kinetic_coordinates(kinetic, kind):
+    """Read the report coordinates used by kineticTraces, without invoking a solver."""
+    try:
+        report = kinetic["report"]
+        refs = kinetic["inputs"]
+        ids = kinetic["run_ids"]
+        _text(kinetic.get("id", ""))
+        if (report["kinetic_model"] != kind or not isinstance(refs, dict) or not refs
+                or not isinstance(ids, list) or set(ids) != set(refs) or len(ids) != len(refs)
+                or any(not isinstance(v, dict) for v in refs.values())):
+            raise ValueError("Kinetic selection does not match the frozen report")
+        sample, = report["samples"]
+        if not sample["fit_available"]:
+            raise ValueError("No frozen regression available")
+        fit = sample["fitted_curve"]
+        expected = {
+            "observations": ([1000/(r["temperature_c"]+273.15) for r in sample["observations"]],
+                             [math.log(r["tau_s"]) for r in sample["observations"]]),
+            "regression": (fit["x_1000_per_k"], fit["ln_tau"]),
+        }
+        if sample.get("temperature_means"):
+            expected["means"] = ([1000/(r["temperature_c"]+273.15) for r in sample["temperature_means"]],
+                                 [r["mean_ln_tau"] for r in sample["temperature_means"]])
+        return expected
+    except (KeyError, TypeError, ArithmeticError) as exc:
+        raise ValueError("Missing or invalid frozen kinetic report") from exc
+
+
+def prepare_snapshot(snap, index, remaining):
+    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT"):
+        raise ValueError("Missing plot snapshot")
+    axes, traces = snap.get("axes"), snap.get("traces")
+    if not isinstance(axes, dict) or set(axes) not in ({"x","y1"}, {"x","y1","y2"}):
+        raise ValueError("A panel requires X and left Y axes, with optional right Y")
+    for axis in axes.values():
+        _check_axis(axis)
+    if not isinstance(traces, list) or not 1 <= len(traces) <= 80:
+        raise ValueError("Choose 1–80 traces")
+    kinetic = snap.get("kinetics")
+    if snap["kind"] in ("Arrhenius", "VFT"):
+        expected = _kinetic_coordinates(kinetic, snap["kind"])
+        roles = tuple(expected)
+    elif kinetic is not None:
+        raise ValueError("Unexpected kinetic report")
+    else:
+        roles = ("raw",) if snap["kind"] == "workbook" else ("measured", "fit")
+    sources, visible, notes = [], [], []
+    count = 0
+    for trace in traces:
+        if not isinstance(trace, dict) or trace.get("axis") not in ("y1", "y2") or trace["axis"] not in axes:
+            raise ValueError("Choose an available Y axis")
+        _text(trace.get("label"))
+        _text(trace.get("xQuantity"))
+        _text(trace.get("yQuantity"))
+        if (trace.get("role") not in roles or not isinstance(trace.get("visible"), bool)
+                or not re.fullmatch(r"#[a-fA-F0-9]{6}", str(trace.get("color")))
+                or _text(trace.get("dash")) not in DASHES or _text(trace.get("marker")) not in MARKERS
+                or not .1 <= _number(trace.get("width")) <= 8
+                or not 1 <= _number(trace.get("size")) <= 20 or not isinstance(trace.get("pin"), dict)):
+            raise ValueError("Invalid curve styling or source reference")
+        for key in ("run_id", "dataset_id", "revision_id", "comparison_id"):
+            if trace["pin"].get(key) is not None:
+                _text(trace["pin"][key])
+        if trace["pin"].get("run_id") and snap["kind"] != "relaxation":
+            raise ValueError("A fit revision must be attached to a relaxation curve")
+        if not all(isinstance(trace.get(k), list) for k in ("x", "y", "rows")):
+            raise ValueError("Missing coordinates or row references")
+        count += len(trace["x"])
+        if count > remaining:
+            raise ValueError("Composition exceeds 100,000 coordinates. Use fewer sources or panels.")
+        if (not trace["x"] or len(trace["x"]) != len(trace["y"])
+                or len(trace["rows"]) != len(trace["x"]) and (not kinetic or trace["rows"])):
+            raise ValueError("Coordinate and source row counts disagree")
+        if any(type(r) is not int or r < 1 for r in trace["rows"]):
+            raise ValueError("Expected positive workbook row numbers")
+        x = _values(trace["x"], trace.get("xUnit"), axes["x"])
+        y = _values(trace["y"], trace.get("yUnit"), axes[trace["axis"]])
+        if kinetic:
+            pair = expected.get(trace.get("role"))
+            if (trace["xUnit"] != "K⁻¹" or trace["yUnit"] != "1" or not pair
+                    or (trace["pin"].get("comparison_id") or "") != kinetic.get("id", "")
+                    or not _same(trace["x"], pair[0]) or not _same(trace["y"], pair[1])):
+                raise ValueError("Kinetic coordinates must match the frozen report")
+        sources.append({**trace["pin"], "role":trace["role"], "label":trace["label"],
+                        "quantity":trace["yQuantity"], "unit":trace["yUnit"], "visible":trace["visible"]})
+        if not trace["visible"]:
+            continue
+        if trace["marker"] == trace["dash"] == "none":
+            raise ValueError("Show a line, markers or both on each visible curve")
+        gaps = int((~(np.isfinite(x) & np.isfinite(y))).sum())
+        if gaps == len(x):
+            raise ValueError(f"{trace['label']} has no plottable values on these scales")
+        if gaps:
+            notes.append(f"{trace['label']} · {gaps} gap(s) on the displayed axes. Source data retained.")
+        visible.append((trace, x, y))
+    if not visible:
+        raise ValueError("Select at least one visible trace")
+    run_ids = {pin["run_id"] for pin in sources if pin.get("run_id")}
+    if kinetic:
+        run_ids.update(key for key, source in kinetic["inputs"].items() if source.get("revision_id"))
+    provenance = {"panel":chr(97+index), "kind":"snapshot", "plot":snap["kind"], "sources":sources,
+                  "run_ids":sorted(run_ids), "session_ids":[], "limitations":notes,
+                  "comparison_id":kinetic.get("id") if kinetic else None,
+                  "snapshot_sha256":hashlib.sha256(nd.canonical(snap).encode()).hexdigest()}
+    return visible, provenance, count
+
+
+def apply_axis(ax, which, settings):
+    """Apply display coordinates in the same units as Workbook Axis Properties."""
+    unit = settings["unit"]
+    title = settings["title"] + (f" ({unit})" if unit and unit not in ("1", "unit not set") else "")
+    axis = getattr(ax, which + "axis")
+    # Keep user text literal. Matplotlib's generated log tick labels need mathtext.
+    getattr(ax, "set_"+which+"label")(title, parse_math=False)
+    getattr(ax, "set_"+which+"scale")(settings["scale"])
+    get_limits = getattr(ax, "get_"+which+"lim")
+    if settings["rangeMode"] == "manual":
+        getattr(ax, "set_"+which+"lim")(_number(settings["min"]), _number(settings["max"]))
+    if settings.get("reverse"):
+        getattr(ax, "invert_"+which+"axis")()
+    if settings.get("tickSpacing"):
+        step = _number(settings["tickSpacing"])
+        lo, hi = sorted(get_limits())
+        if (hi-lo)/step > 250:
+            raise ValueError("Use a larger tick spacing for publication (maximum 250 intervals)")
+        ticks = np.arange(lo if settings["rangeMode"] == "manual" else math.ceil(lo/step)*step, hi+step/2, step)
+        axis.set_major_locator(ticker.FixedLocator(ticks[ticks<=hi]))
+        axis.set_major_formatter(ticker.FormatStrFormatter("%g"))
+        axis.set_minor_locator(ticker.NullLocator())

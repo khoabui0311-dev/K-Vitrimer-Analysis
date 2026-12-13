@@ -190,6 +190,7 @@ class SpectrumRequest(Named):
 
 
 class CompositionPanel(BaseModel):
+    snapshot: dict | None = None
     kind: str
     run_ids: list[str] = Field(default_factory=list, max_length=40)
     session_ids: list[str] = Field(default_factory=list, max_length=6)
@@ -1030,11 +1031,23 @@ def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(ge
     return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/figure-compositions/export")
+def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300):
+    """Render a temporary plot without accessing a research library or recalculating a fit."""
+    if any(p.kind != "snapshot" for p in req.panels):
+        raise ValueError("Send a workbook or analysis plot to export an unsaved composition")
+    content, mime, _, _ = render_composition(None, req.model_dump(), fmt, dpi)
+    return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/figure-compositions", status_code=201)
 def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
     # Validate the full render before storing anything; save frozen design and provenance.
+    from .snapshot_panel import verify_sources
+
     try:
         _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
+        verify_sources(store, design)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return store.save_figure_composition(req.name, design, manifest)

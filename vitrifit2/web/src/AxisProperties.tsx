@@ -32,12 +32,7 @@ export default function AxisProperties({controller,datasets,collapsed=false,fixe
           {catalog.map(v=><option key={v.id} value={v.id}>{v.name} ({v.unit})</option>)}</select></label>:
           <fieldset><legend>{label} variables{key==="y2"?" (optional)":""}</legend>{catalog.map(v=><label key={v.id} className="axis-trace"><input type="checkbox" aria-label={`${label} ${v.name}`} checked={axis.variables.includes(v.id)} onChange={e=>change(key,{variables:e.target.checked?[...axis.variables,v.id]:axis.variables.filter(id=>id!==v.id),unit:"",rangeMode:"auto",min:"",max:"",tickSpacing:""})}/>{v.name} ({v.unit})</label>)}</fieldset>}
         {!!axis.variables.length&&<>
-          <label className="field">{label} display unit<select value={unit} onChange={e=>change(key,{unit:e.target.value,rangeMode:"auto",min:"",max:"",tickSpacing:""})}>{unitChoices(catalog.find(v=>v.id===axis.variables[0])?.unit??"").map(u=><option key={u}>{u}</option>)}</select></label>
-          <label className="field">{label} scale<select value={axis.scale} onChange={e=>change(key,{scale:e.target.value as AxisChoice["scale"]})}><option value="linear">Linear</option><option value="log">Logarithmic</option></select></label>
-          <label className="field">{label} range<select value={axis.rangeMode} onChange={e=>change(key,{rangeMode:e.target.value as AxisChoice["rangeMode"]})}><option value="auto">Auto</option><option value="manual">Manual</option></select></label>
-          <div className="axis-limits">{(["min","max"] as const).map(k=><label className="field" key={k}>{label} {k==="min"?"minimum":"maximum"} ({unit})<input type="text" inputMode="decimal" disabled={axis.rangeMode==="auto"} value={axis[k]} onChange={e=>change(key,{[k]:e.target.value})}/></label>)}</div>
-          <label className="field">{label} tick spacing ({unit})<input type="text" inputMode="decimal" value={axis.tickSpacing} placeholder="Automatic" onChange={e=>change(key,{tickSpacing:e.target.value})}/></label>
-          <label className="axis-trace"><input type="checkbox" checked={axis.reverse} onChange={e=>change(key,{reverse:e.target.checked})}/>{label} reverse axis</label>
+          <AxisFields label={label} axis={axis} unit={unit} change={patch=>change(key,patch)}/>
           <button className="subtle" onClick={()=>c.reset(key)}>Reset {label} to automatic range</button>
         </>}
       </details>;
@@ -49,4 +44,18 @@ export default function AxisProperties({controller,datasets,collapsed=false,fixe
     {c.view.warnings.map(w=><p className="warning" key={w}>{w}</p>)}
     {!fixedVariables&&c.view.errors.map(e=><p className="warning" role="alert" key={e}>{e}</p>)}
   </details>;
+}
+
+
+// The same display-unit, range and tick controls edit a transferred Composer panel.
+export function AxisFields({label,axis,unit,change}:{label:string;axis:Omit<AxisChoice,"variables">;unit:string;
+  change:(patch:Partial<Omit<AxisChoice,"variables">>)=>void}){
+  return <>
+          <label className="field">{label} display unit<select value={unit} onChange={e=>change({unit:e.target.value,rangeMode:"auto",min:"",max:"",tickSpacing:""})}>{unitChoices(unit).map(u=><option key={u}>{u}</option>)}</select></label>
+          <label className="field">{label} scale<select value={axis.scale} onChange={e=>change({scale:e.target.value as AxisChoice["scale"]})}><option value="linear">Linear</option><option value="log">Logarithmic</option></select></label>
+          <label className="field">{label} range<select value={axis.rangeMode} onChange={e=>change({rangeMode:e.target.value as AxisChoice["rangeMode"]})}><option value="auto">Auto</option><option value="manual">Manual</option></select></label>
+          <div className="axis-limits">{(["min","max"] as const).map(k=><label className="field" key={k}>{label} {k==="min"?"minimum":"maximum"} ({unit})<input type="text" inputMode="decimal" disabled={axis.rangeMode==="auto"} value={axis[k]} onChange={e=>change({[k]:e.target.value})}/></label>)}</div>
+          <label className="field">{label} tick spacing ({unit})<input type="text" inputMode="decimal" value={axis.tickSpacing} placeholder="Automatic" onChange={e=>change({tickSpacing:e.target.value})}/></label>
+          <label className="axis-trace"><input type="checkbox" checked={axis.reverse} onChange={e=>change({reverse:e.target.checked})}/>{label} reverse axis</label>
+  </>;
 }

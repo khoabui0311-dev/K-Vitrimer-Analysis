@@ -1,3 +1,4 @@
+import {SendToStudio,kineticTransfer} from "./figureTransfer";
 import {fmt, MEANS, modelLabel, multi, type Fit} from "./relaxationSeries";
 import {kineticTraces} from "./RelaxationKinetics";
 import {KineticPlot} from "./RelaxationCharts";
@@ -53,6 +54,7 @@ type Sample = {
 type Reason = {run_id:string;temperature_c:number;reason:string};
 export type Regression = {
   id:string; name:string; run_ids:string[]; csv:string;
+  inputs:Record<string,{workbook_id:string;revision_id:string;dataset_id?:string;dataset_sha256?:string}>;
   report:{kinetic_model:string; arrhenius_policy:string|null; samples:Sample[]; warning?:string;
     eligibility:{excluded:Reason[];warnings:Reason[];included_run_ids:string[]}};
 };
@@ -71,7 +73,8 @@ export function KineticResult({data}:{data:Regression}) {
     {[...r.eligibility.excluded,...r.eligibility.warnings].map(x=><p className="sr-warn" key={x.run_id+x.reason}>
       {x.temperature_c} °C · {r.eligibility.included_run_ids.includes(x.run_id)?"Check":"Excluded"} · {x.reason.replaceAll("_"," ")}</p>)}
     {s && <div className="sr-pair">
-      <KineticPlot traces={traces} title={model+" regression"}/>
+      <div><KineticPlot traces={traces} title={model+" regression"}/>
+        {s.fit_available && <SendToStudio capture={()=>kineticTransfer(data,traces)}/>}</div>
       <div className="sr-detail">
         <strong>{data.id?data.name+" · saved":model+" · preview"}</strong>
         <p>{s.n_observations} included · {s.n_distinct_temperatures} temperatures · {s.retained_temperature_range_c.join("–")} °C</p>

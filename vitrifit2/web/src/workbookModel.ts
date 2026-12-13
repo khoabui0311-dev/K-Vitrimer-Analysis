@@ -175,7 +175,7 @@ export function plotDatasets(active: WbDataset, overlays: WbDataset[]): {dataset
   const keys = [active.plot.x, ...active.plot.y, ...active.plot.y2].filter((k): k is string => !!k);
   const variables = (d: WbDataset, pick: (key: string) => number) => keys.map(key => {
     const j = pick(key), c = d.columns[j];
-    return {id: key, name: columnLabel(c, j), unit: plotUnit(c), values: columnValues(d, j)};
+    return {id: key, sourceId:c.key, quantity:c.quantity.trim(), name: columnLabel(c, j), unit: plotUnit(c), values: columnValues(d, j)};
   });
   const own = (key: string) => active.columns.findIndex(c => c.key === key);
   const datasets: PlotDataset[] = [{id: active.key, label: active.title, mode: "lines+markers",

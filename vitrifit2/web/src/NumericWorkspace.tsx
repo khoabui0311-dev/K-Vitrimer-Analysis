@@ -1,3 +1,4 @@
+import {SendToStudio,workbookTransfer} from "./figureTransfer";
 import {useEffect, useMemo, useRef, useState} from "react";
 import AxisProperties, {usePlotProperties} from "./AxisProperties";
 import ScientificPlot from "./ScientificPlot";
@@ -348,6 +349,7 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
               Log {k === "x" ? "X" : "Y"}</label>)}</div>
             {plot.view.errors.length ? <div className="warning" role="alert">{plot.view.errors.join(" ")} Check the column units or assign a different quantity to Y right.</div>
               : <ScientificPlot controller={plot} filename={(active.title || "dataset").replace(/[^\w.-]+/g, "_")}/>}
+            {!plot.view.errors.length && <SendToStudio capture={()=>workbookTransfer(wb.datasets,built.datasets,plot)}/>}
             <AxisProperties controller={plot} datasets={built.datasets} collapsed fixedVariables/>
           </> : <p className="muted wb-plot-empty">Choose an X column and at least one left Y column. Assign additional signals to Y right in the table.</p>}
           <p className="hint">Hover for values and source rows. Use the camera icon to download SVG.</p>
