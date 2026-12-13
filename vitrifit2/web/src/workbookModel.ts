@@ -24,9 +24,11 @@ export const TEMPLATE_MAGIC = "#vitrifit-numeric-template";
 export const QUANTITY_SUGGESTIONS = ["Time", "Temperature", "Relaxation modulus", "Normalized modulus", "Storage modulus",
   "Shear modulus", "Tensile modulus", "Dimensionless",
   "Loss modulus", "Loss factor (tan δ)", "Complex viscosity", "Angular frequency", "Frequency", "Stress", "Strain",
-  "Force", "Displacement", "Length", "Mass", "Mass loss", "Heat flow", "Mass-normalized heat flow", "Wavenumber", "Absorbance", "Transmittance"];
+  "Force", "Displacement", "Length", "Mass", "Mass loss", "Heat flow", "Mass-normalized heat flow", "Wavenumber", "Absorbance", "Transmittance",
+  "Relative mass", "Mass percentage", "DTG", "Percentage transmittance"];
 export const UNIT_SUGGESTIONS = ["s", "min", "h", "°C", "K", "Pa", "kPa", "MPa", "GPa", "Pa·s", "1", "%", "Hz", "rad/s",
-  "N", "mm", "µm", "mg", "g", "mW", "W", "W/g", "mW/mg", "mW/g", "W/kg", "cm⁻¹", "AU"];
+  "N", "mm", "µm", "mg", "g", "mW", "W", "W/g", "mW/mg", "mW/g", "W/kg", "cm⁻¹", "AU",
+  "µg", "mg/°C", "%/°C", "mg/s", "%/s", "mg/min", "%/min", "fraction", "%T"];
 
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 let counter = 0;

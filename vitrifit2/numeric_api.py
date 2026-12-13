@@ -337,9 +337,47 @@ class ThermalSelection(ThermalMapping):
     baseline: str | None = None
 
 
+class TgaSelection(ThermalMapping):
+    method: Literal["mass","steps","dtg","tangent","maxdtg","supplied"]
+    first: int
+    last: int
+    direction: Literal["heating"]
+    gas: str = Field(min_length=1, max_length=80)
+    reference_row: int | None = None
+    mass: dict | None = None
+    picked_row: int | None = None
+    thresholds: list[float] | None = Field(default=None, min_length=1, max_length=10)
+    windows: list[list[int]] | None = Field(default=None, min_length=1, max_length=50)
+    a: list[int] | None = None
+    b: list[int] | None = None
+    derivative: Literal["temperature","time","signed","loss_positive"] | None = None
+    tolerance: float | None = None
+
+
+class SpectralBand(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    anchors: list[int] = Field(min_length=2, max_length=2)
+    band: list[int] = Field(min_length=2, max_length=2)
+    picked_row: int | None = None
+
+
+class SpectrumSelection(ThermalMapping):
+    method: Literal["bands"]
+    first: int
+    last: int
+    direction: Literal["ascending","descending"]
+    bands: list[SpectralBand] = Field(min_length=1, max_length=12)
+    reference: int | None = None
+    convert: Literal["absorbance","transmittance_percent"] | None = None
+    tolerance: float
+
+
+WorkbookSelection = ThermalSelection | TgaSelection | SpectrumSelection
+
+
 class ThermalSave(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    config: ThermalSelection
+    config: WorkbookSelection
     digest: str
     specimen_id: str
 
@@ -351,7 +389,7 @@ def thermal_trace(dataset: dict, config: ThermalMapping):
 
 
 @router.post("/thermal/analyze")
-def thermal_preview(dataset: dict, config: ThermalSelection):
+def thermal_preview(dataset: dict, config: WorkbookSelection):
     from .numeric_thermal import analyze
     return analyze(dataset, config.model_dump(exclude_none=True))
 

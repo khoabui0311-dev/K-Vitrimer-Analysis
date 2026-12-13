@@ -20,9 +20,13 @@ VERSION = "workbook_thermal_v1"
 DMA = {"tan": ("tan",), "ratio": ("storage", "loss"), "loss": ("loss",),
        "point": ("storage",), "plateau": ("storage",), "onset": ("storage",)}
 DSC = {"step", "melting", "crystallization"}
+TGA = {"mass", "steps", "dtg", "maxdtg", "tangent", "supplied"}
+FTIR = {"bands"}
 QUANTITIES = {"t": ("Temperature",), "storage": ("Storage modulus",), "loss": ("Loss modulus",),
               "tan": ("Loss factor (tan δ)", "Loss factor", "Tan delta", "Tan δ"),
-              "heat": ("Heat flow", "Mass-normalized heat flow")}
+              "heat": ("Heat flow", "Mass-normalized heat flow"),
+              "mass": ("Mass", "Relative mass", "Mass percentage"), "time": ("Time",), "dtg": ("DTG",),
+              "wave": ("Wavenumber",), "signal": ("Absorbance", "Transmittance", "Percentage transmittance")}
 TITLES = {"storage": "Storage modulus E′", "loss": "Loss modulus E″", "tan": "tan δ",
           "heat": "Heat flow", "ratio": "E″ / E′"}
 
@@ -32,9 +36,17 @@ def digest(payload):
 
 
 def _mapping(ds, method, columns):
-    if method not in DMA and method not in DSC:
+    if method not in DMA and method not in DSC and method not in TGA and method not in FTIR:
         raise ValueError("Choose a supported thermal method")
     required = {"t", *DMA.get(method, ("heat",))}
+    if method in FTIR:
+        required = {"wave","signal"}
+    if method in TGA:
+        required = {"t","mass"}
+        if method == "supplied":
+            required.add("dtg")
+        if "time" in columns:
+            required.add("time")
     if method == "tan" and "storage" in columns:
         required.add("storage")
     if set(columns) != required or len(set(columns.values())) != len(columns):
@@ -71,6 +83,12 @@ def trace(dataset, method, columns):
             except ValueError:
                 v = None
             values[k].append(v)
+    if method in FTIR:
+        wave = values["wave"]
+        unit = rules["signal"]["to"]
+        sign = "descending" if wave and None not in wave and wave[0] > wave[-1] else "ascending"
+        return {"t":wave,"scans":[{"first":1,"last":len(wave),"direction":sign}],
+                "curves":[{"name":"Absorbance" if unit=="AU" else "Transmittance","unit":unit,"y":values["signal"]}]}
     t = values["t"]
     spans = []
     # A missing temperature separates passes. Never bridge the gap or associate
@@ -84,6 +102,11 @@ def trace(dataset, method, columns):
                 spans.append({"first": start+seg["row_start"]+1, "last": start+seg["row_end"]+1,
                               "direction": seg["direction"]})
         start = stop+1
+    if method in TGA:
+        curves = [{"name":"Mass remaining","unit":rules["mass"]["to"],"y":values["mass"]}]
+        if "dtg" in values:
+            curves.append({"name":"Supplied DTG","unit":rules["dtg"]["to"],"y":values["dtg"]})
+        return {"t":t, "scans":spans, "curves":curves}
     if method == "ratio":
         ratio = []
         for u, v in zip(values["loss"], values["storage"]):
@@ -120,6 +143,32 @@ def analyze(dataset, config):
     method, columns = config["method"], config["columns"]
     rules, indices = _mapping(ds, method, columns)
     first, last, direction = config["first"], config["last"], config["direction"]
+    if method in TGA or method in FTIR:
+        if type(first) is not int or type(last) is not int or not 1 <= first < last <= len(ds["rows"]):
+            raise ValueError("Select a contiguous interval on the graph")
+        # WB-02 checks each selected value. Use the original decimal magnitudes in
+        # the rational engines so scale changes do not perturb ties or reference rows.
+        vals = {}
+        for key,j in indices.items():
+            rule = rules[key]
+            scale = Fraction(str(rule["factor"]))
+            if key == "dtg" and rule["from"].endswith("/min"):
+                scale = Fraction(1000 if rule["from"].startswith("g/") else 1, 60)
+            vals[key] = []
+            for r in range(first,last+1):
+                raw = ds["rows"][r-1][j]
+                _value(raw,rule,r)
+                vals[key].append(Fraction(str(raw))*scale + Fraction(str(rule["offset"])))
+        tech = "TGA" if method in TGA else "FTIR"
+        out,line,metric = _report(ds,config,rules,tech,{})
+        if tech == "TGA":
+            from .numeric_tga import analyze_tga
+            analyze_tga(out,vals,line,metric)
+        else:
+            from .numeric_ftir import analyze_ftir
+            analyze_ftir(out,vals,line,metric)
+        out["digest"] = digest(out)
+        return out
     if (type(first) is not int or type(last) is not int or not 1 <= first <= last <= len(ds["rows"])
             or last-first+1 < ta.MIN_WINDOW_POINTS):
         raise ValueError("Select at least four contiguous workbook observations")
@@ -153,19 +202,7 @@ def analyze(dataset, config):
         raise ValueError("Select a target only for a storage point")
     if "picked_row" in config and method not in ("tan","ratio","loss","melting","crystallization"):
         raise ValueError("Peak selection does not apply to this method")
-    out = dict(algorithm=VERSION, technique="DMA" if method in DMA else "DSC", method=method,
-               workbook_id=ds.get("workbook",{}).get("id"), dataset_sha256=digest(ds),
-               config=config, conversions=rules, conditions=conditions, rows=rows,
-               warnings=[], series=[], metrics=[], numpy_version=np.__version__)
-
-    def line(name, x, y, unit, role="signal", source=()):
-        out["series"].append(dict(name=name, x=list(map(float,x)), y=list(map(float,y)), unit=unit,
-                                  rows=list(source), role=role))
-
-    def metric(name, value, unit):
-        if not math.isfinite(value):
-            raise ValueError("Numerical range exceeded. Check magnitudes and units.")
-        out["metrics"].append({"name":name, "value":float(value), "unit":unit})
+    out,line,metric = _report(ds,config,rules,"DMA" if method in DMA else "DSC",conditions)
 
     def peak_mark(i, y, unit, title):
         r = rows[i]
@@ -185,6 +222,25 @@ def analyze(dataset, config):
         except ArithmeticError as exc:
             raise ValueError("Numerical range exceeded. Check magnitudes and units.") from exc
     return out
+
+
+def _report(ds,config,rules,technique,conditions):
+    rows = list(range(config["first"],config["last"]+1))
+    out = dict(algorithm=VERSION, technique=technique, method=config["method"],
+               workbook_id=ds.get("workbook",{}).get("id"), dataset_sha256=digest(ds),
+               config=config, conversions=rules, conditions=conditions, rows=rows,
+               warnings=[], series=[], metrics=[], numpy_version=np.__version__)
+
+    def line(name, x, y, unit, role="signal", source=()):
+        out["series"].append(dict(name=name, x=list(map(float,x)), y=list(map(float,y)), unit=unit,
+                                  rows=list(source), role=role))
+
+    def metric(name, value, unit):
+        if not math.isfinite(value):
+            raise ValueError("Numerical range exceeded. Check magnitudes and units.")
+        out["metrics"].append({"name":name, "value":float(value), "unit":unit})
+
+    return out,line,metric
 
 
 def _dma(out, t, vals, line, metric, mark):

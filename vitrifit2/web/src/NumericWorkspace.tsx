@@ -1,4 +1,5 @@
 import WorkbookThermal from "./WorkbookThermal";
+import type {Technique as WorkbookTechnique} from "./ThermalPlot";
 import {SendToStudio,workbookTransfer} from "./figureTransfer";
 import {useEffect, useMemo, useRef, useState} from "react";
 import AxisProperties, {usePlotProperties} from "./AxisProperties";
@@ -57,8 +58,9 @@ function originalFile(file: File) {
 }
 const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) || d.columns.some(c => c.name.trim() || c.unit.trim() || c.quantity.trim());
 
-export default function NumericWorkspace({context, alpha = false}: {context: NumericContext; alpha?: boolean}) {
-  const [thermal,setThermal]=useState<"DMA"|"DSC"|null>(null);
+export default function NumericWorkspace({context, alpha = false,revision,consumed}: {context: NumericContext; alpha?: boolean;
+  revision?:{id:string;technique:WorkbookTechnique};consumed?:()=>void}) {
+  const [thermal,setThermal]=useState<WorkbookTechnique|null>(revision?.technique??null);
   const [relaxation, setRelaxation] = useState(false);
   const [seriesBusy, setSeriesBusy] = useState(false);
   const key = storageKey(context);
@@ -240,7 +242,7 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
       {!thermal && !relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>}
       {!alpha && !thermal && !relaxation && <button className="primary" disabled={busy || !!importing}
         onClick={() => {setRelaxation(true); setNotice(""); setError("");}}>Stress relaxation</button>}
-      {!alpha&&!thermal&&!relaxation&&(["DMA","DSC"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
+      {!alpha&&!thermal&&!relaxation&&(["DMA","DSC","TGA","FTIR"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
         onClick={()=>{setThermal(tool);setNotice("");setError("");}}>{tool}</button>)}
       <input ref={fileInput} type="file" hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f); }}/>
@@ -272,6 +274,7 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
 
     </fieldset>
     {!alpha && <WorkbookThermal technique={thermal} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
+      initialId={revision?.id} consumed={consumed}
       setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
       chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setThermal(null);}}/>}
     {!alpha && <WorkbookRelaxation visible={relaxation} datasets={wb.datasets} active={wb.active}

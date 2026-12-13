@@ -78,8 +78,17 @@ def _refused(exc: Any) -> dict[str, Any]:
 
 def _dtg_minimum(t: list[Fraction], y: list[Fraction], c: int, d: int, rtol: Fraction) -> tuple[int, Fraction, list]:
     interior = list(range(c + 1, d))
-    g = {i: core.three_point_derivative(t, y, i) for i in interior}
-    derivatives = [(i, g[i]) for i in interior]
+    derivatives = [(i, core.three_point_derivative(t, y, i)) for i in interior]
+    peak, mn = unique_loss_minimum(derivatives, rtol)
+    return peak, mn, derivatives
+
+
+def unique_loss_minimum(derivatives, rtol):
+    """Apply the same sign, tie and endpoint policy to ordered DTG observations."""
+    g = dict(derivatives)
+    interior = list(g)
+    if len(interior) < 3:
+        raise core._Refusal("too_few_points", "Select at least three derivative observations")
     mn = min(g.values())
     if not mn < 0:
         raise core._Refusal("no_mass_loss", f"minimum derivative {mn} is not negative", derivatives=derivatives)
@@ -91,7 +100,7 @@ def _dtg_minimum(t: list[Fraction], y: list[Fraction], c: int, d: int, rtol: Fra
         raise core._Refusal(
             "minimum_not_interior", f"minimum ({mn}) at the first/last interior row {peak}", rows=tied, derivatives=derivatives
         )
-    return peak, mn, derivatives
+    return peak, mn
 
 
 def tga_onset_at_max_dtg(

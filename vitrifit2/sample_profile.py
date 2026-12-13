@@ -13,16 +13,18 @@ from .persistence import _json, _now
 from .record_immutability import trigger_sql
 
 
-TECHNIQUES = frozenset(("DMA", "DSC", "Rheology", "Tensile"))
+TECHNIQUES = frozenset(("DMA", "DSC", "Rheology", "Tensile", "TGA", "FTIR"))
 METHODS = frozenset(("stress_relaxation", "amplitude_sweep",
                      "frequency_sweep", "temperature_ramp",
-                     "tensile_test", "calorimetry", "other"))
+                     "tensile_test", "calorimetry", "spectrum", "other"))
 # Reject scientifically misleading combinations at the metadata boundary.
 # "other" remains available for explicitly unsupported instrument modes.
 TECHNIQUE_METHODS = {
     "DMA": frozenset(("temperature_ramp", "frequency_sweep",
                       "stress_relaxation", "other")),
     "DSC": frozenset(("calorimetry", "other")),
+    "TGA": frozenset(("temperature_ramp",)),
+    "FTIR": frozenset(("spectrum",)),
     "Rheology": frozenset(("amplitude_sweep", "frequency_sweep",
                            "stress_relaxation", "other")),
     "Tensile": frozenset(("tensile_test", "other")),

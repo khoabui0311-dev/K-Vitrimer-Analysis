@@ -645,5 +645,8 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .th-save {display:grid;gap:9px;padding-top:10px;border-top:1px solid #cddce0}
 .th-compare .sr-line {margin-top:7px;gap:10px}
 .th-compare .sr-line strong {margin-right:auto}
+.th-compare .sr-line {flex-wrap:wrap}
+.th-panel .th-value b {text-align:right}
+.th-panel .field input[type=text],.th-panel .field input:not([type]) {min-width:0;width:100%}
 .th-placeholder {padding:50px 20px;text-align:center;background:#f7fafb;color:#496675}
 @container(max-width:850px){.th-layout{grid-template-columns:1fr}.th-work .sr-title select{max-width:190px}}

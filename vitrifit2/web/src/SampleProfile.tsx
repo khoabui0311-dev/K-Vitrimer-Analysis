@@ -5,6 +5,7 @@ import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
 import ThermalWorkspace from "./ThermalWorkspace";
 import DmaConditions from "./DmaConditions";
+import type {Technique} from "./ThermalPlot";
 
 type Measurement = {measurement_id:string;specimen_id:string;technique:string;method:string;
   conditions:Record<string,unknown>;files:{file_id:string;filename:string;sha256:string}[]};
@@ -43,7 +44,10 @@ const columnFields: Record<string, {key:string; label:string; example:string}[]>
   ],
 };
 
-export default function SampleProfile({sampleId,open}:{sampleId:string;open?:{specimenId:string;measurementId:string;nonce:number}|null}){
+const workbookRecord=(m:Measurement)=>!!m.conditions.workbook_dataset||["TGA","FTIR"].includes(m.technique);
+export default function SampleProfile({sampleId,open,openRevision}:{sampleId:string;open?:{specimenId:string;measurementId:string;nonce:number}|null;
+  openRevision:(id:string,technique:Technique)=>void}){
+  const [results,setResults]=useState<{id:string;label:string;technique:Technique;measurement_id:string}[]>([]);
   const [profile,setProfile]=useState<Profile|null>(null);
   const [specimenId,setSpecimenId]=useState("");
   const [measurementId,setMeasurementId]=useState("");
@@ -89,8 +93,14 @@ export default function SampleProfile({sampleId,open}:{sampleId:string;open?:{sp
     setAnalyses([]);setActive(null);setComparisonIds([]);setComparison(null);setFile(null);setColumns({});setModulusUnit("");setHeatFlowUnit("");setHeatingRate("");
     setFrequencyUnit("");setStrainUnit("");setForceUnit("");setDisplacementUnit("");
     let current = true;
-    if(measurementId){
-      const technique=profile?.specimens.flatMap(s=>s.measurements).find(m=>m.measurement_id===measurementId)?.technique;
+    setResults([]);
+    const currentMeasurement=profile?.specimens.flatMap(s=>s.measurements).find(m=>m.measurement_id===measurementId);
+    if(currentMeasurement&&workbookRecord(currentMeasurement)){
+      request<typeof results>("/numeric/samples/"+sampleId+"/thermal")
+        .then(items=>{if(current)setResults(items.filter(r=>r.measurement_id===measurementId));})
+        .catch(e=>{if(current)setError(errorMessage(e));});
+    }else if(currentMeasurement){
+      const technique=currentMeasurement.technique;
       const adapter=technique==="Tensile"?"tensile":technique==="DMA"||technique==="DSC"?"thermal":"rheology";
       request<Analysis[]>("/measurements/"+measurementId+"/"+adapter+"/analyses")
         .then(items=>{ if (current) setAnalyses(items); })
@@ -246,7 +256,7 @@ export default function SampleProfile({sampleId,open}:{sampleId:string;open?:{sp
       <div className="card-head"><h2>{profile?.name||"Loading sample..."}</h2>
         <button className="subtle" disabled={busy} onClick={addSpecimen}>+ New specimen</button></div>
       <p className="muted">Sample → physical specimen → measurement → immutable raw file → analysis.</p>
-      <div className="profile-techniques">{["DMA","DSC","Rheology","Tensile"].map(t=>
+      <div className="profile-techniques">{["DMA","DSC","Rheology","Tensile","TGA","FTIR"].map(t=>
         <div key={t}><strong>{t}</strong><small>{profile?.techniques[t]?.length||0} measurements</small></div>)}</div>
       <label className="field">Specimen<select aria-label="Specimen" value={specimenId} disabled={busy} onChange={e=>{setSpecimenId(e.target.value);setMeasurementId("");setConditions("{}");}}>
         <option value="">Choose specimen</option>{profile?.specimens.map(s=>
@@ -277,14 +287,20 @@ export default function SampleProfile({sampleId,open}:{sampleId:string;open?:{sp
         <button className={"profile-measurement "+(measurementId===m.measurement_id?"selected":"")}
           key={m.measurement_id} disabled={busy} onClick={()=>setMeasurementId(m.measurement_id)}>
           <strong>{m.technique} · {m.method}</strong>
-          <small>{m.conditions.temperature_c==null?"Temperature not supplied":String(m.conditions.temperature_c)+" °C"} · {m.files.length} legacy-import file{m.files.length===1?"":"s"}</small>
+          {workbookRecord(m)?<small>Workbook · {m.files[0]?.filename}</small>:
+            <small>{m.conditions.temperature_c==null?"Temperature not supplied":String(m.conditions.temperature_c)+" °C"} · {m.files.length} legacy-import file{m.files.length===1?"":"s"}</small>}
         </button>)}</div>
     </section>}
     </details>
     <div ref={workspaceRef}>{selected&&<p className="hint" aria-label="Location">{profile?.name} › {profile?.specimens.find(s=>s.specimen_id===specimenId)?.label} › {selected.technique} · {selected.method}</p>}
-    {selected&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
+    {selected&&workbookRecord(selected)&&<section className="card">
+      <h2>Saved workbook results</h2>
+      <div className="run-list">{results.map(r=><button className="subtle" key={r.id} onClick={()=>openRevision(r.id,r.technique)}>
+        {r.label} · {r.id.slice(0,8)} · Open in workbook</button>)}</div>
+    </section>}
+    {selected&&!workbookRecord(selected)&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
       <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}</div>
-    {selected&&<details className="card legacy-records" open={selected.technique!=="DMA"&&selected.technique!=="DSC"}><summary>Original files and legacy analyses</summary><section>
+    {selected&&!workbookRecord(selected)&&<details className="card legacy-records" open={selected.technique!=="DMA"&&selected.technique!=="DSC"}><summary>Original files and legacy analyses</summary><section>
       <h2>{selected.method} · Original files and legacy analyses</h2>
       {!((selected.technique==="Rheology"&&["amplitude_sweep","frequency_sweep"].includes(selected.method))||
          (selected.technique==="Tensile"&&selected.method==="tensile_test")||
