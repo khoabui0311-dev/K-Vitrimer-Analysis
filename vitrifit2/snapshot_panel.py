@@ -87,7 +87,7 @@ def verify_sources(store, design):
     """Check library claims at the save boundary. Reopening uses the stored vectors alone."""
     from .numeric_relaxation import get_fit
 
-    fits, datasets = {}, {}
+    fits, datasets, thermal = {}, {}, {}
 
     def checked_fit(key, pin):
         if key not in fits:
@@ -116,6 +116,10 @@ def verify_sources(store, design):
                     checked_fit(key, source)
         for trace in snap["traces"]:
             pin = trace["pin"]
+            if snap["kind"] in ("DMA", "DSC"):
+                from .thermal_revisions import verify_curve
+                verify_curve(store, trace, snap["kind"], thermal)
+                continue
             if pin.get("run_id"):
                 f = checked_fit(pin["run_id"], pin)
                 r = f["results"]
@@ -187,7 +191,7 @@ def _kinetic_coordinates(kinetic, kind):
 
 
 def prepare_snapshot(snap, index, remaining):
-    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT"):
+    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", "DMA", "DSC"):
         raise ValueError("Missing plot snapshot")
     axes, traces = snap.get("axes"), snap.get("traces")
     if not isinstance(axes, dict) or set(axes) not in ({"x","y1"}, {"x","y1","y2"}):
@@ -196,12 +200,15 @@ def prepare_snapshot(snap, index, remaining):
         _check_axis(axis)
     if not isinstance(traces, list) or not 1 <= len(traces) <= 80:
         raise ValueError("Choose 1–80 traces")
+    thermal = snap["kind"] in ("DMA", "DSC")
     kinetic = snap.get("kinetics")
     if snap["kind"] in ("Arrhenius", "VFT"):
         expected = _kinetic_coordinates(kinetic, snap["kind"])
         roles = tuple(expected)
     elif kinetic is not None:
         raise ValueError("Unexpected kinetic report")
+    elif thermal:
+        roles = ("signal","baseline","marker","reference")
     else:
         roles = ("raw",) if snap["kind"] == "workbook" else ("measured", "fit")
     sources, visible, notes = [], [], []
@@ -218,7 +225,7 @@ def prepare_snapshot(snap, index, remaining):
                 or not .1 <= _number(trace.get("width")) <= 8
                 or not 1 <= _number(trace.get("size")) <= 20 or not isinstance(trace.get("pin"), dict)):
             raise ValueError("Invalid curve styling or source reference")
-        for key in ("run_id", "dataset_id", "revision_id", "comparison_id"):
+        for key in ("run_id", "dataset_id", "revision_id", "comparison_id", "analysis_id"):
             if trace["pin"].get(key) is not None:
                 _text(trace["pin"][key])
         if trace["pin"].get("run_id") and snap["kind"] != "relaxation":
@@ -228,8 +235,9 @@ def prepare_snapshot(snap, index, remaining):
         count += len(trace["x"])
         if count > remaining:
             raise ValueError("Composition exceeds 100,000 coordinates. Use fewer sources or panels.")
+        constructed = kinetic or (thermal and trace["role"] != "signal")
         if (not trace["x"] or len(trace["x"]) != len(trace["y"])
-                or len(trace["rows"]) != len(trace["x"]) and (not kinetic or trace["rows"])):
+                or len(trace["rows"]) != len(trace["x"]) and (not constructed or trace["rows"])):
             raise ValueError("Coordinate and source row counts disagree")
         if any(type(r) is not int or r < 1 for r in trace["rows"]):
             raise ValueError("Expected positive workbook row numbers")
@@ -262,6 +270,10 @@ def prepare_snapshot(snap, index, remaining):
                   "run_ids":sorted(run_ids), "session_ids":[], "limitations":notes,
                   "comparison_id":kinetic.get("id") if kinetic else None,
                   "snapshot_sha256":hashlib.sha256(nd.canonical(snap).encode()).hexdigest()}
+    if thermal:
+        from .material_publication import WORKSPACE_SOURCE_PREFIX
+        provenance["measurement_analysis_ids"] = sorted({
+            WORKSPACE_SOURCE_PREFIX + p["analysis_id"] for p in sources if p.get("analysis_id")})
     return visible, provenance, count
 
 

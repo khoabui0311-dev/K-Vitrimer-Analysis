@@ -149,6 +149,11 @@ def _temperature(source, kind, supplied):
     return float(supplied), "operator_supplied_not_in_source"
 
 
+def median_storage(modulus):
+    """Scale before taking the median of a positive, finite storage window."""
+    return float(np.max(modulus)*np.median(modulus/np.max(modulus)))
+
+
 def build_network_estimate(store, analysis_id, lower, upper, *,
                            isothermal_temperature_c=None, density_g_cm3=None):
     source, provenance, kind, axis, factor, x, storage, loss = _load(store, analysis_id)
@@ -185,7 +190,7 @@ def build_network_estimate(store, analysis_id, lower, upper, *,
     if relative_median <= 0:
         raise ValueError("Numerical range exceeded in window statistics")
     span = float((np.max(normalized)-np.min(normalized))/relative_median)
-    median_modulus = float(np.max(modulus)*np.median(modulus/np.max(modulus)))
+    median_modulus = median_storage(modulus)
     warnings = []
     blockers = []
     if np.any(tan >= 1):

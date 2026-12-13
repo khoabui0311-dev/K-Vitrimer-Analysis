@@ -478,13 +478,15 @@ def list_thermal_workspace_analyses(store, measurement_id):
     _thermal_measurement(store, measurement_id)
     with store._db() as db:
         rows = db.execute("SELECT * FROM v2_thermal_workspace_analyses WHERE measurement_id=? "
-                          "ORDER BY created_at,id", (measurement_id,)).fetchall()
+                          "AND algorithm_version=? ORDER BY created_at,id", (measurement_id, WORKSPACE_ALGORITHM)).fetchall()
     return [_record(store, r) for r in rows]
 
 
 def verify_thermal_workspace_analysis(store, analysis_id):
     """Recompute from the original bytes and compare with the stored result."""
     record = get_thermal_workspace_analysis(store, analysis_id)
+    if record["algorithm_version"] != WORKSPACE_ALGORITHM:
+        raise ValueError("Use the workbook to open this thermal revision")
     _, raw = _file_for(store, record["measurement_id"], record["file_id"])
     again = json.loads(_json(_compute(raw, record["method"], record["config"])))
     return {"analysis_id": analysis_id, "reproduced": again == record["results"],

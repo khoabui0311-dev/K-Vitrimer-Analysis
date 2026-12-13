@@ -313,3 +313,68 @@ def reopen_kinetics(key: str, store: VitriFitStore = Depends(store_dependency)):
 def workbook_series(sample_id: str, store: VitriFitStore = Depends(store_dependency)):
     from . import numeric_kinetics
     return numeric_kinetics.list_saved(store, sample_id)
+
+# TH-01. The workbook payload and dataset read path are shared with relaxation.
+class ThermalMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    method: str
+    columns: dict[str, str]
+
+
+class ThermalSelection(ThermalMapping):
+    first: int
+    last: int
+    direction: Literal["heating", "cooling"]
+    a: list[int] | None = None
+    b: list[int] | None = None
+    target_c: float | None = None
+    picked_row: int | None = None
+    rate: dict | None = None
+    mass: dict | None = None
+    frequency_hz: float | None = None
+    energy: bool = False
+    sign: str | None = None
+    baseline: str | None = None
+
+
+class ThermalSave(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    config: ThermalSelection
+    digest: str
+    specimen_id: str
+
+
+@router.post("/thermal/trace")
+def thermal_trace(dataset: dict, config: ThermalMapping):
+    from .numeric_thermal import trace
+    return trace(dataset, config.method, config.columns)
+
+
+@router.post("/thermal/analyze")
+def thermal_preview(dataset: dict, config: ThermalSelection):
+    from .numeric_thermal import analyze
+    return analyze(dataset, config.model_dump(exclude_none=True))
+
+
+@router.post("/datasets/{dataset_id}/thermal", status_code=201)
+def save_thermal_revision(dataset_id: str, req: ThermalSave, store: VitriFitStore = Depends(store_dependency)):
+    from .thermal_revisions import save
+    try:
+        return save(store, dataset_id, req.specimen_id, req.config.model_dump(exclude_none=True), req.digest)
+    except IOError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/thermal/revisions/{analysis_id}")
+def open_thermal_revision(analysis_id: str, store: VitriFitStore = Depends(store_dependency)):
+    from .thermal_revisions import reopen
+    try:
+        return reopen(store, analysis_id)
+    except IOError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/samples/{sample_id}/thermal")
+def list_thermal_revisions(sample_id: str, store: VitriFitStore = Depends(store_dependency)):
+    from .thermal_revisions import history
+    return history(store, sample_id)

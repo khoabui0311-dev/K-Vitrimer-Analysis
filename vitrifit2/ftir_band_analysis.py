@@ -180,20 +180,12 @@ def analyze_band(axis, signal, *, anchors, band, signal_type: str, axis_unit: st
     if not a <= c < d <= b:
         raise FtirBandError("anchors must bracket the entire band")
 
-    slope = (y[b] - y[a]) / (x[b] - x[a])
+    from .linear_peak import linear_peak
     sign = SIGNAL_SIGN[signal_type]
-    corrected = [sign * (y[i] - (y[a] + slope * (x[i] - x[a]))) for i in range(c, d + 1)]
-    best = max(corrected)
-    ties = [i for i, v in enumerate(corrected) if abs(v - best) <= tol * max(abs(v), abs(best))]
-    if len(ties) != 1:
-        raise FtirBandError("band extremum is not unique within the stated tolerance")
-    k = ties[0]
-    if k in (0, len(corrected) - 1):
-        raise FtirBandError("band extremum lies on the first or last band row (not interior)")
-    if best <= 0:
-        raise FtirBandError("no positive baseline-corrected feature")
-    area = sum((u + v) * abs(x[j + 1] - x[j]) / 2
-               for j, (u, v) in enumerate(zip(corrected, corrected[1:]), c))
+    try:
+        slope, corrected, best, k, area = linear_peak(x, y, a, b, c, d, sign, tol)
+    except ValueError as exc:
+        raise FtirBandError(str(exc)) from exc
     p = c + k
     warnings: list = []
     out = {

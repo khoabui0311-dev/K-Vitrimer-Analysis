@@ -619,3 +619,31 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-axis-fields .field {min-width:0;font-size:12px}
 .fs-source,.fs-type {font-size:12px;border-top:1px solid #d4e2e4;margin-top:14px;padding-top:10px;overflow-wrap:anywhere}
 @container(max-width:850px) {.fs-layout {grid-template-columns:1fr}.fs-grow {flex-basis:130px}}
+
+/* TH-01 uses the workbook and relaxation controls. */
+.th-work .sr-title {align-items:end;gap:14px;margin-bottom:16px}
+.th-work .sr-title h2 {margin-right:auto;align-self:center}
+.th-work .sr-title select {max-width:235px;min-width:145px}
+.th-layout {display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px}
+.th-layout>section {min-width:0}
+.th-panel,.th-compare {border:1px solid #dce5e9;border-radius:8px;padding:14px;background:#f8fafb;font-size:13px}
+.th-panel {display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.th-panel h3,.th-panel p,.th-compare h3,.th-compare p {margin:0}
+.th-panel details {font-size:12px}
+.th-panel summary {cursor:pointer;font-weight:600;color:#15686b}
+.th-panel pre {max-height:215px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.th-panel .field,.th-panel select,.th-panel input[type=number] {min-width:0;width:100%}
+.th-condition {display:grid;grid-template-columns:1fr 90px;gap:9px;align-items:end;margin-top:8px}
+.th-check,.th-regions,.th-value {display:flex;align-items:center;gap:7px}
+.th-check {font-size:13px}
+.th-regions {flex-wrap:wrap;justify-content:flex-start;min-height:36px;font-size:14px;margin-bottom:8px}
+.th-regions button {font-size:12px}
+.th-regions button[aria-pressed=true] {background:#136a70;color:white}
+.th-readout {padding:8px 14px;font-size:13px;background:#eff6f6;color:#195c67}
+.th-value {justify-content:space-between;font-size:13px;border-bottom:1px solid #dce5e9;padding:5px 0 10px}
+.th-value b {font-size:17px;color:#0b6560}
+.th-save {display:grid;gap:9px;padding-top:10px;border-top:1px solid #cddce0}
+.th-compare .sr-line {margin-top:7px;gap:10px}
+.th-compare .sr-line strong {margin-right:auto}
+.th-placeholder {padding:50px 20px;text-align:center;background:#f7fafb;color:#496675}
+@container(max-width:850px){.th-layout{grid-template-columns:1fr}.th-work .sr-title select{max-width:190px}}

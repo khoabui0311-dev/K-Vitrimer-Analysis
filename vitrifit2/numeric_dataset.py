@@ -294,6 +294,11 @@ _UNITS = {
     "relaxation modulus": _MODULUS, "storage modulus": _MODULUS, "loss modulus": _MODULUS,
     "shear modulus": _MODULUS, "tensile modulus": _MODULUS,
     "dimensionless": _FRACTION, "normalized modulus": _FRACTION, "strain": _FRACTION,
+    "loss factor (tan δ)": _FRACTION, "loss factor": _FRACTION, "tan delta": _FRACTION, "tan δ": _FRACTION,
+    "heat flow": ("mW", {"W": 1000., "mW": 1.}),
+    "mass-normalized heat flow": ("W/g", {"W/g": 1., "mW/mg": 1., "mW/g": .001, "W/kg": .001}),
+    "scan rate": ("K/s", {"K/min": 1/60, "°C/min": 1/60, "K/s": 1., "°C/s": 1.}),
+    "sample mass": ("mg", {"mg": 1., "g": 1000., "µg": .001}),
 }
 _KNOWN_UNITS = {u for _, units in _UNITS.values() for u in units}
 

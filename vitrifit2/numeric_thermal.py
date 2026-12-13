@@ -1,0 +1,341 @@
+"""TH-01. Map explicit workbook quantities to the existing thermal window methods.
+
+Rows in this API are one-based workbook observations in acquisition order.
+Only the engine call uses zero-based indices. No filename or header inference.
+"""
+from __future__ import annotations
+
+from fractions import Fraction
+import hashlib
+import math
+
+import numpy as np
+
+from . import numeric_dataset as nd, thermal_analysis as ta
+from .dma_comparison import observed_metric
+from .linear_peak import linear_peak
+from .network_density import median_storage
+
+VERSION = "workbook_thermal_v1"
+DMA = {"tan": ("tan",), "ratio": ("storage", "loss"), "loss": ("loss",),
+       "point": ("storage",), "plateau": ("storage",), "onset": ("storage",)}
+DSC = {"step", "melting", "crystallization"}
+QUANTITIES = {"t": ("Temperature",), "storage": ("Storage modulus",), "loss": ("Loss modulus",),
+              "tan": ("Loss factor (tan δ)", "Loss factor", "Tan delta", "Tan δ"),
+              "heat": ("Heat flow", "Mass-normalized heat flow")}
+TITLES = {"storage": "Storage modulus E′", "loss": "Loss modulus E″", "tan": "tan δ",
+          "heat": "Heat flow", "ratio": "E″ / E′"}
+
+
+def digest(payload):
+    return hashlib.sha256(nd.canonical(payload).encode()).hexdigest()
+
+
+def _mapping(ds, method, columns):
+    if method not in DMA and method not in DSC:
+        raise ValueError("Choose a supported thermal method")
+    required = {"t", *DMA.get(method, ("heat",))}
+    if method == "tan" and "storage" in columns:
+        required.add("storage")
+    if set(columns) != required or len(set(columns.values())) != len(columns):
+        raise ValueError("Map just the required signals to distinct columns")
+    index = {col["id"]: i for i, col in enumerate(ds["columns"])}
+    rules, indices = {}, {}
+    for key, cid in columns.items():
+        if cid not in index:
+            raise ValueError("Select a workbook column for " + QUANTITIES[key][0])
+        col = ds["columns"][index[cid]]
+        declared = col.get("quantity", "").casefold()
+        name = next((q for q in QUANTITIES[key] if q.casefold() == declared), QUANTITIES[key][0])
+        rules[key] = nd.scientific_column(col, name)
+        indices[key] = index[cid]
+    return rules, indices
+
+
+def _value(value, rule, row):
+    number = nd.convert_value(value, rule, f"{rule['quantity']} at workbook row {row}")
+    if rule["to"] == "°C" and number <= -273.15:
+        raise ValueError(f"Temperature at row {row} must exceed absolute zero")
+    return number
+
+
+def trace(dataset, method, columns):
+    """Plot gaps explicitly. Invalid selected observations are rejected on Analyze."""
+    ds = nd.check_dataset(dataset)
+    rules, idx = _mapping(ds, method, columns)
+    values = {k: [] for k in columns}
+    for i, row in enumerate(ds["rows"], 1):
+        for k, j in idx.items():
+            try:
+                v = _value(row[j], rules[k], i)
+            except ValueError:
+                v = None
+            values[k].append(v)
+    t = values["t"]
+    spans = []
+    # A missing temperature separates passes. Never bridge the gap or associate
+    # a click with the same temperature on a different cycle.
+    start = 0
+    for stop, temp in enumerate([*t,None]):
+        if temp is not None:
+            continue
+        if stop-start >= 2:
+            for seg in ta.propose_segments(t[start:stop], reversal_threshold_c=.001):
+                spans.append({"first": start+seg["row_start"]+1, "last": start+seg["row_end"]+1,
+                              "direction": seg["direction"]})
+        start = stop+1
+    if method == "ratio":
+        ratio = []
+        for u, v in zip(values["loss"], values["storage"]):
+            q = u/v if v and v > 0 and u is not None else None
+            ratio.append(q if q is not None and math.isfinite(q) else None)
+        values["ratio"] = ratio
+    keys = ["ratio"] if method == "ratio" else [k for k in ("storage","loss","tan","heat") if k in values]
+    return {"t": t, "scans": spans, "curves": [
+        {"y": values[k], "name": TITLES[k], "unit": rules[k]["to"] if k in rules else "1"} for k in keys]}
+
+
+def _positive(spec, quantity):
+    if not isinstance(spec, dict) or set(spec) != {"value", "unit"} or not isinstance(spec["unit"], str):
+        raise ValueError(f"Provide {quantity} with an explicit unit")
+    rule = nd.conversion(quantity, spec["unit"])
+    value = nd.convert_value(spec["value"], rule, quantity)
+    if value <= 0:
+        raise ValueError(f"{quantity} must be positive. Specify scan direction separately.")
+    return {**rule, "value": spec["value"], "converted": value}
+
+
+def _windows(config, names):
+    windows = {}
+    for key, name in zip(("a","b"), names):
+        pair = config.get(key)
+        if not isinstance(pair, list) or len(pair) != 2 or any(type(i) is not int for i in pair):
+            raise ValueError(f"Select the {name} window on the graph")
+        windows[name] = dict(row_start=pair[0]-1, row_end=pair[1]-1)
+    return windows
+
+
+def analyze(dataset, config):
+    ds = nd.check_dataset(dataset)
+    method, columns = config["method"], config["columns"]
+    rules, indices = _mapping(ds, method, columns)
+    first, last, direction = config["first"], config["last"], config["direction"]
+    if (type(first) is not int or type(last) is not int or not 1 <= first <= last <= len(ds["rows"])
+            or last-first+1 < ta.MIN_WINDOW_POINTS):
+        raise ValueError("Select at least four contiguous workbook observations")
+    if direction not in ("heating", "cooling"):
+        raise ValueError("Confirm the scan direction")
+    rows = list(range(first,last+1))
+    vals = {k: np.array([_value(ds["rows"][r-1][j], rules[k], r) for r in rows]) for k,j in indices.items()}
+    t = vals["t"]
+    if np.any(np.diff(t) * (1 if direction == "heating" else -1) <= 0):
+        raise ValueError("Repeated temperature, reversal or wrong direction. Select one strictly monotone scan.")
+    ta._window_slice(t, 0, len(t)-1, direction, .001)
+    conditions = {}
+    if "rate" in config:
+        conditions["rate"] = _positive(config["rate"], "Scan rate")
+    if "frequency_hz" in config:
+        f = config["frequency_hz"]
+        if method not in DMA or type(f) not in (int,float) or not math.isfinite(f) or f <= 0:
+            raise ValueError("Provide a positive DMA frequency in Hz")
+        conditions["frequency_hz"] = f
+    if "mass" in config:
+        if method not in DSC or rules["heat"]["to"] != "mW" or not config.get("energy"):
+            raise ValueError("Use mass only for specific quantities from total heat flow")
+        conditions["mass"] = _positive(config["mass"], "Sample mass")
+    if config.get("energy") and (method not in DSC or "rate" not in conditions):
+        raise ValueError("Specific thermal results require an explicit constant scan rate")
+    if method in DMA and ("sign" in config or "baseline" in config):
+        raise ValueError("Heat-flow conventions are for DSC only")
+    if ("a" in config or "b" in config) and method not in ("step", "onset"):
+        raise ValueError("Extra line-fit windows do not apply to this method")
+    if "target_c" in config and method != "point":
+        raise ValueError("Select a target only for a storage point")
+    if "picked_row" in config and method not in ("tan","ratio","loss","melting","crystallization"):
+        raise ValueError("Peak selection does not apply to this method")
+    out = dict(algorithm=VERSION, technique="DMA" if method in DMA else "DSC", method=method,
+               workbook_id=ds.get("workbook",{}).get("id"), dataset_sha256=digest(ds),
+               config=config, conversions=rules, conditions=conditions, rows=rows,
+               warnings=[], series=[], metrics=[], numpy_version=np.__version__)
+
+    def line(name, x, y, unit, role="signal", source=()):
+        out["series"].append(dict(name=name, x=list(map(float,x)), y=list(map(float,y)), unit=unit,
+                                  rows=list(source), role=role))
+
+    def metric(name, value, unit):
+        if not math.isfinite(value):
+            raise ValueError("Numerical range exceeded. Check magnitudes and units.")
+        out["metrics"].append({"name":name, "value":float(value), "unit":unit})
+
+    def peak_mark(i, y, unit, title):
+        r = rows[i]
+        if config.get("picked_row", r) != r:
+            raise ValueError(f"The selected point is not the unique peak (row {r}). Narrow the window around your peak.")
+        out["peak_row"] = r
+        metric(title, t[i], "°C")
+        line(title, [t[i]], [y[i]], unit, "marker", [r])
+
+    with np.errstate(over="raise", invalid="raise", divide="raise"):
+        try:
+            if method in DMA:
+                _dma(out, t, vals, line, metric, peak_mark)
+            else:
+                _dsc(out, t, vals["heat"], line, metric, peak_mark)
+            out["digest"] = digest(out)
+        except ArithmeticError as exc:
+            raise ValueError("Numerical range exceeded. Check magnitudes and units.") from exc
+    return out
+
+
+def _dma(out, t, vals, line, metric, mark):
+    method, rows, cfg = out["method"], out["rows"], out["config"]
+    e, loss = vals.get("storage"), vals.get("loss")
+    if e is not None and np.any(e <= 0):
+        raise ValueError("Storage modulus must be positive")
+    if loss is not None and np.any(loss < 0):
+        raise ValueError("Loss modulus cannot be negative")
+    if e is not None and method != "ratio":
+        line(TITLES["storage"], t, e, "MPa", source=rows)
+    out["warnings"].append("DMA transition definitions are distinct. Frequency, scan rate and thermal lag matter.")
+    if method in ("tan","ratio","loss"):
+        if method == "ratio":
+            result = ta.analyze_dma_window(t,e,loss,modulus_unit="MPa",row_start=0,row_end=len(t)-1,
+                                           direction=cfg["direction"],reversal_threshold_c=.001,csv_lines=rows)
+            y = np.array(result["tan_delta"])
+            peak = result["tan_delta_peak"]
+        else:
+            y = vals[method]
+            if np.any(y < 0):
+                raise ValueError("Select nonnegative loss values")
+            peak = ta._peak(t, y, np.arange(len(t)), rows)
+        if peak["row_index"] is None:
+            raise ValueError("No unique interior maximum. Inspect endpoints and tied peaks.")
+        i = peak["row_index"]
+        is_loss = method == "loss"
+        unit = "MPa" if is_loss else "1"
+        line(TITLES[method], t, y, unit, source=rows)
+        mark(i, y, unit, "E″ peak" if is_loss else "Tα · tan δ peak")
+        metric(TITLES[method], y[i], unit)
+        out["definition"] = f"Unique interior measured maximum of {TITLES[method]}. DMA candidate, distinct from DSC Tg."
+    elif method == "point":
+        target = cfg.get("target_c")
+        if type(target) not in (int,float) or not math.isfinite(target) or not min(t) <= target <= max(t):
+            raise ValueError("Pick a temperature within the measured interval")
+        source = {"physical_rows":rows,"results":{"temperature_c":t.tolist(), "storage_modulus_pa":e*1e6,
+                                                  "tan_delta":[None]*len(t)}}
+        point = observed_metric(source, "storage_modulus_mpa", target, .5)
+        if point["status"] != "available":
+            raise ValueError("No unique observation within 0.5 °C. Click a measured point.")
+        out["point"] = point
+        i = point["physical_line"] - rows[0]
+        metric("E′ at point",point["value"],"MPa")
+        metric("Measured temperature",t[i],"°C")
+        line("Selected E′",[t[i]],[e[i]],"MPa","marker",[rows[i]])
+        out["definition"] = "Nearest unique observation within 0.5 °C. No interpolation or extrapolation."
+    elif method == "plateau":
+        center = median_storage(e)
+        metric("Median E′",center,"MPa")
+        metric("Mean E′",np.mean(e),"MPa")
+        metric("Range / median",100*np.ptp(e)/center,"%")
+        line("Median E′",t[[0,-1]],[center,center],"MPa","reference")
+        out["definition"] = "Median and unweighted arithmetic mean of observed E′ over the selected interval."
+        out["warnings"].append("A selected interval alone cannot establish rubbery equilibrium or a flat plateau.")
+    else:
+        fits = ta._onset(t, e*1e6, np.array(rows)-1, _windows(cfg, ("glassy","transition")), 0, .001)
+        if not fits["valid"]:
+            raise ValueError(fits["reason"])
+        out["construction"] = fits
+        out["construction_index_origin"] = 1
+        tx = fits["onset_temperature_c"]
+        for name in ("glassy","transition"):
+            f = fits[name]
+            x = t[f["row_start"]+1-rows[0]:f["row_end"]+2-rows[0]]
+            x = np.linspace(min(tx,min(x)),max(tx,max(x)),50)
+            if t[0]>t[-1]:
+                x = x[::-1]
+            def predicted(z):
+                return 10**(f["intercept_log10"]+f["slope_log10_per_c"]*z)/1e6
+            line(name.capitalize()+" line",x,predicted(x),"MPa","baseline")
+        line("E′ onset",[tx],[predicted(tx)],"MPa","marker")
+        metric("E′ onset",tx,"°C")
+        out["definition"] = fits["method"] + " · intersection in log10(E′ / Pa) vs temperature."
+        out["warnings"].append(fits["caveat"])
+
+def _dsc(out, t, q, line, metric, mark):
+    rows, cfg, method = out["rows"], out["config"], out["method"]
+    unit = out["conversions"]["heat"]["to"]
+    sign = cfg.get("sign")
+    if sign is not None and sign not in ("endo-up","endo-down"):
+        raise ValueError("Confirm the endothermic direction")
+    if (method != "step" or cfg.get("energy")) and not sign:
+        raise ValueError("Declare endotherm up or down for this measurement")
+    endo = 1 if sign == "endo-up" else -1
+    conditions = out["conditions"]
+    conditions["endotherm"] = sign
+    if cfg.get("energy"):
+        if unit == "mW" and "mass" not in conditions:
+            raise ValueError("Total heat flow requires sample mass for a specific result")
+        # mW/mg = W/g. Divide power by the rate magnitude to convert K to elapsed seconds.
+        divisor = conditions["rate"]["converted"] * conditions.get("mass",{}).get("converted",1.)
+        if not math.isfinite(divisor) or divisor <= 0:
+            raise ValueError("Check scan rate and mass magnitudes")
+        out["warnings"].append("Apparent value assuming calibrated heat flow and constant scan speed. No thermal lag correction.")
+    line(TITLES["heat"], t, q, unit, source=rows)
+    if method == "step":
+        if "baseline" in cfg:
+            raise ValueError("Select pre and post windows for a step")
+        # The engine accepts local observation indices. Preserve its mapping in the record.
+        windows = _windows(cfg, ("pre","post"))
+        local = {k:{field:v-rows[0]+1 for field,v in w.items()} for k,w in windows.items()}
+        mid = ta.analyze_dsc_window(t,q,heat_flow_unit=unit,row_start=0,row_end=len(t)-1,
+                                    reversal_threshold_c=.001,direction=cfg["direction"],csv_lines=rows,
+                                    midpoint_windows=local)["dsc_midpoint"]
+        if not mid["valid"]:
+            raise ValueError(mid["reason"])
+        out["construction"] = mid
+        out["construction_index_origin"] = rows[0]
+        temp = mid["midpoint_temperature_c"]
+        for name in ("pre","post"):
+            fit = mid[name]
+            x = t[[0,-1]]
+            line(name.capitalize()+" baseline",x,x*fit["slope_per_c"]+fit["intercept"],unit,"baseline")
+        line("Tg midpoint",[temp],[mid["half_step_value"]],unit,"marker")
+        metric("Tg midpoint",temp,"°C")
+        metric("Step · post − pre",mid["step_height"],unit)
+        if cfg.get("energy"):
+            # On cooling, both the signed ramp and post-minus-pre reverse.
+            metric("Apparent ΔCp", endo*mid["step_height"]/divisor, "J/(g·K)")
+        out["definition"] = mid["method"] + " · half step between extrapolated lines."
+        if cfg.get("energy"):
+            out["definition"] += " Apparent ΔCp uses the endotherm-oriented specific power step in acquisition order divided by scan speed."
+            if out["metrics"][-1]["value"] <= 0:
+                out["warnings"].append("Non-positive ΔCp. Check heat-flow convention, direction and line windows.")
+        out["warnings"].append("This operational midpoint depends on both baseline windows. No onset or endset is inferred.")
+        return
+
+    if cfg.get("baseline") != "endpoint_chord":
+        raise ValueError("Confirm a straight baseline through the two measured window endpoints")
+    # CL-17's exact numerical operation, with no spectral units or assignments.
+    # Peak position is the largest signed departure, not the largest raw signal.
+    x = [Fraction(str(float(v))) for v in t]
+    y = [Fraction(str(float(v))) for v in q]
+    event = 1 if method == "melting" else -1
+    last = len(x)-1
+    try:
+        slope, corrected, best, i, area = linear_peak(x,y,0,last,0,last,endo*event,Fraction(1,10**12))
+    except ValueError as exc:
+        raise ValueError(str(exc).replace("band extremum","Peak").replace("band row","window row")) from exc
+    line("Endpoint baseline",t[[0,-1]],q[[0,-1]],unit,"baseline",[rows[0],rows[-1]])
+    mark(i, q, unit, method.capitalize()+" peak")
+    metric("Corrected height",best,unit)
+    out["construction"] = {"baseline_rows":[rows[0],rows[-1]],"slope_per_c":float(slope),
+                           "signed_area":float(event*area),"area_unit":unit+"·K","tie_relative_tolerance":1e-12}
+    out["definition"] = ("Observed extremum relative to a straight endpoint baseline. Signed trapezoids over "
+                         "|ΔT| in scan order. Endothermic positive. Bounds are manual, not onset or endset.")
+    out["warnings"].append("Event identity is operator-selected. An isolated peak and a representative baseline are required.")
+    if any(v < 0 for v in corrected):
+        out["warnings"].append("The curve crosses the baseline. Opposite residuals contribute with their sign.")
+    if cfg.get("energy"):
+        if area <= 0:
+            raise ValueError("Net area opposes the chosen event. Check window and heat-flow sign.")
+        metric("Window ΔH", float(event*area)/divisor, "J/g")
