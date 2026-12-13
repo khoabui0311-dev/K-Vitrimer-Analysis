@@ -33,7 +33,10 @@ export function displayValues(values:readonly number[],axis:Pick<CoreAxis,"scale
   return {y,hidden};
 }
 const numeric=(s:string)=>s.trim()!==""&&Number.isFinite(Number(s))?Number(s):NaN;
-const dimension=(unit:string)=>Object.keys(groups).find(k=>unit in groups[k])??"unknown";
+// CHP-ASSEMBLY-01: a unit outside the known groups is its own single-unit dimension ("custom:<unit>").
+// It plots only in that exact unit and never shares an axis with another unit; nothing is converted.
+const dimension=(unit:string)=>Object.keys(groups).find(k=>unit in groups[k])??(unit?"custom:"+unit:"unknown");
+const unitsOf=(dim:string)=>groups[dim]??(dim.startsWith("custom:")?{[dim.slice(7)]:1}:undefined);
 export function validateAxisSettings(settings:CoreSettings,variables:Record<string,Variable>){
   const errors:{axis:string;code:string}[]=[];
   const add=(axis:string,code:string)=>errors.push({axis,code});
@@ -46,7 +49,7 @@ export function validateAxisSettings(settings:CoreSettings,variables:Record<stri
     const dims=new Set(known.map(id=>variables[id].dimension));
     if(dims.size>1)add(key,"mixed_dimensions_on_axis");
     else if(dims.size===1){
-      const units=groups[[...dims][0]],unit=axis.unit??variables[known[0]].unit;
+      const units=unitsOf([...dims][0]),unit=axis.unit??variables[known[0]].unit;
       if(!units||!(unit in units))add(key,"unit_not_valid_for_variable");
     }
     if(!["linear","log"].includes(axis.scale))add(key,"unknown_scale");

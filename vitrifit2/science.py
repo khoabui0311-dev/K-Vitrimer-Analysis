@@ -49,6 +49,31 @@ def fit_saved_curve(store: VitriFitStore, curve_id: str, model: str = "Single_KW
     curve = store.get_curve(curve_id)
     t = np.asarray(curve["time_s"], dtype=float)[curve["mask"]]
     g = np.asarray(curve["modulus_mpa"], dtype=float)[curve["mask"]]
+    definition, result, config = fit_selected(t, g, curve["temperature_c"], model, plateau_mode,
+                                              fixed_plateau_mpa, component)
+    result["revision_id"] = curve["active_revision_id"]
+    run_id = store.save_analysis(curve_id, model, definition, config, result,
+                                 revision_id=curve["active_revision_id"])
+    return {"run_id": run_id, "model": model, "tau_definition": definition,
+            "is_current": store.get_analysis(run_id)["is_current"], "results": result}
+
+
+def fit_selected(t, g, temperature_c, model="Single_KWW", plateau_mode="Zero", fixed_plateau_mpa=0,
+                 component="characteristic"):
+    """The saved-fit computation on already selected raw points (no store access, nothing written).
+
+    Returns (tau_definition, result, config); the caller adds the pinned revision_id before saving.
+    """
+    if model not in ("Maxwell", "Single_KWW", "Dual_KWW", PRONY):
+        raise ValueError("Unknown model")
+    if component not in ("characteristic", "fast", "slow"):
+        raise ValueError("Unknown relaxation-time component")
+    if model in ("Maxwell", "Single_KWW") and component != "characteristic":
+        raise ValueError("Single-mode models have only characteristic tau")
+    if model in ("Dual_KWW", PRONY) and component == "characteristic":
+        raise ValueError("Select the fast or slow component for multi-mode models")
+    t = np.asarray(t, dtype=float)
+    g = np.asarray(g, dtype=float)
     if len(t) < 8:
         raise ValueError("At least eight measured points are required for fitting")
     if np.any(g <= 0):
@@ -65,7 +90,7 @@ def fit_saved_curve(store: VitriFitStore, curve_id: str, model: str = "Single_KW
     fitter = CurveAnalyzer()
     fitter.processor = SelectionProcessor()
     raw = pd.DataFrame({"Time": t, "Modulus": g})
-    analyzed = fitter.fit_one_temp(curve["temperature_c"], raw, fit_model=model,
+    analyzed = fitter.fit_one_temp(temperature_c, raw, fit_model=model,
                                    plateau_mode=plateau_mode,
                                    fixed_plateau=float(fixed_plateau_mpa))
     if not analyzed.get("Valid") or not analyzed.get("Fits", {}).get(model, {}).get("success"):
@@ -99,7 +124,6 @@ def fit_saved_curve(store: VitriFitStore, curve_id: str, model: str = "Single_KW
         "fit_time_s": fit_time.tolist(),
         "fit_normalized_observed": np.asarray(analyzed["Raw"]["g"], dtype=float).tolist(),
         "fit_normalized_prediction": predicted.tolist(),
-        "revision_id": curve["active_revision_id"],
         "reliability": fit_evidence(model, analyzed, fit),
     }
     config = {"plateau_mode": plateau_mode,
@@ -107,10 +131,7 @@ def fit_saved_curve(store: VitriFitStore, curve_id: str, model: str = "Single_KW
               "component": component, "origin": "original_elapsed_time",
               "preprocessing": "manual_per_curve_mask", "scientific_engine": "can_relax.CurveAnalyzer",
               "engine_identity": engine_identity()}
-    run_id = store.save_analysis(curve_id, model, definition, config, result,
-                                 revision_id=curve["active_revision_id"])
-    return {"run_id": run_id, "model": model, "tau_definition": definition,
-            "is_current": store.get_analysis(run_id)["is_current"], "results": result}
+    return definition, result, config
 
 
 def suggest_automatic_trim(store: VitriFitStore, curve_id: str) -> dict:

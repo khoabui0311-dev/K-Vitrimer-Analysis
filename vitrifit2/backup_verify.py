@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+from .numeric_dataset import verify_archived
+
 _SHA = re.compile(r"^[a-f0-9]{64}$")
 
 
@@ -41,7 +43,7 @@ def verify_backup_bytes(payload: bytes) -> dict:
             if not isinstance(manifest, dict):
                 raise ValueError("Backup manifest must be a JSON object")
             if manifest.get("format") not in (
-                    "vitrifit2-backup-v1", "vitrifit2-backup-v2"):
+                    "vitrifit2-backup-v1", "vitrifit2-backup-v2", "vitrifit2-backup-v3"):
                 raise ValueError("Unsupported backup format")
             declared = manifest.get("original_file_hashes")
             if not isinstance(declared, list):
@@ -54,10 +56,12 @@ def verify_backup_bytes(payload: bytes) -> dict:
             expected_entries.update("raw_blobs/" + d for d in declared)
             if set(names) != expected_entries:
                 raise ValueError("Backup contains unexpected or missing entries")
+            sizes = {}
             for digest in declared:
                 raw = archive.read("raw_blobs/" + digest)
                 if hashlib.sha256(raw).hexdigest() != digest:
                     raise ValueError("Corrupt raw blob: " + digest)
+                sizes[digest] = raw
             # Validate SQLite structure and compare every referenced hash to
             # the archive manifest, not just the manifest's self-declaration.
             with tempfile.TemporaryDirectory(prefix="vitrifit-verify-") as td:
@@ -76,12 +80,25 @@ def verify_backup_bytes(payload: bytes) -> dict:
                     if "v2_measurement_files" in tables:
                         referenced.update(r[0] for r in connection.execute(
                             "SELECT DISTINCT sha256 FROM v2_measurement_files"))
+                    generic_count = 0
+                    if "v2_generic_datasets" in tables:
+                        generic_count = connection.execute(
+                            "SELECT COUNT(*) FROM v2_generic_datasets").fetchone()[0]
+                    if generic_count and manifest["format"] != "vitrifit2-backup-v3":
+                        raise ValueError("Saved numeric datasets require a vitrifit2-backup-v3 archive")
+                    if manifest["format"] == "vitrifit2-backup-v3" and not generic_count:
+                        raise ValueError("A v3 backup must carry its saved numeric datasets")
+                    if generic_count:
+                        referenced.update(r[0] for r in connection.execute(
+                            "SELECT DISTINCT source_sha256 FROM v2_generic_datasets"))
+                        verify_archived(connection, sizes)
                 finally:
                     connection.close()
             if referenced != set(declared):
                 raise ValueError("Database references do not match archived raw files")
             return {"status": "verified", "format": manifest["format"],
                     "raw_blob_count": len(declared),
+                    "numeric_dataset_count": generic_count,
                     "database_integrity": "ok",
                     "safe_to_consider_restore": True,
                     "warning": "Verification does not perform a restore."}

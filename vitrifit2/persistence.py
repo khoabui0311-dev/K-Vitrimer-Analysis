@@ -731,6 +731,14 @@ class VitriFitStore:
                 if "v2_measurement_files" in tables:
                     hashes.update(row[0] for row in db.execute(
                         "SELECT DISTINCT sha256 FROM v2_measurement_files"))
+                # CHP-ASSEMBLY-01: saved numeric datasets keep their original input as a raw blob.
+                # An archive that carries them is identified as v3 so that a v1/v2-only reader
+                # refuses it instead of restoring a library with silently missing datasets.
+                generic = "v2_generic_datasets" in tables and db.execute(
+                    "SELECT COUNT(*) FROM v2_generic_datasets").fetchone()[0] > 0
+                if generic:
+                    hashes.update(row[0] for row in db.execute(
+                        "SELECT DISTINCT source_sha256 FROM v2_generic_datasets"))
                 hashes = sorted(hashes)
             buffer = BytesIO()
             with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
@@ -741,7 +749,7 @@ class VitriFitStore:
                         raise IOError(f"Corrupt or missing raw upload {digest}")
                     archive.writestr("raw_blobs/" + digest, raw)
                 archive.writestr("manifest.json", _json({
-                    "format": "vitrifit2-backup-v2", "created_at": _now(),
+                    "format": "vitrifit2-backup-v3" if generic else "vitrifit2-backup-v2", "created_at": _now(),
                     "original_file_hashes": hashes, "database": "vitrifit.sqlite3",
                     "restore": "Stop the app, then extract this archive into the configured VITRIFIT2_DATA_DIR."
                 }))

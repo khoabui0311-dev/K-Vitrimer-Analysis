@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from uuid import UUID
 
@@ -55,6 +56,7 @@ from .sample_api import router as sample_router
 from .ftir_workspace import router as ftir_router
 from .tga_workspace import router as tga_router
 from .tv_workspace import router as tv_router
+from .numeric_api import router as numeric_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
 MAX_UPLOAD = 50 * 1024 * 1024
@@ -62,6 +64,56 @@ MAX_UPLOAD = 50 * 1024 * 1024
 
 def get_store() -> VitriFitStore:
     return VitriFitStore(Path(os.environ.get("VITRIFIT2_DATA_DIR", DATA_DIR)))
+
+
+# CHP-ASSEMBLY-01: the Structural Alpha profile (VITRIFIT2_PROFILE=alpha) serves only these API routes.
+# Every other /api route -- every scientific engine not yet qualified for the alpha, the API docs and
+# the OpenAPI schema -- is refused by the server, whatever the user interface shows.
+_ID = r"[A-Za-z0-9_-]{1,64}"
+ALPHA_ROUTES = tuple((method, re.compile(pattern)) for method, pattern in (
+    ("GET", r"/api/health"), ("GET", r"/api/profile"),
+    ("GET", r"/api/projects"), ("POST", r"/api/projects"),
+    ("GET", rf"/api/projects/{_ID}/samples"), ("POST", rf"/api/projects/{_ID}/samples"),
+    ("GET", r"/api/backup"), ("POST", r"/api/v2/backup/verify"), ("POST", r"/api/v2/backup/restore"),
+    ("GET", r"/api/v2/numeric/template"),
+    ("POST", r"/api/v2/numeric/preview"), ("POST", r"/api/v2/numeric/preview/template"),
+    ("POST", r"/api/v2/numeric/export\.csv"),
+    ("GET", rf"/api/v2/numeric/samples/{_ID}/datasets"), ("POST", rf"/api/v2/numeric/samples/{_ID}/datasets"),
+    ("POST", rf"/api/v2/numeric/samples/{_ID}/datasets/template"),
+    ("GET", rf"/api/v2/numeric/datasets/{_ID}"), ("GET", rf"/api/v2/numeric/datasets/{_ID}/export\.csv"),
+    ("GET", rf"/api/v2/numeric/datasets/{_ID}/source"),
+    # CHP-ASSEMBLY-02 (M2): stress-relaxation fit of an explicitly mapped numeric dataset (Single KWW / Maxwell).
+    ("POST", r"/api/v2/numeric/relaxation/preview"), ("POST", r"/api/v2/numeric/relaxation/export\.csv"),
+    ("GET", rf"/api/v2/numeric/datasets/{_ID}/relaxation-fits"),
+    ("POST", rf"/api/v2/numeric/datasets/{_ID}/relaxation-fits"),
+    ("GET", rf"/api/v2/numeric/relaxation-fits/{_ID}"), ("GET", rf"/api/v2/numeric/relaxation-fits/{_ID}/export\.csv"),
+))
+PROFILES = ("full", "alpha")
+
+
+def server_profile() -> str | None:
+    value = os.environ.get("VITRIFIT2_PROFILE", "full")
+    return value if value in PROFILES else None
+
+
+def alpha_refusal(method: str, path: str):
+    """None when the request may proceed; otherwise (status, detail). Fails closed on an unknown profile."""
+    profile = server_profile()
+    if profile is None:
+        return 503, "Unknown VITRIFIT2_PROFILE; use full or alpha"
+    if profile == "full":
+        return None
+    if path in ("/redoc", "/docs") or path.startswith("/docs/"):
+        return 404, "Not available in the Structural Alpha"
+    if path == "/api" or path.startswith("/api/"):
+        if any(method == m and rx.fullmatch(path) for m, rx in ALPHA_ROUTES):
+            return None
+        if any(rx.fullmatch(path) for _, rx in ALPHA_ROUTES):
+            return 405, "Method not available in the Structural Alpha"
+        return 404, "Not available in the Structural Alpha"
+    if method not in ("GET", "HEAD"):
+        return 405, "Method not available in the Structural Alpha"
+    return None
 
 
 app = FastAPI(title="VitriFit 2.0", version="0.1.0", docs_url="/api/docs",
@@ -80,6 +132,9 @@ async def localhost_only(request, call_next):
         "http://127.0.0.1:5173", "http://localhost:5173"
     ):
         return Response(status_code=403, content={"detail": "Untrusted request origin"})
+    refusal = alpha_refusal(request.method, request.url.path)
+    if refusal is not None:
+        return Response(status_code=refusal[0], content={"detail": refusal[1]})
     return await call_next(request)
 
 
@@ -205,6 +260,12 @@ class NewFigure(FigureDraft):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "application": "VitriFit 2.0", "storage": "local"}
+
+
+@app.get("/api/profile")
+def profile():
+    """Which server profile is running, so the interface shows only what the server serves."""
+    return {"profile": server_profile()}
 
 
 @app.get("/api/backup")
@@ -1089,6 +1150,7 @@ app.include_router(sample_router)
 app.include_router(ftir_router)
 app.include_router(tga_router)
 app.include_router(tv_router)
+app.include_router(numeric_router)
 
 # In production, serve the prebuilt React interface from the same origin.
 # In development, Vite proxies /api to the localhost backend.

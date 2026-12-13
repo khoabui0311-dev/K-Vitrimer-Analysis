@@ -29,6 +29,7 @@ import KineticWindows from "./KineticWindows";
 import ParameterTrends from "./ParameterTrends";
 import RelaxationCrossings from "./RelaxationCrossings";
 import ObservedKinetics from "./ObservedKinetics";
+import NumericWorkspace from "./NumericWorkspace";
 import { api, apiBlob, errorMessage } from "./api";
 import { curveDisplayData, curveDisplayFromSettings, type CurveDisplay } from "./comparisonCurveDisplay";
 
@@ -53,15 +54,17 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
-type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation" | "New Measurement" | "Relaxation Kinetics";
+type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation" | "New Measurement" | "Relaxation Kinetics" | "Numeric Data" | "Sample Numeric Data";
 type Mode = "Quick Analysis" | "Research Workspace" | "Figure Studio";
 type ToolLink = {tab:Tab; label:string; description?:string};
 const quickTools:ToolLink[] = [
+  {tab:"Numeric Data",label:"Numeric data",description:"Paste, type or load a CSV template; plot X/Y1/Y2 with units"},
   {tab:"FTIR",label:"IR / FTIR",description:"Inspect, analyse and compare spectra"},
   {tab:"TGA",label:"TGA",description:"Mass loss, decomposition and onsets"},
 ];
 const researchTools:ToolLink[] = [
   {tab:"Library",label:"Overview"},
+  {tab:"Sample Numeric Data",label:"Numeric data"},
   {tab:"Sample Profile",label:"DMA · DSC · Rheology · Tensile"},
   {tab:"LCE Actuation",label:"LCE Actuation",description:"Thermomechanical length cycles"},
   {tab:"Preparation",label:"Stress relaxation"},
@@ -107,7 +110,12 @@ const initialStyle: Record<string, unknown> = {
   pl_3: "c", plx_3: -0.12, ply_3: 1.02,
   pl_4: "d", plx_4: -0.12, ply_4: 1.02
 };
-export default function App() {
+// CHP-ASSEMBLY-01: the Structural Alpha shows only what its server profile serves (see api.py ALPHA_ROUTES).
+const alphaQuick:Tab[]=["Numeric Data"],alphaResearch:Tab[]=["Library","Sample Numeric Data"];
+export default function App({alpha=false}:{alpha?:boolean}) {
+  const shownQuick=alpha?quickTools.filter(t=>alphaQuick.includes(t.tab)):quickTools;
+  const shownResearch=alpha?researchTools.filter(t=>alphaResearch.includes(t.tab)):researchTools;
+  const shownModes=alpha?modes.filter(m=>m!=="Figure Studio"):modes;
   const [tab, setTab] = useState<Tab>("Quick Analysis");
   const [explorerOpen,setExplorerOpen]=useState(()=>typeof window==="undefined"||window.innerWidth>=1100);
   const mode=modeOf(tab);
@@ -188,7 +196,7 @@ export default function App() {
   const refreshPresets = () => api<Preset[]>("/figures/presets").then(setPresets);
   const refreshComparisons = () => api<SavedComparison[]>("/comparisons").then(setSavedComparisons);
   const refreshFigures = () => api<Item[]>("/figures").then(setSavedFigures);
-  useEffect(() => { Promise.all([refreshProjects(), refreshRuns(), refreshPresets(), refreshComparisons(), refreshFigures()]).catch(e => setError(errorMessage(e))); }, []);
+  useEffect(() => { Promise.all(alpha?[refreshProjects()]:[refreshProjects(), refreshRuns(), refreshPresets(), refreshComparisons(), refreshFigures()]).catch(e => setError(errorMessage(e))); }, []);
   useEffect(() => {
     setSamples([]); setSampleId("");
     if (projectId) api<Item[]>("/projects/" + projectId + "/samples").then(setSamples).catch(e => setError(errorMessage(e)));
@@ -197,7 +205,7 @@ export default function App() {
     setExperiments([]); setExperimentId("");
   }, [sampleId]);
   useEffect(() => {
-    if (!sampleId) return;
+    if (!sampleId || alpha) return;
     let current = true;
     api<Experiment[]>("/samples/" + sampleId + "/experiments").then(items=>{
       if (current) setExperiments(items);
@@ -599,10 +607,10 @@ export default function App() {
       <div className="brand"><span className="brand-icon" aria-hidden="true">V</span>
         <div className="studio-brand-name"><small>VITRIFIT</small><strong>Studio</strong></div></div>
       <nav className="studio-modes" aria-label="Workspace">
-        {modes.map(m=><button key={m} className={mode===m?"active":""}
+        {shownModes.map(m=><button key={m} className={mode===m?"active":""}
           data-workspace-entry={m} aria-current={mode===m?"page":undefined} onClick={()=>openTab(entry[m])}>{m}</button>)}
       </nav>
-      <div className="head-note"><span className="dot"/> Local library</div>
+      <div className="head-note"><span className="dot"/> Local library{alpha?" · Structural Alpha":""}</div>
     </header>
     <div className={"shell studio-shell "+(mode==="Research Workspace"&&explorerOpen?"with-explorer":"without-explorer")}>
       {mode==="Research Workspace"&&explorerOpen&&<aside className="sidebar studio-explorer" id="data-explorer" aria-label="Data Explorer">
@@ -611,10 +619,13 @@ export default function App() {
           <option value="">Choose project</option>{projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}
         </select></label>
         <button className="subtle" disabled={busy} onClick={addProject}>+ Create project</button>
+        {alpha?<><label className="field">Sample<select aria-label="Sample" value={sampleId} disabled={busy||!projectId} onChange={e=>setSampleId(e.target.value)}>
+          <option value="">Choose sample</option>{samples.map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label>
+          <button className="subtle" disabled={busy||!projectId} onClick={addSample}>+ New sample</button></>:
         <MaterialExplorer projectId={projectId} sampleId={sampleId} samplesVersion={samples} onNewSample={busy?undefined:addSample}
           onSelectSample={setSampleId} onContext={setResearchContext} openBatchId={tab==="Synthesis formulation"?formulationBatch?.batch_id:undefined}
           onOpenBatch={b=>{if(tab==="Synthesis formulation"&&b.batch_id!==formulationBatch?.batch_id&&!leaveFormulationOk())return;
-            setFormulationBatch(b);openTab("Synthesis formulation");}}/>
+            setFormulationBatch(b);openTab("Synthesis formulation");}}/>}
         <p className="sidebar-hint">Original files and saved analyses stay in your local library. Samples are only placed in a batch when you assign them.</p>
         <a className="studio-backup" href="/api/backup" download>Download library backup</a>
       </aside>}
@@ -622,13 +633,13 @@ export default function App() {
         {mode==="Research Workspace"&&<nav className="studio-toolbar" aria-label="Research tools">
           <button className="studio-tool explorer-toggle" aria-expanded={explorerOpen} aria-controls={explorerOpen?"data-explorer":undefined}
             onClick={()=>setExplorerOpen(v=>!v)}>{explorerOpen?"Hide Data Explorer":"Show Data Explorer"}</button>
-          <button className={"studio-tool studio-new-measurement"+(tab==="New Measurement"?" active":"")} aria-current={tab==="New Measurement"?"page":undefined}
-            onClick={()=>openTab("New Measurement")}>+ New measurement</button>
-          {researchTools.map(navButton)}
-          <StudioAdvanced tools={advancedTools} activeTab={tab} onSelect={openTab}/>
+          {!alpha&&<button className={"studio-tool studio-new-measurement"+(tab==="New Measurement"?" active":"")} aria-current={tab==="New Measurement"?"page":undefined}
+            onClick={()=>openTab("New Measurement")}>+ New measurement</button>}
+          {shownResearch.map(navButton)}
+          {!alpha&&<StudioAdvanced tools={advancedTools} activeTab={tab} onSelect={openTab}/>}
         </nav>}
         {mode==="Figure Studio"&&<nav className="studio-toolbar" aria-label="Figure tools">{figureTools.map(navButton)}</nav>}
-        {mode==="Quick Analysis"&&tab!=="Quick Analysis"&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{quickTools.map(navButton)}</nav>}
+        {mode==="Quick Analysis"&&tab!=="Quick Analysis"&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{shownQuick.map(navButton)}</nav>}
         {mode==="Research Workspace"&&<div className="studio-context-line" aria-label="Research context"><p className="studio-breadcrumb">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId&&researchContext?.material?" / "+researchContext.material+" / "+researchContext.batch:""}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>{sampleId&&researchContext?.unassigned&&<span className="tag">Unassigned (legacy sample)</span>}</div>}
         <p className="eyebrow">{mode.toUpperCase()}</p><h1>{pageLabel(tab)}</h1>
         <p className="lead">{tab==="New Measurement"?"Choose what you measured, the physical specimen, then import the original file":tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?(sampleId?"Saved measurements for the selected sample":"Choose a sample in the explorer, then add measurements"):
@@ -644,6 +655,7 @@ export default function App() {
           tab==="Material Matrix"?"Compare material properties across saved specimen analyses":
           tab==="LCE Actuation"?"Review thermomechanical length cycles and thermal stability":
           tab==="Network Density"?"Estimate apparent elastic network strand concentration from a confirmed rubbery window":
+          tab==="Numeric Data"||tab==="Sample Numeric Data"?"Explicit numeric columns with names and units, plotted as X/Y1/Y2 without scientific interpretation":
           tab==="Synthesis formulation"?"Record planned and as-made synthesis quantities for a batch as immutable revisions":
           "Save publication styles without changing the original v1 rendering standards"}</p>
         {error&&<div className="error"><strong>Action failed:</strong> {error}<button onClick={()=>setError("")}>×</button></div>}
@@ -652,16 +664,23 @@ export default function App() {
           <div className="card-head"><h2>Choose a technique</h2></div>
           <p className="muted">These tools can start from a local file, without a project.</p>
           <div className="studio-techniques">
-            {quickTools.map(tool=><button key={tool.tab} className="studio-technique" aria-label={tool.label} onClick={()=>openTab(tool.tab)}>
+            {shownQuick.map(tool=><button key={tool.tab} className="studio-technique" aria-label={tool.label} onClick={()=>openTab(tool.tab)}>
               <strong>{tool.label}</strong><span>{tool.description}</span><small>Open tool →</small>
             </button>)}
           </div>
-          <div className="studio-research-bridge">
+          {alpha?<div className="studio-research-bridge">
+            <h2>Research Workbook</h2>
+            <p className="muted">Open the same numeric workspace inside a project and sample to save, reopen and back up datasets. Scientific analysis methods are not enabled in this Structural Alpha.</p>
+            <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
+          </div>:<div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
             <p className="muted">DMA, DSC, rheology, tensile, stress relaxation and LCE actuation currently require a saved sample. Use Research Workspace to open or create one. LCE also needs a specimen with a DMA / other measurement.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
-          </div>
+          </div>}
         </section>}
+        {tab==="Numeric Data"&&<NumericWorkspace context={null}/>}
+        {tab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace key={sampleId} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
+          :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open the numeric data workspace with that context.</p></section>)}
         {isRelaxation(tab)&&<nav className="relaxation-views" aria-label="Stress relaxation views">{relaxationViews.map(v=>
           <button key={v.tab} className={"studio-tool"+(tab===v.tab?" active":"")} aria-current={tab===v.tab?"page":undefined} onClick={()=>openTab(v.tab)}>{v.label}</button>)}
           <span className="hint">Cross-sample and cross-material comparisons: <button className="link-button" onClick={()=>openTab("Comparison")}>open Compare</button></span></nav>}
@@ -690,23 +709,24 @@ export default function App() {
           {sampleId?<>
             <div className="card-head"><div><h2>{samples.find(s=>s.id===sampleId)?.name??"Sample"}</h2>
               <p className="muted">{researchContext?.material?`${researchContext.material} › batch ${researchContext.batch}`:researchContext?.unassigned?"Unassigned (legacy sample) — not linked to a material or batch":""}</p></div>
-              <button className="primary" onClick={()=>openTab("New Measurement")}>+ New measurement</button></div>
-            <h3>Saved measurements</h3>
-            {tab==="Library"&&<MeasurementList sampleId={sampleId} experiments={experiments} refresh={listRefresh}
+              {alpha?<button className="primary" onClick={()=>openTab("Sample Numeric Data")}>Open numeric data</button>:<button className="primary" onClick={()=>openTab("New Measurement")}>+ New measurement</button>}</div>
+            {!alpha&&<h3>Saved measurements</h3>}
+            {tab==="Library"&&!alpha&&<MeasurementList sampleId={sampleId} experiments={experiments} refresh={listRefresh}
               onOpenMeasurement={openMeasurement} onOpenRelaxation={openRelaxation}/>}
           </>:<>
             <h2>Start here</h2>
             <ol className="getting-started">
               <li><strong>Choose or create a project</strong> at the top of the explorer.</li>
+              {alpha?<li><strong>Choose or create a sample</strong> in the explorer, then open <strong>Numeric data</strong>.</li>:<>
               <li><strong>Choose a sample</strong> in the explorer tree. Samples without a material or batch are listed under “Unassigned (legacy sample)”. Use “+ New sample” to add one.</li>
-              <li><strong>New measurement</strong>: choose the technique, the specimen, then import the original file.</li>
+              <li><strong>New measurement</strong>: choose the technique, the specimen, then import the original file.</li></>}
             </ol>
-            <button className="primary" onClick={()=>openTab("New Measurement")}>+ New measurement</button>
+            {!alpha&&<button className="primary" onClick={()=>openTab("New Measurement")}>+ New measurement</button>}
           </>}
-          <details className="overview-more"><summary>Import stress-relaxation runs for several samples</summary>
+          {!alpha&&<details className="overview-more"><summary>Import stress-relaxation runs for several samples</summary>
             <RelaxationImport key={projectId} samples={samples} defaultSampleId={sampleId}
               onSaved={()=>{setExperimentRefresh(count=>count+1);setListRefresh(n=>n+1);}}/>
-          </details>
+          </details>}
           <details className="overview-more"><summary>Library summary</summary>
             <div className="stats"><div><strong>{projects.length}</strong><small>Projects</small></div>
               <div><strong>{samples.length}</strong><small>Samples in this project</small></div>
