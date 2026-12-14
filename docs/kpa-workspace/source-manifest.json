@@ -1,0 +1,603 @@
+[
+  {
+    "id": "SP01",
+    "wp": "WP2",
+    "disposition": "PORT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "121-162",
+    "symbols": "numFrom; detectDec",
+    "target_existing_or_proposed": "workbookModel.ts: cellNumber, parseClipboard",
+    "adaptation_rule": "Preserve raw tokens; detect per block; ambiguous 1,234 requires confirmation",
+    "acceptance_tests": [
+      "Q01"
+    ]
+  },
+  {
+    "id": "SP02",
+    "wp": "WP2",
+    "disposition": "PORT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "188-212",
+    "symbols": "splitLine; textToAoa; decodeText",
+    "target_existing_or_proposed": "WorkbookImport.tsx; numeric_dataset.py",
+    "adaptation_rule": "Use proper CSV parser for quoted newlines; preserve blank physical rows; explicit encoding override",
+    "acceptance_tests": [
+      "Q01",
+      "Q02"
+    ]
+  },
+  {
+    "id": "SP03",
+    "wp": "WP2",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "163-181,213-250,276-280,796-838",
+    "symbols": "looksHorizontal; readPasted; aoaToCols; bestSheet; importDialog",
+    "target_existing_or_proposed": "workbookModel.ts: suggestLayout; WorkbookImport.tsx",
+    "adaptation_rule": "Suggestions only; preview headers, sheets, transpose; no irreversible auto-cleaning",
+    "acceptance_tests": [
+      "Q02"
+    ]
+  },
+  {
+    "id": "SP04",
+    "wp": "WP2",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "251-275,344-358",
+    "symbols": "autoXY; xGroups; setXYPairs; seriesFromSelection",
+    "target_existing_or_proposed": "workbookModel.ts: WbPlot; axisControls.ts",
+    "adaptation_rule": "Stable column IDs; explicit independent X/Y/error binding; no positional persistence",
+    "acceptance_tests": [
+      "Q03"
+    ]
+  },
+  {
+    "id": "SP05",
+    "wp": "WP2",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "588-638,646-693,696-748",
+    "symbols": "renderSheet; startEdit; commitEdit; sheetKey; sheetPaste; repasteFlipped; transposeBook",
+    "target_existing_or_proposed": "WorkbookGrid.tsx; workbookModel.ts",
+    "adaptation_rule": "React controlled edit; virtualize; paste as single undo transaction; preserve precision and raw",
+    "acceptance_tests": [
+      "Q02",
+      "Q04"
+    ]
+  },
+  {
+    "id": "SP06",
+    "wp": "WP2",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "749-784",
+    "symbols": "sheetCopy; selectedCols; setDesig; addColumn; deleteColumns",
+    "target_existing_or_proposed": "WorkbookGrid.tsx",
+    "adaptation_rule": "Copy full precision; dependency checks for cross-workbook series; no row-index fallback",
+    "acceptance_tests": [
+      "Q03",
+      "Q04"
+    ]
+  },
+  {
+    "id": "SP07",
+    "wp": "WP1",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "513-558,563-585",
+    "symbols": "renderExplorer; renderTabs; openWin; closeWin; showActive; deleteObj; duplicateGraph",
+    "target_existing_or_proposed": "App.tsx; NumericWorkspace.tsx",
+    "adaptation_rule": "Tabs are views; close != delete; no cascading destructive deletes; same dataset refs on duplicate",
+    "acceptance_tests": [
+      "Q05"
+    ]
+  },
+  {
+    "id": "SP08",
+    "wp": "WP1",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "108-115,332-358",
+    "symbols": "newBook; newGraph; seriesFromSelection",
+    "target_existing_or_proposed": "workbookModel.ts; new GraphDocument",
+    "adaptation_rule": "Graph independent of workbook; stable IDs; immutable frozen revisions",
+    "acceptance_tests": [
+      "Q03",
+      "Q05"
+    ]
+  },
+  {
+    "id": "SP09",
+    "wp": "WP3",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/studio.py",
+    "line_ranges": "781-788,897-908,909-983",
+    "symbols": "_build; _bbox_img; _union; render_graph",
+    "target_existing_or_proposed": "candidate B/C only: geometry response service",
+    "adaptation_rule": "Same crop and geometry; add stable IDs, y2 scale, subplot identity, render revision; no fitting during render",
+    "acceptance_tests": [
+      "Q06",
+      "Q07",
+      "Q08",
+      "Q09"
+    ]
+  },
+  {
+    "id": "SP10",
+    "wp": "WP3",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "975-990,1055-1072",
+    "symbols": "buildGraphWin; drawHits; hitAt; localXY",
+    "target_existing_or_proposed": "candidate B/C overlay; candidate A Plotly adapter",
+    "adaptation_rule": "Overlay only interactive targets; pointer routing; keyboard focus; stable ID rather than index",
+    "acceptance_tests": [
+      "Q06",
+      "Q07"
+    ]
+  },
+  {
+    "id": "SP11",
+    "wp": "WP3",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1073-1084",
+    "symbols": "pxToData; graphHover",
+    "target_existing_or_proposed": "new CoordinateMapper / Plotly adapter",
+    "adaptation_rule": "Separate x/y1/y2 scales and inverse/reversed axes; distinguish continuous coordinate from snap",
+    "acceptance_tests": [
+      "Q06",
+      "Q10"
+    ]
+  },
+  {
+    "id": "SP12",
+    "wp": "WP3",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1085-1129",
+    "symbols": "graphMouseDown; startDrag",
+    "target_existing_or_proposed": "new InteractionController",
+    "adaptation_rule": "3 CSS px drag threshold reference; CSS ghost then commit once; Escape/pointercancel rollback; no solver",
+    "acceptance_tests": [
+      "Q08",
+      "Q11"
+    ]
+  },
+  {
+    "id": "SP13",
+    "wp": "WP3",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1130-1148,1173-1177",
+    "symbols": "startRubber; rescale",
+    "target_existing_or_proposed": "ScientificPlot.tsx selection/relayout",
+    "adaptation_rule": "Separate zoom, scientific interval, exclusion modes; full precision; no normalization changes",
+    "acceptance_tests": [
+      "Q08",
+      "Q10"
+    ]
+  },
+  {
+    "id": "SP14",
+    "wp": "WP3",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "991-1025,1026-1053",
+    "symbols": "gV; setZoom; zoomFit; renderGraph",
+    "target_existing_or_proposed": "renderer adapter / render scheduler",
+    "adaptation_rule": "Immediate CSS page zoom; 260 ms debounce reference; latest revision per graph, cancel stale; no global single-slot queue",
+    "acceptance_tests": [
+      "Q07",
+      "Q09",
+      "Q12"
+    ]
+  },
+  {
+    "id": "SP15",
+    "wp": "WP4",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1149-1172",
+    "symbols": "graphDblClick; graphContext",
+    "target_existing_or_proposed": "new ObjectEditorDispatcher; context menu",
+    "adaptation_rule": "Object-specific actions; axis labels focus field; curve hit testing new; fallback accessible menu",
+    "acceptance_tests": [
+      "Q07",
+      "Q13"
+    ]
+  },
+  {
+    "id": "SP16",
+    "wp": "WP4",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1208-1266,1308-1358",
+    "symbols": "dialog; axisDialog; legendDialog",
+    "target_existing_or_proposed": "AxisProperties.tsx; contextual React dialogs",
+    "adaptation_rule": "Draft/apply/cancel semantics; separate axis title and scientific unit conversion; y2 independent",
+    "acceptance_tests": [
+      "Q06",
+      "Q13"
+    ]
+  },
+  {
+    "id": "SP17",
+    "wp": "WP4",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1359-1397,1462-1478",
+    "symbols": "titleDialog; textDialog; pageDialog; sampleLabelDialog",
+    "target_existing_or_proposed": "new object editors; FigureComposer.tsx",
+    "adaptation_rule": "Text in axes fraction; measured annotation anchored to data; no stale labels",
+    "acceptance_tests": [
+      "Q11",
+      "Q13"
+    ]
+  },
+  {
+    "id": "SP18",
+    "wp": "WP4",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1506-1596",
+    "symbols": "plotDetails",
+    "target_existing_or_proposed": "FigureComposer.tsx; axisControls.ts",
+    "adaptation_rule": "Style separate from method; reorder/hide by ID; error bars and Y2; no fit recalculation",
+    "acceptance_tests": [
+      "Q07",
+      "Q08"
+    ]
+  },
+  {
+    "id": "SP19",
+    "wp": "WP4",
+    "disposition": "PORT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1597-1621,315-331",
+    "symbols": "styleOf; applyStyle; copyFormat; saveTemplate; palColors",
+    "target_existing_or_proposed": "shared style registry",
+    "adaptation_rule": "Whitelist presentation only; never transfer axes units, ranges, scientific model or source refs; explicit palette reassign",
+    "acceptance_tests": [
+      "Q08",
+      "Q14"
+    ]
+  },
+  {
+    "id": "SP20",
+    "wp": "WP4",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "68-104,1178-1207",
+    "symbols": "snapshot; mutate; afterChange; undo; redo; autosave; deleteSelected; nudge",
+    "target_existing_or_proposed": "shared command history",
+    "adaptation_rule": "Delta commands not full project clones; durable save errors visible; keyboard focus and editable-field guard",
+    "acceptance_tests": [
+      "Q04",
+      "Q11",
+      "Q12"
+    ]
+  },
+  {
+    "id": "SP21",
+    "wp": "WP4",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/studio.py",
+    "line_ranges": "715-764,842-895",
+    "symbols": "_apply_legend; _draw text and reference lines",
+    "target_existing_or_proposed": "renderer adapters; publication_export.py",
+    "adaptation_rule": "Axes-fraction layout vs data-bound anchors; separate anchor IDs; legend order stable",
+    "acceptance_tests": [
+      "Q07",
+      "Q11",
+      "Q15"
+    ]
+  },
+  {
+    "id": "SP22",
+    "wp": "WP5",
+    "disposition": "KEEP",
+    "repository": "khoabui0311-dev/K-Vitrimer-Analysis",
+    "commit": "7b1631be22b9ef6b027846a0dd77adb9e3ad62e6",
+    "path": "vitrifit2/web/src/ScientificPlot.tsx",
+    "line_ranges": "1-40",
+    "symbols": "ScientificPlot.tsx: PlotInteraction",
+    "target_existing_or_proposed": "ScientificPlot.tsx; axisControls.ts; WorkbookRelaxation.tsx",
+    "adaptation_rule": "Retain source row customdata, connectgaps:false and existing region interactions",
+    "acceptance_tests": [
+      "Q03",
+      "Q10",
+      "Q16"
+    ]
+  },
+  {
+    "id": "SP23",
+    "wp": "WP5",
+    "disposition": "HOLD",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/studio.py",
+    "line_ranges": "354-427",
+    "symbols": "_fit_series",
+    "target_existing_or_proposed": "numeric_relaxation.py; numeric_kinetics.py; existing engines",
+    "adaptation_rule": "Use only UX pattern for fit labels; numerical solver independent, no polyfit fallback or implicit recompute",
+    "acceptance_tests": [
+      "Q08",
+      "Q16"
+    ]
+  },
+  {
+    "id": "SP24",
+    "wp": "WP6",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1705-1716",
+    "symbols": "showResults / res2book",
+    "target_existing_or_proposed": "numeric_api.py; numeric_dataset.py; RelaxationResults.tsx",
+    "adaptation_rule": "Typed result schema, quantity/unit/method/run/source IDs, exact precision; frozen result refs",
+    "acceptance_tests": [
+      "Q17"
+    ]
+  },
+  {
+    "id": "SP25",
+    "wp": "WP6",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "940-974",
+    "symbols": "doUnstack; formulaDialog",
+    "target_existing_or_proposed": "new derived dataset UI",
+    "adaptation_rule": "Preserve source lineage and rows; preview unstack; safe parser, explicit new column",
+    "acceptance_tests": [
+      "Q18"
+    ]
+  },
+  {
+    "id": "SP26",
+    "wp": "WP6",
+    "disposition": "HOLD",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/studio.py",
+    "line_ranges": "108-164",
+    "symbols": "set_column_values; unstack",
+    "target_existing_or_proposed": "new safe expression evaluator",
+    "adaptation_rule": "Do not port eval; use allowlisted AST; no attribute access, imports, I/O or arbitrary calls",
+    "acceptance_tests": [
+      "Q18"
+    ]
+  },
+  {
+    "id": "SP27",
+    "wp": "WP7",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/studio.py",
+    "line_ranges": "319-337,208-307",
+    "symbols": "_area_fill; _plot_xy",
+    "target_existing_or_proposed": "publication_export.py; analysis layers",
+    "adaptation_rule": "Presentation fill only; no np.resize baseline, no abs coercion of invalid error bars; verify x alignment",
+    "acceptance_tests": [
+      "Q19"
+    ]
+  },
+  {
+    "id": "SP28",
+    "wp": "WP7",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/sciplot.py",
+    "line_ranges": "1107-1222",
+    "symbols": "spectra",
+    "target_existing_or_proposed": "shared spectral view transform",
+    "adaptation_rule": "Freeze normalization domain, optional explicit smoothing; retain raw intensity and acquisition order; no zoom-dependent normalization",
+    "acceptance_tests": [
+      "Q08",
+      "Q20"
+    ]
+  },
+  {
+    "id": "SP29",
+    "wp": "WP7",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/sciplot.py",
+    "line_ranges": "1649-1694",
+    "symbols": "panel",
+    "target_existing_or_proposed": "FigureComposer.tsx; figure_composer.py",
+    "adaptation_rule": "Mosaic layout, width/height ratios; validate rectangular spans; use pinned snapshots not file-path reload",
+    "acceptance_tests": [
+      "Q15",
+      "Q21"
+    ]
+  },
+  {
+    "id": "SP30",
+    "wp": "WP7",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/studio.py",
+    "line_ranges": "984-1024",
+    "symbols": "export_graph; export_panel",
+    "target_existing_or_proposed": "publication_export.py; snapshot_panel.py",
+    "adaptation_rule": "Reuse same graph document; exact physical size; no tight cropping that changes specified dimensions; no recalculation",
+    "acceptance_tests": [
+      "Q08",
+      "Q15",
+      "Q21"
+    ]
+  },
+  {
+    "id": "SP31",
+    "wp": "WP7",
+    "disposition": "PORT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/app.js",
+    "line_ranges": "1641-1656,1672-1682",
+    "symbols": "download; exportDialog; copyImage",
+    "target_existing_or_proposed": "shared export commands",
+    "adaptation_rule": "Native/web clipboard fallback; report success only after write",
+    "acceptance_tests": [
+      "Q15",
+      "Q22"
+    ]
+  },
+  {
+    "id": "SP32",
+    "wp": "WP7",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/glue.py",
+    "line_ranges": "129-156",
+    "symbols": "_code",
+    "target_existing_or_proposed": "reproducibility manifest export",
+    "adaptation_rule": "Generate from pinned data/results, method and engine version; no executable untrusted input",
+    "acceptance_tests": [
+      "Q17",
+      "Q21"
+    ]
+  },
+  {
+    "id": "SP33",
+    "wp": "WP8",
+    "disposition": "HOLD",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/sciplot.py",
+    "line_ranges": "351-408,554-668,693-832",
+    "symbols": "line; _fit_line; _summary; bar; histogram; box",
+    "target_existing_or_proposed": "future statistics plugin",
+    "adaptation_rule": "No silent mean by x; n=1 uncertainty undefined; no LOWESS fallback; explicit statistical test and multiplicity",
+    "acceptance_tests": [
+      "Q23"
+    ]
+  },
+  {
+    "id": "SP34",
+    "wp": "WP8",
+    "disposition": "HOLD",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/sciplot.py",
+    "line_ranges": "425-505,833-1020",
+    "symbols": "pca; _conf_ellipse; heatmap",
+    "target_existing_or_proposed": "future material comparison",
+    "adaptation_rule": "Explicit missing-data policy; no nan_to_num; zero variance and rank checks; return scores/loadings",
+    "acceptance_tests": [
+      "Q24"
+    ]
+  },
+  {
+    "id": "SP35",
+    "wp": "WP8",
+    "disposition": "HOLD",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/sciplot.py",
+    "line_ranges": "1233-1459",
+    "symbols": "_echem; lsv; tafel; cv; cdl; nyquist",
+    "target_existing_or_proposed": "future Electrochemistry module",
+    "adaptation_rule": "Method validation, reference electrode/area/current units/iR policy; preserve order; no unreviewed defaults",
+    "acceptance_tests": [
+      "Q25"
+    ]
+  },
+  {
+    "id": "SP36",
+    "wp": "WP8",
+    "disposition": "HOLD",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/sciplot.py",
+    "line_ranges": "1460-1604",
+    "symbols": "_bet_area; bet; tauc",
+    "target_existing_or_proposed": "future materials module",
+    "adaptation_rule": "Validate BET range and Tauc fit domain; diagnostics; no automatic scientific acceptance",
+    "acceptance_tests": [
+      "Q26"
+    ]
+  },
+  {
+    "id": "SP37",
+    "wp": "WP8",
+    "disposition": "HOLD",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/docs/sw.js",
+    "line_ranges": "1-36",
+    "symbols": "service worker; version cache",
+    "target_existing_or_proposed": "future web lite",
+    "adaptation_rule": "No Pyodide migration in first release; runtime, dependency and offline/privacy review",
+    "acceptance_tests": [
+      "Q27"
+    ]
+  },
+  {
+    "id": "SP38",
+    "wp": "WP7",
+    "disposition": "ADAPT",
+    "repository": "lephong2810/SciPlotStudio",
+    "commit": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+    "path": "sciplot/build_docs.py",
+    "line_ranges": "1-24",
+    "symbols": "content hash; build synchronization",
+    "target_existing_or_proposed": "release workflow",
+    "adaptation_rule": "Do not replace existing build; version-pinned release manifest; verify distribution parity",
+    "acceptance_tests": [
+      "Q22"
+    ]
+  }
+]

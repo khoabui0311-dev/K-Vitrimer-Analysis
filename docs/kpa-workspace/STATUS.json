@@ -1,0 +1,172 @@
+{
+  "version": "0.2",
+  "date": "2026-12-14",
+  "freeze": true,
+  "implementation_authorized": false,
+  "source": "cde89d0d2f2ee3c50e449568f6ef6c90f54ad1ba",
+  "baseline": "7b1631be22b9ef6b027846a0dd77adb9e3ad62e6",
+  "renderer_decision": "UNDECIDED",
+  "packages": [
+    {
+      "id": "WP0",
+      "status": "PLANNING",
+      "owner_approved": false
+    },
+    {
+      "id": "WP1",
+      "status": "BLOCKED",
+      "owner_approved": false
+    },
+    {
+      "id": "WP2",
+      "status": "BLOCKED",
+      "owner_approved": false
+    },
+    {
+      "id": "WP3",
+      "status": "BLOCKED",
+      "owner_approved": false
+    },
+    {
+      "id": "WP4",
+      "status": "BLOCKED",
+      "owner_approved": false
+    },
+    {
+      "id": "WP5",
+      "status": "BLOCKED",
+      "owner_approved": false
+    },
+    {
+      "id": "WP6",
+      "status": "BLOCKED",
+      "owner_approved": false
+    },
+    {
+      "id": "WP7",
+      "status": "BLOCKED",
+      "owner_approved": false
+    },
+    {
+      "id": "WP8",
+      "status": "DEFERRED",
+      "owner_approved": false
+    },
+    {
+      "id": "WP9",
+      "status": "BLOCKED",
+      "owner_approved": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "Q01",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q02",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q03",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q04",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q05",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q06",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q07",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q08",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q09",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q10",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q11",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q12",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q13",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q14",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q15",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q16",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q17",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q18",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q19",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q20",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q21",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q22",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q23",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q24",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q25",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q26",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "Q27",
+      "status": "NOT_RUN"
+    }
+  ],
+  "notes": "Documentation only. No agent assignment, no runtime benchmark, no source port."
+}
