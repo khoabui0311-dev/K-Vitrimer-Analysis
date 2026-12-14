@@ -1,35 +1,21 @@
-name: VitriFit 2 Windows offline preview
-on:
-  workflow_dispatch:
-    inputs:
-      native_compatibility_only:
-        description: 'Development native compatibility only; no installer build or install/uninstall'
-        type: boolean
-        default: false
-  push:
-    branches: ['codex/v2-windows-beta-installer', 'codex/v2-integrated-preview', 'codex/v2-windows-ftir-gate', 'codex/ftir-guided-input', 'codex/v2-preview-42', 'codex/v2-preview-44', 'codex/v2-preview-47', 'codex/v2-preview-48', 'codex/v2-preview-49', 'codex/v2-preview-50', 'codex/v2-preview-52', 'codex/v2-preview-53', 'codex/v2-preview-54', 'codex/v2-preview-55', 'codex/v2-preview-56', 'codex/v2-preview-57', 'codex/v2-preview-58', 'codex/v2-preview-59', 'codex/v2-preview-60', 'codex/v2-preview-61', 'codex/v2-preview-63', 'codex/v2-preview-64', 'codex/v2-preview-65', 'codex/v2-preview-66']
-    paths:
-      - 'desktop_v2/**'
-      - 'vitrifit2/**'
-      - 'requirements*.txt'
-      - 'validation/js/**'
-      - '.github/scripts/install_inno.ps1'
-      - '.github/workflows/v2-windows-preview.yml'
+name: VitriFit 2 TH-01 portable Windows x64
+on: workflow_dispatch
 permissions:
   contents: read
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  native-compatibility:
-    if: github.event_name == 'workflow_dispatch' && inputs.native_compatibility_only
-    uses: ./.github/workflows/v2-native-compatibility.yml
-  windows-preview:
-    if: github.event_name != 'workflow_dispatch' || !inputs.native_compatibility_only
+  portable:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 7b1631be22b9ef6b027846a0dd77adb9e3ad62e6
+          persist-credentials: false
+      - name: Confirm exact integrated source
+        run: |
+          if ((git rev-parse HEAD) -ne '7b1631be22b9ef6b027846a0dd77adb9e3ad62e6') { throw 'Incorrect source' }
+          if ((git rev-parse 'HEAD^{tree}') -ne 'aef2e0a686e8fc7f6b96c5766b9d7033fb3536b2') { throw 'Incorrect tree' }
+          if (Test-Path examples/workbook/th02) { throw 'Unexpected later examples' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -37,106 +23,111 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - name: Install build dependencies
+      - name: Install existing build dependencies
         run: |
           python -m pip install --upgrade pip
           if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
           python -m pip install --only-binary=:all: -r requirements-build.txt -r requirements-v2.txt
           if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
           python -m pip check
-      - name: Check clean-PATH environment logic
-        run: python -m unittest desktop_v2.test_smoke_environment desktop_v2.test_desktop_host desktop_v2.test_native_smoke
-      - name: Build React interface
+      - name: Build precompiled interface
         working-directory: vitrifit2/web
         run: |
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
           npm run build
-          if ($LASTEXITCODE -ne 0) { throw 'Web build failed' }
-          npm run test:ftir
-          if ($LASTEXITCODE -ne 0) { throw 'FTIR helper tests failed' }
-      - name: Build standalone bundle
+      - name: Bundle existing desktop executable
+        run: python -m PyInstaller --noconfirm desktop_v2/VitriFit2.spec
+      - name: Include synthetic examples and package provenance
         run: |
-          python -m PyInstaller --noconfirm desktop_v2/VitriFit2.spec
-          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
-          python -m pip freeze | Set-Content dist/dependencies.txt
+          $dest = 'dist/VitriFit2'
+          $info = "$dest/Build"
+          New-Item "$dest/examples" -ItemType Directory | Out-Null
+          New-Item $info -ItemType Directory | Out-Null
+          Copy-Item examples/workbook -Destination "$dest/examples" -Recurse
+          Copy-Item LICENSE,CITATION.cff -Destination $dest
+          Copy-Item vitrifit2/web/package-lock.json "$info/web-package-lock.json"
+          python -m pip freeze | Set-Content "$info/dependencies.txt"
           if ($LASTEXITCODE -ne 0) { throw 'Dependency manifest failed' }
-          Copy-Item vitrifit2/web/package-lock.json dist/web-package-lock.json
-          if ((Get-FileHash vitrifit2/web/package-lock.json).Hash -ne (Get-FileHash dist/web-package-lock.json).Hash) { throw 'Web lock copy mismatch' }
-          git rev-parse HEAD | Set-Content dist/source-commit.txt
-          if ($LASTEXITCODE -ne 0) { throw 'Source manifest failed' }
-      - name: Build native Windows WebView2 host
+          git rev-parse HEAD | Set-Content "$info/source-commit.txt"
+          git rev-parse 'HEAD^{tree}' | Set-Content "$info/source-tree.txt"
+          git diff --exit-code HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked files changed during packaging' }
+          @'
+          VitriFit 2.0   /   Windows x64 portable preview   /   TH-01
+
+          1. Use Extract All in Windows. Choose a short, writable local folder,
+             for example a folder under Documents. Keep the _internal folder beside
+             VitriFit2.exe. Do not start the executable inside the ZIP.
+          2. Double-click VitriFit2.exe. Leave the console open while using VitriFit.
+             The prebuilt interface opens in your default browser. If it does not,
+             wait for the local server to start, then open http://127.0.0.1:8000/
+             If port 8000 is occupied, close your previous preview instance first.
+          3. Choose Quick Analysis > Workbook > Open CSV / Excel. Try
+             examples\workbook\th01\DMA-A.csv or examples\workbook\sr01\Arrhenius-120C.csv.
+             Use row 1 for names, 2 for units and 3 for the first observation. Check
+             the quantities explicitly. Additional directions are in each README.md.
+          4. Save your work. Press Ctrl+C in the console to stop the local server.
+
+          This is the existing browser-mode desktop executable. It includes 64-bit
+          Python, its dependencies and the compiled frontend. No Python, Node.js,
+          installer, administrator access or package downloads are needed to run it.
+          Use Windows 10 or 11 x64 and a current browser. This preview is unsigned.
+          If your organization restricts applications, ask IT to approve this package.
+
+          Use synthetic data only. The desktop preview stores its data separately
+          from Classic, the source application and Research Preview 01 in
+          %LOCALAPPDATA%\VitriFit2-Preview\library
+          Desktop previews that use this same directory can share its contents.
+          If you have previously used an older desktop preview and want a fresh
+          library, before first launch open Command Prompt in this extracted folder
+          and use the existing alternate-directory option
+          VitriFit2.exe --data-dir "%LOCALAPPDATA%\VitriFit2-Portable-7b1631be\library"
+          Repeat that command to return to the alternate library.
+          Removing the extracted folder does not remove your local library.
+
+          Source  7b1631be22b9ef6b027846a0dd77adb9e3ad62e6
+          Branch  consolidation/m2-r
+          https://github.com/khoabui0311-dev/K-Vitrimer-Analysis/commit/7b1631be22b9ef6b027846a0dd77adb9e3ad62e6
+          Build evidence and dependency records are in Build.
+
+          '@ | Set-Content "$dest/START HERE.txt" -Encoding utf8
+          @'
+          from pathlib import Path
+          import struct
+          d = Path("dist/VitriFit2")
+          for p in (d/"VitriFit2.exe", d/"_internal/python313.dll"):
+              b = p.read_bytes()
+              off = struct.unpack_from("<I",b,60)[0]
+              assert b[:2] == b"MZ" and b[off:off+6] == b"PE\0\0\x64\x86"
+          ui = d/"_internal/vitrifit2/web/dist"
+          assert (ui/"index.html").is_file() and any((ui/"assets").glob("*.js"))
+          assert (d/"_internal/third_party_licenses").is_dir()
+          for f in Path("examples/workbook").rglob("*"):
+              if f.is_file():
+                  assert f.read_bytes() == (d/f).read_bytes()
+          assert not any(p.suffix.lower() in (".sqlite", ".sqlite3", ".db") for p in d.rglob("*"))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Portable file check failed' }
+      - name: Test actual portable server and persistence without Python or Node on PATH
+        run: python desktop_v2/smoke.py --report dist/VitriFit2/Build/portable-smoke.json -- (Resolve-Path dist/VitriFit2/VitriFit2.exe)
+      - name: Verify Windows startup and record payload hashes
         run: |
-          dotnet publish desktop_v2/native/VitriFit2Desktop.csproj -c Release -r win-x64 --self-contained true -o dist/VitriFit2/desktop
-          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
-          if (-not (Test-Path 'dist/VitriFit2/desktop/VitriFit2Desktop.exe')) { throw 'Native executable missing' }
-          dotnet list desktop_v2/native/VitriFit2Desktop.csproj package --include-transitive | Set-Content dist/native-dependencies.txt
-          if ($LASTEXITCODE -ne 0) { throw 'Native dependency manifest failed' }
-          dotnet --info | Add-Content dist/native-dependencies.txt
-          # Include redistribution notices furnished by the pinned SDK package.
-          $cache = $env:NUGET_PACKAGES
-          if (-not $cache) { $cache = Join-Path $env:USERPROFILE '.nuget/packages' }
-          $pkg = Join-Path $cache 'microsoft.web.webview2/1.0.4258.31'
-          if (-not (Test-Path $pkg)) { throw 'Pinned WebView2 SDK package not found' }
-          $notices = Join-Path 'dist/VitriFit2/desktop' 'WebView2-SDK-notices'
-          New-Item -ItemType Directory -Force $notices | Out-Null
-          Get-ChildItem $pkg -File | Where-Object { $_.Name -match 'license|notice|eula|\.nuspec$' } | Copy-Item -Destination $notices
-      - name: Test bundled HTTP server without Python on child PATH
-        run: python desktop_v2/smoke.py --report dist/portable-smoke.json -- (Resolve-Path dist/VitriFit2/VitriFit2.exe)
-      - name: Test portable native WebView2 window and local backend lifecycle
-        run: python -m desktop_v2.native_smoke --report dist/native-portable-smoke.json (Resolve-Path dist/VitriFit2/desktop/VitriFit2Desktop.exe)
-      - name: Compile per-user installer
-        run: |
-          .\.github\scripts\install_inno.ps1
-          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.66 desktop_v2/installer.iss
-          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-      - name: Test install, application and uninstall (hosted runner only)
-        run: |
-          if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Clean hosted runner required' }
-          $target = Join-Path $env:RUNNER_TEMP 'VitriFit 2 installer test'
-          if (Test-Path $target) { throw 'Test directory already exists' }
-          $setup = (Resolve-Path 'dist/VitriFit2_Preview_Setup_x64.exe').Path
-          $process = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="' + $target + '"')) -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw 'Installer exit failure' }
-          try {
-            python desktop_v2/smoke.py --report dist/installed-smoke.json -- (Join-Path $target 'VitriFit2.exe')
-            if ($LASTEXITCODE -ne 0) { throw 'Installed executable smoke failed' }
-            python -m desktop_v2.native_smoke --report dist/native-installed-smoke.json (Join-Path $target 'desktop/VitriFit2Desktop.exe')
-            if ($LASTEXITCODE -ne 0) { throw 'Installed native WebView2 smoke failed' }
-          } finally {
-            $uninstaller = Join-Path $target 'unins000.exe'
-            if (-not (Test-Path $uninstaller)) { throw 'Uninstaller missing' }
-            $uninstall = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
-            if ($uninstall.ExitCode -ne 0) { throw 'Uninstall failed' }
-          }
-          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  VitriFit2_Preview_Setup_x64.exe" | Set-Content dist/VitriFit2_Preview_Setup_x64.exe.sha256 -Encoding ascii
+          @'
+          import json, hashlib
+          from pathlib import Path
+          d = Path("dist/VitriFit2")
+          r = json.loads((d/"Build/portable-smoke.json").read_text(encoding="utf-8"))
+          assert r["ok"] and r["windows_clean_path"]
+          files = sorted(f for f in d.rglob("*") if f.is_file())
+          manifest = "".join(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+f.relative_to(d).as_posix()+"\n" for f in files)
+          (d/"Build/Contents-SHA256.txt").write_text(manifest,encoding="utf-8")
+          print(len(files), "files verified", sum(f.stat().st_size for f in files), "bytes")
+          '@ | python -
       - uses: actions/upload-artifact@v4
         with:
-          name: VitriFit2-Windows-Preview-x64
+          name: VitriFit-2.0-TH01-Windows-x64-Portable
+          path: dist/
+          include-hidden-files: true
           if-no-files-found: error
-          path: |
-            dist/VitriFit2_Preview_Setup_x64.exe
-            dist/VitriFit2_Preview_Setup_x64.exe.sha256
-            dist/portable-smoke.json
-            dist/installed-smoke.json
-            dist/dependencies.txt
-            dist/native-dependencies.txt
-            dist/native-portable-smoke.json
-            dist/native-installed-smoke.json
-            dist/web-package-lock.json
-            dist/source-commit.txt
-      - name: Preserve HTTP and native-gate diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: VitriFit2-Windows-Native-Diagnostics
-          if-no-files-found: ignore
-          path: |
-            dist/portable-smoke.json
-            dist/installed-smoke.json
-            dist/native-portable-smoke.json
-            dist/native-installed-smoke.json
+          retention-days: 90
