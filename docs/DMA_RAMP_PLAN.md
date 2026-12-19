@@ -1,14 +1,16 @@
 # Plan — DMA temperature ramp: phân tích + figure chuẩn paper
 
-Trạng thái: **APPROVED SCOPE** (2026-12-19). Owner đã chốt các quyết định ở mục 8. Chưa có code.
+Trạng thái: **P1–P3 ĐÃ CODE** (2026-12-19), chờ owner kiểm tra. Cách dùng và giới hạn: `docs/DMA_RAMP.md`.
+Theo yêu cầu owner, code nằm trong repo này (`vitrifit_dma/`), **không** trong Library (Library chỉ lưu tool).
+Tool Library được vendor nguyên văn vào `vitrifit_dma/vendor/` (commit nguồn ghi trong `vendor/README.md`).
 Mục tiêu: phân tích DMA temperature ramp (E′, E″, tan δ theo T) và xuất figure đạt yêu cầu tạp chí.
-Chạy được như **app riêng**; phần tính toán là tool trong Library để VitriFit (dòng `vitrifit2`, Codex, WP5)
-copy vào sau mà không phải viết lại.
+Chạy được như **app riêng** (`python -m vitrifit_dma`); engine là package độc lập để VitriFit (dòng `vitrifit2`,
+Codex, WP5) gọi vào sau mà không phải viết lại. Không sửa `vitrifit2/`.
 
 Nền tảng dùng lại:
 - **UX:** bản mẫu `VitriFit_Analysis_Workspace_Refined.html` (owner đã duyệt bố cục, review 2026-12-19).
-- **Library:** các tool/component liệt kê ở mục 2. Tuân theo `AGENTS.md`: mỗi task một branch, một PR có test;
-  chỉ dữ liệu tổng hợp; không thêm dependency mới; owner merge.
+- **Library:** các tool/component liệt kê ở mục 2, copy nguyên văn (không sửa). Chỉ dữ liệu tổng hợp;
+  không thêm dependency mới; owner merge.
 
 ---
 
@@ -116,7 +118,10 @@ Sửa luôn các điểm từ review ngày 2026-12-19:
 - Layout 685×499 vẫn phải thấy rõ biểu đồ.
 - Đơn vị hiển thị được lưu trong project.
 
-## 6. Các bước (mỗi bước một branch và một PR có test)
+## 6. Các bước
+
+Thực tế: PR1–PR3 gộp thành các commit trên branch `claude/awesome-hypatia-ultkzm` của repo này
+(engine → figures → app). PR4 (gói Windows) **chưa làm**: không build/test được Windows trong môi trường này.
 
 | PR | Nội dung | Phụ thuộc | Nghiệm thu |
 |---|---|---|---|
@@ -129,8 +134,8 @@ Sửa luôn các điểm từ review ngày 2026-12-19:
 
 ## 7. Rủi ro
 
-- **Trùng với VitriFit TH-01 (Codex):** dùng lại đúng definition id và quy tắc hợp lệ của TH-01; không sửa repo
-  `K-Vitrimer-Analysis`. Có test đối chiếu để hai bên ra cùng số trên cùng fixture.
+- **Trùng với VitriFit TH-01 (Codex):** dùng lại đúng definition id và quy tắc hợp lệ của TH-01; không sửa
+  `vitrifit2/`. Đã đối chiếu một lần (script tạm, ngoài repo) với `vitrifit2/thermal_analysis.py` trên branch Codex: 124 phép so sánh (đoạn, Tα, đỉnh E″, onset), 0 khác biệt. Chưa có test đối chiếu cố định vì file TH-01 chưa vào `main`.
 - **Định dạng file của từng hãng máy:** P1 chỉ đọc CSV/XLSX export với ánh xạ cột thủ công. Preset theo từng
   hãng (TA TRIOS, Netzsch…) làm sau, khi có file mẫu đã ẩn danh.
 - **PUB-FIGURE-01 và PUB-PREFLIGHT-01 đang experimental:** PR2 phải tự kiểm tra đầu ra thật.
