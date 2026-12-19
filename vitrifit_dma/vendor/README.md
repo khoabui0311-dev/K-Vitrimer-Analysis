@@ -1,0 +1,15 @@
+# Vendored Library tools
+
+Unmodified single-file copies from the KPA Library toolbox
+(`github.com/khoabui0311-dev/Library`, `toolbox/`, commit `35f4fb289c465569432caa860de152a3ffbf57c1`).
+
+| File | Library ID | Used for |
+|---|---|---|
+| `kpa_table_import.py` | WB-IMPORT-01 | CSV/XLSX import with explicit mapping, row IDs, source SHA-256 |
+| `kpa_ols.py` | ANA-OLS-01 | Tangent lines for the E′ onset |
+| `kpa_peak_area.py` | ANA-PEAK-AREA-01 | tan δ peak height and FWHM |
+| `kpa_pub_figure.py` | PUB-FIGURE-01 (experimental) | Exact-size publication figures |
+| `kpa_journal_preflight.py` | PUB-PREFLIGHT-01 (experimental) | ACS artwork checks |
+
+Do not edit these files. A fix goes into the Library first; then copy the regenerated file again
+and update the commit above.
