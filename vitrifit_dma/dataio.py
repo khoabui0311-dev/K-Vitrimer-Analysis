@@ -184,6 +184,8 @@ def import_trace(raw: bytes, *, filename, sample_id, label, mapping, units, opti
     skip = int(options.get("skip_lines", 0))
     header_rows = int(options.get("header_rows", 1))
     original_sha = hashlib.sha256(raw).hexdigest()
+    # The Library importer accepts [A-Za-z0-9_.-] dataset IDs; the display name is kept separately.
+    dataset_id = re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id)[:120] or "sample"
     try:
         if is_xlsx(raw):
             from openpyxl import load_workbook
@@ -195,7 +197,7 @@ def import_trace(raw: bytes, *, filename, sample_id, label, mapping, units, opti
             finally:
                 wb.close()
             last = int(options.get("last_row") or max_row)
-            book, record = xlsx_snapshot(raw, sample_id, sheet=sheet, bounds=(skip + 1, last, 1, max_col),
+            book, record = xlsx_snapshot(raw, dataset_id, sheet=sheet, bounds=(skip + 1, last, 1, max_col),
                                          header_rows=header_rows, decimal=".", mapping=spec)
             row_ids = [r.replace("row-", "sheet-row-") for r in book["row_ids"]]
         else:
@@ -205,7 +207,7 @@ def import_trace(raw: bytes, *, filename, sample_id, label, mapping, units, opti
             while body and not body[-1].strip():
                 body.pop()
             sliced = ("\n".join(body) + "\n").encode("utf-8")
-            book, record = csv_snapshot(sliced, sample_id, encoding="utf-8", delimiter=options["delimiter"],
+            book, record = csv_snapshot(sliced, dataset_id, encoding="utf-8", delimiter=options["delimiter"],
                                         header_rows=header_rows, decimal=options["decimal"], mapping=spec)
             # record-N counts logical records of the sliced text; map back to original file lines.
             row_ids = [f"line-{int(r.split('-')[1]) + skip}" for r in book["row_ids"]]

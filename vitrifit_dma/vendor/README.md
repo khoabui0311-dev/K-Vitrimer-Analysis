@@ -13,3 +13,9 @@ Unmodified single-file copies from the KPA Library toolbox
 
 Do not edit these files. A fix goes into the Library first; then copy the regenerated file again
 and update the commit above.
+
+Browser module (served by the app, same rules):
+
+| File | Library ID | Used for |
+|---|---|---|
+| `../static/vendor/kpa_plot_geometry.mjs` | GI-GEOMETRY-01 (experimental, MIT notice inside) | Pixel ↔ data mapping on linear/log axes in the interactive graph |

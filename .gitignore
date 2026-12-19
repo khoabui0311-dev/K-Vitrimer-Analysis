@@ -43,3 +43,4 @@ Desktop.ini
 .build-tools/
 build/
 dist/
+validation/dma_browser_output/

@@ -71,7 +71,7 @@ DEFAULT_FORMAT = {
     "annotate_t_alpha": True,
     "annotate_onset": False,
     "summary_peak_label": None,
-    "summary_show_groups": False,
+    "summary_show_groups": True,
     "dpi": 600,
     "journal": "macromolecules",
     "caption_lines": 4,
@@ -275,6 +275,9 @@ def summary_table(samples, groups=None, peak_label=None):
         peaks = _items(s, "tan_delta_peak_temperature")
         if peak_label:
             peaks = [p for p in peaks if p.get("label") == peak_label]
+        else:
+            # Default: the highest observed tan δ peak (main α relaxation) of each sample.
+            peaks = sorted(peaks, key=lambda p: -p["peak_value"])
         nu = _items(s, "crosslink_density")
         rows.append({"sample_id": s["sample_id"], "label": s["label"],
                      "t_alpha": peaks[0] if peaks else None, "nu": nu[0] if nu else None})
@@ -288,31 +291,41 @@ def summary_table(samples, groups=None, peak_label=None):
 
 
 def _f4(axes, f, samples, groups):
-    rows, gsum = summary_table(samples, groups if f["summary_show_groups"] else None, f["summary_peak_label"])
-    for key, ax, ylabel, scale in (("t_alpha", axes["a"], "Tα (°C)", 1.0), ("nu", axes["b"], "ν (mol m⁻³)", 1.0)):
-        if gsum:
-            x = np.arange(len(gsum))
-            for i, g in enumerate(gsum):
-                c = PALETTE[i % len(PALETTE)]
-                members = [r for r in rows if r["sample_id"] in g["members"] and r[key]]
-                ax.scatter([i] * len(members), [r[key]["value"] * scale for r in members], s=f["font_pt"] * 2,
-                           color=c, zorder=3, linewidths=0)
-                if g[key]["valid"]:
-                    ax.errorbar(i + 0.18, g[key]["mean"] * scale, yerr=(g[key]["sd"] or 0) * scale, fmt="_",
-                                color="0.15", capsize=2.5, lw=f["line_width_pt"], markersize=f["font_pt"])
-            ax.set_xticks(x, [g["name"] for g in gsum])
-        else:
-            x = np.arange(len(rows))
-            for i, r in enumerate(rows):
-                if r[key]:
-                    ax.scatter(i, r[key]["value"] * scale, s=f["font_pt"] * 3, color=_color(f, {"sample_id":
-                               r["sample_id"]}, i), zorder=3, linewidths=0)
-            ax.set_xticks(x, [r["label"] for r in rows])
+    """Tα and ν per category: a group (points + mean ± SD) or an ungrouped sample (one point)."""
+    use_groups = bool(groups) and f["summary_show_groups"]
+    rows, gsum = summary_table(samples, groups if use_groups else None, f["summary_peak_label"])
+    grouped = {m for g in gsum for m in g["members"]}
+    cats = [("group", g) for g in gsum] + [("sample", r) for r in rows if r["sample_id"] not in grouped]
+    for key, ax, ylabel in (("t_alpha", axes["a"], "Tα (°C)"), ("nu", axes["b"], "ν (mol m⁻³)")):
+        names = []
+        for i, (kind, c) in enumerate(cats):
+            if kind == "group":
+                col = PALETTE[i % len(PALETTE)]
+                members = [r for r in rows if r["sample_id"] in c["members"] and r[key]]
+                ax.scatter([i] * len(members), [r[key]["value"] for r in members], s=f["font_pt"] * 2, color=col,
+                           zorder=3, linewidths=0)
+                if c[key]["valid"]:
+                    ax.errorbar(i + 0.2, c[key]["mean"], yerr=c[key]["sd"] or 0, fmt="_", color="0.15",
+                                capsize=2.5, lw=f["line_width_pt"], markersize=f["font_pt"])
+                names.append(c["name"])
+            else:
+                if c[key]:
+                    ax.scatter(i, c[key]["value"], s=f["font_pt"] * 3, zorder=3, linewidths=0,
+                               color=_color(f, {"sample_id": c["sample_id"]}, i))
+                names.append(c["label"])
+        ax.set_xticks(range(len(names)), names)
         ax.set_ylabel(ylabel)
-        ax.set_xlim(-0.6, len(x) - 0.4)
+        ax.set_xlim(-0.6, len(names) - 0.4)
         if f["minor_ticks"]:
             ax.yaxis.set_minor_locator(AutoMinorLocator())
         ax.tick_params(axis="x", which="both", length=0)
+        # Rotate category labels when they would not fit side by side.
+        panel_mm = f["width_mm"] / 2
+        if sum(len(n) for n in names) * f["font_pt"] * 0.55 * 0.3528 > panel_mm * 0.8:
+            for lab in ax.get_xticklabels():
+                lab.set_rotation(35)
+                lab.set_ha("right")
+                lab.set_rotation_mode("anchor")
     _panel_label(axes["a"], f, 0)
     _panel_label(axes["b"], f, 1)
 
@@ -408,3 +421,12 @@ def preview_png(samples, fmt=None, *, groups=None, dpi=150):
     finally:
         plt.close(fig)
     return buf.getvalue(), checks
+
+
+def font_used(fmt=None):
+    """Name of the font Matplotlib actually resolves for the chosen family (fallback is reported)."""
+    from matplotlib import font_manager
+    f = validate_format(fmt)
+    with rc_context(_style(f)):
+        path = font_manager.findfont(font_manager.FontProperties(family=["sans-serif"]), fallback_to_default=True)
+    return font_manager.get_font(path).family_name
