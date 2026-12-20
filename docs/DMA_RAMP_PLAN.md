@@ -1,6 +1,6 @@
 # Plan — DMA temperature ramp: phân tích + figure chuẩn paper
 
-Trạng thái: **P1–P3 ĐÃ CODE** (2026-12-19), chờ owner kiểm tra. Cách dùng và giới hạn: `docs/DMA_RAMP.md`.
+Trạng thái: **P1–P3 ĐÃ CODE** (2026-12-19), thêm tab Tensile (2026-12-20, mục 9); chờ owner kiểm tra. Cách dùng và giới hạn: `docs/DMA_RAMP.md`.
 Theo yêu cầu owner, code nằm trong repo này (`vitrifit_dma/`), **không** trong Library (Library chỉ lưu tool).
 Tool Library được vendor nguyên văn vào `vitrifit_dma/vendor/` (commit nguồn ghi trong `vendor/README.md`).
 Mục tiêu: phân tích DMA temperature ramp (E′, E″, tan δ theo T) và xuất figure đạt yêu cầu tạp chí.
@@ -152,3 +152,15 @@ Owner đã chốt ngày 2026-12-19:
 4. **Tạp chí:** chỉ ACS. Figure có Advanced settings để người dùng tự đổi định dạng.
 5. **Kiểu đo:** tensile, E′ → ν = E′/(3RT).
 6. **File mẫu:** để sau. P1 dùng ánh xạ cột thủ công cho CSV/XLSX.
+
+## 9. Bổ sung: tab Tensile (2026-12-20)
+
+Owner yêu cầu thêm tab Tensile để phân tích thử kéo đứt stress–strain. Owner đã chốt:
+
+1. **Mô đun Young:** người dùng chọn vùng strain, fit OLS; không có vùng mặc định.
+2. **Điểm đứt:** người dùng bấm chọn điểm đo; không tự động dò.
+3. **File vào:** nhận cả stress + strain và force + displacement (kèm kích thước mẫu).
+
+Đã làm: engine `vitrifit_dma/tensile.py`, import, workspace (lưu chung file `.vdma`), figure T1/T2, UI, test
+(`tests/test_tensile.py`) và phần tensile trong `validation/dma_app_browser.js`.
+

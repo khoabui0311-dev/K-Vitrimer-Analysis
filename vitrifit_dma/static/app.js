@@ -11,7 +11,17 @@ const TEMP_QUANTITIES = new Set(['tan_delta_peak_temperature', 'loss_modulus_pea
 const S = {state: null, tab: 'dma', sel: null, traces: {}, method: 'talpha', pending: null, onsetGlassy: null,
   zoom: null, mode: 'inspect', tempUnit: '°C', logE: true, showLoss: false, showCandidates: true,
   drawer: false, resultTab: 'parameters', results: 'open', explorer: true, page: 0, hover: null,
-  fig: {preview: null, checks: [], busy: false, timer: null, error: null, zoom: 1.5, font: null}};
+  fig: {preview: null, checks: [], busy: false, timer: null, error: null, zoom: 1.5, font: null},
+  // tensile
+  kind: 'dma', tsel: null, ttraces: {}, tmethod: 'modulus', tpending: null, tbreak: null, tzoom: null, tmode: 'inspect',
+  strainUnit: '%'};
+const TMETHODS = {modulus: 'Young’s modulus E (strain window)', break: 'Break point (click a measured point)'};
+const K = () => S.kind === 'tensile' ? S.state.tensile : S.state;      // collection of the current kind
+const PFX = () => S.kind === 'tensile' ? 'tensile/' : '';               // API prefix of the current kind
+const curSel = () => S.kind === 'tensile' ? S.tsel : S.sel;
+const tsample = id => S.state?.tensile.samples.find(s => s.sample_id === id);
+const strainDisp = e => S.strainUnit === '%' ? e * 100 : e;
+const strainFromDisp = d => S.strainUnit === '%' ? d / 100 : d;
 
 // ------------------------------------------------------------------ helpers
 function el(tag, attrs = {}, kids = []) {
@@ -66,7 +76,7 @@ async function guard(fn, okMsg) {
   catch (e) { status(e.message, true); return null; }
 }
 const sample = id => S.state?.samples.find(s => s.sample_id === id);
-const color = id => { const i = S.state.samples.findIndex(s => s.sample_id === id); return S.state.figure_format.colors?.[id] || S.state.palette[i % S.state.palette.length]; };
+const color = (id, kind = S.kind) => { const c = kind === 'tensile' ? S.state.tensile : S.state; const i = c.samples.findIndex(s => s.sample_id === id); return c.figure_format.colors?.[id] || S.state.palette[i % S.state.palette.length]; };
 
 // ------------------------------------------------------------------ data flow
 async function refresh(state) {
@@ -74,12 +84,17 @@ async function refresh(state) {
   const ids = S.state.samples.map(s => s.sample_id);
   if (!ids.includes(S.sel)) { S.sel = ids[0] || null; S.pending = null; S.onsetGlassy = null; S.zoom = null; }
   for (const k of Object.keys(S.traces)) if (!ids.includes(k)) delete S.traces[k];
+  const tids = S.state.tensile.samples.map(s => s.sample_id);
+  if (!tids.includes(S.tsel)) { S.tsel = tids[0] || null; S.tpending = null; S.tbreak = null; S.tzoom = null; }
+  for (const k of Object.keys(S.ttraces)) if (!tids.includes(k)) delete S.ttraces[k];
   await ensureTraces();
   render();
 }
 async function ensureTraces() {
   const need = S.state.samples.filter(s => (s.sample_id === S.sel || s.visible) && !S.traces[s.sample_id]);
   for (const s of need) S.traces[s.sample_id] = await api('trace/' + encodeURIComponent(s.sample_id));
+  const tneed = S.state.tensile.samples.filter(s => (s.sample_id === S.tsel || s.visible) && !S.ttraces[s.sample_id]);
+  for (const s of tneed) S.ttraces[s.sample_id] = await api('tensile/trace/' + encodeURIComponent(s.sample_id));
 }
 async function setRecipe(sid, recipe, msg) {
   const r = await guard(() => api(`sample/${encodeURIComponent(sid)}/recipe`, {recipe}));
@@ -97,7 +112,7 @@ function render() {
   const st = S.state;
   $('#breadcrumb').textContent = 'Local workspace / ' + st.name;
   $('#topTag').hidden = !st.synthetic;
-  $('#statusRight').textContent = `Engine ${st.engine_version} · local only`;
+  $('#statusRight').textContent = `Engines ${st.engine_version}, ${st.tensile.engine_version} · local only`;
   $('#body').classList.toggle('no-explorer', !S.explorer);
   for (const b of document.querySelectorAll('#tabs [role=tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === S.tab));
   $('#settingsBtn').hidden = S.tab === 'figure';
@@ -105,47 +120,66 @@ function render() {
   $('#settingsBtn').setAttribute('aria-expanded', String(S.drawer));
   renderExplorer();
   const main = $('#main'); main.replaceChildren();
-  const showDrawer = S.drawer && S.tab !== 'figure' && S.sel;
+  const showDrawer = S.drawer && S.tab !== 'figure' && curSel();
   $('#content').classList.toggle('with-drawer', !!showDrawer);
-  if (!st.samples.length) { main.append(emptyView()); renderDrawer(false); return; }
-  if (S.tab === 'data') renderData(main); else if (S.tab === 'figure') renderFigure(main); else renderDMA(main);
-  renderDrawer(showDrawer);
+  if (!K().samples.length) { main.append(emptyView()); renderDrawer(false); return; }
+  if (S.tab === 'data') (S.kind === 'tensile' ? renderTensileData : renderData)(main);
+  else if (S.tab === 'figure') renderFigure(main);
+  else if (S.tab === 'tensile') renderTensile(main); else renderDMA(main);
+  (S.kind === 'tensile' ? renderTensileDrawer : renderDrawer)(showDrawer);
 }
 function emptyView() {
+  if (S.kind === 'tensile') return el('div', {class: 'empty'}, [el('div', {}, [el('h2', {text: 'No tensile tests yet'}),
+    el('p', {text: 'Import CSV, TXT or XLSX exports of tensile tests: stress and strain, or force and displacement with the specimen dimensions.'}),
+    el('div', {class: 'row'}, [btn('Import files…', openImport, 'primary'), S.state.samples.length ? null : btn('Load synthetic demo', loadDemo, 'outline')])])]);
   return el('div', {class: 'empty'}, [el('div', {}, [el('h2', {text: 'No DMA data yet'}),
     el('p', {text: 'Import CSV, TXT or XLSX exports of temperature ramps (E′, E″ and/or tan δ versus temperature).'}),
-    el('div', {class: 'row'}, [btn('Import files…', openImport, 'primary'), btn('Load synthetic demo', loadDemo, 'outline')])])]);
+    el('div', {class: 'row'}, [btn('Import files…', openImport, 'primary'), S.state.tensile.samples.length ? null : btn('Load synthetic demo', loadDemo, 'outline')])])]);
 }
-async function loadDemo() { const st = await guard(() => api('demo', {}), 'Synthetic demo loaded · generated curves, not measurements.'); if (st) { S.traces = {}; S.sel = null; S.tab = 'dma'; await refresh(st); } }
+async function loadDemo() { const st = await guard(() => api('demo', {}), 'Synthetic demo loaded (DMA and tensile) · generated curves, not measurements.'); if (st) { S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; if (S.tab !== 'tensile') S.tab = 'dma'; await refresh(st); } }
 
 // ------------------------------------------------------------------ explorer
 function renderExplorer() {
   const ex = $('#explorer'); ex.replaceChildren();
-  ex.append(el('div', {class: 'side-title'}, [el('span', {text: 'Samples'}), btn('‹', () => { S.explorer = false; render(); }, '', {'aria-label': 'Hide sample explorer'})]));
-  ex.append(el('div', {class: 'side-actions'}, [btn('+ Import', openImport, 'outline'), S.state.samples.length ? null : btn('Demo', loadDemo, 'outline')]));
+  const C = K(), tens = S.kind === 'tensile', sel = curSel();
+  ex.append(el('div', {class: 'side-title'}, [el('span', {text: tens ? 'Tensile specimens' : 'DMA samples'}), btn('‹', () => { S.explorer = false; render(); }, '', {'aria-label': 'Hide sample explorer'})]));
+  const kinds = el('div', {class: 'group kind-switch', role: 'group', 'aria-label': 'Data kind'});
+  for (const [k, l, n] of [['dma', 'DMA', S.state.samples.length], ['tensile', 'Tensile', S.state.tensile.samples.length]])
+    kinds.append(btn(`${l} (${n})`, () => switchKind(k), S.kind === k ? 'active' : '', {'aria-pressed': String(S.kind === k)}));
+  ex.append(kinds);
+  const projectEmpty = !S.state.samples.length && !S.state.tensile.samples.length;  // the demo replaces the whole project
+  ex.append(el('div', {class: 'side-actions'}, [btn('+ Import', openImport, 'outline'), projectEmpty ? btn('Demo', loadDemo, 'outline') : null]));
   ex.append(el('div', {class: 'section-label', text: 'SELECT · PLOT'}));
   const list = el('div', {class: 'series-list'});
-  for (const s of S.state.samples) {
+  for (const s of C.samples) {
     const vis = el('input', {type: 'checkbox', checked: s.visible, title: 'Show on graph', 'aria-label': 'Show ' + s.label + ' on graph'});
-    vis.onchange = () => guard(async () => { await refresh(await api(`sample/${encodeURIComponent(s.sample_id)}/meta`, {visible: vis.checked})); });
+    vis.onchange = () => guard(async () => { await refresh(await api(`${PFX()}sample/${encodeURIComponent(s.sample_id)}/meta`, {visible: vis.checked})); });
     list.append(el('div', {class: 'sample-row'}, [
-      el('button', {class: 'dataset' + (s.sample_id === S.sel ? ' selected' : ''), onclick: () => select(s.sample_id), title: s.filename},
+      el('button', {class: 'dataset' + (s.sample_id === sel ? ' selected' : ''), onclick: () => select(s.sample_id), title: s.filename},
         [el('span', {class: 'swatch', style: `background:${color(s.sample_id)}`}), el('span', {class: 'ds-name', text: s.label})]), vis]));
   }
   ex.append(list);
-  if (S.sel) { const s = sample(S.sel); ex.append(el('div', {class: 'side-meta', text: `${s.n_rows} rows · ${s.segments.length} segment(s) · ${s.filename}`})); }
+  if (sel) { const s = (tens ? tsample : sample)(sel); ex.append(el('div', {class: 'side-meta', text: tens ? `${s.n_rows} rows · ${s.filename}` : `${s.n_rows} rows · ${s.segments.length} segment(s) · ${s.filename}`})); }
   ex.append(el('div', {class: 'section-label', text: 'REPLICATES'}));
-  const avg = el('input', {type: 'checkbox', checked: S.state.averaging});
-  avg.onchange = () => guard(async () => refresh(await api('groups', {enabled: avg.checked, groups: S.state.groups})), avg.checked ? 'Mean ± SD shown for the groups you defined.' : 'Averaging off · individual samples only.');
+  const avg = el('input', {type: 'checkbox', checked: C.averaging});
+  avg.onchange = () => guard(async () => refresh(await api(PFX() + 'groups', {enabled: avg.checked, groups: C.groups})), avg.checked ? 'Mean ± SD shown for the groups you defined.' : 'Averaging off · individual samples only.');
   ex.append(el('label', {class: 'visibility'}, [el('span', {text: 'Calculate mean ± SD'}), avg]));
-  ex.append(el('div', {class: 'side-meta', text: S.state.groups.length ? S.state.groups.map(g => `${g.name} (n=${g.members.length})`).join(' · ') : 'No groups defined.'}));
-  ex.append(el('div', {class: 'side-actions'}, [btn('Groups…', openGroups, 'outline', {disabled: !S.state.samples.length})]));
+  ex.append(el('div', {class: 'side-meta', text: C.groups.length ? C.groups.map(g => `${g.name} (n=${g.members.length})`).join(' · ') : 'No groups defined.'}));
+  ex.append(el('div', {class: 'side-actions'}, [btn('Groups…', openGroups, 'outline', {disabled: !C.samples.length})]));
   ex.append(el('div', {class: 'side-footer'}, [el('div', {class: 'section-label', text: 'RESULTS'}),
-    el('div', {class: 'side-actions'}, [btn('CSV', () => guard(() => download('results.csv'), n => 'Saved ' + n), 'outline', {disabled: !S.state.samples.length}),
-      btn('JSON', () => guard(() => download('results.json'), n => 'Saved ' + n), 'outline', {disabled: !S.state.samples.length})])]));
+    el('div', {class: 'side-actions'}, [btn('CSV', () => guard(() => download(PFX() + 'results.csv'), n => 'Saved ' + n), 'outline', {disabled: !C.samples.length}),
+      btn('JSON', () => guard(() => download('results.json'), n => 'Saved ' + n), 'outline', {disabled: !(S.state.samples.length || S.state.tensile.samples.length)})])]));
+}
+function switchKind(k) {
+  if (S.kind === k) return;
+  S.kind = k; S.fig.preview = null; S.fig.error = null; S.fig.checks = [];
+  if (S.tab === 'dma' && k === 'tensile') S.tab = 'tensile';
+  if (S.tab === 'tensile' && k === 'dma') S.tab = 'dma';
+  render();
 }
 async function select(id) {
-  S.sel = id; S.pending = null; S.onsetGlassy = null; S.zoom = null; S.page = 0;
+  if (S.kind === 'tensile') { S.tsel = id; S.tpending = null; S.tbreak = null; S.tzoom = null; S.page = 0; }
+  else { S.sel = id; S.pending = null; S.onsetGlassy = null; S.zoom = null; S.page = 0; }
   await ensureTraces(); render();
 }
 
@@ -381,6 +415,304 @@ function drawChart(canvas, drag) {
     ctx.fillStyle = '#344a43'; ctx.fillText(lab, lx + 22, ly); lx += 30 + ctx.measureText(lab).width; }
 }
 
+// ------------------------------------------------------------------ tensile tab
+const T_DISP = {Pa: v => v / 1e6, '1': v => strainDisp(v), 'J/m³': v => v / 1e6};
+const tDispVal = r => r.value == null ? '—' : fmt(T_DISP[r.unit](r.value));
+const tDispUnit = r => ({Pa: 'MPa', '1': S.strainUnit, 'J/m³': 'MJ/m³'})[r.unit];
+const tItem = (s, q) => s.items.find(i => i.quantity === q);
+const tRecipeOf = sid => JSON.parse(JSON.stringify(tsample(sid).recipe));
+async function setTRecipe(sid, recipe, msg) {
+  const r = await guard(() => api(`tensile/sample/${encodeURIComponent(sid)}/recipe`, {recipe}));
+  if (!r) return false;
+  S.ttraces[sid] = r.trace;
+  await refresh(r.state);
+  const s = tsample(sid);
+  status(s.errors.length ? 'Saved · ' + s.errors.join(' · ') : (msg || 'Results recomputed.'), s.errors.length > 0);
+  return true;
+}
+function tHint() {
+  return S.tmethod === 'modulus' ? 'Drag across the linear region of the curve (zoom into the initial region first). E is the OLS slope over the measured rows in the window.'
+    : 'Click the measured point where the specimen broke. Results use rows up to that point; later rows stay in the data.';
+}
+function renderTensile(main) {
+  const s = tsample(S.tsel);
+  const sampleSel = el('select', {'aria-label': 'Specimen'});
+  S.state.tensile.samples.forEach(x => sampleSel.append(el('option', {value: x.sample_id, text: x.label, selected: x.sample_id === S.tsel})));
+  sampleSel.onchange = () => select(sampleSel.value);
+  const methodSel = el('select', {'aria-label': 'Method', id: 'tMethodSelect'});
+  Object.entries(TMETHODS).forEach(([k, v]) => methodSel.append(el('option', {value: k, text: v, selected: k === S.tmethod})));
+  methodSel.onchange = () => { S.tmethod = methodSel.value; S.tpending = null; S.tbreak = null; S.tmode = 'select'; render(); status(tHint()); };
+  const tr = S.ttraces[S.tsel];
+  const pendText = S.tmethod === 'modulus' ? (S.tpending ? `${fmt(strainDisp(S.tpending[0]))} – ${fmt(strainDisp(S.tpending[1]))} ${S.strainUnit}` : 'Drag on graph')
+    : (S.tbreak != null ? `${tr.row_ids[S.tbreak]}` : 'Click a point');
+  const hasPending = S.tmethod === 'modulus' ? !!S.tpending : S.tbreak != null;
+  main.append(el('div', {class: 'analysis-toolbar'}, [el('span', {class: 'action-label', text: 'ANALYSIS'}),
+    el('div', {class: 'field-inline'}, [el('label', {text: 'Specimen'}), sampleSel]),
+    el('div', {class: 'field-inline'}, [el('label', {text: 'Method'}), methodSel]),
+    btn('', tNumeric, 'outline toolbar-btn', {id: 'tWindowBtn'}),
+    el('div', {class: 'spacer'}),
+    btn(S.tmethod === 'modulus' ? 'Confirm window' : 'Confirm break point', tConfirm, 'primary', {id: 'tConfirmBtn', disabled: !hasPending})]));
+  $('#tWindowBtn').append(el('span', {class: 'inline-label', text: S.tmethod === 'modulus' ? 'Window' : 'Point'}), el('strong', {text: pendText}));
+  const unit = el('select', {'aria-label': 'Strain display unit', id: 'strainUnit', title: 'Display only'});
+  ['%', 'mm/mm'].forEach(u => unit.append(el('option', {value: u, text: u, selected: u === S.strainUnit})));
+  unit.onchange = () => { S.strainUnit = unit.value; render(); status('Strain display: ' + S.strainUnit + ' · stored values unchanged.'); };
+  const group = el('div', {class: 'group'});
+  for (const [m, label] of [['inspect', 'Inspect'], ['zoom', 'Zoom'], ['select', S.tmethod === 'modulus' ? 'Select interval' : 'Pick point']])
+    group.append(btn(label, () => { S.tmode = m; render(); status(m === 'select' ? tHint() : m === 'zoom' ? 'Drag horizontally to zoom the strain axis; stress rescales to the visible rows.' : 'Hover to read measured rows.'); }, m === S.tmode ? 'active' : '', {'aria-pressed': String(m === S.tmode)}));
+  const maxE = Math.max(...tr.strain), minE = Math.min(...tr.strain);
+  main.append(el('div', {class: 'display-toolbar'}, [el('span', {class: 'action-label', text: 'GRAPH'}),
+    el('div', {class: 'time-unit'}, [el('label', {class: 'inline-label', for: 'strainUnit', text: 'Strain'}), unit]), group,
+    btn('Initial region', () => { S.tzoom = [Math.min(0, minE), minE + (maxE - minE) * 0.08]; render(); status('Zoomed to the first 8 % of the strain range · Reset view to restore.'); }, '', {title: 'Zoom to the start of the curve to choose the modulus window'}),
+    btn('Reset view', () => { S.tzoom = null; render(); }, '')]));
+  if (hasPending) {
+    const bar = el('div', {class: 'range-pending'});
+    bar.append(el('span', {text: S.tmethod === 'modulus' ? `Proposed modulus window ${pendText} · not yet analysed.`
+      : `Proposed break at ${tr.row_ids[S.tbreak]} (ε ${fmt(strainDisp(tr.strain[S.tbreak]))} ${S.strainUnit}, σ ${fmt(tr.stress_pa[S.tbreak] / 1e6)} MPa) · not yet analysed.`}),
+    btn('Confirm', tConfirm, 'primary'), btn('Edit…', tNumeric, 'outline'),
+    btn('Discard', () => { S.tpending = null; S.tbreak = null; render(); status('Proposal discarded.'); }, 'outline'));
+    main.append(bar);
+  }
+  const canvas = el('canvas', {id: 'tchart', role: 'img', 'aria-label': `Stress versus strain for ${s.label}`});
+  const g = s.geometry;
+  const geo = [g.width_mm && `w ${fmt(g.width_mm)} mm`, g.thickness_mm && `t ${fmt(g.thickness_mm)} mm`, g.gauge_length_mm && `L0 ${fmt(g.gauge_length_mm)} mm`].filter(Boolean).join(' · ');
+  main.append(el('div', {class: 'canvas-wrap'}, [el('div', {class: 'canvas-sheet'}, [
+    el('div', {class: 'chart-title'}, [el('div', {}, [el('h2', {text: s.label}), el('p', {text: `${s.filename}${geo ? ' · ' + geo : ''}`})]),
+      el('span', {class: 'subtle', text: 'Engineering stress vs strain'})]),
+    el('div', {class: 'chart-frame'}, [canvas]), el('p', {class: 'chart-caption', id: 'caption', text: 'Hover the graph to read measured rows.'})])]));
+  main.append(renderTensileResults());
+  setupTChart(canvas);
+}
+function tNumeric() {
+  const tr = S.ttraces[S.tsel];
+  if (S.tmethod === 'modulus') {
+    const init = S.tpending || tsample(S.tsel).recipe.modulus && [tsample(S.tsel).recipe.modulus.strain_low, tsample(S.tsel).recipe.modulus.strain_high] || [0, Math.max(...tr.strain) * 0.02];
+    const lo = el('input', {type: 'number', step: 'any', value: fmt(strainDisp(init[0]), 6), 'aria-label': 'Lower strain'});
+    const hi = el('input', {type: 'number', step: 'any', value: fmt(strainDisp(init[1]), 6), 'aria-label': 'Upper strain'});
+    modal('Strain window for E', [el('div', {class: 'fields2'}, [field(`From (${S.strainUnit})`, lo), field(`To (${S.strainUnit})`, hi)]),
+      el('p', {class: 'subtle', text: 'Only measured rows up to the break whose strain lies inside the window are fitted.'})],
+    [btn('Cancel', closeModal, 'outline'), btn('Propose', () => {
+      const a = strainFromDisp(Number(lo.value)), b = strainFromDisp(Number(hi.value));
+      if (!(Number.isFinite(a) && Number.isFinite(b)) || a === b) { status('Enter two different finite strains.', true); return; }
+      S.tpending = [Math.min(a, b), Math.max(a, b)]; closeModal(); render(); status('Window proposed · confirm to analyse.');
+    }, 'primary')]);
+    return;
+  }
+  const cur = S.tbreak ?? tr.row_ids.indexOf(tsample(S.tsel).recipe.break_row_id);
+  const inp = el('input', {type: 'number', step: 'any', value: cur >= 0 ? fmt(strainDisp(tr.strain[cur]), 6) : '', 'aria-label': 'Strain at break'});
+  modal('Break point', [field(`Strain (${S.strainUnit})`, inp), el('p', {class: 'subtle', text: 'The nearest measured row is proposed; its row ID is shown before you confirm.'})],
+  [btn('Cancel', closeModal, 'outline'), btn('Propose', () => {
+    const v = strainFromDisp(Number(inp.value)); if (!Number.isFinite(v)) { status('Enter a finite strain.', true); return; }
+    let best = 0; tr.strain.forEach((e, i) => { if (Math.abs(e - v) < Math.abs(tr.strain[best] - v)) best = i; });
+    S.tbreak = best; closeModal(); render(); status(`Nearest measured row ${tr.row_ids[best]} proposed · confirm to use it as the break.`);
+  }, 'primary')]);
+}
+async function tConfirm() {
+  const r = tRecipeOf(S.tsel), tr = S.ttraces[S.tsel];
+  if (S.tmethod === 'modulus') {
+    if (!S.tpending) return;
+    r.modulus = {strain_low: Number(S.tpending[0].toPrecision(10)), strain_high: Number(S.tpending[1].toPrecision(10))};
+    S.tpending = null;
+    await setTRecipe(S.tsel, r, 'E computed on the confirmed strain window.');
+  } else {
+    if (S.tbreak == null) return;
+    r.break_row_id = tr.row_ids[S.tbreak]; S.tbreak = null;
+    await setTRecipe(S.tsel, r, `Break set at ${r.break_row_id} · σmax, εb, σb and toughness recomputed.`);
+  }
+}
+function tChartModel(w, h) {
+  const s = tsample(S.tsel), tr = S.ttraces[S.tsel];
+  const lo0 = Math.min(0, ...tr.strain), hi0 = Math.max(...tr.strain);
+  const xmin = S.tzoom ? S.tzoom[0] : lo0, xmax = S.tzoom ? S.tzoom[1] : hi0 + (hi0 - lo0) * 0.03;
+  const others = S.state.tensile.samples.filter(o => o.sample_id !== S.tsel && o.visible && S.ttraces[o.sample_id]);
+  let ys = [];
+  for (const t of [tr, ...others.map(o => S.ttraces[o.sample_id])]) t.strain.forEach((e, i) => { if (e >= xmin && e <= xmax) ys.push(t.stress_pa[i] / 1e6); });
+  if (!ys.length) ys = [0, 1];
+  let ymin = Math.min(0, ...ys), ymax = Math.max(...ys); const pad = (ymax - ymin) * 0.08 || 1; ymax += pad; if (ymin < 0) ymin -= pad;
+  return {s, tr, others, box: [PAD.l, PAD.t, w - PAD.r + 30, h - PAD.b], X: {min: xmin, max: xmax, scale: 'linear'}, Y: {min: ymin, max: ymax, scale: 'linear'},
+    brk: tr.row_ids.indexOf(s.recipe.break_row_id)};
+}
+function setupTChart(canvas) {
+  new ResizeObserver(() => drawTChart(canvas)).observe(canvas.parentElement);
+  let drag = null;
+  const pos = e => { const r = canvas.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+  canvas.onpointerdown = e => {
+    const p = pos(e), m = canvas._model; if (!m) return;
+    const d = imagePointToData(p, m.box, m.X, m.Y); if (!d.inside) return;
+    if (S.tmode === 'select' && S.tmethod === 'break') {
+      let best = null, bd = Infinity;
+      m.tr.strain.forEach((x, i) => { if (x < m.X.min || x > m.X.max) return; const q = dataToImagePoint({x, y: m.tr.stress_pa[i] / 1e6}, m.box, m.X, m.Y); const dd = Math.hypot(q.x - p.x, q.y - p.y); if (dd < bd) { bd = dd; best = i; } });
+      if (best != null) { S.tbreak = best; render(); status(`Break proposed at ${m.tr.row_ids[best]} · confirm or pick another point.`); }
+      return;
+    }
+    if (S.tmode === 'inspect') return;
+    drag = {start: p, x0: d.x}; canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onpointermove = e => { const p = pos(e), m = canvas._model; if (!m) return; if (drag) { drag.now = p; drawTChart(canvas, drag); return; } tHover(canvas, p, m); };
+  canvas.onpointerup = e => {
+    const m = canvas._model; if (!drag || !m) { drag = null; return; }
+    const p = pos(e), d = drag; drag = null;
+    if (!dragExceeded(d.start, p)) { drawTChart(canvas); return; }
+    const x1 = Math.max(m.X.min, Math.min(m.X.max, imagePointToData({x: p.x, y: d.start.y}, m.box, m.X, m.Y).x));
+    const lo = Math.min(d.x0, x1), hi = Math.max(d.x0, x1);
+    if (S.tmode === 'zoom') { S.tzoom = [lo, hi]; render(); status(`Zoom ${fmt(strainDisp(lo))}–${fmt(strainDisp(hi))} ${S.strainUnit} · Reset view to restore.`); }
+    else { S.tpending = [lo, hi]; render(); status('Proposed modulus window · confirm to analyse or Discard.'); }
+  };
+  canvas.onpointerleave = () => { if (!drag) { $('#caption').textContent = 'Hover the graph to read measured rows.'; drawTChart(canvas); } };
+}
+function tHover(canvas, p, m) {
+  const d = imagePointToData(p, m.box, m.X, m.Y); if (!d.inside) return;
+  let best = null, bd = Infinity;
+  m.tr.strain.forEach((x, i) => { const dd = Math.abs(x - d.x); if (dd < bd) { bd = dd; best = i; } });
+  if (best == null) return;
+  $('#caption').textContent = `${m.tr.row_ids[best]} · ε ${fmt(strainDisp(m.tr.strain[best]), 5)} ${S.strainUnit} · σ ${fmt(m.tr.stress_pa[best] / 1e6, 5)} MPa` + (m.brk >= 0 && best > m.brk ? ' · after the selected break' : '');
+  drawTChart(canvas);
+  const ctx = canvas.getContext('2d'), q = dataToImagePoint({x: m.tr.strain[best], y: m.tr.stress_pa[best] / 1e6}, m.box, m.X, m.Y);
+  ctx.save(); ctx.strokeStyle = '#2b9379'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(q.x, m.box[1]); ctx.lineTo(q.x, m.box[3]); ctx.stroke();
+  ctx.setLineDash([]); ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, 2 * Math.PI); ctx.stroke(); ctx.restore();
+}
+function drawTChart(canvas, drag) {
+  const frame = canvas.parentElement, dpr = window.devicePixelRatio || 1;
+  const w = Math.max(frame.clientWidth - 18, 120), h = Math.max(frame.clientHeight, 110);
+  canvas.width = w * dpr; canvas.height = h * dpr; canvas.style.height = h + 'px';
+  const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  if (!S.tsel || !S.ttraces[S.tsel] || w < PAD.l + PAD.r + 40 || h < PAD.t + PAD.b + 30) { canvas._model = null; return; }
+  const m = tChartModel(w, h); canvas._model = m;
+  const [L, T, R, B] = m.box, small = w < 480, P = (x, y) => dataToImagePoint({x, y}, m.box, m.X, m.Y);
+  ctx.font = `${small ? 10 : 11}px Inter, Segoe UI, Arial, sans-serif`;
+  const band = (lo, hi, fill, label) => { const a = Math.max(L, P(lo, 0).x), b = Math.min(R, P(hi, 0).x); if (b <= a) return; ctx.fillStyle = fill; ctx.fillRect(a, T, b - a, B - T); if (label) { ctx.fillStyle = '#4e625c'; ctx.textAlign = 'left'; ctx.fillText(label, a + 3, B - 10); } };
+  const mod = tItem(m.s, 'young_modulus');
+  if (m.s.recipe.modulus) band(m.s.recipe.modulus.strain_low, m.s.recipe.modulus.strain_high, mod && mod.valid ? '#20594d14' : '#8d601c1c', 'E window');
+  if (S.tpending) band(S.tpending[0], S.tpending[1], '#2b937933', 'proposed');
+  if (drag?.now) { const a = Math.min(drag.start.x, drag.now.x), b = Math.max(drag.start.x, drag.now.x); ctx.fillStyle = S.tmode === 'zoom' ? '#5276ac22' : '#2b937933'; ctx.fillRect(Math.max(a, L), T, Math.min(b, R) - Math.max(a, L), B - T); }
+  ctx.strokeStyle = '#344a43'; ctx.lineWidth = 1; ctx.strokeRect(L, T, R - L, B - T);
+  ctx.fillStyle = '#344a43'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (const v of niceTicks(strainDisp(m.X.min), strainDisp(m.X.max), small ? 4 : 7)) { const x = P(strainFromDisp(v), 0).x; ctx.beginPath(); ctx.moveTo(x, B); ctx.lineTo(x, B - 5); ctx.stroke(); ctx.fillText(fmt(v, 5), x, B + 5); }
+  ctx.fillText(`Strain (${S.strainUnit})`, (L + R) / 2, B + 22);
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (const v of niceTicks(m.Y.min, m.Y.max, small ? 4 : 6)) { const y = P(m.X.min, v).y; ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + 5, y); ctx.stroke(); ctx.fillText(fmt(v, 4), L - 5, y); }
+  ctx.save(); ctx.translate(13, (T + B) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText('Stress (MPa)', 0, 0); ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.rect(L, T, R - L, B - T); ctx.clip();
+  const curve = (t, a, b, style, width, dash) => { if (b <= a) return; ctx.strokeStyle = style; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.beginPath();
+    for (let i = a; i < b; i++) { const q = P(t.strain[i], t.stress_pa[i] / 1e6); if (i === a) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y); } ctx.stroke(); ctx.setLineDash([]); };
+  for (const o of m.others) { const t = S.ttraces[o.sample_id], bi = t.row_ids.indexOf(o.recipe.break_row_id); curve(t, 0, bi >= 0 ? bi + 1 : t.strain.length, color(o.sample_id) + '66', 1.2); }
+  const c0 = color(S.tsel), n = m.tr.strain.length, end = m.brk >= 0 ? m.brk + 1 : n;
+  curve(m.tr, 0, end, c0, 2);
+  if (end < n) curve(m.tr, end - 1, n, '#9aa7a2', 1.2, [4, 3]);
+  if (mod && mod.valid) { const w0 = mod.window, span = w0.strain_high - w0.strain_low, a = Math.max(m.X.min, w0.strain_low - span * 0.5), b = w0.strain_high + span * 0.5;
+    const q1 = P(a, (mod.value * a + mod.intercept_pa) / 1e6), q2 = P(b, (mod.value * b + mod.intercept_pa) / 1e6);
+    ctx.strokeStyle = '#20302d'; ctx.lineWidth = 1.2; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(q1.x, q1.y); ctx.lineTo(q2.x, q2.y); ctx.stroke(); ctx.setLineDash([]); }
+  const smax = tItem(m.s, 'tensile_strength');
+  // Labels go below a point near the top edge and to its left near the right edge, so they stay inside the frame.
+  let labelRow = 0;
+  const label = (q, text, col) => { ctx.fillStyle = col; const left = q.x > R - 80; ctx.textAlign = left ? 'right' : 'left';
+    const dy = (q.y < T + 30 ? 16 : -12) + (q.y < T + 30 ? 13 : -13) * labelRow++; ctx.fillText(text, q.x + (left ? -9 : 9), q.y + dy); };
+  if (smax && smax.valid) { const q = P(m.tr.strain[smax.row_index], smax.value / 1e6); ctx.fillStyle = '#20302d'; ctx.beginPath(); ctx.arc(q.x, q.y, 3.5, 0, 2 * Math.PI); ctx.fill(); label(q, 'σmax', '#20302d'); }
+  const cross = (i, col, text) => { const q = P(m.tr.strain[i], m.tr.stress_pa[i] / 1e6); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(q.x - 6, q.y - 6); ctx.lineTo(q.x + 6, q.y + 6); ctx.moveTo(q.x + 6, q.y - 6); ctx.lineTo(q.x - 6, q.y + 6); ctx.stroke(); label(q, text, col); };
+  if (m.brk >= 0) cross(m.brk, '#20302d', 'break');
+  if (S.tbreak != null) cross(S.tbreak, '#2b9379', 'proposed break');
+  ctx.restore();
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; let lx = L + 10; const ly = T + 14;
+  const leg = [['Stress', c0], ...(mod && mod.valid ? [['E fit', '#20302d', [6, 4]]] : []), ...(end < n ? [['after break', '#9aa7a2', [4, 3]]] : [])];
+  const legW = leg.reduce((a, [lab]) => a + 30 + ctx.measureText(lab).width, 0);
+  ctx.fillStyle = '#ffffffe0'; ctx.fillRect(L + 4, T + 4, legW + 8, 20);
+  for (const [lab, col, dash] of leg) {
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash(dash || []); ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 18, ly); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#344a43'; ctx.fillText(lab, lx + 22, ly); lx += 30 + ctx.measureText(lab).width; }
+}
+function renderTensileResults() {
+  const root = el('section', {class: 'results', 'aria-label': 'Tensile results'});
+  const head = el('div', {class: 'results-head'}, [el('h3', {text: 'Results'}), el('span', {class: 'subtle', text: 'from the confirmed window and break point'}), el('div', {class: 'spacer'})]);
+  if (S.results === 'open') for (const [k, l] of [['parameters', 'Parameters'], ['diagnostics', 'Diagnostics']]) head.append(btn(l, () => { S.resultTab = k; render(); }, S.resultTab === k ? 'active' : ''));
+  head.append(btn(S.results === 'open' ? 'Hide' : 'Show results', () => { S.results = S.results === 'open' ? 'closed' : 'open'; render(); }, 'outline'));
+  root.append(head);
+  if (S.results !== 'open') return root;
+  if (S.resultTab === 'diagnostics') { root.append(tensileDiagnostics()); return root; }
+  const C = S.state.tensile, samples = C.samples.filter(s => s.included), groups = C.averaging ? C.groups : [];
+  const labels = [], unitOf = {};
+  for (const s of samples) for (const r of s.rows) if (!labels.includes(r.label)) { labels.push(r.label); unitOf[r.label] = r; }
+  const table = el('table', {class: 'ref-table'});
+  const hr = el('tr', {}, [el('th', {text: 'Parameter'})]);
+  samples.forEach(s => hr.append(el('th', {text: s.label, title: s.filename})));
+  groups.forEach(g => hr.append(el('th', {class: 'group', text: `${g.name} mean ± SD`})));
+  table.append(el('thead', {}, [hr]));
+  const body = el('tbody');
+  for (const lab of labels) {
+    const u = unitOf[lab], conv = T_DISP[u.unit];
+    const tr = el('tr', {}, [el('td', {text: `${lab} (${tDispUnit(u)})`})]);
+    for (const s of samples) { const r = s.rows.find(x => x.label === lab); tr.append(r ? el('td', {class: r.valid ? '' : 'invalid', text: r.valid ? tDispVal(r) : '—', title: r.reason || r.definition_id}) : el('td')); }
+    for (const g of groups) {
+      const gs = C.group_summaries.find(x => x.group === g.name && x.label === lab);
+      tr.append(el('td', {title: gs ? `n = ${gs.n}${gs.skipped?.length ? ' · skipped ' + gs.skipped.join(', ') : ''}` : ''},
+        gs && gs.valid ? [el('span', {text: fmt(conv(gs.mean), 4)}), el('span', {class: 'sd', text: gs.sd == null ? ' (n=1)' : ` ± ${fmt(conv(gs.sd), 2)} (n=${gs.n})`})] : '—'));
+    }
+    body.append(tr);
+  }
+  table.append(body); root.append(table);
+  return root;
+}
+function tensileDiagnostics() {
+  const s = tsample(S.tsel), box = el('div', {class: 'diag'});
+  box.append(el('p', {text: `${s.label}: stress from ${s.stress_origin}; strain from ${s.strain_origin}; ${s.n_rows} rows; break ${s.recipe.break_row_id || 'not selected'}.`}));
+  for (const w of [...s.warnings, ...s.errors]) box.append(el('p', {class: 'warn', text: '⚠ ' + w}));
+  const t = el('table'); t.append(el('tr', {}, ['Result', 'Value', 'Rows / fit', 'Status', 'Definition'].map(x => el('th', {text: x}))));
+  for (const it of s.items) {
+    const rows = it.quantity === 'young_modulus' && it.n != null ? `${fmt(strainDisp(it.window.strain_low))}–${fmt(strainDisp(it.window.strain_high))} ${S.strainUnit}, n ${it.n}${it.row_id_first ? ` (${it.row_id_first} → ${it.row_id_last})` : ''}${it.r_squared != null ? `, R² ${fmt(it.r_squared, 5)}` : ''}${it.toe_strain != null ? `, toe ${fmt(strainDisp(it.toe_strain))} ${S.strainUnit}` : ''}`
+      : it.row_id_last ? `${it.row_id_first} → ${it.row_id_last}` : it.row_id || '';
+    const notes = [it.reason, ...(it.warnings || [])].filter(Boolean).join(' · ');
+    t.append(el('tr', {}, [el('td', {text: it.label}), el('td', {text: it.valid ? `${tDispVal(it)} ${tDispUnit(it)}` : '—'}), el('td', {text: rows}),
+      el('td', {class: it.valid && !(it.warnings || []).length ? '' : 'warn', text: (it.valid ? 'valid' : 'not reported') + (notes ? ' · ' + notes : '')}), el('td', {}, [el('code', {text: it.definition_id})])]));
+  }
+  box.append(t);
+  return box;
+}
+function renderTensileDrawer(show) {
+  const d = $('#drawer'); d.hidden = !show; d.replaceChildren(); if (!show) return;
+  const s = tsample(S.tsel), r = tRecipeOf(S.tsel), tr = S.ttraces[S.tsel];
+  d.append(el('div', {class: 'drawer-head'}, [el('span', {text: 'Tensile settings'}), btn('×', () => { S.drawer = false; render(); }, '', {'aria-label': 'Close settings'})]));
+  const body = el('div', {class: 'drawer-body'}); d.append(body);
+  const g = {...s.geometry};
+  const num = (v, on, attrs = {}) => { const i = el('input', {type: 'number', step: 'any', value: v ?? '', ...attrs}); i.onchange = () => on(i.value === '' ? null : Number(i.value)); return i; };
+  const setGeo = (k, v) => { g[k] = v; guard(async () => { const res = await api(`tensile/sample/${encodeURIComponent(S.tsel)}/geometry`, {geometry: g}); S.ttraces[S.tsel] = res.trace; await refresh(res.state); }, 'Specimen dimensions changed · data re-imported from the stored file and results recomputed.'); };
+  const derived = s.stress_origin.startsWith('force') || s.strain_origin.startsWith('displacement');
+  body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: s.label}),
+    el('div', {class: 'fields2'}, [field('Width (mm)', num(g.width_mm, v => setGeo('width_mm', v), {min: 0, placeholder: 'optional'})), field('Thickness (mm)', num(g.thickness_mm, v => setGeo('thickness_mm', v), {min: 0, placeholder: 'optional'}))]),
+    field('Gauge length L0 (mm)', num(g.gauge_length_mm, v => setGeo('gauge_length_mm', v), {min: 0, placeholder: 'optional'})),
+    el('p', {class: 'drawer-note', text: derived ? `Used here: stress from ${s.stress_origin}; strain from ${s.strain_origin}.` : 'Stress and strain come from the file; dimensions are recorded only.'})]));
+  const items = el('div', {class: 'item-list'});
+  const mod = tItem(s, 'young_modulus');
+  if (r.modulus) items.append(el('div', {class: 'item'}, [el('div', {class: 'item-head'}, [el('span', {text: 'E strain window'}), el('div', {class: 'spacer'}), btn('✕', () => { r.modulus = null; setTRecipe(S.tsel, r, 'Modulus window removed.'); }, '', {'aria-label': 'Remove modulus window'})]),
+    el('div', {class: 'fields2'}, [field(`From (${S.strainUnit})`, num(fmt(strainDisp(r.modulus.strain_low), 6), v => { r.modulus.strain_low = strainFromDisp(v); setTRecipe(S.tsel, r, 'Window edited.'); })),
+      field(`To (${S.strainUnit})`, num(fmt(strainDisp(r.modulus.strain_high), 6), v => { r.modulus.strain_high = strainFromDisp(v); setTRecipe(S.tsel, r, 'Window edited.'); }))]),
+    ...(mod && !mod.valid ? [el('div', {class: 'reason', text: mod.reason})] : []), ...((mod?.warnings || []).map(w => el('div', {class: 'reason', text: w})))]));
+  else items.append(el('p', {class: 'drawer-note', text: 'No modulus window yet (no default): choose “Young’s modulus” and drag on the graph.'}));
+  const bi = tr.row_ids.indexOf(r.break_row_id);
+  items.append(el('div', {class: 'item'}, [el('div', {class: 'item-head'}, [el('span', {text: 'Break point'}), el('div', {class: 'spacer'}), r.break_row_id ? btn('✕', () => { r.break_row_id = null; setTRecipe(S.tsel, r, 'Break point cleared · toughness not reported.'); }, '', {'aria-label': 'Clear break point'}) : null]),
+    el('span', {class: 'subtle', text: bi >= 0 ? `${r.break_row_id} · ε ${fmt(strainDisp(tr.strain[bi]))} ${S.strainUnit} · σ ${fmt(tr.stress_pa[bi] / 1e6)} MPa` : 'Not selected (no automatic detection): choose “Break point” and click the curve.'})]));
+  body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'Confirmed choices'}), items]));
+  const others = S.state.tensile.samples.filter(x => x.sample_id !== S.tsel);
+  body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'Replicates'}),
+    el('p', {class: 'drawer-note', text: 'Copy the E strain window to the other specimens. Break points are not copied: each specimen breaks at its own row.'}),
+    btn('Apply E window to all specimens', async () => {
+      for (const o of others) { const rr = {...JSON.parse(JSON.stringify(o.recipe)), modulus: r.modulus}; const ok = await guard(() => api(`tensile/sample/${encodeURIComponent(o.sample_id)}/recipe`, {recipe: rr})); if (!ok) return; }
+      S.ttraces = {}; await refresh(); status(`E window applied to ${others.length} other specimen(s) · review each result.`);
+    }, 'outline', {disabled: !others.length || !r.modulus})]));
+}
+function renderTensileData(main) {
+  const s = tsample(S.tsel), t = S.ttraces[S.tsel], bi = t.row_ids.indexOf(s.recipe.break_row_id);
+  main.append(el('div', {class: 'data-head'}, [el('div', {}, [el('h2', {text: s.label}), el('p', {text: `${s.filename} · ${s.n_rows} rows · stored as stress in Pa and strain in mm/mm (stress from ${s.stress_origin}; strain from ${s.strain_origin})`})]),
+    el('div', {class: 'spacer'}), btn('Rename…', () => renameSample(s), 'outline'), btn('Source details', () => sourceDetails(s), 'outline'), btn('Remove specimen', () => removeSample(s), 'outline')]));
+  const per = 50, start = S.page * per, end = Math.min(start + per, s.n_rows);
+  const table = el('table', {class: 'data-table'});
+  table.append(el('thead', {}, [el('tr', {}, ['Source row', `Strain (${S.strainUnit})`, 'Stress (MPa)', ...(t.time_s ? ['Time (s)'] : []), 'Note'].map(x => el('th', {text: x})))]));
+  const body = el('tbody');
+  for (let i = start; i < end; i++) body.append(el('tr', {class: bi >= 0 && i > bi ? 'muted' : ''}, [el('td', {text: t.row_ids[i]}), el('td', {text: fmt(strainDisp(t.strain[i]), 6)}), el('td', {text: fmt(t.stress_pa[i] / 1e6, 6)}),
+    ...(t.time_s ? [el('td', {text: fmt(t.time_s[i], 6)})] : []), el('td', {text: i === bi ? 'break' : bi >= 0 && i > bi ? 'after break (kept, not used)' : ''})]));
+  table.append(body);
+  main.append(el('div', {class: 'data-table-wrap'}, [table]));
+  main.append(el('div', {class: 'data-footer'}, [el('span', {class: 'mono muted', text: `Rows ${start + 1}–${end} / ${s.n_rows}`}), el('div', {class: 'spacer'}),
+    btn('Previous', () => { S.page--; render(); }, 'outline', {disabled: S.page === 0}), btn('Next', () => { S.page++; render(); }, 'outline', {disabled: end >= s.n_rows})]));
+}
+
 // ------------------------------------------------------------------ results panel
 function displayValue(r) {
   if (r.value === null || r.value === undefined) return '—';
@@ -531,24 +863,26 @@ function sourceDetails(s) {
   modal('Source details', [el('p', {text: `File: ${src.filename}`}), el('p', {class: 'mono', text: `Original SHA-256: ${src.original_sha256}`}),
     el('p', {class: 'mono', text: `Data SHA-256 (normalised): ${s.data_sha256}`}),
     el('p', {text: 'Import options: ' + JSON.stringify(src.options)}), el('p', {text: 'Column mapping: ' + JSON.stringify(src.mapping) + ' · units ' + JSON.stringify(src.units)}),
-    el('p', {text: `tan δ: ${s.tan_delta_source === 'computed' ? 'E″/E′ (computed)' : 'measured column'} · E″: ${s.loss_origin}`}),
+    S.kind === 'tensile' ? el('p', {text: `Stress from ${s.stress_origin}; strain from ${s.strain_origin} · geometry ${JSON.stringify(s.geometry)}`})
+      : el('p', {text: `tan δ: ${s.tan_delta_source === 'computed' ? 'E″/E′ (computed)' : 'measured column'} · E″: ${s.loss_origin}`}),
     s.synthetic ? el('p', {class: 'warn', text: 'Synthetic: generated curve, not a laboratory measurement.'}) : null,
     el('p', {class: 'subtle', text: `Imported with Library tool ${src.library_tool}.`})], [btn('Close', closeModal, 'primary')]);
 }
 function renameSample(s) {
   const i = el('input', {value: s.label});
-  modal('Rename sample', [field('Label', i)], [btn('Cancel', closeModal, 'outline'), btn('Rename', async () => { closeModal(); await guard(async () => refresh(await api(`sample/${encodeURIComponent(s.sample_id)}/meta`, {label: i.value})), 'Sample renamed.'); }, 'primary')]);
+  modal('Rename sample', [field('Label', i)], [btn('Cancel', closeModal, 'outline'), btn('Rename', async () => { closeModal(); await guard(async () => refresh(await api(`${PFX()}sample/${encodeURIComponent(s.sample_id)}/meta`, {label: i.value})), 'Sample renamed.'); }, 'primary')]);
 }
 function removeSample(s) {
   modal('Remove sample?', [el('p', {text: `Remove ${s.label} and its analysis from this project? The original file on disk is not touched.`})],
-    [btn('Cancel', closeModal, 'outline'), btn('Remove', async () => { closeModal(); await guard(async () => refresh(await api('sample/' + encodeURIComponent(s.sample_id), undefined, 'DELETE')), 'Sample removed.'); }, 'primary')]);
+    [btn('Cancel', closeModal, 'outline'), btn('Remove', async () => { closeModal(); await guard(async () => refresh(await api(PFX() + 'sample/' + encodeURIComponent(s.sample_id), undefined, 'DELETE')), 'Sample removed.'); }, 'primary')]);
 }
 
 // ------------------------------------------------------------------ figure tab
-function figFormat() { return JSON.parse(JSON.stringify(S.state.figure_format)); }
-function figSamples() { return S.state.figure_samples || S.state.samples.filter(s => s.included).map(s => s.sample_id); }
+function figFormat() { return JSON.parse(JSON.stringify(K().figure_format)); }
+function figSamples() { return K().figure_samples || K().samples.filter(s => s.included).map(s => s.sample_id); }
 function renderFigure(main) {
-  const f = figFormat(), chosen = figSamples();
+  const f = figFormat(), chosen = figSamples(), tens = S.kind === 'tensile', C = K();
+  const templates = tens ? S.state.tensile_templates : S.state.templates;
   const layout = el('div', {class: 'figure-layout'}); main.append(layout);
   const stage = el('div', {class: 'figure-stage'});
   layout.append(stage);
@@ -558,12 +892,15 @@ function renderFigure(main) {
   stage.append(el('div', {class: 'display-toolbar', style: 'border:1px solid var(--line);border-radius:8px'}, [el('span', {class: 'action-label', text: 'PREVIEW'}), el('span', {class: 'inline-label', text: 'Zoom (100 % ≈ physical size)'}), zoom, el('div', {class: 'spacer'}), el('span', {class: 'subtle', text: S.fig.font ? 'Font used: ' + S.fig.font : ''})]));
   if (S.fig.preview) paper.append(el('img', {id: 'figPreview', src: 'data:image/png;base64,' + S.fig.preview, alt: 'Figure preview', style: `width:${f.width_mm * 3.78 * S.fig.zoom}px;max-width:none`}));
   else paper.append(el('p', {class: 'subtle', text: S.fig.error || 'Rendering preview…'}));
-  paper.append(el('p', {class: 'subtle', text: `${S.state.templates[f.template]} · ${fmt(f.width_mm, 5)} × ${fmt(f.height_mm, 4)} mm · ${S.fig.font || f.font_family} ${f.font_pt} pt · preview at screen resolution; exports are rendered by the same engine at ${f.dpi} dpi.`}));
+  paper.append(el('p', {class: 'subtle', text: `${templates[f.template]} · ${fmt(f.width_mm, 5)} × ${fmt(f.height_mm, 4)} mm · ${S.fig.font || f.font_family} ${f.font_pt} pt · preview at screen resolution; exports are rendered by the same engine at ${f.dpi} dpi.`}));
   stage.append(paper);
   const panel = el('aside', {class: 'figure-panel', 'aria-label': 'Figure settings'});
   layout.append(panel);
   const body = el('div', {class: 'drawer-body'}); panel.append(el('div', {class: 'drawer-head'}, [el('span', {text: 'Figure'})]), body);
-  const set = (k, v) => { f[k] = v; updateFigure(f, chosen); };
+  const set = (k, v) => { f[k] = v;
+    // T2 has four panels: suggest a taller default when switching between T1 and T2 at default heights.
+    if (k === 'template' && tens && [62, 90].includes(f.height_mm)) f.height_mm = v === 'T2' ? 90 : 62;
+    updateFigure(f, chosen); };
   const sel = (k, opts) => { const s = el('select'); opts.forEach(([v, l]) => s.append(el('option', {value: v, text: l, selected: String(f[k]) === String(v)}))); s.onchange = () => set(k, s.value); return s; };
   const num = (k, attrs = {}) => { const i = el('input', {type: 'number', step: 'any', value: f[k], ...attrs}); i.onchange = () => { const v = Number(i.value); if (Number.isFinite(v)) set(k, v); }; return i; };
   const txt = k => { const i = el('input', {value: f[k]}); i.onchange = () => set(k, i.value); return i; };
@@ -574,26 +911,37 @@ function renderFigure(main) {
   const width = el('select', {'aria-label': 'Width preset'}); [['single', 'ACS single column (82.55 mm)'], ['double', 'ACS double column (177.8 mm)'], ['custom', 'Custom width']].forEach(([v, l]) => width.append(el('option', {value: v, text: l, selected: v === preset})));
   width.onchange = () => { if (width.value !== 'custom') set('width_mm', S.state.width_presets[width.value]); else render(); };
   const samplesBox = el('div', {class: 'checklist'});
-  for (const s of S.state.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const ids = S.state.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : chosen.includes(id)); updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
-  body.append(el('div', {class: 'drawer-section'}, [field('Template', sel('template', Object.entries(S.state.templates))),
-    el('span', {class: 'subtle', text: f.template === 'F1' || f.template === 'F3' ? 'Uses the first ticked sample.' : f.template === 'F4' ? (S.state.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped samples shown alone.' : 'One point per sample (turn on mean ± SD in the explorer to show groups).') : 'All ticked samples, shared temperature axis.'}),
-    el('h3', {text: 'Samples'}), samplesBox,
+  for (const s of C.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const ids = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : chosen.includes(id)); updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
+  body.append(el('div', {class: 'drawer-section'}, [el('div', {class: 'subtle', text: tens ? 'Tensile figures (switch to DMA in the explorer)' : 'DMA figures (switch to Tensile in the explorer)'}),
+    field('Template', sel('template', Object.entries(templates))),
+    el('span', {class: 'subtle', text: f.template === 'T1' ? 'All ticked specimens; curves end at each selected break unless changed in Advanced settings.' : f.template === 'T2' ? (C.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped specimens shown alone.' : 'One point per specimen (turn on mean ± SD in the explorer to show groups).') : f.template === 'F1' || f.template === 'F3' ? 'Uses the first ticked sample.' : f.template === 'F4' ? (S.state.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped samples shown alone.' : 'One point per sample (turn on mean ± SD in the explorer to show groups).') : 'All ticked samples, shared temperature axis.'}),
+    el('h3', {text: tens ? 'Specimens' : 'Samples'}), samplesBox,
     field('Width', width), el('div', {class: 'fields2'}, [field('Width (mm)', num('width_mm', {min: 10, max: 250})), field('Height (mm)', num('height_mm', {min: 10, max: 300}))]),
     el('div', {class: 'fields2'}, [field('Font', sel('font_family', [['Arial', 'Arial'], ['Helvetica', 'Helvetica'], ['Liberation Sans', 'Liberation Sans'], ['DejaVu Sans', 'DejaVu Sans']])), field('Font size (pt)', num('font_pt', {min: 4, max: 14}))])]));
   const checks = el('div', {class: 'checks'});
   for (const c of S.fig.checks) checks.append(el('div', {}, [el('span', {class: 'chip ' + c.status, text: c.status}), el('span', {text: `${c.rule.replaceAll('_', ' ')} · ${c.detail}`})]));
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'ACS preflight (warnings only)'}), field('Journal profile', sel('journal', [['macromolecules', 'Macromolecules'], ['acs-ami', 'ACS Appl. Mater. Interfaces'], ['acs-macro-letters', 'ACS Macro Letters']])), checks]));
-  const exportBtn = (k, l) => btn(l, () => guard(() => download('figure/export', {format: f, samples: chosen, kind: k}), n => `Exported ${n} · ${S.fig.checks.filter(c => c.status === 'FAIL').length} preflight warning(s).`), 'outline');
+  const exportBtn = (k, l) => btn(l, () => guard(() => download('figure/export', {format: f, samples: chosen, kind: k, figure_kind: S.kind}), n => `Exported ${n} · ${S.fig.checks.filter(c => c.status === 'FAIL').length} preflight warning(s).`), 'outline');
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'Export'}), el('div', {class: 'export-row'}, [exportBtn('svg', 'SVG'), exportBtn('pdf', 'PDF'), exportBtn('tiff', 'TIFF'), exportBtn('png', 'PNG'), exportBtn('csv', 'Data CSV')]),
     el('p', {class: 'drawer-note', text: 'SVG keeps editable text; PDF embeds TrueType fonts; TIFF/PNG are RGB at the chosen dpi. Data CSV holds the exact plotted numbers.'})]));
   const colors = el('div', {class: 'fields2'});
-  S.state.samples.filter(s => chosen.includes(s.sample_id)).forEach(s => { const i = el('input', {type: 'color', value: color(s.sample_id)}); i.onchange = () => { f.colors = {...f.colors, [s.sample_id]: i.value}; updateFigure(f, chosen); }; colors.append(field(s.label, i)); });
+  C.samples.filter(s => chosen.includes(s.sample_id)).forEach(s => { const i = el('input', {type: 'color', value: color(s.sample_id)}); i.onchange = () => { f.colors = {...f.colors, [s.sample_id]: i.value}; updateFigure(f, chosen); }; colors.append(field(s.label, i)); });
   const adv = el('details', {id: 'advanced', open: S.fig.advancedOpen}, [el('summary', {text: 'Advanced settings'})]);
   adv.ontoggle = () => { S.fig.advancedOpen = adv.open; };
   const advBody = el('div', {class: 'drawer-body', style: 'padding:10px 0 0'});
   advBody.append(
     el('div', {class: 'fields2'}, [field('Line width (pt)', num('line_width_pt', {min: 0.1})), field('Axis width (pt)', num('axis_line_width_pt', {min: 0.1}))]),
-    el('div', {class: 'fields2'}, [field('Marker size (pt)', num('marker_size_pt', {min: 0})), field('Tick length (pt)', num('tick_length_pt', {min: 0}))]),
+    el('div', {class: 'fields2'}, [field('Marker size (pt)', num('marker_size_pt', {min: 0})), field('Tick length (pt)', num('tick_length_pt', {min: 0}))]));
+  if (tens) advBody.append(
+    el('div', {class: 'fields2'}, [field('Tick direction', sel('tick_direction', [['in', 'In'], ['out', 'Out'], ['inout', 'Both']])), field('DPI (raster)', num('dpi', {min: 72, max: 2400}))]),
+    el('div', {class: 'fields2'}, [field('Strain unit', sel('strain_unit', [['%', '%'], ['mm/mm', 'mm/mm']])), field('Stress / E unit', sel('modulus_unit', [['kPa', 'kPa'], ['MPa', 'MPa'], ['GPa', 'GPa']]))]),
+    field('Strain limits (display unit, T1)', lim('x_limits')), field('Stress limits (display unit, T1)', lim('y_limits')),
+    field('X label ({unit} = strain unit)', txt('x_label')), field('Y label ({unit} = stress unit)', txt('y_label')),
+    el('div', {class: 'checklist'}, [chk('legend_show', 'Legend'), chk('legend_frame', 'Legend frame'), chk('panel_labels', 'Panel labels'), chk('minor_ticks', 'Minor ticks'),
+      chk('truncate_at_break', 'T1: plot up to the break'), chk('annotate_break', 'T1: mark break (×)'), chk('show_modulus_fit', 'T1: show E fit line'), chk('summary_show_groups', 'T2: show groups')]),
+    el('div', {class: 'fields2'}, [field('Legend position', sel('legend_loc', ['best', 'upper right', 'upper left', 'lower left', 'lower right', 'center right', 'center left'].map(x => [x, x]))), field('Legend columns', num('legend_ncol', {min: 1, max: 6}))]),
+    el('div', {class: 'fields2'}, [field('Panel label format', txt('panel_label_format')), field('Caption lines (depth check)', num('caption_lines', {min: 0, max: 40}))]));
+  else advBody.append(
     el('div', {class: 'fields2'}, [field('Tick direction', sel('tick_direction', [['in', 'In'], ['out', 'Out'], ['inout', 'Both']])), field('Modulus unit', sel('modulus_unit', [['Pa', 'Pa'], ['kPa', 'kPa'], ['MPa', 'MPa'], ['GPa', 'GPa']]))]),
     el('div', {class: 'fields2'}, [field('E′ axis', sel('y_scale', [['log', 'Log'], ['linear', 'Linear']])), field('DPI (raster)', num('dpi', {min: 72, max: 2400}))]),
     field('Temperature limits (°C)', lim('x_limits')), field('E′ limits (display unit)', lim('y_limits')), field('tan δ limits', lim('y2_limits')),
@@ -601,9 +949,10 @@ function renderFigure(main) {
     el('div', {class: 'checklist'}, [chk('legend_show', 'Legend'), chk('legend_frame', 'Legend frame'), chk('panel_labels', 'Panel labels'), chk('minor_ticks', 'Minor ticks'), chk('annotate_t_alpha', 'Mark Tα'), chk('annotate_onset', 'Mark onset')]),
     el('div', {class: 'fields2'}, [field('Legend position', sel('legend_loc', ['best', 'upper right', 'upper left', 'lower left', 'lower right', 'center right', 'center left'].map(x => [x, x]))), field('Legend columns', num('legend_ncol', {min: 1, max: 6}))]),
     el('div', {class: 'fields2'}, [field('Panel label format', txt('panel_label_format')), field('Caption lines (depth check)', num('caption_lines', {min: 0, max: 40}))]),
-    field('F4: Tα peak label (empty = highest tan δ peak)', txt('summary_peak_label')), el('div', {class: 'checklist'}, [chk('summary_show_groups', 'F4: show groups')]),
+    field('F4: Tα peak label (empty = highest tan δ peak)', txt('summary_peak_label')), el('div', {class: 'checklist'}, [chk('summary_show_groups', 'F4: show groups')]));
+  advBody.append(
     el('h3', {text: 'Colours'}), colors,
-    el('div', {class: 'side-actions'}, [btn('Save format…', () => guard(() => download('format'), n => 'Format saved as ' + n), 'outline'),
+    el('div', {class: 'side-actions'}, [btn('Save format…', () => guard(() => download(tens ? 'format/tensile' : 'format'), n => 'Format saved as ' + n), 'outline'),
       btn('Load format…', loadFormat, 'outline'), btn('Reset to defaults', () => updateFigure({template: f.template}, chosen), 'outline')]));
   adv.append(advBody);
   body.append(el('div', {class: 'drawer-section'}, [adv]));
@@ -614,9 +963,9 @@ function updateFigure(f, samples, delay = 250) {
   S.fig.timer = setTimeout(async () => {
     S.fig.busy = true;
     try {
-      const r = await api('figure/preview', {format: f, samples, dpi: 150});
+      const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: S.kind});
       S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used;
-      S.state.figure_format = r.format; S.state.figure_samples = samples;
+      K().figure_format = r.format; K().figure_samples = samples;
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
       status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
     } catch (e) { S.fig.error = e.message; status(e.message, true); }
@@ -639,7 +988,7 @@ function modal(title, body, foot, wide = false) {
 function closeModal() { $('#dialog').close(); }
 function openImport() {
   const file = el('input', {type: 'file', multiple: true, accept: '.csv,.txt,.tsv,.dat,.xlsx', id: 'importFile'});
-  modal('Import DMA temperature ramps', [el('p', {text: 'Choose one or more exports with the same layout (replicates). Suggested settings are guesses: check them before importing.'}), file], [btn('Cancel', closeModal, 'outline')], true);
+  modal(S.kind === 'tensile' ? 'Import tensile tests' : 'Import DMA temperature ramps', [el('p', {text: 'Choose one or more exports with the same layout (replicates). Suggested settings are guesses: check them before importing.'}), file], [btn('Cancel', closeModal, 'outline')], true);
   file.onchange = async () => {
     const files = [...file.files]; if (!files.length) return;
     const bufs = await Promise.all(files.map(f => f.arrayBuffer()));
@@ -649,9 +998,11 @@ function openImport() {
 }
 function splitLine(line, d) { const out = []; let cur = '', q = false; for (const ch of line) { if (ch === '"') q = !q; else if (ch === d && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; }
 function importForm(files, bufs, p) {
-  const isX = p.kind === 'xlsx', o = {...p.suggested, encoding: p.encoding, sheet: p.sheet};
-  const map = {}; for (const [k, v] of Object.entries(p.suggested_mapping)) map[k] = v;
-  const units = {temperature: map.temperature?.unit || '°C', modulus: map.storage?.unit || map.loss?.unit || 'MPa', time: map.time?.unit || 's'};
+  const isX = p.kind === 'xlsx', o = {...p.suggested, encoding: p.encoding, sheet: p.sheet}, tens = S.kind === 'tensile';
+  const map = {}; for (const [k, v] of Object.entries(tens ? p.suggested_tensile_mapping : p.suggested_mapping)) map[k] = v;
+  const units = tens ? {stress: map.stress?.unit || 'MPa', strain: map.strain?.unit || '%', force: map.force?.unit || 'N', displacement: map.displacement?.unit || 'mm', time: map.time?.unit || 's'}
+    : {temperature: map.temperature?.unit || '°C', modulus: map.storage?.unit || map.loss?.unit || 'MPa', time: map.time?.unit || 's'};
+  const geometry = {width_mm: null, thickness_mm: null, gauge_length_mm: null};
   const labelIn = el('input', {value: files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') : '(file names)', disabled: files.length > 1});
   const pre = el('pre', {class: 'import-pre'}), mapBox = el('div', {class: 'map-grid'});
   const headers = () => {
@@ -664,7 +1015,10 @@ function importForm(files, bufs, p) {
     lines.slice(0, 30).forEach((l, i) => pre.append(el('span', {class: i < o.skip_lines ? 'skip' : i < o.skip_lines + o.header_rows ? 'hdr' : '', text: `${String(i + 1).padStart(3)}  ${l}\n`}))); };
   const drawMap = () => {
     mapBox.replaceChildren(); const hs = headers();
-    for (const [role, name] of [['temperature', 'Temperature'], ['storage', 'E′ storage'], ['loss', 'E″ loss'], ['tan_delta', 'tan δ'], ['time', 'Time']]) {
+    const roles = tens ? [['stress', 'Stress'], ['strain', 'Strain'], ['force', 'Force'], ['displacement', 'Displacement'], ['time', 'Time']]
+      : [['temperature', 'Temperature'], ['storage', 'E′ storage'], ['loss', 'E″ loss'], ['tan_delta', 'tan δ'], ['time', 'Time']];
+    const unitChoices = {stress: ['Pa', 'kPa', 'MPa', 'GPa'], strain: ['%', 'mm/mm'], force: ['mN', 'N', 'kN'], displacement: ['µm', 'mm', 'm']};
+    for (const [role, name] of roles) {
       const s = el('select', {'aria-label': name + ' column', 'data-role': role}); s.append(el('option', {value: '', text: role === 'temperature' || role === 'storage' ? '— choose —' : '— none —'}));
       hs.forEach((h, i) => s.append(el('option', {value: i, text: `${i + 1}: ${h}`, selected: map[role]?.index === i})));
       s.onchange = () => { if (s.value === '') delete map[role]; else map[role] = {...(map[role] || {}), index: Number(s.value)}; };
@@ -672,6 +1026,7 @@ function importForm(files, bufs, p) {
       if (role === 'temperature') { u = el('select', {'aria-label': 'Temperature unit'}); ['°C', 'K'].forEach(x => u.append(el('option', {value: x, text: x, selected: units.temperature === x}))); u.onchange = () => units.temperature = u.value; }
       if (role === 'storage') { u = el('select', {'aria-label': 'Modulus unit'}); ['Pa', 'kPa', 'MPa', 'GPa'].forEach(x => u.append(el('option', {value: x, text: x, selected: units.modulus === x}))); u.onchange = () => units.modulus = u.value; }
       if (role === 'loss') u = el('span', {class: 'subtle', text: 'same as E′'});
+      if (unitChoices[role] && tens) { u = el('select', {'aria-label': name + ' unit'}); unitChoices[role].forEach(x => u.append(el('option', {value: x, text: x, selected: units[role] === x}))); u.onchange = () => units[role] = u.value; }
       if (role === 'time') { u = el('select', {'aria-label': 'Time unit'}); ['s', 'min', 'h'].forEach(x => u.append(el('option', {value: x, text: x, selected: units.time === x}))); u.onchange = () => units.time = u.value; }
       mapBox.append(el('span', {text: name}), s, u);
     }
@@ -687,47 +1042,63 @@ function importForm(files, bufs, p) {
   modal(`Import ${files.length === 1 ? files[0].name : files.length + ' files'}`, [
     el('p', {class: 'subtle', text: `Preview of ${files[0].name}: grey = skipped, green = header. ${files.length > 1 ? 'The same settings are applied to every file.' : ''}`}), pre, grid,
     el('h3', {text: 'Columns and units', style: 'margin:4px 0 0;font-size:13px'}), mapBox,
-    el('div', {class: 'fields2'}, [field('Sample label', labelIn), field('tan δ used for analysis', tanSrc)]), err],
+    tens ? el('p', {class: 'subtle', text: 'Map stress or force, and strain or displacement. Stress = F/(width × thickness) and strain = Δl/L0 need the dimensions below; with stress and strain columns they are only recorded.'}) : null,
+    tens ? el('div', {class: 'fields2'}, [['width_mm', 'Width (mm)'], ['thickness_mm', 'Thickness (mm)'], ['gauge_length_mm', 'Gauge length L0 (mm)']].map(([k, l]) => {
+      const i = el('input', {type: 'number', step: 'any', min: 0, placeholder: 'optional', 'aria-label': l}); i.onchange = () => { geometry[k] = i.value === '' ? null : Number(i.value); }; return field(l, i); })) : null,
+    el('div', {class: 'fields2'}, [field(tens ? 'Specimen label' : 'Sample label', labelIn), tens ? null : field('tan δ used for analysis', tanSrc)]), err],
   [btn('Cancel', closeModal, 'outline'), btn('Import', async () => {
     err.textContent = '';
     const mapping = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.index]));
     const options = isX ? {sheet: o.sheet, skip_lines: o.skip_lines, header_rows: o.header_rows} : {encoding: o.encoding, delimiter: o.delimiter, decimal: o.decimal, skip_lines: o.skip_lines, header_rows: o.header_rows};
     let last = null;
     for (let i = 0; i < files.length; i++) {
-      try { last = await api('import', {filename: files[i].name, data_base64: toB64(bufs[i]), label: files.length === 1 ? labelIn.value : files[i].name.replace(/\.[^.]+$/, ''), mapping, units, options, tan_delta_source: tanSrc.value}); }
+      const label = files.length === 1 ? labelIn.value : files[i].name.replace(/\.[^.]+$/, '');
+      try { last = await api(tens ? 'tensile/import' : 'import', tens ? {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, geometry}
+        : {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, tan_delta_source: tanSrc.value}); }
       catch (e) { err.textContent = `${files[i].name}: ${e.message}`; if (last) await refresh(last.state); return; }
     }
-    closeModal(); S.sel = last.sample_id; S.tab = 'dma'; S.mode = 'select'; await refresh(last.state);
+    closeModal();
+    if (tens) { S.tsel = last.sample_id; S.tab = 'tensile'; S.tmode = 'select'; S.tmethod = 'modulus'; await refresh(last.state);
+      status(`${files.length} file(s) imported · zoom into the initial region and drag the linear part for E; then pick the break point.`); return; }
+    S.sel = last.sample_id; S.tab = 'dma'; S.mode = 'select'; await refresh(last.state);
     status(`${files.length} file(s) imported · now drag a window across the tan δ peak (or click a ▲ candidate).`);
   }, 'primary', {id: 'importConfirm'})], true);
 }
 function openGroups() {
-  const groups = JSON.parse(JSON.stringify(S.state.groups));
+  const C = K(), groups = JSON.parse(JSON.stringify(C.groups));
   const box = el('div', {class: 'item-list'});
   const draw = () => { box.replaceChildren(); groups.forEach((g, k) => {
     const name = el('input', {value: g.name, 'aria-label': 'Group name'}); name.onchange = () => g.name = name.value;
     const mem = el('div', {class: 'members'});
-    for (const s of S.state.samples) { const c = el('input', {type: 'checkbox', checked: g.members.includes(s.sample_id)}); c.onchange = () => { g.members = S.state.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? c.checked : g.members.includes(id)); }; mem.append(el('label', {}, [c, ' ' + s.label])); }
+    for (const s of C.samples) { const c = el('input', {type: 'checkbox', checked: g.members.includes(s.sample_id)}); c.onchange = () => { g.members = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? c.checked : g.members.includes(id)); }; mem.append(el('label', {}, [c, ' ' + s.label])); }
     box.append(el('div', {class: 'group-edit'}, [el('div', {class: 'item-head'}, [name, btn('✕', () => { groups.splice(k, 1); draw(); }, '', {'aria-label': 'Remove group'})]), mem]));
   }); };
   draw();
   modal('Replicate groups', [el('p', {text: 'Mean ± SD (n−1) is calculated only for samples you put in a group, and only while “Calculate mean ± SD” is on. Invalid results are skipped and listed.'}), box,
     btn('+ Add group', () => { groups.push({name: 'Group ' + (groups.length + 1), members: []}); draw(); }, 'outline')],
-  [btn('Cancel', closeModal, 'outline'), btn('Save groups', async () => { closeModal(); await guard(async () => refresh(await api('groups', {enabled: S.state.averaging || groups.length > 0, groups})), 'Groups saved · mean ± SD shown in Results.'); }, 'primary')]);
+  [btn('Cancel', closeModal, 'outline'), btn('Save groups', async () => { closeModal(); await guard(async () => refresh(await api(PFX() + 'groups', {enabled: C.averaging || groups.length > 0, groups})), 'Groups saved · mean ± SD shown in Results.'); }, 'primary')]);
 }
 
 // ------------------------------------------------------------------ top-level wiring
-for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => { S.tab = b.dataset.tab; if (S.tab === 'figure') { S.fig.preview = null; S.fig.error = null; } render(); };
+for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => {
+  S.tab = b.dataset.tab;
+  if (S.tab === 'dma' || S.tab === 'tensile') S.kind = S.tab;
+  if (S.tab === 'figure' || S.tab === 'dma' || S.tab === 'tensile') { S.fig.preview = null; S.fig.error = null; S.fig.checks = []; }
+  render();
+};
 $('#settingsBtn').onclick = () => { S.drawer = !S.drawer; render(); };
 $('#explorerToggle').onclick = () => { S.explorer = !S.explorer; if (window.innerWidth <= 780) $('#body').classList.toggle('mobile-open', S.explorer); render(); };
 $('#modalClose').onclick = closeModal;
 $('#saveBtn').onclick = () => guard(() => download('project'), n => `Project saved as ${n} (original files, settings and windows; results are recomputed on open).`);
-$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Unsaved changes in the current project will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; await guard(async () => refresh(await api('new', {})), 'Empty project.'); }, 'primary')]);
+$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Unsaved changes in the current project will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; await guard(async () => refresh(await api('new', {})), 'Empty project.'); }, 'primary')]);
 $('#openBtn').onclick = () => $('#openFile').click();
 $('#openFile').onchange = async () => {
   const f = $('#openFile').files[0]; $('#openFile').value = ''; if (!f) return;
-  await guard(async () => { const r = await api('project', JSON.parse(await f.text())); S.traces = {}; S.sel = null; S.fig.preview = null; await refresh(r.state);
+  await guard(async () => { const r = await api('project', JSON.parse(await f.text())); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; S.fig.preview = null; await refresh(r.state);
     const changed = r.report.filter(x => !x.data_identical); return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
 };
-window.addEventListener('keydown', e => { if (e.key === 'Escape' && (S.pending || S.onsetGlassy) && !$('#dialog').open) { S.pending = null; S.onsetGlassy = null; render(); status('Proposed window discarded.'); } });
-refresh().then(() => status(S.state.samples.length ? 'Ready.' : 'Import DMA files or load the synthetic demo to start.')).catch(e => status(e.message, true));
+window.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || $('#dialog').open) return;
+  if (S.pending || S.onsetGlassy || S.tpending || S.tbreak != null) { S.pending = null; S.onsetGlassy = null; S.tpending = null; S.tbreak = null; render(); status('Proposal discarded.'); }
+});
+refresh().then(() => status(S.state.samples.length || S.state.tensile.samples.length ? 'Ready.' : 'Import DMA or tensile files, or load the synthetic demo to start.')).catch(e => status(e.message, true));

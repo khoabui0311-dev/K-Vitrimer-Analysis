@@ -50,3 +50,47 @@ def to_csv(data, *, delimiter=",", decimal=".", header=True, preamble=()):
             cells.append(s)
         lines.append(delimiter.join(cells))
     return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------- tensile
+def tensile(*, e_mpa=50.0, yield_mpa=None, kink_strain=0.04, hardening_mpa=5.0, strain_break=1.5, step=0.002,
+            tail_rows=6, rate_mm_min=50.0, gauge_mm=20.0, noise=0.0, seed=0):
+    """Synthetic stress–strain to break (strain in mm/mm, stress in MPa).
+
+    yield_mpa None: piecewise linear, slope e_mpa up to kink_strain, then hardening_mpa (exact known answers).
+    yield_mpa set:  σ = σy·tanh(E·ε/σy) + H·ε (a smooth, realistic curve).
+    After the break row, `tail_rows` rows of falling stress follow (the specimen has broken).
+    """
+    n = int(round(strain_break / step))
+    e = np.round(np.arange(n + 1) * step, 12)
+    if yield_mpa is None:
+        s = np.where(e <= kink_strain, e_mpa * e, e_mpa * kink_strain + hardening_mpa * (e - kink_strain))
+    else:
+        s = yield_mpa * np.tanh(e_mpa * e / yield_mpa) + hardening_mpa * e
+    if noise:
+        rng = np.random.default_rng(seed)
+        s = s + noise * rng.standard_normal(len(s))
+        s[0] = 0.0
+    tail_e = e[-1] + step * np.arange(1, tail_rows + 1) * 0.2
+    tail_s = s[-1] * np.geomspace(0.25, 0.005, tail_rows)
+    strain = np.concatenate([e, tail_e])
+    stress = np.concatenate([s, tail_s])
+    time_s = strain * gauge_mm / rate_mm_min * 60.0
+    return {"time_s": time_s, "strain": strain, "stress_mpa": stress, "break_index": n}
+
+
+def tensile_to_csv(data, *, columns="stress_strain", width_mm=5.0, thickness_mm=0.5, gauge_mm=20.0,
+                   delimiter=",", decimal=".", preamble=()):
+    if columns == "stress_strain":
+        names = ["Time (s)", "Strain (%)", "Stress (MPa)"]
+        cols = [data["time_s"], data["strain"] * 100.0, data["stress_mpa"]]
+    else:
+        names = ["Time (s)", "Displacement (mm)", "Force (N)"]
+        cols = [data["time_s"], data["strain"] * gauge_mm, data["stress_mpa"] * width_mm * thickness_mm]
+    lines = list(preamble) + [delimiter.join(names)]
+    for i in range(len(cols[0])):
+        cells = [repr(float(c[i])) for c in cols]
+        if decimal == ",":
+            cells = [c.replace(".", ",") for c in cells]
+        lines.append(delimiter.join(cells))
+    return "\n".join(lines) + "\n"

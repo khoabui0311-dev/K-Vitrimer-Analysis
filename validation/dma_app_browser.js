@@ -15,7 +15,9 @@ const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'pyt
 function makeInput() {
   const code = `from vitrifit_dma import synthetic
 d = synthetic.ramp(step=1.0, tm=118, er=12, peaks=((128, 0.8, 10),), base=0.02, noise=0.002, seed=9)
-open(r'${path.join(OUT, 'film_X.txt')}', 'w', encoding='cp1252').write(synthetic.to_csv(d, delimiter=';', decimal=',', preamble=['Instrument;DMA (synthetic)', 'Sample;Film X', 'Mode;Tension', '']))`;
+open(r'${path.join(OUT, 'film_X.txt')}', 'w', encoding='cp1252').write(synthetic.to_csv(d, delimiter=';', decimal=',', preamble=['Instrument;DMA (synthetic)', 'Sample;Film X', 'Mode;Tension', '']))
+t = synthetic.tensile(e_mpa=50, kink_strain=0.04, hardening_mpa=5, strain_break=1.5)
+open(r'${path.join(OUT, 'film_X_tensile.txt')}', 'w', encoding='cp1252').write(synthetic.tensile_to_csv(t, columns='force_displacement', delimiter=';', decimal=',', preamble=['Instrument;UTM (synthetic)', 'Specimen;Film X', '']))`;
   require('child_process').execFileSync(PY, ['-c', code], {cwd: ROOT});
 }
 
@@ -90,11 +92,49 @@ open(r'${path.join(OUT, 'film_X.txt')}', 'w', encoding='cp1252').write(synthetic
     const fsz = p.locator('label:has-text("Font size") input'); await fsz.fill('4'); await fsz.blur(); await p.waitForTimeout(2500);
     check('4 pt text fails preflight (warning only)', await p.$$eval('.checks .chip.FAIL', x => x.length) >= 1);
     await fsz.fill('8'); await fsz.blur(); await p.waitForTimeout(1500);
+    // 5b. Tensile: force/displacement file with geometry, E window, break point, figures
+    await p.click('[data-tab=tensile]'); await p.waitForTimeout(400);
+    check('tensile tab empty state', await p.isVisible('text=No tensile tests yet'));
+    await p.click('text=Import files…'); await p.setInputFiles('#importFile', path.join(OUT, 'film_X_tensile.txt')); await p.waitForTimeout(800);
+    check('tensile mapping suggested', await p.inputValue('select[data-role=force]') === '2' && await p.inputValue('select[data-role=displacement]') === '1');
+    await p.fill('input[aria-label="Width (mm)"]', '5'); await p.fill('input[aria-label="Thickness (mm)"]', '0.5'); await p.fill('input[aria-label="Gauge length L0 (mm)"]', '20');
+    await p.locator('input[aria-label="Gauge length L0 (mm)"]').blur();
+    await shot('10_tensile_import');
+    await p.click('#importConfirm'); await p.waitForTimeout(900);
+    check('tensile import ok', (await status()).includes('imported'), await status());
+    await p.click('text=Initial region'); await p.waitForTimeout(300);
+    const tpix = async pts => p.evaluate(async q => { const {dataToImagePoint} = await import('/vendor/kpa_plot_geometry.mjs'); const m = document.querySelector('#tchart')._model; return q.map(([x, y]) => dataToImagePoint({x, y: y ?? m.Y.min + (m.Y.max - m.Y.min) * 0.5}, m.box, m.X, m.Y)); }, pts);
+    const tb = await (await p.$('#tchart')).boundingBox();
+    let q = await tpix([[0.005], [0.03]]);
+    await p.mouse.move(tb.x + q[0].x, tb.y + q[0].y); await p.mouse.down(); await p.mouse.move(tb.x + q[1].x, tb.y + q[1].y, {steps: 6}); await p.mouse.up(); await p.waitForTimeout(250);
+    await p.click('#tConfirmBtn'); await p.waitForTimeout(700);
+    const trows = () => p.$$eval('.ref-table tbody tr', r => r.map(x => x.innerText.replace(/\s+/g, ' ').trim()));
+    check('E = 50 MPa from the dragged window', (await trows()).includes('E (MPa) 50'), JSON.stringify(await trows()));
+    await p.click('button:has-text("Reset view")'); await p.selectOption('#tMethodSelect', 'break'); await p.waitForTimeout(200);
+    q = await tpix([[1.5, 9.3]]);
+    await p.mouse.click(tb.x + q[0].x, tb.y + q[0].y); await p.waitForTimeout(300);
+    await shot('11_tensile_break_proposed');
+    await p.click('#tConfirmBtn'); await p.waitForTimeout(700);
+    const tr2 = await trows();
+    check('break at εb = 150 %, σmax 9.3 MPa, toughness 8.289 MJ/m³', tr2.includes('εb (%) 150') && tr2.includes('σmax (MPa) 9.3') && tr2.includes('Toughness (MJ/m³) 8.289'), JSON.stringify(tr2));
+    await shot('12_tensile_results');
+    await p.click('[data-tab=figure]'); await p.waitForTimeout(2500); await shot('13_tensile_figure_T1');
+    for (const k of ['SVG', 'PNG']) {
+      const [d] = await Promise.all([p.waitForEvent('download'), p.click(`.export-row button:has-text("${k}")`)]);
+      const f = path.join(OUT, d.suggestedFilename()); await d.saveAs(f);
+      check('tensile export ' + k, d.suggestedFilename().startsWith('tensile_T1') && fs.statSync(f).size > 500, d.suggestedFilename());
+    }
+    const tensileRows = tr2;
+    const [d2] = await Promise.all([p.waitForEvent('download'), p.click('#saveBtn')]);
+    await d2.saveAs(proj);
     // 6. New project, reopen saved project -> identical results
     await p.click('#newBtn'); await p.click('#modalFoot button:has-text("New project")'); await p.waitForTimeout(500);
     await p.setInputFiles('#openFile', proj); await p.waitForTimeout(1500);
     await p.click('[data-tab=dma]'); await p.waitForTimeout(500);
     check('reopened project recomputes the same results', JSON.stringify(await rows()) === JSON.stringify(r), JSON.stringify(await rows()));
+    await p.click('[data-tab=tensile]'); await p.waitForTimeout(500);
+    check('reopened project keeps tensile results', JSON.stringify(await trows()) === JSON.stringify(tensileRows), JSON.stringify(await trows()));
+    await p.click('[data-tab=dma]'); await p.waitForTimeout(300);
     // 7. Demo: replicate averaging is opt-in
     await p.click('#newBtn'); await p.click('#modalFoot button:has-text("New project")'); await p.waitForTimeout(400);
     await p.click('text=Load synthetic demo'); await p.waitForTimeout(800);
@@ -106,6 +146,12 @@ open(r'${path.join(OUT, 'film_X.txt')}', 'w', encoding='cp1252').write(synthetic
     await p.click('[data-tab=figure]'); await p.waitForTimeout(800);
     await p.selectOption('.figure-panel select >> nth=0', 'F4'); await p.waitForTimeout(2500); await shot('07_figure_F4');
     await p.click('[data-tab=data]'); await p.waitForTimeout(300); await shot('08_workbook');
+    await p.click('[data-tab=tensile]'); await p.waitForTimeout(500);
+    await p.click('label.visibility:has-text("Calculate mean") input'); await p.waitForTimeout(600);
+    check('tensile Film A mean ± SD', (await trows())[0].includes('(n=3)'), (await trows())[0]);
+    await shot('14_tensile_demo_groups');
+    await p.click('[data-tab=figure]'); await p.waitForTimeout(800);
+    await p.selectOption('.figure-panel select >> nth=0', 'T2'); await p.waitForTimeout(2500); await shot('15_tensile_figure_T2');
     await p.click('[data-tab=dma]');
     for (const [w, h] of [[1920, 1080], [685, 499]]) {
       await p.setViewportSize({width: w, height: h}); await p.waitForTimeout(600); await shot(`09_dma_${w}x${h}`);

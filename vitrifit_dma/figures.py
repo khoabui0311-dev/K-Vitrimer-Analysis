@@ -9,6 +9,8 @@ Templates
     F2  several samples: E′ (top, log) and tan δ (bottom), shared temperature axis
     F3  one sample: E′ and E″ (log, left) and tan δ (right)
     F4  summary: Tα and ν per sample, optional mean ± SD of user-chosen groups
+    T1  tensile: stress–strain curves of the chosen specimens (up to the selected break)
+    T2  tensile summary: E, σmax, εb and toughness per specimen, optional mean ± SD of groups
 """
 from __future__ import annotations
 
@@ -33,6 +35,8 @@ from .vendor.kpa_pub_figure import create_mosaic, publication_style, save_exact 
 
 TEMPLATES = {"F1": "E′ + tan δ (one sample)", "F2": "E′ / tan δ panels (compare samples)",
              "F3": "E′, E″ + tan δ (one sample)", "F4": "Summary: Tα and ν per sample"}
+TENSILE_TEMPLATES = {"T1": "Stress–strain curves", "T2": "Summary: E, σmax, εb, toughness"}
+STRAIN_UNITS = {"%": 100.0, "mm/mm": 1.0}
 WIDTH_PRESETS = {"single": 82.55, "double": 177.8}  # ACS: 3.25 in and 7 in
 EXPORT_FORMATS = ("svg", "pdf", "tiff", "png")
 # Okabe–Ito palette: distinguishable with common colour-vision deficiencies.
@@ -75,7 +79,14 @@ DEFAULT_FORMAT = {
     "dpi": 600,
     "journal": "macromolecules",
     "caption_lines": 4,
+    "strain_unit": "%",
+    "annotate_break": True,
+    "truncate_at_break": True,
+    "show_modulus_fit": False,
 }
+DEFAULT_TENSILE_FORMAT = {**DEFAULT_FORMAT, "template": "T1", "height_mm": 62.0, "x_label": "Strain ({unit})",
+                          "y_label": "Stress ({unit})", "y_scale": "linear", "legend_loc": "best",
+                          "minor_ticks": True}
 
 
 class FigureError(ValueError):
@@ -90,16 +101,23 @@ def _num(v, name, *, positive=True, allow_none=False):
     return float(v)
 
 
-def validate_format(fmt):
-    """Merge with defaults and validate; unknown keys are refused (no silent ignore)."""
+def template_kind(template):
+    return "tensile" if str(template or "").startswith("T") else "dma"
+
+
+def validate_format(fmt, kind=None):
+    """Merge with the defaults of the figure kind and validate; unknown keys are refused (no silent ignore)."""
     fmt = fmt or {}
     unknown = set(fmt) - set(DEFAULT_FORMAT)
     if unknown:
         raise FigureError("Unknown format settings: " + ", ".join(sorted(unknown)))
-    f = copy.deepcopy(DEFAULT_FORMAT)
+    kind = kind or template_kind(fmt.get("template"))
+    f = copy.deepcopy(DEFAULT_TENSILE_FORMAT if kind == "tensile" else DEFAULT_FORMAT)
     f.update(copy.deepcopy(fmt))
-    if f["template"] not in TEMPLATES:
-        raise FigureError("Unknown template")
+    if f["template"] not in (TENSILE_TEMPLATES if kind == "tensile" else TEMPLATES):
+        raise FigureError("Unknown template for this figure kind")
+    if f["strain_unit"] not in STRAIN_UNITS:
+        raise FigureError("Strain unit must be % or mm/mm")
     for k in ("width_mm", "height_mm", "font_pt", "line_width_pt", "axis_line_width_pt", "dpi"):
         f[k] = _num(f[k], k)
     for k in ("marker_size_pt", "tick_length_pt"):
@@ -330,13 +348,148 @@ def _f4(axes, f, samples, groups):
     _panel_label(axes["b"], f, 1)
 
 
+# --------------------------------------------------------------------------- tensile templates
+
+def _tensile_rows(sample, f):
+    """Row range drawn for a specimen: up to the selected break when truncate_at_break is on."""
+    tr, recipe = sample["trace"], (sample.get("analysis") or {}).get("recipe") or {}
+    end = len(tr["row_ids"])
+    if f["truncate_at_break"] and recipe.get("break_row_id") in tr["row_ids"]:
+        end = tr["row_ids"].index(recipe["break_row_id"]) + 1
+    return 0, end
+
+
+def _t_item(sample, quantity):
+    for it in (sample.get("analysis") or {}).get("items", []):
+        if it["quantity"] == quantity and it["valid"]:
+            return it
+    return None
+
+
+def _t1(ax, f, samples):
+    xs, ss = STRAIN_UNITS[f["strain_unit"]], MODULUS_SCALES[f["modulus_unit"]]
+    marker = "o" if f["marker_size_pt"] > 0 else None
+    for i, s in enumerate(samples):
+        tr, c = s["trace"], _color(f, s, i)
+        a, b = _tensile_rows(s, f)
+        x = np.asarray(tr["strain"][a:b]) * xs
+        y = np.asarray(tr["stress_pa"][a:b]) / ss
+        ax.plot(x, y, color=c, label=s["label"], marker=marker, markevery=max(1, len(x) // 25))
+        brk = _t_item(s, "strain_at_break")
+        if f["annotate_break"] and brk:
+            ax.plot([brk["value"] * xs], [_t_item(s, "stress_at_break")["value"] / ss], marker="x", ls="none",
+                    color=c, markersize=f["font_pt"] * 0.8, markeredgewidth=f["line_width_pt"])
+        mod = _t_item(s, "young_modulus")
+        if f["show_modulus_fit"] and mod:
+            w = mod["window"]
+            ex = np.array([w["strain_low"], w["strain_high"]])
+            ax.plot(ex * xs, (mod["value"] * ex + mod["intercept_pa"]) / ss, color="0.2", ls="--",
+                    lw=f["line_width_pt"] * 0.8)
+    ax.set_xlabel(f["x_label"].format(unit=f["strain_unit"]))
+    ax.set_ylabel(f["y_label"].format(unit=f["modulus_unit"]))
+    _axis_common(ax, f)
+    ax.set_xlim(left=0) if not f["x_limits"] else None
+    if f["y_limits"]:
+        ax.set_ylim(*f["y_limits"])
+    else:
+        ax.set_ylim(0, ax.get_ylim()[1] * 1.04)
+    _legend(ax, f)
+
+
+T2_PANELS = (("young_modulus", "E ({m})"), ("tensile_strength", "σmax ({m})"), ("strain_at_break", "εb ({s})"),
+             ("toughness", "Toughness (MJ m⁻³)"))
+
+
+def _t2_scale(quantity, f):
+    if quantity == "strain_at_break":
+        return STRAIN_UNITS[f["strain_unit"]]
+    if quantity == "toughness":
+        return 1e-6
+    return 1.0 / MODULUS_SCALES[f["modulus_unit"]]
+
+
+def tensile_summary_table(samples, groups=None):
+    from .engine import replicate_summary
+    rows = [{"sample_id": s["sample_id"], "label": s["label"], **{q: _t_item(s, q) for q, _ in T2_PANELS}}
+            for s in samples]
+    out = []
+    for g in groups or []:
+        members = [r for r in rows if r["sample_id"] in g["members"]]
+        out.append({"name": g["name"], "members": g["members"],
+                    **{q: replicate_summary([(r["sample_id"], r[q]) for r in members]) for q, _ in T2_PANELS}})
+    return rows, out
+
+
+def _t2(axes, f, samples, groups):
+    use_groups = bool(groups) and f["summary_show_groups"]
+    rows, gsum = tensile_summary_table(samples, groups if use_groups else None)
+    grouped = {m for g in gsum for m in g["members"]}
+    cats = [("group", g) for g in gsum] + [("sample", r) for r in rows if r["sample_id"] not in grouped]
+    for k, (q, ylabel) in enumerate(T2_PANELS):
+        ax, sc = axes["abcd"[k]], _t2_scale(q, f)
+        names = []
+        for i, (kind, c) in enumerate(cats):
+            if kind == "group":
+                col = PALETTE[i % len(PALETTE)]
+                members = [r for r in rows if r["sample_id"] in c["members"] and r[q]]
+                ax.scatter([i] * len(members), [r[q]["value"] * sc for r in members], s=f["font_pt"] * 2, color=col,
+                           zorder=3, linewidths=0)
+                if c[q]["valid"]:
+                    ax.errorbar(i + 0.2, c[q]["mean"] * sc, yerr=(c[q]["sd"] or 0) * sc, fmt="_", color="0.15",
+                                capsize=2.5, lw=f["line_width_pt"], markersize=f["font_pt"])
+                names.append(c["name"])
+            else:
+                if c[q]:
+                    ax.scatter(i, c[q]["value"] * sc, s=f["font_pt"] * 3, zorder=3, linewidths=0,
+                               color=_color(f, {"sample_id": c["sample_id"]}, i))
+                names.append(c["label"])
+        ax.set_xticks(range(len(names)), names)
+        ax.set_xlim(-0.6, len(names) - 0.4)
+        ax.set_ylabel(ylabel.format(m=f["modulus_unit"], s=f["strain_unit"]))
+        ax.set_ylim(0, ax.get_ylim()[1] * 1.06)  # keep top markers inside the frame
+        if f["minor_ticks"]:
+            ax.yaxis.set_minor_locator(AutoMinorLocator())
+        ax.tick_params(axis="x", which="both", length=0)
+        if sum(len(n) for n in names) * f["font_pt"] * 0.55 * 0.3528 > f["width_mm"] / 2 * 0.8:
+            for lab in ax.get_xticklabels():
+                lab.set_rotation(35)
+                lab.set_ha("right")
+                lab.set_rotation_mode("anchor")
+        if k < 2:
+            ax.tick_params(labelbottom=False)
+        _panel_label(ax, f, k)
+
+
+def _tensile_csv(samples, f):
+    xs, ss = STRAIN_UNITS[f["strain_unit"]], MODULUS_SCALES[f["modulus_unit"]]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    if f["template"] == "T2":
+        w.writerow(["specimen_id", "label", "quantity", "value", "unit"])
+        for s in samples:
+            for q, lab in T2_PANELS:
+                it = _t_item(s, q)
+                w.writerow([s["sample_id"], s["label"], q, "" if not it else repr(it["value"] * _t2_scale(q, f)),
+                            lab.format(m=f["modulus_unit"], s=f["strain_unit"]).split("(")[-1].rstrip(")")])
+        return buf.getvalue()
+    w.writerow(["specimen_id", "label", "source_row_id", f"strain_{f['strain_unit']}", f"stress_{f['modulus_unit']}"])
+    for s in samples:
+        tr = s["trace"]
+        a, b = _tensile_rows(s, f)
+        for i in range(a, b):
+            w.writerow([s["sample_id"], s["label"], tr["row_ids"][i], repr(tr["strain"][i] * xs),
+                        repr(tr["stress_pa"][i] / ss)])
+    return buf.getvalue()
+
+
 def render(samples, fmt=None, *, groups=None):
     """Return a Matplotlib Figure at the exact physical size. samples: [{sample_id, label, trace, analysis}]."""
     f = validate_format(fmt)
     if not samples:
         raise FigureError("Select at least one sample")
     t = f["template"]
-    layout = {"F1": [["a"]], "F3": [["a"]], "F2": [["a"], ["b"]], "F4": [["a", "b"]]}[t]
+    layout = {"F1": [["a"]], "F3": [["a"]], "F2": [["a"], ["b"]], "F4": [["a", "b"]], "T1": [["a"]],
+              "T2": [["a", "b"], ["c", "d"]]}[t]
     with publication_style(f["font_pt"]), rc_context(_style(f)):
         fig, axes = create_mosaic(layout, f["width_mm"], f["height_mm"],
                                   sharex=(t == "F2"))
@@ -344,6 +497,10 @@ def render(samples, fmt=None, *, groups=None):
             _dual(axes["a"], f, samples[0], _color(f, samples[0], 0), with_loss=(t == "F3"))
         elif t == "F2":
             _f2(axes, f, samples)
+        elif t == "T1":
+            _t1(axes["a"], f, samples)
+        elif t == "T2":
+            _t2(axes, f, samples, groups)
         else:
             _f4(axes, f, samples, groups)
         fig.get_layout_engine().set(w_pad=1 / 72, h_pad=1 / 72, wspace=0.02, hspace=0.02)
@@ -353,6 +510,8 @@ def render(samples, fmt=None, *, groups=None):
 def plotted_data_csv(samples, fmt=None):
     """The exact numbers drawn (analysed segment, display units) for the figure's source-data file."""
     f = validate_format(fmt)
+    if template_kind(f["template"]) == "tensile":
+        return _tensile_csv(samples, f)
     scale = MODULUS_SCALES[f["modulus_unit"]]
     buf = io.StringIO()
     w = csv.writer(buf)

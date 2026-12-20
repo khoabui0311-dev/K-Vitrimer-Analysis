@@ -16,6 +16,7 @@ import re
 from datetime import datetime, timezone
 
 from . import __version__, dataio, engine, figures, synthetic
+from .tensile_workspace import TensileSet
 
 PROJECT_SCHEMA = "vitrifit-dma-project-1"
 FORMAT_SCHEMA = "vitrifit-dma-format-1"
@@ -40,6 +41,7 @@ class Workspace:
         self.figure_format = copy.deepcopy(figures.DEFAULT_FORMAT)
         self.figure_samples = None  # None = all included samples
         self.synthetic = False
+        self.tensile = TensileSet()
 
     # ------------------------------------------------------------- samples
     def _unique_id(self, wanted):
@@ -178,7 +180,8 @@ class Workspace:
                 "samples": [{k: v for k, v in self.samples[sid]["analysis"].items() if k != "segments"}
                             | {"source": self.samples[sid]["trace"]["source"]} for sid in self.order],
                 "groups": self.group_summaries() if self.averaging else [],
-                "definitions": engine.DEFINITIONS}
+                "definitions": engine.DEFINITIONS,
+                "tensile": self.tensile.analysis_json() if self.tensile.order else None}
 
     # ------------------------------------------------------------- figures
     def figure_inputs(self, sample_ids=None):
@@ -200,8 +203,9 @@ class Workspace:
         self.figure_format = f
         return f
 
-    def format_file(self):
-        return {"schema": FORMAT_SCHEMA, "app_version": __version__, "format": self.figure_format}
+    def format_file(self, kind="dma"):
+        fmt = self.tensile.figure_format if kind == "tensile" else self.figure_format
+        return {"schema": FORMAT_SCHEMA, "app_version": __version__, "format": fmt}
 
     @staticmethod
     def read_format_file(obj):
@@ -226,6 +230,7 @@ class Workspace:
                         for sid, s in ((sid, self.samples[sid]) for sid in self.order)],
             "groups": self.groups, "averaging": self.averaging,
             "figure": {"format": self.figure_format, "samples": self.figure_samples},
+            "tensile": self.tensile.to_project(),
         }
 
     def load_project(self, obj):
@@ -251,12 +256,14 @@ class Workspace:
         fig = obj.get("figure") or {}
         new.figure_format = figures.validate_format(fig.get("format"))
         new.figure_samples = [x for x in (fig.get("samples") or []) if x in new.samples] or None
+        new.tensile, tensile_report = TensileSet.from_project(obj.get("tensile"))
+        report.extend(tensile_report)
         self.__dict__.update(new.__dict__)
         return report
 
     # ------------------------------------------------------------- demo
     def load_demo(self):
-        """Three synthetic replicate films and one two-peak film (generated, not measured)."""
+        """DMA: three replicate films and one two-peak film; tensile: matching specimens (generated, not measured)."""
         self.reset()
         self.name = "Synthetic DMA demo"
         self.synthetic = True
@@ -286,6 +293,7 @@ class Workspace:
             self.set_recipe(s["sample_id"], recipe)
         self.set_groups(False, [{"name": "Film A", "members": ["Film A-1", "Film A-2", "Film A-3"]}])
         self.figure_format = figures.validate_format({"template": "F2", "height_mm": 95})
+        self.tensile.load_demo()
 
     # ------------------------------------------------------------- views
     def state(self):
@@ -306,7 +314,8 @@ class Workspace:
                 "group_summaries": self.group_summaries(), "figure_format": self.figure_format,
                 "figure_samples": self.figure_samples, "templates": figures.TEMPLATES,
                 "width_presets": figures.WIDTH_PRESETS, "definitions": engine.DEFINITIONS,
-                "palette": figures.PALETTE}
+                "palette": figures.PALETTE, "tensile": self.tensile.state(),
+                "tensile_templates": figures.TENSILE_TEMPLATES}
 
     def trace_view(self, sid):
         s = self.get(sid)

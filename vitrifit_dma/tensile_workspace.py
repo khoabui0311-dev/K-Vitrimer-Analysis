@@ -1,0 +1,264 @@
+"""Tensile samples of a project: import, recipes, groups, results, figure inputs and project storage.
+
+Kept apart from the DMA samples: a project can hold both, each with its own groups,
+averaging switch and figure format.
+"""
+from __future__ import annotations
+
+import base64
+import copy
+import csv
+import hashlib
+import io
+import re
+
+from . import dataio, engine, figures, synthetic, tensile
+
+MAX_SAMPLES = 60
+_ID = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
+
+
+class TensileError(ValueError):
+    pass
+
+
+class TensileSet:
+    def __init__(self):
+        self.samples = {}
+        self.order = []
+        self.groups = []
+        self.averaging = False
+        self.figure_format = figures.validate_format(None, kind="tensile")
+        self.figure_samples = None
+
+    # ------------------------------------------------------------- samples
+    def _unique_id(self, wanted):
+        base = (wanted or "Specimen").strip()[:48] or "Specimen"
+        if not _ID.match(base):
+            base = re.sub(r"[^A-Za-z0-9_.\- ]", "_", base) or "Specimen"
+        sid, k = base, 2
+        while sid in self.samples:
+            sid, k = f"{base} ({k})", k + 1
+        return sid
+
+    def add_sample(self, raw, *, filename, label, mapping, units, options, geometry, recipe=None, sample_id=None,
+                   visible=True, included=True, synthetic_data=False):
+        if len(self.samples) >= MAX_SAMPLES:
+            raise TensileError(f"At most {MAX_SAMPLES} tensile specimens per project")
+        sid = sample_id if sample_id and sample_id not in self.samples else self._unique_id(label or filename)
+        trace = dataio.import_tensile(raw, filename=filename, sample_id=sid, label=label or sid, mapping=mapping,
+                                      units=units, options=options, geometry=geometry)
+        s = {"sample_id": sid, "label": trace["label"], "raw": raw, "filename": filename,
+             "import": {"mapping": dict(mapping), "units": dict(units), "options": dict(options),
+                        "geometry": dict(geometry or {})},
+             "trace": trace, "recipe": tensile.default_recipe(), "analysis": None,
+             "visible": bool(visible), "included": bool(included), "synthetic": bool(synthetic_data)}
+        self.samples[sid] = s
+        self.order.append(sid)
+        try:
+            self.set_recipe(sid, recipe or tensile.default_recipe())
+        except TensileError:
+            self.remove(sid)
+            raise
+        return s
+
+    def get(self, sid):
+        if sid not in self.samples:
+            raise TensileError(f"Unknown tensile specimen {sid!r}")
+        return self.samples[sid]
+
+    def remove(self, sid):
+        self.get(sid)
+        del self.samples[sid]
+        self.order.remove(sid)
+        for g in self.groups:
+            g["members"] = [m for m in g["members"] if m != sid]
+        if self.figure_samples:
+            self.figure_samples = [x for x in self.figure_samples if x != sid] or None
+
+    def update_meta(self, sid, *, label=None, visible=None, included=None):
+        s = self.get(sid)
+        if label is not None:
+            label = str(label).strip()[:80]
+            if not label:
+                raise TensileError("Label cannot be empty")
+            s["label"] = s["trace"]["label"] = s["analysis"]["label"] = label
+        if visible is not None:
+            s["visible"] = bool(visible)
+        if included is not None:
+            s["included"] = bool(included)
+
+    def set_geometry(self, sid, geometry):
+        """Re-import from the stored bytes with new specimen dimensions; the recipe is kept."""
+        s = self.get(sid)
+        imp = s["import"]
+        try:
+            trace = dataio.import_tensile(s["raw"], filename=s["filename"], sample_id=sid, label=s["label"],
+                                          mapping=imp["mapping"], units=imp["units"], options=imp["options"],
+                                          geometry=geometry)
+            analysis = tensile.analyze(trace, s["recipe"])
+        except engine.DMAError as exc:
+            raise TensileError(str(exc)) from exc
+        s["trace"], s["analysis"], imp["geometry"] = trace, analysis, dict(geometry or {})
+
+    def set_recipe(self, sid, recipe):
+        s = self.get(sid)
+        try:
+            analysis = tensile.analyze(s["trace"], copy.deepcopy(recipe))
+        except engine.DMAError as exc:
+            raise TensileError(str(exc)) from exc
+        s["recipe"], s["analysis"] = analysis["recipe"], analysis
+        return analysis
+
+    # ------------------------------------------------------------- groups / results
+    def set_groups(self, enabled, groups):
+        clean = []
+        for g in groups or []:
+            name = str(g.get("name", "")).strip()[:60]
+            members = [m for m in g.get("members", []) if m in self.samples]
+            if not name:
+                raise TensileError("Each group needs a name")
+            if len(set(members)) != len(members):
+                raise TensileError("A specimen appears twice in a group")
+            clean.append({"name": name, "members": members})
+        self.averaging = bool(enabled)
+        self.groups = clean
+
+    def results_rows(self):
+        return [r for sid in self.order for r in tensile.summary_rows(self.samples[sid]["analysis"])]
+
+    def group_summaries(self):
+        if not self.averaging:
+            return []
+        out = []
+        for g in self.groups:
+            per = {}
+            for sid in g["members"]:
+                for r in tensile.summary_rows(self.samples[sid]["analysis"]):
+                    per.setdefault((r["label"], r["unit"], r["quantity"]), []).append((sid, r))
+            for (label, unit, quantity), vals in per.items():
+                summ = engine.replicate_summary(vals)
+                out.append({"group": g["name"], "label": label, "unit": unit, "quantity": quantity,
+                            **{k: summ.get(k) for k in ("valid", "reason", "mean", "sd", "n", "samples", "skipped",
+                                                        "definition_id")}})
+        return out
+
+    def results_csv(self):
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["specimen_id", "label", "quantity", "value", "unit", "valid", "reason", "definition_id"])
+        for r in self.results_rows():
+            w.writerow([r["sample_id"], r["label"], r["quantity"], "" if r["value"] is None else repr(r["value"]),
+                        r["unit"], r["valid"], r["reason"] or "", r["definition_id"]])
+        groups = self.group_summaries()
+        if groups:
+            w.writerow([])
+            w.writerow(["group", "label", "mean", "sd", "n", "unit", "specimens", "skipped", "definition_id"])
+            for g in groups:
+                w.writerow([g["group"], g["label"], "" if g["mean"] is None else repr(g["mean"]),
+                            "" if g["sd"] is None else repr(g["sd"]), g["n"], g["unit"],
+                            " | ".join(g["samples"] or []), " | ".join(g["skipped"] or []), g["definition_id"]])
+        return buf.getvalue()
+
+    def analysis_json(self):
+        return {"engine_version": tensile.TENSILE_ENGINE_VERSION,
+                "specimens": [self.samples[sid]["analysis"] | {"source": self.samples[sid]["trace"]["source"],
+                                                               "geometry": self.samples[sid]["trace"]["geometry"]}
+                              for sid in self.order],
+                "groups": self.group_summaries(), "definitions": tensile.DEFINITIONS}
+
+    # ------------------------------------------------------------- figures
+    def figure_inputs(self):
+        ids = self.figure_samples or [s for s in self.order if self.samples[s]["included"]]
+        out = [{"sample_id": sid, "label": self.get(sid)["label"], "trace": self.get(sid)["trace"],
+                "analysis": self.get(sid)["analysis"]} for sid in ids]
+        return out, (self.groups if self.averaging else None)
+
+    def set_figure_format(self, fmt, sample_ids=None):
+        f = figures.validate_format(fmt, kind="tensile")
+        if sample_ids is not None:
+            for sid in sample_ids:
+                self.get(sid)
+            self.figure_samples = list(sample_ids)
+        self.figure_format = f
+        return f
+
+    # ------------------------------------------------------------- project
+    def to_project(self):
+        return {"samples": [{"sample_id": sid, "label": s["label"], "visible": s["visible"], "included": s["included"],
+                             "file": {"name": s["filename"], "sha256": hashlib.sha256(s["raw"]).hexdigest(),
+                                      "data_base64": base64.b64encode(s["raw"]).decode("ascii")},
+                             "import": s["import"], "recipe": s["recipe"], "data_sha256": s["trace"]["data_sha256"],
+                             "synthetic": s["synthetic"]}
+                            for sid, s in ((sid, self.samples[sid]) for sid in self.order)],
+                "groups": self.groups, "averaging": self.averaging,
+                "figure": {"format": self.figure_format, "samples": self.figure_samples}}
+
+    @classmethod
+    def from_project(cls, obj):
+        new, report = cls(), []
+        for item in (obj or {}).get("samples", []):
+            raw = base64.b64decode(item["file"]["data_base64"])
+            if hashlib.sha256(raw).hexdigest() != item["file"]["sha256"]:
+                raise TensileError(f"Stored file for {item['sample_id']} fails its SHA-256 check")
+            imp = item["import"]
+            s = new.add_sample(raw, filename=item["file"]["name"], label=item["label"], mapping=imp["mapping"],
+                               units=imp["units"], options=imp["options"], geometry=imp.get("geometry"),
+                               recipe=item["recipe"], sample_id=item["sample_id"], visible=item.get("visible", True),
+                               included=item.get("included", True), synthetic_data=item.get("synthetic", False))
+            report.append({"sample_id": s["sample_id"], "kind": "tensile",
+                           "data_identical": s["trace"]["data_sha256"] == item.get("data_sha256")})
+        new.set_groups((obj or {}).get("averaging", False), (obj or {}).get("groups", []))
+        fig = (obj or {}).get("figure") or {}
+        new.figure_format = figures.validate_format(fig.get("format"), kind="tensile")
+        new.figure_samples = [x for x in (fig.get("samples") or []) if x in new.samples] or None
+        return new, report
+
+    # ------------------------------------------------------------- demo
+    def load_demo(self):
+        """Three replicate films (one exported as force/displacement) and one stiffer film. Generated, not measured."""
+        specs = [("Film A-1", dict(e_mpa=48, yield_mpa=4.0, hardening_mpa=3.0, strain_break=1.42), 1, "stress_strain"),
+                 ("Film A-2", dict(e_mpa=52, yield_mpa=4.2, hardening_mpa=3.1, strain_break=1.55), 2, "stress_strain"),
+                 ("Film A-3", dict(e_mpa=50, yield_mpa=4.1, hardening_mpa=2.9, strain_break=1.36), 3,
+                  "force_displacement"),
+                 ("Blend B", dict(e_mpa=180, yield_mpa=9.0, hardening_mpa=1.5, strain_break=0.62), 4, "stress_strain")]
+        geometry = {"width_mm": 5.0, "thickness_mm": 0.5, "gauge_length_mm": 20.0}
+        for label, kw, seed, cols in specs:
+            d = synthetic.tensile(**kw, noise=0.01, seed=seed)
+            text = synthetic.tensile_to_csv(d, columns=cols, preamble=[
+                "# Synthetic tensile test generated by VitriFit DMA (not measured)"])
+            raw = text.encode("utf-8")
+            p = dataio.preview(raw, f"{label}.csv")
+            sm = p["suggested_tensile_mapping"]
+            s = self.add_sample(raw, filename=f"{label} tensile.csv", label=label,
+                                mapping={k: v["index"] for k, v in sm.items()},
+                                units={k: v["unit"] for k, v in sm.items()},
+                                options={"encoding": p["encoding"], **{k: p["suggested"][k] for k in
+                                         ("delimiter", "decimal", "skip_lines", "header_rows")}},
+                                geometry=geometry, synthetic_data=True)
+            self.set_recipe(s["sample_id"], {"modulus": {"strain_low": 0.005, "strain_high": 0.02},
+                                             "break_row_id": s["trace"]["row_ids"][d["break_index"]]})
+        self.set_groups(False, [{"name": "Film A", "members": ["Film A-1", "Film A-2", "Film A-3"]}])
+
+    # ------------------------------------------------------------- views
+    def state(self):
+        out = []
+        for sid in self.order:
+            s = self.samples[sid]
+            an, tr = s["analysis"], s["trace"]
+            out.append({"sample_id": sid, "label": s["label"], "filename": s["filename"], "visible": s["visible"],
+                        "included": s["included"], "n_rows": len(tr["row_ids"]), "recipe": s["recipe"],
+                        "items": an["items"], "errors": an["errors"], "warnings": an["warnings"],
+                        "rows": tensile.summary_rows(an), "source": tr["source"], "geometry": tr["geometry"],
+                        "declared_units": tr["declared_units"], "stress_origin": tr["stress_origin"],
+                        "strain_origin": tr["strain_origin"], "data_sha256": tr["data_sha256"],
+                        "synthetic": s["synthetic"]})
+        return {"samples": out, "groups": self.groups, "averaging": self.averaging,
+                "group_summaries": self.group_summaries(), "figure_format": self.figure_format,
+                "figure_samples": self.figure_samples, "definitions": tensile.DEFINITIONS,
+                "engine_version": tensile.TENSILE_ENGINE_VERSION}
+
+    def trace_view(self, sid):
+        tr = self.get(sid)["trace"]
+        return {"sample_id": sid, "row_ids": tr["row_ids"], "stress_pa": tr["stress_pa"], "strain": tr["strain"],
+                "time_s": tr["time_s"]}

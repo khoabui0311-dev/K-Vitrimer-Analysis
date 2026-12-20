@@ -127,6 +127,11 @@ def make_handler(app: App):
             if method == "GET" and path == "format":
                 return self._download(dumps(ws.format_file()).encode("utf-8"), "application/json",
                                       "figure_format.vdmafmt")
+            if method == "GET" and path == "format/tensile":
+                return self._download(dumps(ws.format_file("tensile")).encode("utf-8"), "application/json",
+                                      "tensile_figure_format.vdmafmt")
+            if parts[0] == "tensile":
+                return self._tensile(method, parts[1:])
             if method != "POST" and method != "DELETE":
                 return self._error("Not found", HTTPStatus.NOT_FOUND)
             body = self._body() if method == "POST" else {}
@@ -165,28 +170,62 @@ def make_handler(app: App):
             if path == "groups":
                 ws.set_groups(body.get("enabled", False), body.get("groups", []))
                 return self._json(ws.state())
-            if path == "figure/preview":
-                ws.set_figure_format(body.get("format"), body.get("samples"))
-                samples, groups = ws.figure_inputs()
-                png, checks = figures.preview_png(samples, ws.figure_format, groups=groups,
-                                                  dpi=float(body.get("dpi", 160)))
-                return self._json({"png_base64": base64.b64encode(png).decode("ascii"), "checks": checks,
-                                   "format": ws.figure_format, "font_used": figures.font_used(ws.figure_format)})
-            if path == "figure/export":
-                ws.set_figure_format(body.get("format"), body.get("samples"))
-                samples, groups = ws.figure_inputs()
+            if path in ("figure/preview", "figure/export"):
+                target = ws.tensile if body.get("figure_kind") == "tensile" else ws
+                target.set_figure_format(body.get("format"), body.get("samples"))
+                samples, groups = target.figure_inputs()
+                fmt = target.figure_format
+                if path == "figure/preview":
+                    png, checks = figures.preview_png(samples, fmt, groups=groups, dpi=float(body.get("dpi", 160)))
+                    return self._json({"png_base64": base64.b64encode(png).decode("ascii"), "checks": checks,
+                                       "format": fmt, "font_used": figures.font_used(fmt)})
                 kind = body.get("kind", "png")
+                prefix = "tensile" if target is ws.tensile else "dma"
                 if kind == "csv":
-                    return self._download(figures.plotted_data_csv(samples, ws.figure_format).encode("utf-8-sig"),
-                                          "text/csv", "figure_data.csv")
-                data, mime, checks = figures.export(samples, ws.figure_format, kind, groups=groups)
+                    return self._download(figures.plotted_data_csv(samples, fmt).encode("utf-8-sig"),
+                                          "text/csv", f"{prefix}_figure_data.csv")
+                data, mime, checks = figures.export(samples, fmt, kind, groups=groups)
                 ext = "tif" if kind == "tiff" else kind
-                name = f"dma_{ws.figure_format['template']}_{ws.figure_format['width_mm']:.0f}mm.{ext}"
-                return self._download(data, mime, name)
+                return self._download(data, mime, f"{prefix}_{fmt['template']}_{fmt['width_mm']:.0f}mm.{ext}")
             if path == "format":
                 fmt = ws.read_format_file(body)
-                ws.set_figure_format(fmt)
+                (ws.tensile if figures.template_kind(fmt["template"]) == "tensile" else ws).set_figure_format(fmt)
                 return self._json(ws.state())
+            return self._error("Not found", HTTPStatus.NOT_FOUND)
+
+        def _tensile(self, method, parts):
+            ws, ts = app.ws, app.ws.tensile
+            if method == "GET" and parts[0] == "trace":
+                return self._json(ts.trace_view(parts[1]))
+            if method == "GET" and parts == ["results.csv"]:
+                return self._download(ts.results_csv().encode("utf-8-sig"), "text/csv", "tensile_results.csv")
+            if method == "DELETE" and parts[0] == "sample" and len(parts) == 2:
+                ts.remove(parts[1])
+                return self._json(ws.state())
+            if method != "POST":
+                return self._error("Not found", HTTPStatus.NOT_FOUND)
+            body = self._body()
+            if parts == ["import"]:
+                raw = base64.b64decode(body["data_base64"])
+                s = ts.add_sample(raw, filename=body.get("filename", "data"), label=body.get("label", ""),
+                                  mapping=body["mapping"], units=body["units"], options=body["options"],
+                                  geometry=body.get("geometry") or {})
+                return self._json({"sample_id": s["sample_id"], "state": ws.state()})
+            if parts == ["groups"]:
+                ts.set_groups(body.get("enabled", False), body.get("groups", []))
+                return self._json(ws.state())
+            if parts[0] == "sample" and len(parts) == 3:
+                sid, what = parts[1], parts[2]
+                if what == "meta":
+                    ts.update_meta(sid, label=body.get("label"), visible=body.get("visible"),
+                                   included=body.get("included"))
+                    return self._json(ws.state())
+                if what == "recipe":
+                    ts.set_recipe(sid, body["recipe"])
+                    return self._json({"state": ws.state(), "trace": ts.trace_view(sid)})
+                if what == "geometry":
+                    ts.set_geometry(sid, body.get("geometry") or {})
+                    return self._json({"state": ws.state(), "trace": ts.trace_view(sid)})
             return self._error("Not found", HTTPStatus.NOT_FOUND)
 
     return Handler

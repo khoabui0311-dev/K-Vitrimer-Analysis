@@ -123,6 +123,39 @@ def guess_mapping(headers):
     return out
 
 
+TENSILE_ROLES = ("stress", "strain", "force", "displacement", "time")
+TENSILE_QUANTITY = {"stress": "stress", "strain": "strain", "force": "force", "displacement": "displacement",
+                    "time": "time"}
+
+
+def guess_tensile_mapping(headers):
+    """Suggest tensile column roles and units from header text. Suggestion only."""
+    out = {}
+    for i, h in enumerate(headers):
+        s = h.lower()
+        role = unit = None
+        if "stress" in s or "σ" in s or "spannung" in s:
+            role = "stress"
+            unit = next((u for u in ("GPa", "MPa", "kPa", "Pa") if re.search(r"\b" + u.lower() + r"\b", s)), None)
+            if unit is None and "n/mm" in s:
+                unit = "MPa"
+        elif "strain" in s or "ε" in s or "dehnung" in s or "elongation" in s:
+            role = "strain"
+            unit = "%" if "%" in s else ("mm/mm" if "mm/mm" in s else None)
+        elif "force" in s or "load" in s or "kraft" in s:
+            role = "force"
+            unit = "kN" if "kn" in s else ("mN" if "mn" in s else "N")
+        elif "displacement" in s or "extension" in s or "position" in s or "deformation" in s or "weg" in s:
+            role = "displacement"
+            unit = "µm" if ("µm" in s or "um)" in s) else "mm"
+        elif "time" in s or re.search(r"\(s\)|\(min\)", s):
+            role = "time"
+            unit = "min" if "min" in s else ("h" if re.search(r"\(h\)", s) else "s")
+        if role and role not in out:
+            out[role] = {"index": i, "unit": unit}
+    return out
+
+
 def preview(raw: bytes, filename: str = "", *, encoding=None, sheet=None):
     """First lines and suggested options. Nothing is imported."""
     sha = hashlib.sha256(raw).hexdigest()
@@ -150,7 +183,8 @@ def preview(raw: bytes, filename: str = "", *, encoding=None, sheet=None):
         return {"kind": "xlsx", "filename": filename, "sha256": sha, "sheets": names, "sheet": sheet or names[0],
                 "rows": rows, "suggested": {"skip_lines": skip, "header_rows": header_rows, "decimal": ".",
                                             "max_row": max_row, "max_col": max_col},
-                "headers": headers, "suggested_mapping": guess_mapping(headers)}
+                "headers": headers, "suggested_mapping": guess_mapping(headers),
+                "suggested_tensile_mapping": guess_tensile_mapping(headers)}
     enc = encoding or guess_encoding(raw)
     text = _decode(raw, enc)
     lines = text.splitlines()
@@ -158,32 +192,14 @@ def preview(raw: bytes, filename: str = "", *, encoding=None, sheet=None):
     headers = _headers(lines, layout["delimiter"], layout["skip_lines"], layout["header_rows"], layout["columns"])
     return {"kind": "text", "filename": filename, "sha256": sha, "encoding": enc,
             "lines": lines[:PREVIEW_LINES], "line_count": len(lines), "suggested": layout,
-            "headers": headers, "suggested_mapping": guess_mapping(headers)}
+            "headers": headers, "suggested_mapping": guess_mapping(headers),
+                "suggested_tensile_mapping": guess_tensile_mapping(headers)}
 
 
-def import_trace(raw: bytes, *, filename, sample_id, label, mapping, units, options, tan_delta_source="computed"):
-    """Import one DMA ramp using only confirmed options.
-
-    mapping: {role: column_index}; units: {'temperature': '°C'|'K', 'modulus': 'MPa', 'time': 's'}
-    options (text): encoding, delimiter, decimal, skip_lines, header_rows
-    options (xlsx): sheet, skip_lines, header_rows, last_row (optional)
-    """
-    if not isinstance(mapping, dict) or not {"temperature", "storage"} <= set(mapping):
-        raise DMAError("Map at least the temperature and E′ columns")
-    if not ({"loss", "tan_delta"} & set(mapping)):
-        raise DMAError("Map an E″ or a tan δ column")
-    if set(mapping) - set(ROLES):
-        raise DMAError("Unknown column role")
-    idx = list(mapping.values())
-    if len(set(idx)) != len(idx):
-        raise DMAError("Each column can have only one role")
-    unit_of = {"temperature": units.get("temperature", "°C"), "storage": units.get("modulus"),
-               "loss": units.get("modulus"), "tan_delta": "1", "time": units.get("time", "s")}
-    spec = [{"index": int(mapping[r]), "id": r, "label": r, "quantity": ROLE_QUANTITY[r], "unit": str(unit_of[r])}
-            for r in ROLES if r in mapping]
+def _snapshot(raw, sample_id, spec, options):
+    """Read the mapped columns with the Library importer; returns ({id: values}, row_ids, record)."""
     skip = int(options.get("skip_lines", 0))
     header_rows = int(options.get("header_rows", 1))
-    original_sha = hashlib.sha256(raw).hexdigest()
     # The Library importer accepts [A-Za-z0-9_.-] dataset IDs; the display name is kept separately.
     dataset_id = re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id)[:120] or "sample"
     try:
@@ -213,7 +229,31 @@ def import_trace(raw: bytes, *, filename, sample_id, label, mapping, units, opti
             row_ids = [f"line-{int(r.split('-')[1]) + skip}" for r in book["row_ids"]]
     except ValueError as exc:
         raise DMAError(f"Import refused: {exc}") from exc
-    cols = {c["id"]: c["values"] for c in book["columns"]}
+    return {c["id"]: c["values"] for c in book["columns"]}, row_ids, record
+
+
+def import_trace(raw: bytes, *, filename, sample_id, label, mapping, units, options, tan_delta_source="computed"):
+    """Import one DMA ramp using only confirmed options.
+
+    mapping: {role: column_index}; units: {'temperature': '°C'|'K', 'modulus': 'MPa', 'time': 's'}
+    options (text): encoding, delimiter, decimal, skip_lines, header_rows
+    options (xlsx): sheet, skip_lines, header_rows, last_row (optional)
+    """
+    if not isinstance(mapping, dict) or not {"temperature", "storage"} <= set(mapping):
+        raise DMAError("Map at least the temperature and E′ columns")
+    if not ({"loss", "tan_delta"} & set(mapping)):
+        raise DMAError("Map an E″ or a tan δ column")
+    if set(mapping) - set(ROLES):
+        raise DMAError("Unknown column role")
+    idx = list(mapping.values())
+    if len(set(idx)) != len(idx):
+        raise DMAError("Each column can have only one role")
+    unit_of = {"temperature": units.get("temperature", "°C"), "storage": units.get("modulus"),
+               "loss": units.get("modulus"), "tan_delta": "1", "time": units.get("time", "s")}
+    spec = [{"index": int(mapping[r]), "id": r, "label": r, "quantity": ROLE_QUANTITY[r], "unit": str(unit_of[r])}
+            for r in ROLES if r in mapping]
+    cols, row_ids, record = _snapshot(raw, sample_id, spec, options)
+    original_sha = hashlib.sha256(raw).hexdigest()
     source = {"filename": filename, "original_sha256": original_sha, "options": dict(options),
               "mapping": {k: int(v) for k, v in mapping.items()}, "units": dict(units),
               "import_record_sha256": record["import_sha256"], "library_tool": "WB-IMPORT-01"}
@@ -222,3 +262,37 @@ def import_trace(raw: bytes, *, filename, sample_id, label, mapping, units, opti
                        time=cols.get("time"), temperature_unit=unit_of["temperature"],
                        modulus_unit=units.get("modulus"), time_unit=unit_of["time"],
                        tan_delta_source=tan_delta_source, source=source)
+
+
+def import_tensile(raw: bytes, *, filename, sample_id, label, mapping, units, options, geometry):
+    """Import one tensile test using only confirmed options.
+
+    mapping: {role: column_index} with roles stress, strain, force, displacement, time.
+    units: {'stress': 'MPa', 'strain': '%', 'force': 'N', 'displacement': 'mm', 'time': 's'}
+    geometry: {'width_mm', 'thickness_mm', 'gauge_length_mm'} (needed only to derive stress/strain).
+    """
+    from . import tensile
+    if not isinstance(mapping, dict) or set(mapping) - set(TENSILE_ROLES):
+        raise DMAError("Unknown column role")
+    if not ({"stress", "force"} & set(mapping)) or not ({"strain", "displacement"} & set(mapping)):
+        raise DMAError("Map a stress or force column and a strain or displacement column")
+    if {"stress", "force"} <= set(mapping) or {"strain", "displacement"} <= set(mapping):
+        raise DMAError("Map either stress or force (not both), and either strain or displacement (not both)")
+    idx = list(mapping.values())
+    if len(set(idx)) != len(idx):
+        raise DMAError("Each column can have only one role")
+    unit_of = {"stress": units.get("stress", "MPa"), "strain": units.get("strain", "%"),
+               "force": units.get("force", "N"), "displacement": units.get("displacement", "mm"),
+               "time": units.get("time", "s")}
+    spec = [{"index": int(mapping[r]), "id": r, "label": r, "quantity": TENSILE_QUANTITY[r],
+             "unit": "1" if unit_of[r] == "mm/mm" else str(unit_of[r])} for r in TENSILE_ROLES if r in mapping]
+    cols, row_ids, record = _snapshot(raw, sample_id, spec, options)
+    source = {"filename": filename, "original_sha256": hashlib.sha256(raw).hexdigest(), "options": dict(options),
+              "mapping": {k: int(v) for k, v in mapping.items()}, "units": dict(units), "geometry": dict(geometry or {}),
+              "import_record_sha256": record["import_sha256"], "library_tool": "WB-IMPORT-01"}
+    return tensile.build_trace(sample_id=sample_id, label=label, row_ids=row_ids, stress=cols.get("stress"),
+                               strain=cols.get("strain"), force=cols.get("force"),
+                               displacement=cols.get("displacement"), time=cols.get("time"),
+                               stress_unit=unit_of["stress"], strain_unit=unit_of["strain"],
+                               force_unit=unit_of["force"], displacement_unit=unit_of["displacement"],
+                               time_unit=unit_of["time"], geometry=geometry, source=source)

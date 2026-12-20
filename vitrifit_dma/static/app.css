@@ -36,3 +36,4 @@ dialog.wide{width:min(760px,calc(100vw - 24px))}
 @media(max-width:780px){.figure-layout{grid-template-columns:1fr;overflow:auto}.figure-panel{border-left:0;border-top:1px solid var(--line)}.import-grid{grid-template-columns:1fr 1fr}}
 @media(max-height:560px){.results{max-height:34%}.analysis-toolbar{min-height:46px;padding:5px 9px}.display-toolbar{min-height:36px;padding:3px 9px}.canvas-wrap{padding:6px 8px}.chart-title{display:none}}
 .results{max-height:36%}
+.kind-switch{display:flex;gap:2px;border:1px solid var(--line);border-radius:6px;padding:2px;margin:0 12px 8px}.kind-switch button{flex:1;border:0;font-size:12px;padding:5px 6px}
