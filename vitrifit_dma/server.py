@@ -182,7 +182,7 @@ def make_handler(app: App):
                 kind = body.get("kind", "png")
                 prefix = "tensile" if target is ws.tensile else "dma"
                 if kind == "csv":
-                    return self._download(figures.plotted_data_csv(samples, fmt).encode("utf-8-sig"),
+                    return self._download(figures.plotted_data_csv(samples, fmt, groups).encode("utf-8-sig"),
                                           "text/csv", f"{prefix}_figure_data.csv")
                 data, mime, checks = figures.export(samples, fmt, kind, groups=groups)
                 ext = "tif" if kind == "tiff" else kind
@@ -209,10 +209,14 @@ def make_handler(app: App):
                 raw = base64.b64decode(body["data_base64"])
                 s = ts.add_sample(raw, filename=body.get("filename", "data"), label=body.get("label", ""),
                                   mapping=body["mapping"], units=body["units"], options=body["options"],
-                                  geometry=body.get("geometry") or {})
+                                  geometry=body.get("geometry") or {}, sources=body.get("sources"),
+                                  material=body.get("material"))
                 return self._json({"sample_id": s["sample_id"], "state": ws.state()})
             if parts == ["groups"]:
                 ts.set_groups(body.get("enabled", False), body.get("groups", []))
+                return self._json(ws.state())
+            if parts == ["measures"]:
+                ts.set_measures(body.get("measures") or {})
                 return self._json(ws.state())
             if parts[0] == "sample" and len(parts) == 3:
                 sid, what = parts[1], parts[2]
@@ -223,8 +227,8 @@ def make_handler(app: App):
                 if what == "recipe":
                     ts.set_recipe(sid, body["recipe"])
                     return self._json({"state": ws.state(), "trace": ts.trace_view(sid)})
-                if what == "geometry":
-                    ts.set_geometry(sid, body.get("geometry") or {})
+                if what == "import":
+                    ts.set_import(sid, geometry=body.get("geometry"), sources=body.get("sources"))
                     return self._json({"state": ws.state(), "trace": ts.trace_view(sid)})
             return self._error("Not found", HTTPStatus.NOT_FOUND)
 

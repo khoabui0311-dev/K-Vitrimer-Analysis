@@ -164,3 +164,22 @@ Owner yêu cầu thêm tab Tensile để phân tích thử kéo đứt stress–
 Đã làm: engine `vitrifit_dma/tensile.py`, import, workspace (lưu chung file `.vdma`), figure T1/T2, UI, test
 (`tests/test_tensile.py`) và phần tensile trong `validation/dma_app_browser.js`.
 
+
+## 10. Bổ sung: vật liệu, đường đại diện, so sánh (2026-12-20)
+
+Owner mô tả quy trình: mỗi vật liệu 3–5 specimen, đo width/thickness từng mẫu; file có force, length, displacement,
+stress, strain; tính trung bình εb, σmax, E và chọn một đường đại diện; so sánh vật liệu bằng overlay đường đại diện
+và biểu đồ cột. Owner chốt:
+
+1. Đường đại diện: app đề xuất, người dùng sửa được.
+2. "Strain max" = strain tại điểm đứt εb.
+3. Cột length là chiều dài hiện tại L; L0 nhập tay cho từng specimen.
+4. Strain và stress chọn riêng engineering hay true.
+
+Đã làm: nguồn stress/strain theo specimen, engineering/true cho cả project, vật liệu khi import, hộp Materials với
+bảng điểm đề xuất, figure T3 (overlay đường đại diện) và T4 (cột mean ± SD).
+
+Tool Library dùng thêm (copy nguyên, không sửa, từ commit `35f4fb2`): `SCIPLOT-01` (`kpa_sciplot.plot_bar`) cho T4,
+`GI-PICK-01` (`kpa_curve_picking.mjs`, `nearestCurve`) cho bấm chọn điểm đứt. Tensile còn dùng `WB-IMPORT-01`,
+`ANA-OLS-01`, `PUB-FIGURE-01`, `PUB-PREFLIGHT-01`, `GI-GEOMETRY-01`. Phần tính break, σmax, toughness và đề xuất
+đường đại diện viết riêng trong `vitrifit_dma/tensile.py` vì Library chưa có.

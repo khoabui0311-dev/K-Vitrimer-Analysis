@@ -1,6 +1,7 @@
 // VitriFit DMA — browser UI. All numbers come from the local Python engine; the browser only
 // displays them and sends confirmed recipes. Temperature display unit changes display only.
 import {dataToImagePoint, imagePointToData, dragExceeded} from './vendor/kpa_plot_geometry.mjs';
+import {nearestCurve} from './vendor/kpa_curve_picking.mjs';
 
 const $ = s => document.querySelector(s);
 const K0 = 273.15;
@@ -81,6 +82,7 @@ const color = (id, kind = S.kind) => { const c = kind === 'tensile' ? S.state.te
 // ------------------------------------------------------------------ data flow
 async function refresh(state) {
   S.state = state || await api('state');
+  if (S.tab === 'figure') { S.fig.preview = null; S.fig.error = null; }  // data changed: redraw the preview
   const ids = S.state.samples.map(s => s.sample_id);
   if (!ids.includes(S.sel)) { S.sel = ids[0] || null; S.pending = null; S.onsetGlassy = null; S.zoom = null; }
   for (const k of Object.keys(S.traces)) if (!ids.includes(k)) delete S.traces[k];
@@ -156,16 +158,21 @@ function renderExplorer() {
     vis.onchange = () => guard(async () => { await refresh(await api(`${PFX()}sample/${encodeURIComponent(s.sample_id)}/meta`, {visible: vis.checked})); });
     list.append(el('div', {class: 'sample-row'}, [
       el('button', {class: 'dataset' + (s.sample_id === sel ? ' selected' : ''), onclick: () => select(s.sample_id), title: s.filename},
-        [el('span', {class: 'swatch', style: `background:${color(s.sample_id)}`}), el('span', {class: 'ds-name', text: s.label})]), vis]));
+        [el('span', {class: 'swatch', style: `background:${color(s.sample_id)}`}), el('span', {class: 'ds-name', text: s.label}),
+          tens && S.state.tensile.representatives.some(r => r.used === s.sample_id) ? el('span', {class: 'rep-star', title: 'Representative curve of its material', text: '★'}) : null]), vis]));
   }
   ex.append(list);
   if (sel) { const s = (tens ? tsample : sample)(sel); ex.append(el('div', {class: 'side-meta', text: tens ? `${s.n_rows} rows · ${s.filename}` : `${s.n_rows} rows · ${s.segments.length} segment(s) · ${s.filename}`})); }
-  ex.append(el('div', {class: 'section-label', text: 'REPLICATES'}));
+  ex.append(el('div', {class: 'section-label', text: tens ? 'MATERIALS' : 'REPLICATES'}));
   const avg = el('input', {type: 'checkbox', checked: C.averaging});
   avg.onchange = () => guard(async () => refresh(await api(PFX() + 'groups', {enabled: avg.checked, groups: C.groups})), avg.checked ? 'Mean ± SD shown for the groups you defined.' : 'Averaging off · individual samples only.');
   ex.append(el('label', {class: 'visibility'}, [el('span', {text: 'Calculate mean ± SD'}), avg]));
-  ex.append(el('div', {class: 'side-meta', text: C.groups.length ? C.groups.map(g => `${g.name} (n=${g.members.length})`).join(' · ') : 'No groups defined.'}));
-  ex.append(el('div', {class: 'side-actions'}, [btn('Groups…', openGroups, 'outline', {disabled: !C.samples.length})]));
+  if (tens) { const box = el('div', {class: 'side-meta'});
+    if (!C.groups.length) box.append('No materials defined.');
+    for (const r of C.representatives) { const g = C.groups.find(x => x.name === r.material); box.append(el('div', {text: `${r.material} (n=${g.members.length}) · ★ ${r.used_label || '—'}${r.chosen ? '' : r.used ? ' (proposed)' : ''}`})); }
+    ex.append(box); }
+  else ex.append(el('div', {class: 'side-meta', text: C.groups.length ? C.groups.map(g => `${g.name} (n=${g.members.length})`).join(' · ') : 'No groups defined.'}));
+  ex.append(el('div', {class: 'side-actions'}, [btn(tens ? 'Materials…' : 'Groups…', tens ? openMaterials : openGroups, 'outline', {disabled: !C.samples.length})]));
   ex.append(el('div', {class: 'side-footer'}, [el('div', {class: 'section-label', text: 'RESULTS'}),
     el('div', {class: 'side-actions'}, [btn('CSV', () => guard(() => download(PFX() + 'results.csv'), n => 'Saved ' + n), 'outline', {disabled: !C.samples.length}),
       btn('JSON', () => guard(() => download('results.json'), n => 'Saved ' + n), 'outline', {disabled: !(S.state.samples.length || S.state.tensile.samples.length)})])]));
@@ -453,15 +460,13 @@ function renderTensile(main) {
     el('div', {class: 'spacer'}),
     btn(S.tmethod === 'modulus' ? 'Confirm window' : 'Confirm break point', tConfirm, 'primary', {id: 'tConfirmBtn', disabled: !hasPending})]));
   $('#tWindowBtn').append(el('span', {class: 'inline-label', text: S.tmethod === 'modulus' ? 'Window' : 'Point'}), el('strong', {text: pendText}));
-  const unit = el('select', {'aria-label': 'Strain display unit', id: 'strainUnit', title: 'Display only'});
-  ['%', 'mm/mm'].forEach(u => unit.append(el('option', {value: u, text: u, selected: u === S.strainUnit})));
-  unit.onchange = () => { S.strainUnit = unit.value; render(); status('Strain display: ' + S.strainUnit + ' · stored values unchanged.'); };
   const group = el('div', {class: 'group'});
   for (const [m, label] of [['inspect', 'Inspect'], ['zoom', 'Zoom'], ['select', S.tmethod === 'modulus' ? 'Select interval' : 'Pick point']])
     group.append(btn(label, () => { S.tmode = m; render(); status(m === 'select' ? tHint() : m === 'zoom' ? 'Drag horizontally to zoom the strain axis; stress rescales to the visible rows.' : 'Hover to read measured rows.'); }, m === S.tmode ? 'active' : '', {'aria-pressed': String(m === S.tmode)}));
   const maxE = Math.max(...tr.strain), minE = Math.min(...tr.strain);
+  const meas = S.state.tensile.measures;
   main.append(el('div', {class: 'display-toolbar'}, [el('span', {class: 'action-label', text: 'GRAPH'}),
-    el('div', {class: 'time-unit'}, [el('label', {class: 'inline-label', for: 'strainUnit', text: 'Strain'}), unit]), group,
+    el('span', {class: 'inline-label', text: `${meas.strain === 'true' ? 'True' : 'Engineering'} strain (%) · ${meas.stress} stress`, title: 'Change in Tensile settings (applies to all specimens)'}), group,
     btn('Initial region', () => { S.tzoom = [Math.min(0, minE), minE + (maxE - minE) * 0.08]; render(); status('Zoomed to the first 8 % of the strain range · Reset view to restore.'); }, '', {title: 'Zoom to the start of the curve to choose the modulus window'}),
     btn('Reset view', () => { S.tzoom = null; render(); }, '')]));
   if (hasPending) {
@@ -477,7 +482,7 @@ function renderTensile(main) {
   const geo = [g.width_mm && `w ${fmt(g.width_mm)} mm`, g.thickness_mm && `t ${fmt(g.thickness_mm)} mm`, g.gauge_length_mm && `L0 ${fmt(g.gauge_length_mm)} mm`].filter(Boolean).join(' · ');
   main.append(el('div', {class: 'canvas-wrap'}, [el('div', {class: 'canvas-sheet'}, [
     el('div', {class: 'chart-title'}, [el('div', {}, [el('h2', {text: s.label}), el('p', {text: `${s.filename}${geo ? ' · ' + geo : ''}`})]),
-      el('span', {class: 'subtle', text: 'Engineering stress vs strain'})]),
+      el('span', {class: 'subtle', text: `${meas.stress === 'true' ? 'True' : 'Engineering'} stress vs ${meas.strain} strain`})]),
     el('div', {class: 'chart-frame'}, [canvas]), el('p', {class: 'chart-caption', id: 'caption', text: 'Hover the graph to read measured rows.'})])]));
   main.append(renderTensileResults());
   setupTChart(canvas);
@@ -539,9 +544,12 @@ function setupTChart(canvas) {
     const p = pos(e), m = canvas._model; if (!m) return;
     const d = imagePointToData(p, m.box, m.X, m.Y); if (!d.inside) return;
     if (S.tmode === 'select' && S.tmethod === 'break') {
-      let best = null, bd = Infinity;
-      m.tr.strain.forEach((x, i) => { if (x < m.X.min || x > m.X.max) return; const q = dataToImagePoint({x, y: m.tr.stress_pa[i] / 1e6}, m.box, m.X, m.Y); const dd = Math.hypot(q.x - p.x, q.y - p.y); if (dd < bd) { bd = dd; best = i; } });
-      if (best != null) { S.tbreak = best; render(); status(`Break proposed at ${m.tr.row_ids[best]} · confirm or pick another point.`); }
+      // Library GI-PICK-01: nearest measured point in screen pixels, returning its source row ID.
+      const points = [];
+      m.tr.strain.forEach((x, i) => { if (x >= m.X.min && x <= m.X.max) { const q = dataToImagePoint({x, y: m.tr.stress_pa[i] / 1e6}, m.box, m.X, m.Y); points.push({x: q.x, y: q.y, rowId: m.tr.row_ids[i]}); } });
+      const pick = nearestCurve(p, [{id: S.tsel, points}], {mode: 'point', radius: 40});
+      if (pick) { S.tbreak = m.tr.row_ids.indexOf(pick.rowId); render(); status(`Break proposed at ${pick.rowId} · confirm or pick another point.`); }
+      else status('No measured point near the click; click closer to the curve.', true);
       return;
     }
     if (S.tmode === 'inspect') return;
@@ -587,10 +595,10 @@ function drawTChart(canvas, drag) {
   ctx.strokeStyle = '#344a43'; ctx.lineWidth = 1; ctx.strokeRect(L, T, R - L, B - T);
   ctx.fillStyle = '#344a43'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   for (const v of niceTicks(strainDisp(m.X.min), strainDisp(m.X.max), small ? 4 : 7)) { const x = P(strainFromDisp(v), 0).x; ctx.beginPath(); ctx.moveTo(x, B); ctx.lineTo(x, B - 5); ctx.stroke(); ctx.fillText(fmt(v, 5), x, B + 5); }
-  ctx.fillText(`Strain (${S.strainUnit})`, (L + R) / 2, B + 22);
+  ctx.fillText(`${S.state.tensile.measures.strain === 'true' ? 'True strain' : 'Strain'} (%)`, (L + R) / 2, B + 22);
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   for (const v of niceTicks(m.Y.min, m.Y.max, small ? 4 : 6)) { const y = P(m.X.min, v).y; ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + 5, y); ctx.stroke(); ctx.fillText(fmt(v, 4), L - 5, y); }
-  ctx.save(); ctx.translate(13, (T + B) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText('Stress (MPa)', 0, 0); ctx.restore();
+  ctx.save(); ctx.translate(13, (T + B) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText(`${S.state.tensile.measures.stress === 'true' ? 'True stress' : 'Stress'} (MPa)`, 0, 0); ctx.restore();
   ctx.save(); ctx.beginPath(); ctx.rect(L, T, R - L, B - T); ctx.clip();
   const curve = (t, a, b, style, width, dash) => { if (b <= a) return; ctx.strokeStyle = style; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.beginPath();
     for (let i = a; i < b; i++) { const q = P(t.strain[i], t.stress_pa[i] / 1e6); if (i === a) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y); } ctx.stroke(); ctx.setLineDash([]); };
@@ -647,12 +655,18 @@ function renderTensileResults() {
     }
     body.append(tr);
   }
+  if (groups.length) {
+    const tr = el('tr', {class: 'rep-row'}, [el('td', {text: 'Representative curve ★'})]);
+    samples.forEach(() => tr.append(el('td')));
+    for (const g of groups) { const r = C.representatives.find(x => x.material === g.name); tr.append(el('td', {text: r?.used_label ? `${r.used_label}${r.chosen ? '' : ' (proposed)'}` : '—'})); }
+    body.append(tr);
+  }
   table.append(body); root.append(table);
   return root;
 }
 function tensileDiagnostics() {
   const s = tsample(S.tsel), box = el('div', {class: 'diag'});
-  box.append(el('p', {text: `${s.label}: stress from ${s.stress_origin}; strain from ${s.strain_origin}; ${s.n_rows} rows; break ${s.recipe.break_row_id || 'not selected'}.`}));
+  box.append(el('p', {text: `${s.label}: stress = ${s.stress_origin}; strain = ${s.strain_origin}; w ${fmt(s.geometry.width_mm)} mm, t ${fmt(s.geometry.thickness_mm)} mm, L0 ${fmt(s.geometry.gauge_length_mm)} mm; ${s.n_rows} rows; break ${s.recipe.break_row_id || 'not selected'}.`}));
   for (const w of [...s.warnings, ...s.errors]) box.append(el('p', {class: 'warn', text: '⚠ ' + w}));
   const t = el('table'); t.append(el('tr', {}, ['Result', 'Value', 'Rows / fit', 'Status', 'Definition'].map(x => el('th', {text: x}))));
   for (const it of s.items) {
@@ -670,14 +684,24 @@ function renderTensileDrawer(show) {
   const s = tsample(S.tsel), r = tRecipeOf(S.tsel), tr = S.ttraces[S.tsel];
   d.append(el('div', {class: 'drawer-head'}, [el('span', {text: 'Tensile settings'}), btn('×', () => { S.drawer = false; render(); }, '', {'aria-label': 'Close settings'})]));
   const body = el('div', {class: 'drawer-body'}); d.append(body);
-  const g = {...s.geometry};
+  const g = {...s.geometry}, src = {stress: s.calculation.stress_source, strain: s.calculation.strain_source};
   const num = (v, on, attrs = {}) => { const i = el('input', {type: 'number', step: 'any', value: v ?? '', ...attrs}); i.onchange = () => on(i.value === '' ? null : Number(i.value)); return i; };
-  const setGeo = (k, v) => { g[k] = v; guard(async () => { const res = await api(`tensile/sample/${encodeURIComponent(S.tsel)}/geometry`, {geometry: g}); S.ttraces[S.tsel] = res.trace; await refresh(res.state); }, 'Specimen dimensions changed · data re-imported from the stored file and results recomputed.'); };
-  const derived = s.stress_origin.startsWith('force') || s.strain_origin.startsWith('displacement');
+  const reimport = msg => guard(async () => { const res = await api(`tensile/sample/${encodeURIComponent(S.tsel)}/import`, {geometry: g, sources: src}); S.ttraces[S.tsel] = res.trace; await refresh(res.state); }, msg);
+  const setGeo = (k, v) => { g[k] = v; reimport('Specimen dimensions changed · data re-imported from the stored file and results recomputed.'); };
+  const m = S.state.tensile.measures;
+  const measSel = (k, label) => { const x = el('select', {'aria-label': label, id: 'measure_' + k}); [['engineering', 'Engineering'], ['true', 'True']].forEach(([v, l]) => x.append(el('option', {value: v, text: l, selected: m[k] === v})));
+    x.onchange = () => guard(async () => { S.ttraces = {}; await refresh(await api('tensile/measures', {measures: {...m, [k]: x.value}})); }, `${label} set to ${x.value} for every specimen · all results recomputed.`); return x; };
+  body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'Calculation (all specimens)'}),
+    el('div', {class: 'fields2'}, [field('Strain', measSel('strain', 'Strain')), field('Stress', measSel('stress', 'Stress'))]),
+    el('p', {class: 'drawer-note', text: 'True strain = ln(1 + ε); true stress = σ(1 + ε), assuming constant volume. Graphs always show strain in %.'})]));
+  const srcSel = (k, opts) => { const x = el('select', {'aria-label': k === 'stress' ? 'Stress from' : 'Strain from'}); opts.filter(([v]) => s.mapped.includes(v)).forEach(([v, l]) => x.append(el('option', {value: v, text: l, selected: src[k] === v})));
+    x.onchange = () => { src[k] = x.value; reimport(`${k === 'stress' ? 'Stress' : 'Strain'} now from ${x.value} · results recomputed.`); }; return x; };
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: s.label}),
-    el('div', {class: 'fields2'}, [field('Width (mm)', num(g.width_mm, v => setGeo('width_mm', v), {min: 0, placeholder: 'optional'})), field('Thickness (mm)', num(g.thickness_mm, v => setGeo('thickness_mm', v), {min: 0, placeholder: 'optional'}))]),
-    field('Gauge length L0 (mm)', num(g.gauge_length_mm, v => setGeo('gauge_length_mm', v), {min: 0, placeholder: 'optional'})),
-    el('p', {class: 'drawer-note', text: derived ? `Used here: stress from ${s.stress_origin}; strain from ${s.strain_origin}.` : 'Stress and strain come from the file; dimensions are recorded only.'})]));
+    el('div', {class: 'fields2'}, [field('Width (mm)', num(g.width_mm, v => setGeo('width_mm', v), {min: 0, placeholder: 'measured'})), field('Thickness (mm)', num(g.thickness_mm, v => setGeo('thickness_mm', v), {min: 0, placeholder: 'measured'}))]),
+    field('Initial length L0 (mm)', num(g.gauge_length_mm, v => setGeo('gauge_length_mm', v), {min: 0, placeholder: 'measured'})),
+    el('div', {class: 'fields2'}, [field('Stress from', srcSel('stress', [['force', 'Force / (w × t)'], ['stress', 'Stress column']])),
+      field('Strain from', srcSel('strain', [['length', '(L − L0) / L0'], ['displacement', 'Displacement / L0'], ['strain', 'Strain column']]))]),
+    el('p', {class: 'drawer-note', text: `Used: stress = ${s.stress_origin}; strain = ${s.strain_origin}.`})]));
   const items = el('div', {class: 'item-list'});
   const mod = tItem(s, 'young_modulus');
   if (r.modulus) items.append(el('div', {class: 'item'}, [el('div', {class: 'item-head'}, [el('span', {text: 'E strain window'}), el('div', {class: 'spacer'}), btn('✕', () => { r.modulus = null; setTRecipe(S.tsel, r, 'Modulus window removed.'); }, '', {'aria-label': 'Remove modulus window'})]),
@@ -900,6 +924,7 @@ function renderFigure(main) {
   const set = (k, v) => { f[k] = v;
     // T2 has four panels: suggest a taller default when switching between T1 and T2 at default heights.
     if (k === 'template' && tens && [62, 90].includes(f.height_mm)) f.height_mm = v === 'T2' ? 90 : 62;
+    if (k === 'template') { S.fig.preview = null; S.fig.error = null; }
     updateFigure(f, chosen); };
   const sel = (k, opts) => { const s = el('select'); opts.forEach(([v, l]) => s.append(el('option', {value: v, text: l, selected: String(f[k]) === String(v)}))); s.onchange = () => set(k, s.value); return s; };
   const num = (k, attrs = {}) => { const i = el('input', {type: 'number', step: 'any', value: f[k], ...attrs}); i.onchange = () => { const v = Number(i.value); if (Number.isFinite(v)) set(k, v); }; return i; };
@@ -914,8 +939,10 @@ function renderFigure(main) {
   for (const s of C.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const ids = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : chosen.includes(id)); updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
   body.append(el('div', {class: 'drawer-section'}, [el('div', {class: 'subtle', text: tens ? 'Tensile figures (switch to DMA in the explorer)' : 'DMA figures (switch to Tensile in the explorer)'}),
     field('Template', sel('template', Object.entries(templates))),
-    el('span', {class: 'subtle', text: f.template === 'T1' ? 'All ticked specimens; curves end at each selected break unless changed in Advanced settings.' : f.template === 'T2' ? (C.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped specimens shown alone.' : 'One point per specimen (turn on mean ± SD in the explorer to show groups).') : f.template === 'F1' || f.template === 'F3' ? 'Uses the first ticked sample.' : f.template === 'F4' ? (S.state.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped samples shown alone.' : 'One point per sample (turn on mean ± SD in the explorer to show groups).') : 'All ticked samples, shared temperature axis.'}),
-    el('h3', {text: tens ? 'Specimens' : 'Samples'}), samplesBox,
+    el('span', {class: 'subtle', text: f.template === 'T3' ? 'One representative curve per material (★, set in Materials…), labelled with the material name.' : f.template === 'T4' ? 'One bar per material: mean ± SD (n−1) with each specimen as a point. Needs materials and “Calculate mean ± SD”.' : f.template === 'T1' ? 'All ticked specimens; curves end at each selected break unless changed in Advanced settings.' : f.template === 'T2' ? (C.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped specimens shown alone.' : 'One point per specimen (turn on mean ± SD in the explorer to show groups).') : f.template === 'F1' || f.template === 'F3' ? 'Uses the first ticked sample.' : f.template === 'F4' ? (S.state.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped samples shown alone.' : 'One point per sample (turn on mean ± SD in the explorer to show groups).') : 'All ticked samples, shared temperature axis.'}),
+    ...(f.template === 'T4' ? [field('Property', sel('bar_property', [['young_modulus', 'Young’s modulus E'], ['tensile_strength', 'Max stress σmax'], ['strain_at_break', 'Strain at break εb'], ['stress_at_break', 'Stress at break σb'], ['toughness', 'Toughness']])),
+      el('label', {class: 'subtle'}, [(() => { const i = el('input', {type: 'checkbox', checked: f.bar_points}); i.onchange = () => set('bar_points', i.checked); return i; })(), ' Show specimens as points'])] : []),
+    ...(f.template === 'T3' || f.template === 'T4' ? [] : [el('h3', {text: tens ? 'Specimens' : 'Samples'}), samplesBox]),
     field('Width', width), el('div', {class: 'fields2'}, [field('Width (mm)', num('width_mm', {min: 10, max: 250})), field('Height (mm)', num('height_mm', {min: 10, max: 300}))]),
     el('div', {class: 'fields2'}, [field('Font', sel('font_family', [['Arial', 'Arial'], ['Helvetica', 'Helvetica'], ['Liberation Sans', 'Liberation Sans'], ['DejaVu Sans', 'DejaVu Sans']])), field('Font size (pt)', num('font_pt', {min: 4, max: 14}))])]));
   const checks = el('div', {class: 'checks'});
@@ -925,7 +952,8 @@ function renderFigure(main) {
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'Export'}), el('div', {class: 'export-row'}, [exportBtn('svg', 'SVG'), exportBtn('pdf', 'PDF'), exportBtn('tiff', 'TIFF'), exportBtn('png', 'PNG'), exportBtn('csv', 'Data CSV')]),
     el('p', {class: 'drawer-note', text: 'SVG keeps editable text; PDF embeds TrueType fonts; TIFF/PNG are RGB at the chosen dpi. Data CSV holds the exact plotted numbers.'})]));
   const colors = el('div', {class: 'fields2'});
-  C.samples.filter(s => chosen.includes(s.sample_id)).forEach(s => { const i = el('input', {type: 'color', value: color(s.sample_id)}); i.onchange = () => { f.colors = {...f.colors, [s.sample_id]: i.value}; updateFigure(f, chosen); }; colors.append(field(s.label, i)); });
+  if (f.template === 'T3' || f.template === 'T4') C.groups.forEach((g, i) => { const i2 = el('input', {type: 'color', value: f.colors?.[g.name] || S.state.palette[i % S.state.palette.length]}); i2.onchange = () => { f.colors = {...f.colors, [g.name]: i2.value}; updateFigure(f, chosen); }; colors.append(field(g.name, i2)); });
+  else C.samples.filter(s => chosen.includes(s.sample_id)).forEach(s => { const i = el('input', {type: 'color', value: color(s.sample_id)}); i.onchange = () => { f.colors = {...f.colors, [s.sample_id]: i.value}; updateFigure(f, chosen); }; colors.append(field(s.label, i)); });
   const adv = el('details', {id: 'advanced', open: S.fig.advancedOpen}, [el('summary', {text: 'Advanced settings'})]);
   adv.ontoggle = () => { S.fig.advancedOpen = adv.open; };
   const advBody = el('div', {class: 'drawer-body', style: 'padding:10px 0 0'});
@@ -934,11 +962,11 @@ function renderFigure(main) {
     el('div', {class: 'fields2'}, [field('Marker size (pt)', num('marker_size_pt', {min: 0})), field('Tick length (pt)', num('tick_length_pt', {min: 0}))]));
   if (tens) advBody.append(
     el('div', {class: 'fields2'}, [field('Tick direction', sel('tick_direction', [['in', 'In'], ['out', 'Out'], ['inout', 'Both']])), field('DPI (raster)', num('dpi', {min: 72, max: 2400}))]),
-    el('div', {class: 'fields2'}, [field('Strain unit', sel('strain_unit', [['%', '%'], ['mm/mm', 'mm/mm']])), field('Stress / E unit', sel('modulus_unit', [['kPa', 'kPa'], ['MPa', 'MPa'], ['GPa', 'GPa']]))]),
-    field('Strain limits (display unit, T1)', lim('x_limits')), field('Stress limits (display unit, T1)', lim('y_limits')),
-    field('X label ({unit} = strain unit)', txt('x_label')), field('Y label ({unit} = stress unit)', txt('y_label')),
+    field('Stress / E unit', sel('modulus_unit', [['kPa', 'kPa'], ['MPa', 'MPa'], ['GPa', 'GPa']])),
+    field('Strain limits (%, T1/T3)', lim('x_limits')), field('Stress limits (T1/T3)', lim('y_limits')),
+    field('X label ({unit} = %; “True strain” is used automatically for true strain)', txt('x_label')), field('Y label ({unit} = stress unit)', txt('y_label')),
     el('div', {class: 'checklist'}, [chk('legend_show', 'Legend'), chk('legend_frame', 'Legend frame'), chk('panel_labels', 'Panel labels'), chk('minor_ticks', 'Minor ticks'),
-      chk('truncate_at_break', 'T1: plot up to the break'), chk('annotate_break', 'T1: mark break (×)'), chk('show_modulus_fit', 'T1: show E fit line'), chk('summary_show_groups', 'T2: show groups')]),
+      chk('truncate_at_break', 'T1/T3: plot up to the break'), chk('annotate_break', 'T1/T3: mark break (×)'), chk('show_modulus_fit', 'T1/T3: show E fit line'), chk('summary_show_groups', 'T2: show materials')]),
     el('div', {class: 'fields2'}, [field('Legend position', sel('legend_loc', ['best', 'upper right', 'upper left', 'lower left', 'lower right', 'center right', 'center left'].map(x => [x, x]))), field('Legend columns', num('legend_ncol', {min: 1, max: 6}))]),
     el('div', {class: 'fields2'}, [field('Panel label format', txt('panel_label_format')), field('Caption lines (depth check)', num('caption_lines', {min: 0, max: 40}))]));
   else advBody.append(
@@ -968,7 +996,7 @@ function updateFigure(f, samples, delay = 250) {
       K().figure_format = r.format; K().figure_samples = samples;
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
       status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
-    } catch (e) { S.fig.error = e.message; status(e.message, true); }
+    } catch (e) { S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; status(e.message, true); }
     S.fig.busy = false;
     if (S.tab === 'figure') render();
   }, delay);
@@ -996,13 +1024,35 @@ function openImport() {
     if (p) importForm(files, bufs, p);
   };
 }
+function tensileImportExtras(files, perFile, sources) {
+  const srcSel = (k, opts) => { const s = el('select', {'aria-label': k === 'stress' ? 'Stress from' : 'Strain from', id: k === 'stress' ? 'srcStress' : 'srcStrain'}); opts.forEach(([v, l]) => s.append(el('option', {value: v, text: l, selected: sources[k] === v}))); s.onchange = () => sources[k] = s.value; return s; };
+  const table = el('table', {class: 'data-table geom-table'});
+  table.append(el('thead', {}, [el('tr', {}, ['File', 'Specimen label', 'Width (mm)', 'Thickness (mm)', 'L0 (mm)'].map(x => el('th', {text: x})))]));
+  const body = el('tbody');
+  perFile.forEach((g, i) => {
+    const inp = (k, attrs) => { const x = el('input', {...attrs, 'aria-label': `${k} ${i + 1}`, 'data-geom': k, 'data-file': i}); x.onchange = () => { g[k] = k === 'label' ? x.value : x.value === '' ? null : Number(x.value); }; return x; };
+    body.append(el('tr', {}, [el('td', {text: files[i].name}), el('td', {}, [inp('label', {value: g.label})]),
+      ...['width_mm', 'thickness_mm', 'gauge_length_mm'].map(k => el('td', {}, [inp(k, {type: 'number', step: 'any', min: 0})]))]));
+  });
+  table.append(body);
+  const mats = el('datalist', {id: 'materialList'}); S.state.tensile.groups.forEach(g => mats.append(el('option', {value: g.name})));
+  const m = S.state.tensile.measures;
+  return [el('h3', {text: 'Calculation', style: 'margin:4px 0 0;font-size:13px'}),
+    el('div', {class: 'fields2'}, [field('Stress from', srcSel('stress', [['force', 'Force / (width × thickness)'], ['stress', 'Stress column of the machine']])),
+      field('Strain from', srcSel('strain', [['length', 'Length: (L − L0) / L0'], ['displacement', 'Displacement / L0'], ['strain', 'Strain column (read as engineering)']]))]),
+    el('p', {class: 'subtle', text: `Engineering or true strain/stress is chosen for the whole project in Tensile settings (now: ${m.strain} strain, ${m.stress} stress). Graphs show strain in %.`}),
+    el('h3', {text: 'Specimens (measured dimensions)', style: 'margin:4px 0 0;font-size:13px'}), el('div', {class: 'data-table-wrap', style: 'max-height:220px'}, [table]),
+    el('div', {class: 'fields2'}, [field('Material (specimens of the same material)', el('input', {id: 'importMaterial', list: 'materialList', placeholder: 'e.g. Film A'})), mats])];
+}
 function splitLine(line, d) { const out = []; let cur = '', q = false; for (const ch of line) { if (ch === '"') q = !q; else if (ch === d && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; }
 function importForm(files, bufs, p) {
   const isX = p.kind === 'xlsx', o = {...p.suggested, encoding: p.encoding, sheet: p.sheet}, tens = S.kind === 'tensile';
   const map = {}; for (const [k, v] of Object.entries(tens ? p.suggested_tensile_mapping : p.suggested_mapping)) map[k] = v;
-  const units = tens ? {stress: map.stress?.unit || 'MPa', strain: map.strain?.unit || '%', force: map.force?.unit || 'N', displacement: map.displacement?.unit || 'mm', time: map.time?.unit || 's'}
+  const units = tens ? {stress: map.stress?.unit || 'MPa', strain: map.strain?.unit || '%', force: map.force?.unit || 'N', displacement: map.displacement?.unit || 'mm', length: map.length?.unit || 'mm', time: map.time?.unit || 's'}
     : {temperature: map.temperature?.unit || '°C', modulus: map.storage?.unit || map.loss?.unit || 'MPa', time: map.time?.unit || 's'};
-  const geometry = {width_mm: null, thickness_mm: null, gauge_length_mm: null};
+  // Tensile: one row per file (each specimen is measured: width, thickness, L0) and the calculation sources.
+  const perFile = files.map(f => ({label: f.name.replace(/\.[^.]+$/, ''), width_mm: null, thickness_mm: null, gauge_length_mm: null}));
+  const sources = {stress: map.force ? 'force' : 'stress', strain: map.length ? 'length' : map.displacement ? 'displacement' : 'strain'};
   const labelIn = el('input', {value: files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') : '(file names)', disabled: files.length > 1});
   const pre = el('pre', {class: 'import-pre'}), mapBox = el('div', {class: 'map-grid'});
   const headers = () => {
@@ -1015,9 +1065,9 @@ function importForm(files, bufs, p) {
     lines.slice(0, 30).forEach((l, i) => pre.append(el('span', {class: i < o.skip_lines ? 'skip' : i < o.skip_lines + o.header_rows ? 'hdr' : '', text: `${String(i + 1).padStart(3)}  ${l}\n`}))); };
   const drawMap = () => {
     mapBox.replaceChildren(); const hs = headers();
-    const roles = tens ? [['stress', 'Stress'], ['strain', 'Strain'], ['force', 'Force'], ['displacement', 'Displacement'], ['time', 'Time']]
+    const roles = tens ? [['force', 'Force'], ['length', 'Length L'], ['displacement', 'Displacement'], ['stress', 'Stress'], ['strain', 'Strain'], ['time', 'Time']]
       : [['temperature', 'Temperature'], ['storage', 'E′ storage'], ['loss', 'E″ loss'], ['tan_delta', 'tan δ'], ['time', 'Time']];
-    const unitChoices = {stress: ['Pa', 'kPa', 'MPa', 'GPa'], strain: ['%', 'mm/mm'], force: ['mN', 'N', 'kN'], displacement: ['µm', 'mm', 'm']};
+    const unitChoices = {stress: ['Pa', 'kPa', 'MPa', 'GPa'], strain: ['%', 'mm/mm'], force: ['mN', 'N', 'kN'], displacement: ['µm', 'mm', 'm'], length: ['µm', 'mm', 'm']};
     for (const [role, name] of roles) {
       const s = el('select', {'aria-label': name + ' column', 'data-role': role}); s.append(el('option', {value: '', text: role === 'temperature' || role === 'storage' ? '— choose —' : '— none —'}));
       hs.forEach((h, i) => s.append(el('option', {value: i, text: `${i + 1}: ${h}`, selected: map[role]?.index === i})));
@@ -1042,18 +1092,16 @@ function importForm(files, bufs, p) {
   modal(`Import ${files.length === 1 ? files[0].name : files.length + ' files'}`, [
     el('p', {class: 'subtle', text: `Preview of ${files[0].name}: grey = skipped, green = header. ${files.length > 1 ? 'The same settings are applied to every file.' : ''}`}), pre, grid,
     el('h3', {text: 'Columns and units', style: 'margin:4px 0 0;font-size:13px'}), mapBox,
-    tens ? el('p', {class: 'subtle', text: 'Map stress or force, and strain or displacement. Stress = F/(width × thickness) and strain = Δl/L0 need the dimensions below; with stress and strain columns they are only recorded.'}) : null,
-    tens ? el('div', {class: 'fields2'}, [['width_mm', 'Width (mm)'], ['thickness_mm', 'Thickness (mm)'], ['gauge_length_mm', 'Gauge length L0 (mm)']].map(([k, l]) => {
-      const i = el('input', {type: 'number', step: 'any', min: 0, placeholder: 'optional', 'aria-label': l}); i.onchange = () => { geometry[k] = i.value === '' ? null : Number(i.value); }; return field(l, i); })) : null,
-    el('div', {class: 'fields2'}, [field(tens ? 'Specimen label' : 'Sample label', labelIn), tens ? null : field('tan δ used for analysis', tanSrc)]), err],
+    ...(tens ? tensileImportExtras(files, perFile, sources) : [el('div', {class: 'fields2'}, [field('Sample label', labelIn), field('tan δ used for analysis', tanSrc)])]), err],
   [btn('Cancel', closeModal, 'outline'), btn('Import', async () => {
     err.textContent = '';
     const mapping = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.index]));
     const options = isX ? {sheet: o.sheet, skip_lines: o.skip_lines, header_rows: o.header_rows} : {encoding: o.encoding, delimiter: o.delimiter, decimal: o.decimal, skip_lines: o.skip_lines, header_rows: o.header_rows};
     let last = null;
     for (let i = 0; i < files.length; i++) {
-      const label = files.length === 1 ? labelIn.value : files[i].name.replace(/\.[^.]+$/, '');
-      try { last = await api(tens ? 'tensile/import' : 'import', tens ? {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, geometry}
+      const label = tens ? perFile[i].label : files.length === 1 ? labelIn.value : files[i].name.replace(/\.[^.]+$/, '');
+      const {label: _l, ...geometry} = perFile[i];
+      try { last = await api(tens ? 'tensile/import' : 'import', tens ? {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, geometry, sources, material: $('#importMaterial')?.value.trim() || null}
         : {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, tan_delta_source: tanSrc.value}); }
       catch (e) { err.textContent = `${files[i].name}: ${e.message}`; if (last) await refresh(last.state); return; }
     }
@@ -1063,6 +1111,35 @@ function importForm(files, bufs, p) {
     S.sel = last.sample_id; S.tab = 'dma'; S.mode = 'select'; await refresh(last.state);
     status(`${files.length} file(s) imported · now drag a window across the tan δ peak (or click a ▲ candidate).`);
   }, 'primary', {id: 'importConfirm'})], true);
+}
+function openMaterials() {
+  const C = S.state.tensile, groups = JSON.parse(JSON.stringify(C.groups));
+  const box = el('div', {class: 'item-list'});
+  const pct = v => fmt(v * 100, 3) + ' %';
+  const draw = () => { box.replaceChildren(); groups.forEach((g, k) => {
+    const name = el('input', {value: g.name, 'aria-label': 'Material name'}); name.onchange = () => g.name = name.value;
+    const mem = el('div', {class: 'members'});
+    for (const s of C.samples) { const c = el('input', {type: 'checkbox', checked: g.members.includes(s.sample_id)}); c.onchange = () => { g.members = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? c.checked : g.members.includes(id)); if (!g.members.includes(g.representative)) g.representative = null; draw(); }; mem.append(el('label', {}, [c, ' ' + s.label])); }
+    const saved = C.representatives.find(r => r.material === g.name);
+    const prop = saved?.proposal;
+    const rep = el('select', {'aria-label': `Representative of ${g.name}`});
+    rep.append(el('option', {value: '', text: prop?.proposed ? `Proposed: ${tsample(prop.proposed)?.label}` : 'Proposed: — (needs E and break point)', selected: !g.representative}));
+    g.members.forEach(id => rep.append(el('option', {value: id, text: tsample(id).label, selected: g.representative === id})));
+    rep.onchange = () => { g.representative = rep.value || null; };
+    const kids = [el('div', {class: 'item-head'}, [name, btn('✕', () => { groups.splice(k, 1); draw(); }, '', {'aria-label': 'Remove material'})]), mem, field('Representative curve', rep)];
+    if (prop?.scores?.length) {
+      const t = el('table', {class: 'score-table'}); t.append(el('tr', {}, ['Specimen', 'εb', 'σmax', 'E', 'Σ |x − mean| / mean'].map(x => el('th', {text: x}))));
+      for (const sc of [...prop.scores].sort((a, b) => a.score - b.score)) t.append(el('tr', {class: sc.sample_id === prop.proposed ? 'best' : ''}, [el('td', {text: tsample(sc.sample_id)?.label}),
+        ...['strain_at_break', 'tensile_strength', 'young_modulus'].map(q => el('td', {text: pct(sc.deviations[q])})), el('td', {text: fmt(sc.score, 3)})]));
+      kids.push(t);
+      if (prop.skipped.length) kids.push(el('p', {class: 'subtle', text: 'Not ranked (missing E or break point): ' + prop.skipped.map(x => tsample(x)?.label).join(', ')}));
+    }
+    box.append(el('div', {class: 'group-edit'}, kids));
+  }); };
+  draw();
+  modal('Materials', [el('p', {text: 'Put the specimens of each material together. The proposed representative is the specimen whose εb, σmax and E are closest to the material means; choose another if you prefer. Mean ± SD appear only while “Calculate mean ± SD” is on. Rankings refresh after saving.'}), box,
+    btn('+ Add material', () => { groups.push({name: 'Material ' + (groups.length + 1), members: [], representative: null}); draw(); }, 'outline')],
+  [btn('Cancel', closeModal, 'outline'), btn('Save materials', async () => { closeModal(); await guard(async () => refresh(await api('tensile/groups', {enabled: C.averaging, groups})), 'Materials saved · representatives and mean ± SD updated.'); }, 'primary')], true);
 }
 function openGroups() {
   const C = K(), groups = JSON.parse(JSON.stringify(C.groups));
@@ -1076,7 +1153,7 @@ function openGroups() {
   draw();
   modal('Replicate groups', [el('p', {text: 'Mean ± SD (n−1) is calculated only for samples you put in a group, and only while “Calculate mean ± SD” is on. Invalid results are skipped and listed.'}), box,
     btn('+ Add group', () => { groups.push({name: 'Group ' + (groups.length + 1), members: []}); draw(); }, 'outline')],
-  [btn('Cancel', closeModal, 'outline'), btn('Save groups', async () => { closeModal(); await guard(async () => refresh(await api(PFX() + 'groups', {enabled: C.averaging || groups.length > 0, groups})), 'Groups saved · mean ± SD shown in Results.'); }, 'primary')]);
+  [btn('Cancel', closeModal, 'outline'), btn('Save groups', async () => { closeModal(); await guard(async () => refresh(await api(PFX() + 'groups', {enabled: C.averaging, groups})), 'Groups saved · mean ± SD shown in Results.'); }, 'primary')]);
 }
 
 // ------------------------------------------------------------------ top-level wiring

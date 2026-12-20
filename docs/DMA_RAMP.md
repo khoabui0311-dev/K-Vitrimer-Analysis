@@ -36,19 +36,31 @@ Trên Windows: nhấp đúp `run_dma.bat`. Server chỉ nghe ở 127.0.0.1 và t
 
 ## Tab Tensile (kéo đứt stress–strain)
 
-Owner chốt ngày 2026-12-20: E do người dùng chọn vùng; điểm đứt do người dùng bấm chọn; nhận cả hai kiểu file.
+Owner chốt ngày 2026-12-20: E do người dùng chọn vùng; điểm đứt do người dùng bấm chọn; nhận nhiều kiểu cột.
+Mỗi vật liệu thường có 3–5 specimen (có thể nhiều hơn), mỗi specimen đo width và thickness riêng.
 
-1. Ở explorer chọn **Tensile**, rồi **Import files…**. Gán cột stress hoặc force, và strain hoặc displacement
-   (cộng thời gian nếu có), kèm đơn vị. Nếu dùng force/displacement thì nhập rộng, dày, gauge length L0 (mm):
-   stress = F/(w·t), strain = Δl/L0. Có thể đổi kích thước sau trong **Analysis settings**: app import lại từ file gốc.
-2. **Young’s modulus E:** bấm **Initial region** để phóng to đoạn đầu, kéo chọn vùng tuyến tính, rồi **Confirm window**.
-   E là độ dốc OLS trên các điểm đo nằm trong vùng. App báo R², số điểm và cảnh báo khi R² < 0.995.
-3. **Break point:** chọn Method "Break point", bấm vào điểm đứt trên đường cong (hoặc **Edit…** nhập strain và app
-   lấy điểm đo gần nhất), rồi **Confirm**. Các điểm sau điểm đứt vẫn giữ trong dữ liệu (vẽ nét đứt màu xám),
-   nhưng không dùng để tính.
-4. Kết quả: E, σmax, ε tại σmax, σb, εb, toughness. Mean ± SD theo nhóm chỉ hiện khi bật "Calculate mean ± SD".
-5. Figure: **T1** đường stress–strain (mặc định vẽ đến điểm đứt, đánh dấu ×; có thể bật đường fit E), **T2** tóm tắt
-   bốn panel E, σmax, εb, toughness (điểm từng mẫu và mean ± SD của nhóm).
+1. **Import.** Ở explorer chọn **Tensile**, rồi **Import files…** (chọn nhiều file cùng lúc được). Gán các cột có
+   trong file: force, length L, displacement, stress, strain, time, kèm đơn vị. Phần **Calculation** chọn cách tính:
+   - Stress từ: force / (width × thickness), hoặc cột stress của máy.
+   - Strain từ: length (L − L0)/L0, displacement Δl/L0, hoặc cột strain của máy.
+   Bảng **Specimens** nhập label, width, thickness, L0 (mm) cho từng file. Ô **Material** gom các file vào cùng
+   một vật liệu. Sau này đổi kích thước hoặc cách tính trong **Analysis settings**; app import lại từ file gốc.
+2. **Engineering hay true** (cả project, trong Analysis settings): true strain = ln(1+ε),
+   true stress = σ·(1+ε) (giả thiết thể tích không đổi). Graph luôn hiển thị strain theo %.
+3. **Young’s modulus E:** bấm **Initial region**, kéo chọn vùng tuyến tính, rồi **Confirm window**. E là độ dốc OLS
+   (ANA-OLS-01). App báo R², số điểm, cảnh báo khi R² < 0.995. Có nút áp cùng vùng E cho mọi specimen.
+4. **Break point:** chọn "Break point", bấm vào điểm đứt (chọn điểm bằng GI-PICK-01) rồi **Confirm**.
+5. **Materials…:** sửa thành viên của mỗi vật liệu và chọn **đường đại diện**. App đề xuất specimen có εb, σmax và E
+   gần trung bình vật liệu nhất (bảng điểm hiện độ lệch từng đại lượng); người dùng đổi được. Đường đại diện có ★.
+6. **Kết quả:** E, σmax, ε tại σmax, σb, εb, toughness cho từng specimen. Mean ± SD (n−1) theo vật liệu chỉ hiện khi
+   bật "Calculate mean ± SD".
+7. **Figure:**
+   - **T1** đường stress–strain của các specimen được chọn (mặc định đến điểm đứt, đánh dấu ×; có thể bật đường fit E).
+   - **T2** tóm tắt bốn panel E, σmax, εb, toughness.
+   - **T3** overlay đường đại diện của mỗi vật liệu, chú thích bằng tên vật liệu.
+   - **T4** biểu đồ cột một đại lượng (E, σmax, εb, σb hoặc toughness): mean ± SD mỗi vật liệu, có thể hiện điểm
+     từng specimen. Vẽ bằng SCIPLOT-01 `plot_bar`. Cần bật "Calculate mean ± SD".
+   Mọi template xuất SVG/PDF/PNG/TIFF và CSV dữ liệu đã vẽ, kèm preflight ACS.
 
 ## Định nghĩa (definition id)
 
@@ -63,11 +75,12 @@ Owner chốt ngày 2026-12-20: E do người dùng chọn vùng; điểm đứt 
 | `dma_modulus_at_temperature_v1` / `dma_modulus_window_mean_v1` | E′ tại T (nội suy tuyến tính) / trung bình trong cửa sổ, cảnh báo nếu E′ đổi > 10% |
 | `rubber_elasticity_affine_v1` | ν = E′/(3RT), R = 8.314462618; Mc = ρ·10⁶/ν (g/mol) |
 | `dma_replicate_summary_v1` | mean ± SD mẫu (n−1) |
-| `tensile_table_v1` | Stress kỹ thuật (Pa) và strain kỹ thuật (mm/mm), từ cột có sẵn hoặc từ F/(w·t) và Δl/L0 |
+| `tensile_table_v1` | Stress (Pa) và strain (mm/mm) từ nguồn người dùng chọn: F/(w·t) hoặc cột stress; (L−L0)/L0, Δl/L0 hoặc cột strain. Cột của máy được đọc là engineering. True: ln(1+ε) và σ(1+ε), cần 1+ε > 0 |
 | `tensile_modulus_ols_window_v1` | E = độ dốc OLS của σ theo ε trong vùng strain người dùng chọn, chỉ lấy điểm đến điểm đứt; cần ≥ 3 điểm; độ dốc ≤ 0 thì không báo; cảnh báo khi R² < 0.995 |
 | `tensile_break_user_point_v1` | Điểm đứt = điểm đo người dùng chọn; εb, σb là giá trị tại điểm đó |
 | `tensile_strength_max_v1` | σmax = stress lớn nhất từ đầu đến điểm đứt (chưa chọn điểm đứt thì lấy toàn bộ và có cảnh báo) |
 | `tensile_toughness_trapezoid_v1` | Toughness = diện tích dưới đường σ–ε (hình thang) từ điểm đầu đến điểm đứt, J/m³; cần điểm đứt |
+| `tensile_representative_closest_mean_v1` | Đề xuất đường đại diện: nhỏ nhất Σ\|x − mean\|/\|mean\| trên εb, σmax, E; specimen thiếu một trong ba thì bỏ qua; bằng điểm thì lấy specimen đầu và cảnh báo |
 
 Kết quả không hợp lệ (đỉnh ở biên, hai điểm bằng nhau, cửa sổ có quay đầu, quá ít điểm…) trả về lý do, **không có số**.
 App không làm mịn và không bỏ điểm nào.
@@ -90,6 +103,7 @@ node validation/dma_app_browser.js       # cần Node + Playwright + Chromium; �
   F4 báo độ dày nét là UNKNOWN (không có Line2D để đo).
 - ν của vitrimer chỉ là ước lượng: plateau có thể chưa cân bằng do trao đổi liên kết.
 - Chưa có gói Windows portable (không cần cài Python).
-- Tensile: chỉ stress/strain kỹ thuật (không có true stress); không có yield point (0.2 % offset…), không tự bù
-  vùng toe, không tự tìm điểm đứt, chưa có preset theo chuẩn mẫu (ISO 527, ASTM D638) hay theo hãng máy.
+- Tensile: không có yield point (0.2 % offset…), không tự bù vùng toe, không tự tìm điểm đứt, chưa có preset theo
+  chuẩn mẫu (ISO 527, ASTM D638) hay theo hãng máy. Cột stress/strain của máy được coi là engineering (nếu máy đã
+  xuất true strain thì chọn tính từ length). True stress giả thiết thể tích không đổi.
   Toughness tính từ điểm đầu của file; nếu file bắt đầu ở strain khác 0 thì app cảnh báo.

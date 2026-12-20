@@ -123,9 +123,9 @@ def guess_mapping(headers):
     return out
 
 
-TENSILE_ROLES = ("stress", "strain", "force", "displacement", "time")
+TENSILE_ROLES = ("stress", "strain", "force", "displacement", "length", "time")
 TENSILE_QUANTITY = {"stress": "stress", "strain": "strain", "force": "force", "displacement": "displacement",
-                    "time": "time"}
+                    "length": "length", "time": "time"}
 
 
 def guess_tensile_mapping(headers):
@@ -139,15 +139,18 @@ def guess_tensile_mapping(headers):
             unit = next((u for u in ("GPa", "MPa", "kPa", "Pa") if re.search(r"\b" + u.lower() + r"\b", s)), None)
             if unit is None and "n/mm" in s:
                 unit = "MPa"
-        elif "strain" in s or "ε" in s or "dehnung" in s or "elongation" in s:
+        elif ("strain" in s or "ε" in s or "dehnung" in s or "elongation" in s) and not re.search(r"\((mm|µm|um|m)\)", s):
             role = "strain"
             unit = "%" if "%" in s else ("mm/mm" if "mm/mm" in s else None)
         elif "force" in s or "load" in s or "kraft" in s:
             role = "force"
             unit = "kN" if "kn" in s else ("mN" if "mn" in s else "N")
-        elif "displacement" in s or "extension" in s or "position" in s or "deformation" in s or "weg" in s:
+        elif any(w in s for w in ("displacement", "extension", "elongation", "position", "deformation", "weg")):
             role = "displacement"
             unit = "µm" if ("µm" in s or "um)" in s) else "mm"
+        elif "length" in s or "länge" in s:
+            role = "length"
+            unit = "µm" if ("µm" in s or "um)" in s) else ("m" if "(m)" in s else "mm")
         elif "time" in s or re.search(r"\(s\)|\(min\)", s):
             role = "time"
             unit = "min" if "min" in s else ("h" if re.search(r"\(h\)", s) else "s")
@@ -264,35 +267,40 @@ def import_trace(raw: bytes, *, filename, sample_id, label, mapping, units, opti
                        tan_delta_source=tan_delta_source, source=source)
 
 
-def import_tensile(raw: bytes, *, filename, sample_id, label, mapping, units, options, geometry):
+def import_tensile(raw: bytes, *, filename, sample_id, label, mapping, units, options, geometry, sources=None,
+                   measures=None):
     """Import one tensile test using only confirmed options.
 
-    mapping: {role: column_index} with roles stress, strain, force, displacement, time.
-    units: {'stress': 'MPa', 'strain': '%', 'force': 'N', 'displacement': 'mm', 'time': 's'}
-    geometry: {'width_mm', 'thickness_mm', 'gauge_length_mm'} (needed only to derive stress/strain).
+    mapping: {role: column_index} with roles stress, strain, force, displacement, length, time (map all you have).
+    units: {'stress': 'MPa', 'strain': '%', 'force': 'N', 'displacement': 'mm', 'length': 'mm', 'time': 's'}
+    geometry: {'width_mm', 'thickness_mm', 'gauge_length_mm'} as measured for this specimen.
+    sources: {'stress': 'force'|'stress', 'strain': 'length'|'displacement'|'strain'} (None: stress and strain
+             columns when mapped). measures: {'strain': 'engineering'|'true', 'stress': 'engineering'|'true'}.
     """
     from . import tensile
     if not isinstance(mapping, dict) or set(mapping) - set(TENSILE_ROLES):
         raise DMAError("Unknown column role")
-    if not ({"stress", "force"} & set(mapping)) or not ({"strain", "displacement"} & set(mapping)):
-        raise DMAError("Map a stress or force column and a strain or displacement column")
-    if {"stress", "force"} <= set(mapping) or {"strain", "displacement"} <= set(mapping):
-        raise DMAError("Map either stress or force (not both), and either strain or displacement (not both)")
+    if not ({"stress", "force"} & set(mapping)) or not ({"strain", "displacement", "length"} & set(mapping)):
+        raise DMAError("Map a stress or force column and a strain, length or displacement column")
+    sources, measures = dict(sources or {}), dict(measures or {})
     idx = list(mapping.values())
     if len(set(idx)) != len(idx):
         raise DMAError("Each column can have only one role")
     unit_of = {"stress": units.get("stress", "MPa"), "strain": units.get("strain", "%"),
                "force": units.get("force", "N"), "displacement": units.get("displacement", "mm"),
-               "time": units.get("time", "s")}
+               "length": units.get("length", "mm"), "time": units.get("time", "s")}
     spec = [{"index": int(mapping[r]), "id": r, "label": r, "quantity": TENSILE_QUANTITY[r],
              "unit": "1" if unit_of[r] == "mm/mm" else str(unit_of[r])} for r in TENSILE_ROLES if r in mapping]
     cols, row_ids, record = _snapshot(raw, sample_id, spec, options)
     source = {"filename": filename, "original_sha256": hashlib.sha256(raw).hexdigest(), "options": dict(options),
               "mapping": {k: int(v) for k, v in mapping.items()}, "units": dict(units), "geometry": dict(geometry or {}),
-              "import_record_sha256": record["import_sha256"], "library_tool": "WB-IMPORT-01"}
+              "sources": sources, "import_record_sha256": record["import_sha256"], "library_tool": "WB-IMPORT-01"}
     return tensile.build_trace(sample_id=sample_id, label=label, row_ids=row_ids, stress=cols.get("stress"),
                                strain=cols.get("strain"), force=cols.get("force"),
-                               displacement=cols.get("displacement"), time=cols.get("time"),
+                               displacement=cols.get("displacement"), length=cols.get("length"), time=cols.get("time"),
                                stress_unit=unit_of["stress"], strain_unit=unit_of["strain"],
                                force_unit=unit_of["force"], displacement_unit=unit_of["displacement"],
-                               time_unit=unit_of["time"], geometry=geometry, source=source)
+                               length_unit=unit_of["length"], time_unit=unit_of["time"], geometry=geometry,
+                               stress_source=sources.get("stress"), strain_source=sources.get("strain"),
+                               strain_measure=measures.get("strain", "engineering"),
+                               stress_measure=measures.get("stress", "engineering"), source=source)

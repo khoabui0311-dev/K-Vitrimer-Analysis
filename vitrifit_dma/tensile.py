@@ -28,9 +28,15 @@ TIME_SCALES = {"s": 1.0, "min": 60.0, "h": 3600.0}
 LINEARITY_R2 = 0.995
 
 DEFINITIONS = {
-    "tensile_table_v1": "Engineering stress in Pa (from the stress column in its declared unit, or F/(w·t) with the "
-                        "declared width and thickness) and engineering strain in mm/mm (from the strain column, % "
-                        "or mm/mm, or Δl/L0 with the declared gauge length). Rows are kept in file order.",
+    "tensile_table_v1": "Stress in Pa from F/(w·t) with the measured width and thickness, or from the stress column; "
+                        "strain in mm/mm from (L − L0)/L0 with the length column and the measured L0, from Δl/L0, "
+                        "or from the strain column (read as engineering). The user chooses engineering or true "
+                        "strain ln(1 + ε) and engineering or true stress σ(1 + ε) (constant volume) for the whole "
+                        "project. Rows are kept in file order.",
+    "tensile_representative_closest_mean_v1": "Representative specimen of a material: proposed as the specimen whose "
+                                              "εb, σmax and E are closest to the material means (smallest sum of "
+                                              "|x − mean| / |mean|); specimens missing one of them are skipped. The "
+                                              "user can choose another specimen.",
     "tensile_modulus_ols_window_v1": "Young's modulus E: unweighted OLS slope (with intercept) of stress on strain over "
                                      "the measured rows, up to the break row, whose strain lies in the window the "
                                      "user chose. At least 3 rows; a slope ≤ 0 is not reported; R² below "
@@ -58,10 +64,24 @@ def _geometry(geometry):
     return out
 
 
-def build_trace(*, sample_id, label, row_ids, stress=None, strain=None, force=None, displacement=None, time=None,
-                stress_unit="MPa", strain_unit="%", force_unit="N", displacement_unit="mm", time_unit="s",
-                geometry=None, source=None):
-    """Normalise one tensile test to Pa and mm/mm. Refuses anything it cannot convert."""
+STRESS_SOURCES = ("force", "stress")
+STRAIN_SOURCES = ("length", "displacement", "strain")
+MEASURES = ("engineering", "true")
+
+
+def build_trace(*, sample_id, label, row_ids, stress=None, strain=None, force=None, displacement=None, length=None,
+                time=None, stress_unit="MPa", strain_unit="%", force_unit="N", displacement_unit="mm",
+                length_unit="mm", time_unit="s", geometry=None, stress_source=None, strain_source=None,
+                strain_measure="engineering", stress_measure="engineering", source=None):
+    """Normalise one tensile test to Pa and mm/mm with the calculation the user chose.
+
+    Sources (which column the curve is computed from):
+      stress: 'force'  σ = F / (width · thickness)      | 'stress' the stress column (read as engineering)
+      strain: 'length' ε = (L − L0) / L0, L0 typed      | 'displacement' ε = Δl / L0 | 'strain' the strain column
+              (read as engineering strain)
+    Measures: strain 'engineering' ε or 'true' ln(1 + ε); stress 'engineering' σ or 'true' σ (1 + ε), the true
+    stress assuming constant volume. Refuses anything it cannot convert.
+    """
     row_ids = [str(r) for r in row_ids]
     n = len(row_ids)
     if n < 3:
@@ -69,49 +89,68 @@ def build_trace(*, sample_id, label, row_ids, stress=None, strain=None, force=No
     if len(set(row_ids)) != n:
         raise DMAError("Row IDs must be unique")
     geo = _geometry(geometry)
-    if stress is not None:
+    given = {"stress": stress, "strain": strain, "force": force, "displacement": displacement, "length": length}
+    stress_source = stress_source or ("stress" if stress is not None else "force")
+    strain_source = strain_source or ("strain" if strain is not None else "length" if length is not None
+                                      else "displacement")
+    if stress_source not in STRESS_SOURCES or strain_source not in STRAIN_SOURCES:
+        raise DMAError("Unknown stress or strain source")
+    if strain_measure not in MEASURES or stress_measure not in MEASURES:
+        raise DMAError("Strain and stress must be 'engineering' or 'true'")
+    for src in (stress_source, strain_source):
+        if given[src] is None:
+            raise DMAError(f"{src.capitalize()} column is not mapped, so it cannot be the source")
+    if stress_source == "stress":
         if stress_unit not in STRESS_SCALES:
             raise DMAError("Stress unit must be Pa, kPa, MPa or GPa")
-        stress_pa = _finite_list(stress, "Stress", row_ids) * STRESS_SCALES[stress_unit]
+        eng_stress = _finite_list(stress, "Stress", row_ids) * STRESS_SCALES[stress_unit]
         stress_origin = f"stress column ({stress_unit})"
-    elif force is not None:
+    else:
         if force_unit not in FORCE_SCALES:
             raise DMAError("Force unit must be N, kN or mN")
         if not (geo["width_mm"] and geo["thickness_mm"]):
             raise DMAError("Stress from force needs the specimen width and thickness (mm)")
         area_m2 = geo["width_mm"] * geo["thickness_mm"] * 1e-6
-        stress_pa = _finite_list(force, "Force", row_ids) * FORCE_SCALES[force_unit] / area_m2
+        eng_stress = _finite_list(force, "Force", row_ids) * FORCE_SCALES[force_unit] / area_m2
         stress_origin = f"force ({force_unit}) / (width × thickness)"
-    else:
-        raise DMAError("Map a stress column, or a force column with specimen width and thickness")
-    if strain is not None:
+    if strain_source == "strain":
         if strain_unit not in STRAIN_SCALES:
             raise DMAError("Strain unit must be % or mm/mm")
-        strain_v = _finite_list(strain, "Strain", row_ids) * STRAIN_SCALES[strain_unit]
-        strain_origin = f"strain column ({strain_unit})"
-    elif displacement is not None:
-        if displacement_unit not in DISPLACEMENT_SCALES:
-            raise DMAError("Displacement unit must be mm, µm or m")
-        if not geo["gauge_length_mm"]:
-            raise DMAError("Strain from displacement needs the gauge length L0 (mm)")
-        strain_v = _finite_list(displacement, "Displacement", row_ids) * DISPLACEMENT_SCALES[displacement_unit] \
-            / geo["gauge_length_mm"]
-        strain_origin = f"displacement ({displacement_unit}) / gauge length"
+        eng_strain = _finite_list(strain, "Strain", row_ids) * STRAIN_SCALES[strain_unit]
+        strain_origin = f"strain column ({strain_unit}, read as engineering strain)"
     else:
-        raise DMAError("Map a strain column, or a displacement column with the gauge length")
+        unit = length_unit if strain_source == "length" else displacement_unit
+        if unit not in DISPLACEMENT_SCALES:
+            raise DMAError(f"{strain_source.capitalize()} unit must be mm, µm or m")
+        if not geo["gauge_length_mm"]:
+            raise DMAError(f"Strain from {strain_source} needs the initial gauge length L0 (mm)")
+        values = _finite_list(given[strain_source], strain_source.capitalize(), row_ids) * DISPLACEMENT_SCALES[unit]
+        l0 = geo["gauge_length_mm"]
+        if strain_source == "length":
+            eng_strain = (values - l0) / l0
+            strain_origin = f"length ({unit}): (L − L0) / L0"
+        else:
+            eng_strain = values / l0
+            strain_origin = f"displacement ({unit}) / L0"
+    one_plus = 1.0 + eng_strain
+    if (strain_measure == "true" or stress_measure == "true") and np.any(one_plus <= 0):
+        bad = row_ids[int(np.flatnonzero(one_plus <= 0)[0])]
+        raise DMAError(f"True strain/stress needs 1 + ε > 0; not at {bad}")
+    strain_v = np.log(one_plus) if strain_measure == "true" else eng_strain
+    stress_pa = eng_stress * one_plus if stress_measure == "true" else eng_stress
     time_s = None
     if time is not None:
         if time_unit not in TIME_SCALES:
             raise DMAError("Time unit must be s, min or h")
         time_s = (_finite_list(time, "Time", row_ids) * TIME_SCALES[time_unit]).tolist()
+    calc = {"stress_source": stress_source, "strain_source": strain_source, "strain_measure": strain_measure,
+            "stress_measure": stress_measure}
     trace = {"sample_id": sample_id, "label": label, "row_ids": row_ids, "stress_pa": stress_pa.tolist(),
-             "strain": strain_v.tolist(), "time_s": time_s, "geometry": geo, "stress_origin": stress_origin,
-             "strain_origin": strain_origin,
-             "declared_units": {"stress": stress_unit if stress is not None else None,
-                                "strain": strain_unit if strain is not None else None,
-                                "force": force_unit if stress is None else None,
-                                "displacement": displacement_unit if strain is None else None,
-                                "time": time_unit if time is not None else None},
+             "strain": strain_v.tolist(), "time_s": time_s, "geometry": geo, "calculation": calc,
+             "stress_origin": ("true stress σ(1 + ε) from " if stress_measure == "true" else "") + stress_origin,
+             "strain_origin": ("true strain ln(1 + ε) from " if strain_measure == "true" else "") + strain_origin,
+             "declared_units": {"stress": stress_unit, "strain": strain_unit, "force": force_unit,
+                                "displacement": displacement_unit, "length": length_unit, "time": time_unit},
              "source": source or {}, "definition_id": "tensile_table_v1"}
     trace["data_sha256"] = digest({k: trace[k] for k in ("row_ids", "stress_pa", "strain", "time_s")})
     return trace
@@ -263,3 +302,31 @@ def summary_rows(analysis):
                      "value": it.get("value"), "unit": it["unit"], "valid": it["valid"], "reason": it.get("reason"),
                      "definition_id": it["definition_id"]})
     return rows
+
+
+REPRESENTATIVE_QUANTITIES = ("strain_at_break", "tensile_strength", "young_modulus")
+
+
+def representative_proposal(members):
+    """members: [(sample_id, analysis)]. Propose the specimen closest to the means of εb, σmax and E."""
+    did = "tensile_representative_closest_mean_v1"
+    vals, skipped = {}, []
+    for sid, an in members:
+        items = {it["quantity"]: it for it in an["items"] if it["valid"]}
+        if all(q in items for q in REPRESENTATIVE_QUANTITIES):
+            vals[sid] = {q: items[q]["value"] for q in REPRESENTATIVE_QUANTITIES}
+        else:
+            skipped.append(sid)
+    if not vals:
+        return {"definition_id": did, "valid": False, "proposed": None, "scores": [], "skipped": skipped,
+                "reason": "No specimen has εb, σmax and E (select E window and break point first)"}
+    means = {q: float(np.mean([v[q] for v in vals.values()])) for q in REPRESENTATIVE_QUANTITIES}
+    scores = []
+    for sid, v in vals.items():
+        dev = {q: abs(v[q] - means[q]) / abs(means[q]) if means[q] else 0.0 for q in REPRESENTATIVE_QUANTITIES}
+        scores.append({"sample_id": sid, "score": float(sum(dev.values())), "deviations": dev})
+    best = min(s["score"] for s in scores)
+    tied = [s["sample_id"] for s in scores if s["score"] == best]
+    return {"definition_id": did, "valid": True, "proposed": tied[0], "scores": scores, "skipped": skipped,
+            "means": means, "reason": None,
+            "warnings": [f"Tie between {', '.join(tied)}; the first is proposed"] if len(tied) > 1 else []}

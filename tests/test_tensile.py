@@ -130,24 +130,36 @@ def test_import_mapping_rules():
         dataio.import_tensile(raw, filename="t", sample_id="a", label="a", mapping={"stress": 2, "strain": 2},
                               units={}, options=opts, geometry={})
     assert set(p["suggested_tensile_mapping"]) == {"time", "strain", "stress"}
+    full = synthetic.tensile_to_csv(synthetic.tensile(), columns="full", width_mm=5, thickness_mm=0.5,
+                                    gauge_mm=20).encode()
+    assert set(dataio.preview(full, "t.csv")["suggested_tensile_mapping"]) == \
+        {"time", "force", "length", "displacement", "stress", "strain"}
 
 
 def test_workspace_demo_groups_project_roundtrip():
     ws = Workspace()
     ws.load_demo()
     ts = ws.tensile
-    assert len(ts.order) == 4 and ts.group_summaries() == []  # averaging is opt-in
+    assert len(ts.order) == 6 and ts.group_summaries() == []  # averaging is opt-in
+    assert [g["name"] for g in ts.groups] == ["Film A", "Blend B"]
+    assert {s["import"]["sources"]["strain"] for s in ts.samples.values()} == {"length"}
     ts.set_groups(True, ts.groups)
-    g = [x for x in ts.group_summaries() if x["quantity"] == "young_modulus"][0]
+    g = [x for x in ts.group_summaries() if x["quantity"] == "young_modulus" and x["group"] == "Film A"][0]
     vals = [ts.samples[s]["analysis"]["items"][0]["value"] for s in ("Film A-1", "Film A-2", "Film A-3")]
     assert g["n"] == 3 and g["mean"] == pytest.approx(np.mean(vals)) and g["sd"] == pytest.approx(np.std(vals, ddof=1))
-    ts.update_meta("Blend B", label="Blend B (stiff)")
+    ts.update_meta("Blend B-1", label="Blend B-1 (edge)")
+    groups = [dict(x) for x in ts.groups]
+    groups[1]["representative"] = "Blend B-3"  # the user overrides the proposal
+    ts.set_groups(True, groups)
     before = ts.results_rows()
     proj = json.loads(json.dumps(ws.to_project()))
     ws2 = Workspace()
     report = ws2.load_project(proj)
-    assert all(r["data_identical"] for r in report) and sum(r.get("kind") == "tensile" for r in report) == 4
+    assert all(r["data_identical"] for r in report) and sum(r.get("kind") == "tensile" for r in report) == 6
     assert ws2.tensile.results_rows() == before and ws2.tensile.averaging
+    assert [r["used"] for r in ws2.tensile.representatives()][1] == "Blend B-3"
+    ws2.tensile.remove("Blend B-3")  # removing the chosen representative falls back to the proposal
+    assert ws2.tensile.representatives()[1]["chosen"] is None and ws2.tensile.representatives()[1]["used"]
     # Tampered stored file is refused.
     proj["tensile"]["samples"][0]["file"]["data_base64"] = proj["tensile"]["samples"][1]["file"]["data_base64"]
     with pytest.raises(ValueError, match="SHA-256"):
@@ -158,6 +170,77 @@ def test_workspace_demo_groups_project_roundtrip():
     ws3 = Workspace()
     ws3.load_project(old)
     assert ws3.tensile.order == []
+
+
+def _an(eb, smax, e):
+    q = {"strain_at_break": eb, "tensile_strength": smax, "young_modulus": e}
+    return {"items": [{"quantity": k, "value": v, "valid": True} for k, v in q.items()]}
+
+
+def test_representative_proposal_known_answer():
+    members = [("a", _an(1.0, 10.0, 100.0)), ("b", _an(1.2, 12.0, 120.0)), ("c", _an(1.4, 14.0, 140.0)),
+               ("d", {"items": [{"quantity": "young_modulus", "value": 1.0, "valid": True}]})]
+    p = tensile.representative_proposal(members)
+    assert p["proposed"] == "b" and p["skipped"] == ["d"]
+    sc = {s["sample_id"]: s["score"] for s in p["scores"]}
+    assert sc["b"] == pytest.approx(0.0) and sc["a"] == pytest.approx(3 * 0.2 / 1.2)
+    assert p["means"]["young_modulus"] == pytest.approx(120.0)
+    tie = tensile.representative_proposal([("x", _an(1, 1, 1)), ("y", _an(1, 1, 1))])
+    assert tie["proposed"] == "x" and tie["warnings"]
+    none = tensile.representative_proposal([("d", members[3][1])])
+    assert not none["valid"] and none["proposed"] is None
+
+
+def test_length_source_and_true_measures_known_answers():
+    eps = np.array([0.0, 0.01, 0.02, 0.5, 1.0])
+    sig = np.array([0.0, 0.5, 1.0, 4.0, 6.0])  # MPa, engineering
+    rows = [f"r{i}" for i in range(len(eps))]
+    geom = {"width_mm": 5.0, "thickness_mm": 0.5, "gauge_length_mm": 20.0}
+    force = sig * 2.5  # N: σ[MPa] × area 2.5 mm²
+    kw = dict(sample_id="x", label="x", row_ids=rows, force=force.tolist(), length=(20 * (1 + eps)).tolist(),
+              force_unit="N", length_unit="mm", geometry=geom)
+    eng = tensile.build_trace(**kw)
+    assert eng["calculation"]["strain_source"] == "length" and eng["calculation"]["stress_source"] == "force"
+    assert np.allclose(eng["strain"], eps) and np.allclose(eng["stress_pa"], sig * 1e6)
+    tru = tensile.build_trace(**kw, strain_measure="true", stress_measure="true")
+    assert np.allclose(tru["strain"], np.log1p(eps)) and np.allclose(tru["stress_pa"], sig * (1 + eps) * 1e6)
+    disp = tensile.build_trace(**{**kw, "length": None}, displacement=(20 * eps).tolist(), displacement_unit="mm")
+    assert np.allclose(disp["strain"], eps)
+    with pytest.raises(DMAError):
+        tensile.build_trace(**kw, strain_measure="log")
+    with pytest.raises(DMAError, match="1"):  # true strain needs 1 + ε > 0
+        tensile.build_trace(**{**kw, "length": [20, 10, 0, -1, 5]}, strain_measure="true")
+
+
+def test_set_measures_all_or_nothing_and_t4_needs_averaging():
+    ws = Workspace()
+    ws.load_demo()
+    ts = ws.tensile
+    e_before = ts.samples["Film A-1"]["analysis"]["items"][0]["value"]
+    with pytest.raises(Exception):
+        ts.set_measures({"strain": "true", "stress": "nominal"})
+    assert ts.measures == {"strain": "engineering", "stress": "engineering"}
+    ts.set_measures({"strain": "true", "stress": "true"})
+    tr = ts.samples["Film A-1"]["trace"]
+    assert tr["calculation"]["strain_measure"] == "true"
+    assert ts.samples["Film A-1"]["analysis"]["items"][0]["value"] != e_before
+    ts.set_measures({"strain": "engineering", "stress": "engineering"})
+    assert ts.samples["Film A-1"]["analysis"]["items"][0]["value"] == pytest.approx(e_before)
+    ts.set_figure_format({"template": "T4", "bar_property": "tensile_strength"})
+    with pytest.raises(figures.FigureError, match="mean"):
+        ts.figure_inputs()
+    ts.set_groups(True, ts.groups)
+    samples, groups = ts.figure_inputs()
+    csv_text = figures.plotted_data_csv(samples, ts.figure_format, groups)
+    lines = csv_text.strip().splitlines()
+    assert lines[0].startswith("material") and len(lines) == 1 + 6
+    png, _, checks = figures.export(samples, ts.figure_format, "png", groups=groups)
+    assert png[:4] == b"\x89PNG" and not any(c["status"] == "FAIL" for c in checks)
+    ts.set_figure_format({"template": "T3"})
+    samples, _ = ts.figure_inputs()
+    assert [s["label"] for s in samples] == ["Film A", "Blend B"]
+    png, _, checks = figures.export(samples, ts.figure_format, "png")
+    assert not any(c["status"] == "FAIL" for c in checks)
 
 
 def test_geometry_change_reimports():
@@ -249,6 +332,14 @@ def test_http_tensile_flow():
                  {"recipe": {"modulus": {"strain_low": 0.004, "strain_high": 0.03}, "break_row_id": brk}})
         rows = {x["quantity"]: x for x in r["state"]["tensile"]["samples"][0]["rows"]}
         assert rows["young_modulus"]["value"] == pytest.approx(50e6, rel=1e-9)
+        r = call(f"tensile/sample/{quote(sid)}/import", {"geometry": {**GEOM, "thickness_mm": 1.0}})
+        rows = {x["quantity"]: x for x in r["state"]["tensile"]["samples"][0]["rows"]}
+        assert rows["young_modulus"]["value"] == pytest.approx(25e6, rel=1e-9)
+        st = call("tensile/measures", {"measures": {"strain": "true", "stress": "engineering"}})
+        assert st["tensile"]["measures"]["strain"] == "true"
+        st = call("tensile/groups", {"enabled": True, "groups": [{"name": "M", "members": [sid],
+                                                                    "representative": sid}]})
+        assert st["tensile"]["representatives"][0]["used"] == sid
         csv_bytes = call("tensile/results.csv")
         assert b"young_modulus" in csv_bytes
         png = call("figure/export", {"figure_kind": "tensile", "format": {"template": "T1"}, "kind": "png"})

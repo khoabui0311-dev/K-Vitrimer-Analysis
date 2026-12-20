@@ -84,9 +84,13 @@ def tensile_to_csv(data, *, columns="stress_strain", width_mm=5.0, thickness_mm=
     if columns == "stress_strain":
         names = ["Time (s)", "Strain (%)", "Stress (MPa)"]
         cols = [data["time_s"], data["strain"] * 100.0, data["stress_mpa"]]
-    else:
+    elif columns == "force_displacement":
         names = ["Time (s)", "Displacement (mm)", "Force (N)"]
         cols = [data["time_s"], data["strain"] * gauge_mm, data["stress_mpa"] * width_mm * thickness_mm]
+    else:  # "full": what a universal testing machine typically exports
+        names = ["Time (s)", "Force (N)", "Length (mm)", "Displacement (mm)", "Stress (MPa)", "Strain (%)"]
+        cols = [data["time_s"], data["stress_mpa"] * width_mm * thickness_mm, gauge_mm + data["strain"] * gauge_mm,
+                data["strain"] * gauge_mm, data["stress_mpa"], data["strain"] * 100.0]
     lines = list(preamble) + [delimiter.join(names)]
     for i in range(len(cols[0])):
         cells = [repr(float(c[i])) for c in cols]
