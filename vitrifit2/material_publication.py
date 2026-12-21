@@ -43,7 +43,7 @@ def list_material_sources(store, *, include_workspace=False):
             WHERE (a.algorithm_version='thermal_csv_v1' AND
                    ((m.technique='DMA' AND a.method='temperature_ramp') OR
                     (m.technique='DSC' AND a.method='calorimetry')))
-               OR (a.algorithm_version='tensile_csv_v1' AND m.technique='Tensile'
+               OR (a.algorithm_version IN ('tensile_csv_v1','tensile_csv_studio_compat_v2') AND m.technique='Tensile'
                    AND a.method='tensile_test')
             ORDER BY p.name,sa.name,s.label,a.created_at,a.id
         """).fetchall()
@@ -151,7 +151,7 @@ def material_panel(kind,sources,yscale="auto"):
     technique=("DMA" if kind in DMA_KINDS else "DSC" if kind=="dsc_heat_flow" else "Tensile")
     method={"DMA":"temperature_ramp","DSC":"calorimetry","Tensile":"tensile_test"}[technique]
     algorithm="tensile_csv_v1" if technique=="Tensile" else "thermal_csv_v1"
-    supported = {algorithm} if technique=="Tensile" else {algorithm, WORKSPACE_ALGORITHM}
+    supported = {algorithm, "tensile_csv_studio_compat_v2"} if technique=="Tensile" else {algorithm, WORKSPACE_ALGORITHM}
     if any(s["technique"]!=technique or s["method"]!=method or
            s["algorithm_version"] not in supported for s in sources):
         raise ValueError(f"{kind} requires saved {technique} analyses with a supported algorithm; unsupported versions must be reviewed rather than interpreted silently")
@@ -221,3 +221,4 @@ def material_panel(kind,sources,yscale="auto"):
         raise ValueError("Log Y axis would hide non-positive measurements; choose Linear or Auto")
     return {"xs":xs,"ys":ys,"xlabel":xlabel,"ylabel":ylabel,"yscale":scale,
             "conversions":conversions,"limitations":list(dict.fromkeys(limitations))}
+

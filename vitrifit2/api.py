@@ -1167,8 +1167,13 @@ app.include_router(tga_router)
 app.include_router(tv_router)
 app.include_router(numeric_router)
 
+# Full-profile only: the parent alpha allowlist refuses every mechanical-studio path.
+from vitrifit_dma.asgi import create_studio
+app.mount("/api/mechanical-studio", create_studio(), name="mechanical-studio")
+
 # In production, serve the prebuilt React interface from the same origin.
 # In development, Vite proxies /api to the localhost backend.
 UI_DIST = Path(__file__).resolve().parent / "web" / "dist"
 if UI_DIST.is_dir():
     app.mount("/", StaticFiles(directory=str(UI_DIST), html=True), name="web")
+

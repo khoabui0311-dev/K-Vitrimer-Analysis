@@ -79,7 +79,7 @@ def import_tensile_csv(store, measurement_id, filename, raw_bytes, *,
     with store._db() as db:
         db.execute(
             "INSERT INTO v2_measurement_analyses VALUES (?,?,?,?,?,?,?,?)",
-            (aid, measurement_id, file_id, "tensile_test", "tensile_csv_v1",
+            (aid, measurement_id, file_id, "tensile_test", "tensile_csv_studio_compat_v2",
              _json(config), _json(results), _now()))
     return aid
 
@@ -110,3 +110,4 @@ def list_tensile_analyses(store, measurement_id):
             "WHERE measurement_id=? AND method='tensile_test' ORDER BY created_at,id",
             (measurement_id,)).fetchall()
     return [get_tensile_analysis(store, row["id"]) for row in rows]
+
