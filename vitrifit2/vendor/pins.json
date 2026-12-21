@@ -1,0 +1,18 @@
+{
+  "repository": "khoabui0311-dev/Library",
+  "commit": "0ac769ba44589820b7a2c87be93c15e2361e9a68",
+  "tools": [
+    {
+      "id": "TGA-CORE-01",
+      "library_path": "toolbox/kpa_tga.py",
+      "path": "vitrifit2/vendor/kpa_tga.py",
+      "git_blob_sha": "d5c2ef712149ad2eec20695c82f6223e59aec6de"
+    },
+    {
+      "id": "DSC-CORE-01",
+      "library_path": "toolbox/kpa_dsc.py",
+      "path": "vitrifit2/vendor/kpa_dsc.py",
+      "git_blob_sha": "e0a398e2246b0a6634eafc5c8a466ff97e988ac0"
+    }
+  ]
+}

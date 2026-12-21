@@ -1,0 +1,162 @@
+"""TH-02 to TH-05: pinned Library thermal tools and the DSC workbook methods on synthetic data."""
+import csv
+import hashlib
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from vitrifit2 import (linear_peak, numeric_dataset as nd, numeric_thermal as th, tga_mass_loss_steps, tga_maxdtg_onset,
+                       tga_onset_core, thermal_analysis, thermal_revisions as revisions)
+from vitrifit2.persistence import VitriFitStore
+from vitrifit2.sample_profile import create_specimen
+from vitrifit2.vendor import kpa_dsc, kpa_tga
+
+ROOT = Path(__file__).parents[1]
+MASS, RATE = dict(value=5, unit="mg"), dict(value=10, unit="°C/min")
+COLUMNS = {"t": "t", "heat": "q"}
+
+
+def dataset(quantity="Heat flow", unit="mW", factor=1.):
+    path = ROOT / "examples/workbook/th05/DSC-Cycles.csv"
+    _, _, *rows = csv.reader(path.read_text(encoding="utf-8").splitlines())
+    return {"format": nd.FORMAT, "workbook": {"id": "cycles"},
+            "columns": [dict(id="t", name="Temperature", quantity="Temperature", unit="°C"),
+                        dict(id="q", name="Signal", quantity=quantity, unit=unit)],
+            "rows": [[float(t), round(float(q) * factor, 12)] for t, q in rows],
+            "display": dict(x="t", y1="q", y2=None)}
+
+
+def span(lo, hi, scan=0):
+    """Workbook rows of a temperature interval on one of the three passes."""
+    if scan == 1:
+        return [442 + int((219.5 - hi) * 2), 442 + int((219.5 - lo) * 2)]
+    start = 1 if scan == 0 else 881
+    return [start + int(lo * 2), start + int(hi * 2)]
+
+
+def config(method, region, scan=0, **more):
+    first, last = span(*region, scan)
+    return dict(method=method, columns=COLUMNS, first=first, last=last, direction="cooling" if scan == 1 else "heating",
+                sign="endo-up") | more
+
+
+def metrics(r):
+    return {m["name"]: m["value"] for m in r["metrics"]}
+
+
+def test_vendor_files_match_the_pinned_library_blobs():
+    pins = json.loads((ROOT / "vitrifit2/vendor/pins.json").read_text())
+    assert len(pins["commit"]) == 40 and {t["id"] for t in pins["tools"]} == {"TGA-CORE-01", "DSC-CORE-01"}
+    for tool in pins["tools"]:
+        data = (ROOT / tool["path"]).read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == tool["git_blob_sha"], tool["id"]
+
+
+def test_each_method_has_one_engine():
+    assert tga_onset_core.tga_onset_two_window is kpa_tga.tga_onset_two_window
+    assert tga_maxdtg_onset.tga_onset_at_max_dtg is kpa_tga.tga_onset_at_max_dtg
+    assert tga_mass_loss_steps.tga_mass_loss_steps is kpa_tga.tga_mass_loss_steps
+    assert thermal_analysis.analyze_dsc_window is kpa_dsc.analyze_dsc_window
+    assert thermal_analysis.propose_segments is kpa_dsc.propose_segments
+    assert linear_peak.linear_peak is kpa_dsc.linear_peak
+
+
+def test_cycles_are_named_and_overlaid_unchanged():
+    ds = dataset()
+    view = th.trace(ds, "cycles", COLUMNS)
+    assert [(c["label"], c["first"], c["last"]) for c in view["cycles"]] == [
+        ("First heating", 1, 441), ("First cooling", 442, 881), ("Second heating", 882, 1321)]
+    assert [s["label"] for s in view["scans"]] == [c["label"] for c in view["cycles"]]
+    cfg = dict(method="cycles", columns=COLUMNS, first=1, last=1321, direction="cycles", sign="endo-up",
+               windows=[[1, 441], [442, 881], [882, 1321]])
+    r = th.analyze(ds, cfg)
+    assert [s["name"] for s in r["series"]] == [c["label"] for c in view["cycles"]]
+    assert r["series"][1]["rows"][0] == 442 and r["series"][1]["y"] == [row[1] for row in ds["rows"][441:881]]
+    specific = th.analyze(ds, dict(cfg, specific=True, mass=MASS))
+    assert specific["series"][0]["unit"] == "W/g"
+    assert specific["series"][0]["y"][3] == pytest.approx(ds["rows"][3][1] / 5)
+    # A blank row between passes does not renumber them.
+    ds["rows"].insert(441, [None, None])
+    assert [c["first"] for c in th.trace(ds, "cycles", COLUMNS)["cycles"]] == [1, 443, 883]
+    for bad in ([[1, 441]], [[1, 500], [883, 1000]], [[1, 100], [200, 300]]):
+        with pytest.raises(ValueError):
+            th.analyze(dataset(), dict(cfg, windows=bad, first=bad[0][0], last=bad[-1][1]))
+
+
+@pytest.mark.parametrize("scan", [0, 1, 2])
+def test_glass_transition_onset_midpoint_endset_and_delta_cp(scan):
+    low, high, mid = span(20, 50, scan), span(70, 90, scan), span(57, 63, scan)
+    pre, post = (high, low) if scan == 1 else (low, high)
+    cfg = config("step", (20, 90), scan, a=pre, b=post, energy=True, mass=MASS, rate=RATE)
+    plain = metrics(th.analyze(dataset(), cfg))
+    assert "Tg onset" not in plain
+    r = th.analyze(dataset(), dict(cfg, c=mid))
+    got = metrics(r)
+    onset, endset = (65, 55) if scan == 1 else (55, 65)
+    assert (got["Tg onset"], got["Tg midpoint"], got["Tg endset"]) == pytest.approx((onset, 60, endset))
+    assert got["Apparent ΔCp"] == pytest.approx(.3) and got["Tg midpoint"] == plain["Tg midpoint"]
+    assert r["construction"]["onset_endset"]["method"] == "dsc_tg_two_tangent_onset_endset_v1"
+    flat = th.analyze(dataset(), dict(cfg, c=span(50.5, 53, scan)))
+    assert "Tg onset" not in metrics(flat) and any("not reported" in w for w in flat["warnings"])
+
+
+def test_events_enthalpy_sign_and_single_mass_normalization():
+    melt = config("melting", (165, 195), 2, baseline="endpoint_chord", energy=True, mass=MASS, rate=RATE)
+    r = th.analyze(dataset(), melt)
+    assert metrics(r)["Melting peak"] == 180 and metrics(r)["Window ΔH"] == pytest.approx(30)
+    cold = th.analyze(dataset(), config("cold_crystallization", (95, 125), 2, baseline="endpoint_chord", energy=True,
+                                        mass=MASS, rate=RATE))
+    assert metrics(cold)["Cold crystallization peak"] == 110 and metrics(cold)["Window ΔH"] == pytest.approx(-15)
+    once = th.analyze(dataset(), dict(melt, specific=True))
+    assert metrics(once)["Window ΔH"] == pytest.approx(30) and once["series"][0]["unit"] == "W/g"
+    wg = dataset("Mass-normalized heat flow", "W/g", .2)
+    same = {k: v for k, v in melt.items() if k != "mass"}
+    assert metrics(th.analyze(wg, same))["Window ΔH"] == pytest.approx(30)
+    for ds, cfg, text in ((wg, melt, "total heat flow"), (wg, dict(same, specific=True), "already"),
+                          (dataset(), same, "sample mass"), (dataset(), dict(melt, sign="endo-down"), "eak|opposes")):
+        with pytest.raises(ValueError, match=text):
+            th.analyze(ds, cfg)
+    with pytest.raises(ValueError, match="heating"):
+        th.analyze(dataset(), config("cold_crystallization", (95, 125), 1, baseline="endpoint_chord"))
+
+
+def test_analysis_leaves_the_dataset_unchanged_and_is_reproducible():
+    ds = dataset()
+    before = deepcopy(ds)
+    cfg = config("melting", (165, 195), baseline="endpoint_chord")
+    assert th.analyze(ds, cfg)["digest"] == th.analyze(ds, cfg)["digest"] and ds == before
+
+
+def test_revisions_keep_passes_separate_and_reopen_without_recalculation(tmp_path, monkeypatch):
+    store = VitriFitStore(tmp_path / "library")
+    sample = store.create_sample(store.create_project("TH-05"), "Synthetic")
+    sid = create_specimen(store, sample, "S1")
+    key = nd.save_dataset(store, sample, request_id="thermal-05", title="Cycles", kind="workbook", dataset=dataset())["id"]
+
+    def save(cfg):
+        return revisions.save(store, key, sid, cfg, th.analyze(dataset(), cfg)["digest"])
+    first = save(config("melting", (165, 195), 0, baseline="endpoint_chord"))
+    second = save(config("melting", (165, 195), 2, baseline="endpoint_chord"))
+    again = save(config("melting", (166, 194), 2, baseline="endpoint_chord"))
+    assert first["parent_id"] is None and second["parent_id"] is None and again["parent_id"] == second["analysis_id"]
+    assert {h["technique"] for h in revisions.history(store, sample)} == {"DSC"}
+    monkeypatch.setattr(th, "analyze", lambda *a: pytest.fail("recalculated"))
+    assert revisions.reopen(store, first["analysis_id"]) == first
+
+
+def test_routes_accept_tga_and_dsc_selections():
+    from vitrifit2.api import app
+    client = TestClient(app)
+    cfg = config("step", (20, 90), a=span(20, 50), b=span(70, 90), c=span(57, 63))
+    r = client.post("/api/v2/numeric/thermal/analyze", json={"dataset": dataset(), "config": cfg})
+    assert r.status_code == 200 and r.json()["technique"] == "DSC", r.text[:300]
+    ds = dataset()
+    ds["columns"][1].update(quantity="Mass", unit="mg")
+    ds["rows"] = [[100 + i, 10 - i * .01] for i in range(60)]
+    tga = dict(method="mass", columns={"t": "t", "mass": "q"}, first=1, last=60, direction="heating", gas="N2",
+               reference_row=1, thresholds=[5], residue_at_c=[120.5])
+    r = client.post("/api/v2/numeric/thermal/analyze", json={"dataset": ds, "config": tga})
+    assert r.status_code == 200 and r.json()["thresholds"][0]["temperature_c"] == pytest.approx(150), r.text[:300]

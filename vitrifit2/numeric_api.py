@@ -324,9 +324,12 @@ class ThermalMapping(BaseModel):
 class ThermalSelection(ThermalMapping):
     first: int
     last: int
-    direction: Literal["heating", "cooling"]
+    direction: Literal["heating", "cooling", "cycles"]
     a: list[int] | None = None
     b: list[int] | None = None
+    c: list[int] | None = None
+    windows: list[list[int]] | None = Field(default=None, min_length=2, max_length=6)
+    specific: bool | None = None
     target_c: float | None = None
     picked_row: int | None = None
     rate: dict | None = None
@@ -337,9 +340,29 @@ class ThermalSelection(ThermalMapping):
     baseline: str | None = None
 
 
+class TgaSelection(ThermalMapping):
+    method: Literal["mass", "steps", "dtg", "tangent", "maxdtg", "supplied"]
+    first: int
+    last: int
+    direction: Literal["heating"]
+    gas: str = Field(min_length=1, max_length=80)
+    reference_row: int | None = None
+    mass: dict | None = None
+    normalize: bool | None = None
+    picked_row: int | None = None
+    thresholds: list[float] | None = Field(default=None, min_length=1, max_length=10)
+    residue_at_c: list[float] | None = Field(default=None, min_length=1, max_length=10)
+    excluded_rows: list[int] | None = Field(default=None, min_length=1, max_length=5000)
+    windows: list[list[int]] | None = Field(default=None, min_length=1, max_length=50)
+    a: list[int] | None = None
+    b: list[int] | None = None
+    derivative: Literal["temperature", "time", "signed", "loss_positive"] | None = None
+    tolerance: float | None = None
+
+
 class ThermalSave(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    config: ThermalSelection
+    config: TgaSelection | ThermalSelection
     digest: str
     specimen_id: str
 
@@ -351,7 +374,7 @@ def thermal_trace(dataset: dict, config: ThermalMapping):
 
 
 @router.post("/thermal/analyze")
-def thermal_preview(dataset: dict, config: ThermalSelection):
+def thermal_preview(dataset: dict, config: TgaSelection | ThermalSelection):
     from .numeric_thermal import analyze
     return analyze(dataset, config.model_dump(exclude_none=True))
 

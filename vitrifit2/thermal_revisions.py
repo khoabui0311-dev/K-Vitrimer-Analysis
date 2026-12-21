@@ -14,7 +14,7 @@ def save(store, dataset_id, specimen_id, config, expected_digest):
     if result["digest"] != expected_digest:
         raise ValueError("The plotted dataset or settings changed. Analyze again before saving.")
     tech = result["technique"]
-    method = "temperature_ramp" if tech == "DMA" else "calorimetry"
+    method = "calorimetry" if tech == "DSC" else "temperature_ramp"
     pin = {k:rec[k] for k in ("dataset_sha256", "source_sha256", "sample_id", "title")}
     pin.update(dataset_id=dataset_id, specimen_id=specimen_id, analysis_method=result["method"])
     _ensure_workspace_schema(store)
@@ -41,13 +41,15 @@ def save(store, dataset_id, specimen_id, config, expected_digest):
             db.execute("INSERT INTO v2_measurement_files VALUES (?,?,?,?,?,?,?)",
                        (fid, mid, rec["source_name"] or "workbook.json", rec["source_sha256"],
                         rec["source_bytes"], _json({"dataset_id":dataset_id}), stamp))
-        # A plateau is a separate result, not a revision of a tan delta peak.
+        # A plateau is a separate result, not a revision of a tan delta peak. In DSC and TGA a result from
+        # another pass (second heating, for example) is also separate, so the parent must share rows.
         parent = db.execute("""
             SELECT id FROM v2_thermal_workspace_analyses
             WHERE measurement_id=? AND algorithm_version=? AND json_extract(config_json,'$.analysis_method')=?
+              AND (?='DMA' OR (json_extract(results_json,'$.config.first')<=? AND json_extract(results_json,'$.config.last')>=?))
             ORDER BY rowid DESC LIMIT 1
-        """, (mid,nt.VERSION,result["method"])).fetchone()
-        label = f"{tech} · {result['metrics'][0]['name']} · {rec['title']}"[:120]
+        """, (mid,nt.VERSION,result["method"],tech,config["last"],config["first"])).fetchone()
+        label = f"{tech} · {result.get('label') or result['metrics'][0]['name']} · {rec['title']}"[:120]
         db.execute("INSERT INTO v2_thermal_workspace_analyses VALUES (?,?,?,?,?,?,?,?,?,?)",
                    (aid, mid, fid, parent["id"] if parent else None, method, nt.VERSION, label,
                     _json(pin), _json(result), stamp))
@@ -73,7 +75,7 @@ def history(store, sample_id):
     _ensure_workspace_schema(store)
     with store._db() as db:
         return [dict(row) for row in db.execute("""
-            SELECT a.id,a.label,a.created_at,s.label AS specimen FROM v2_thermal_workspace_analyses a
+            SELECT a.id,a.measurement_id,m.technique,a.label,a.created_at,s.label AS specimen FROM v2_thermal_workspace_analyses a
             JOIN v2_measurements m ON m.id=a.measurement_id JOIN v2_specimens s ON s.id=m.specimen_id
             WHERE s.sample_id=? AND a.algorithm_version=? ORDER BY a.rowid DESC
         """, (sample_id,nt.VERSION))]

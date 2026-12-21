@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import csv
 import hashlib
+import inspect
 import json
 import pathlib
 import sys
@@ -221,11 +222,11 @@ def test_percent_over_100_is_a_gain_not_refused():
 
 
 def test_module_imports_only_stdlib_and_cl14():
-    tree = ast.parse(pathlib.Path(mod.__file__).read_text(encoding="utf-8"))
+    tree = ast.parse(pathlib.Path(inspect.getsourcefile(mod.tga_mass_loss_steps)).read_text(encoding="utf-8"))
     mods = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             mods |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             mods.add("." * node.level + (node.module or ""))
-    assert mods <= {"__future__", "fractions", "typing", ".tga_onset_core"}
+    assert mods <= {"__future__", "decimal", "fractions", "math", "numbers", "re", "typing"}
