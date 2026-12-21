@@ -1,0 +1,199 @@
+{
+ "dma_continuous_cycle.csv": {
+  "blocks": [
+   {
+    "first_line": 2,
+    "label": "cycle",
+    "last_line": 788,
+    "n_rows": 787
+   }
+  ],
+  "columns": {
+   "loss_modulus": 3,
+   "storage_modulus": 2,
+   "temperature_c": 1
+  },
+  "decimal_mark": ".",
+  "delimiter": ",",
+  "encoding": "utf-8-sig",
+  "header_line": 1,
+  "segments": [
+   [
+    "heating",
+    0,
+    260,
+    70.0
+   ],
+   [
+    "cooling",
+    261,
+    526,
+    66.0
+   ],
+   [
+    "heating",
+    527,
+    786,
+    74.0
+   ]
+  ],
+  "unit_text": "MPa"
+ },
+ "dma_heat_cool_reheat_utf16.txt": {
+  "blocks": [
+   {
+    "direction": null,
+    "first_line": 9,
+    "label": "equilibration",
+    "last_line": 20,
+    "n_rows": 12,
+    "tp_c": null
+   },
+   {
+    "direction": "heating",
+    "first_line": 23,
+    "label": "heating 1",
+    "last_line": 283,
+    "n_rows": 261,
+    "tp_c": 70.0
+   },
+   {
+    "direction": "cooling",
+    "first_line": 286,
+    "label": "cooling",
+    "last_line": 546,
+    "n_rows": 261,
+    "tp_c": 66.0
+   },
+   {
+    "direction": "heating",
+    "first_line": 549,
+    "label": "heating 2",
+    "last_line": 809,
+    "n_rows": 261,
+    "tp_c": 74.0
+   }
+  ],
+  "columns": {
+   "loss_modulus": 4,
+   "storage_modulus": 3,
+   "temperature_c": 2
+  },
+  "decimal_mark": ".",
+  "delimiter": "\t",
+  "encoding": "utf-16",
+  "header_line": 7,
+  "tan_delta_column": 5,
+  "unit_text": "MPa"
+ },
+ "dma_kelvin.csv": {
+  "temperature_unit_text": "K",
+  "tp_k": 343.15
+ },
+ "dma_ramp_GPa.csv": {
+  "first_line": 2,
+  "last_line": 262,
+  "tp_c": 70.0,
+  "unit": "GPa"
+ },
+ "dma_ramp_MPa.csv": {
+  "first_line": 2,
+  "last_line": 262,
+  "tp_c": 70.0,
+  "unit": "MPa"
+ },
+ "dma_ramp_Pa.csv": {
+  "first_line": 2,
+  "last_line": 262,
+  "tp_c": 70.0,
+  "unit": "Pa"
+ },
+ "dma_ramp_kPa.csv": {
+  "first_line": 2,
+  "last_line": 262,
+  "tp_c": 70.0,
+  "unit": "kPa"
+ },
+ "dma_repeated_headers.csv": {
+  "blocks": [
+   {
+    "first_line": 2,
+    "header_line": 1,
+    "last_line": 262,
+    "tp_c": 70.0
+   },
+   {
+    "first_line": 265,
+    "header_line": 264,
+    "last_line": 525,
+    "tp_c": 66.0
+   }
+  ]
+ },
+ "dma_semicolon_decimal_comma_cp1252.csv": {
+  "blocks": [
+   {
+    "direction": "heating",
+    "first_line": 3,
+    "label": "heating 1",
+    "last_line": 263,
+    "n_rows": 261,
+    "tp_c": 70.0
+   }
+  ],
+  "columns": {
+   "loss_modulus": 3,
+   "storage_modulus": 2,
+   "temperature_c": 1
+  },
+  "decimal_mark": ",",
+  "delimiter": ";",
+  "encoding": "windows-1252",
+  "header_line": 2,
+  "unit_text": "MPa"
+ },
+ "dma_truncated_row.txt": {
+  "blocks": [
+   [
+    2,
+    121
+   ],
+   [
+    123,
+    262
+   ]
+  ],
+  "truncated_line": 122
+ },
+ "dsc_heat_cool_reheat.csv": {
+  "segments": [
+   [
+    "heating",
+    0,
+    260
+   ],
+   [
+    "cooling",
+    261,
+    520
+   ],
+   [
+    "heating",
+    521,
+    780
+   ]
+  ]
+ },
+ "dsc_ramp_W.csv": {
+  "unit": "W"
+ },
+ "dsc_ramp_W_g.csv": {
+  "unit": "W/g"
+ },
+ "dsc_ramp_mW.csv": {
+  "unit": "mW"
+ },
+ "dsc_ramp_mW_mg.csv": {
+  "unit": "mW/mg"
+ }
+}

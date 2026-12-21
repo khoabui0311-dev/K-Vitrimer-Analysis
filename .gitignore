@@ -43,3 +43,5 @@ Desktop.ini
 .build-tools/
 build/
 dist/
+
+node_modules/

@@ -1,0 +1,93 @@
+name: VitriFit 2 browser build
+on:
+  push:
+    paths:
+      - "vitrifit2/**"
+      - "vitrifit_dma/**"
+      - "validation/mechanical_studio_browser.py"
+      - "can_relax/**"
+      - "validation/thermal_workspace_browser.py"
+      - "validation/thermal_import_studio_browser.py"
+      - "validation/studio_shell_browser.py"
+      - "validation/ftir_workspace_browser.py"
+      - "validation/ftir_comparison_browser.py"
+      - "validation/ftir_guided_browser.py"
+      - "validation/tga_workspace_browser.py"
+      - "validation/guided_publication_browser.py"
+      - "requirements*.txt"
+      - "validation/js/**"
+      - ".github/workflows/v2-browser.yml"
+  pull_request:
+    paths:
+      - "vitrifit2/**"
+      - "vitrifit_dma/**"
+      - "validation/mechanical_studio_browser.py"
+      - "can_relax/**"
+      - "validation/thermal_workspace_browser.py"
+      - "validation/thermal_import_studio_browser.py"
+      - "validation/studio_shell_browser.py"
+      - "validation/ftir_workspace_browser.py"
+      - "validation/ftir_comparison_browser.py"
+      - "validation/ftir_guided_browser.py"
+      - "validation/tga_workspace_browser.py"
+      - "validation/guided_publication_browser.py"
+      - "requirements*.txt"
+      - "validation/js/**"
+      - ".github/workflows/v2-browser.yml"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: vitrifit2/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run test:ftir
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install local API and browser test dependencies
+        working-directory: .
+        run: python -m pip install -r requirements.txt -r requirements-v2.txt playwright==1.62.0
+      - name: Install headless Chromium
+        working-directory: .
+        run: python -m playwright install --with-deps chromium
+      - name: Exercise Studio shell navigation
+        working-directory: .
+        run: python -m validation.studio_shell_browser
+      - name: Exercise DMA and Tensile Studio
+        working-directory: .
+        run: python -m validation.mechanical_studio_browser
+      - name: Exercise real thermal workspace
+        working-directory: .
+        run: python -m validation.thermal_workspace_browser
+      - name: Exercise compact thermal import workflow
+        working-directory: .
+        run: python -m validation.thermal_import_studio_browser
+      - name: Exercise real FTIR band and binding
+        working-directory: .
+        run: python -m validation.ftir_workspace_browser
+      - name: Exercise real FTIR comparison and session restore
+        working-directory: .
+        run: python -m validation.ftir_comparison_browser
+      - name: Exercise FTIR guided instrument text import
+        working-directory: .
+        run: python -m validation.ftir_guided_browser
+      - name: Exercise real TGA workspace
+        working-directory: .
+        run: python -m validation.tga_workspace_browser
+      - name: Exercise guided thermal multi-panel publication
+        working-directory: .
+        run: python -m validation.guided_publication_browser

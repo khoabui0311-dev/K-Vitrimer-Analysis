@@ -1,0 +1,130 @@
+import Plot from "react-plotly.js";
+import type {Data, Layout} from "plotly.js";
+import {trimRegion} from "./trimRegion";
+import {axisDefaults} from "./axisControls";
+import {fmt} from "./relaxationSeries";
+import type {Trace, Transfer} from "./figureTransfer";
+
+export type Technique="DMA"|"DSC";
+export type Span=[number,number];
+export type Scan={first:number;last:number;direction:string};
+export type TraceView={t:(number|null)[];scans:Scan[];curves:{y:(number|null)[];unit:string;name:string}[]};
+type Input={value:number;unit:string};
+export type Selection=Scan & {method:string;columns:Record<string,string>;a?:Span;b?:Span;rate?:Input;
+  mass?:Input;sign?:string;energy:boolean;frequency_hz?:number;baseline?:string;target_c?:number;picked_row?:number};
+type Series={x:number[];y:number[];role:"signal"|"marker"|"baseline"|"reference";rows:number[];name:string;unit:string};
+export type Report={technique:Technique;method:string;config:Selection;series:Series[];title:string;
+  definition:string;metrics:{name:string;value:number;unit:string}[];warnings:string[];digest:string;
+  analysis_id?:string;dataset_id?:string;specimen_id?:string;dataset_sha256:string;workbook_id:string;
+  conditions:Record<string,unknown>;conversions:Record<string,{from:string;to:string}>;source_sha256?:string;
+  rows:number[];created_at?:string;parent_id?:string;peak_row?:number};
+
+const colors=["#126a77","#ba581d","#5556a8","#ae3c74","#408345","#2c6dad",
+  "#643e27","#95701c","#305045","#935688","#335588","#ad3629"];
+const axis=(title:string,unit:string)=>({...axisDefaults(),title,unit});
+const quantity=(unit:string,name:string)=>unit==="1"?"Loss factor":unit==="MPa"?
+  (name.includes("E″")?"Loss modulus":"Storage modulus"):unit==="mW"?"Heat flow":"Mass-normalized heat flow";
+const signals=(r:Report)=>r.series.filter(s=>s.role==="signal");
+export const compatible=(r:Report,s:Report)=>r.technique===s.technique && r.method===s.method &&
+  signals(r).map(x=>x.unit).join()===signals(s).map(x=>x.unit).join() &&
+  r.config.direction===s.config.direction && r.config.sign===s.config.sign && r.config.energy===s.config.energy;
+
+export function thermalTransfer(reports:Report[],log=false):Transfer {
+  const first=reports[0], [left,right]=signals(first);
+  const yTitle=left.name+(first.config.sign==="endo-up"?" · endo ↑":first.config.sign==="endo-down"?" · endo ↓":"");
+  const traces:Trace[]=reports.flatMap((r,i)=>{
+    const {series,rows,warnings,...pin}=r;
+    return series.map((s,j)=>{
+      const secondary=right && s.unit===right.unit;
+      const marker=s.role==="marker", base=s.role==="baseline"||s.role==="reference";
+      const signal=secondary?right:left;
+      const label=reports.length>1?r.title+" · "+s.name.replace("Storage modulus E′","E′").replace("Tα · tan δ peak","Tα"):s.name;
+      const color=colors[i*2+(secondary?1:0)];
+      return {x:s.x,y:s.y,rows:s.rows,xUnit:"°C",yUnit:s.unit,role:s.role,
+        xQuantity:"Temperature",yQuantity:quantity(s.unit,signal.name),axis:secondary?"y2" as const:"y1" as const,
+        label,visible:true,inLegend:!base,color:reports.length>1?color:base?(j%2?"#7356ae":"#508541"):marker?"#b2374b":color,
+        width:base?1:1.55,marker:marker?"diamond":"none",size:marker?7:3,dash:base?"dash":marker?"none":"solid",
+        pin:{...pin,warnings,series_index:j}};
+    });
+  });
+  return {name:first.technique+" · "+first.title,plot:{kind:first.technique,traces,axes:{
+    x:{...axis("Temperature","°C"),reverse:first.config.direction==="cooling"},
+    y1:{...axis(yTitle,left.unit),scale:log?"log":"linear"},...(right?{y2:axis(right.name,right.unit)}:{})}}};
+}
+
+type Props={view:TraceView;scan:Scan;span:Span;region:Span;windows:Span[];target?:number;baseline:boolean;
+  change:(span:Span)=>void;pick?:(r:number)=>void;reports:Report[];log:boolean};
+export function ThermalPlot({view,scan,span,region,windows,target,baseline,change,pick,reports,log}:Props){
+  const{t,curves}=view;
+  const from=scan.first-1, temperatures=t.slice(from,scan.last);
+  const first=t[span[0]-1], last=t[span[1]-1];
+  const low=Math.min(first??NaN,last??NaN),high=Math.max(first??NaN,last??NaN);
+  const {trimShapes,trimHandles}=trimRegion(low,high);
+  const rowAt=(v:number)=>{
+    let row=0,dist=Infinity;
+    temperatures.forEach((value,i)=>{if(value!=null && Math.abs(value-v)<dist){row=scan.first+i;dist=Math.abs(value-v);}});
+    return row;
+  };
+  function setBounds(a:number,b:number) {
+    const x=rowAt(a),y=rowAt(b);
+    if(x&&y&&x!==y)change([Math.min(x,y),Math.max(x,y)]);
+  }
+  const axes=(name:string,unit:string)=>({title:{text:name+(unit==="1"?"":" ("+unit+")"),standoff:10},
+    gridcolor:"#e5ebee",zerolinecolor:"#d4dee2",automargin:true});
+  const selected=reports.length>0;
+  const data:Data[]=selected?[]:curves.map((s,i)=>({
+    type:"scatter",mode:"lines+markers",name:s.name,x:temperatures,y:s.y.slice(from,scan.last),
+    customdata:temperatures.map((_,j)=>j+scan.first),connectgaps:false,yaxis:i?"y2":"y",
+    line:{color:colors[i],width:1.8},marker:{size:4},
+    hovertemplate:"Workbook row %{customdata} · %{x:.6g} °C · %{y:.6g} "+s.unit+"<extra>%{fullData.name}</extra>"
+  }));
+  if(reports.length) {
+    const {plot}=thermalTransfer(reports);
+    for(const s of plot.traces){
+      const signal=s.role==="signal", dot=s.role==="marker";
+      data.push({type:"scatter",mode:dot?"markers":"lines",name:s.label,x:s.x,y:s.y,
+        yaxis:s.axis==="y1"?"y":"y2",showlegend:s.inLegend,
+        line:{color:s.color,dash:signal?"solid":"dash",width:s.width},marker:{color:s.color,size:10,symbol:"diamond"},
+        customdata:s.rows,hovertemplate:(s.rows.length?"Row %{customdata} · ":"")+"%{x:.6g} °C · %{y:.6g} "+s.yUnit+"<extra>%{fullData.name}</extra>"});
+    }
+  }
+  if(!selected&&baseline)data.push({type:"scatter",mode:"lines",name:"Endpoint baseline",
+    x:region.map(r=>t[r-1]),y:region.map(r=>curves[0].y[r-1]),line:{color:"#7356ae",dash:"dash"}});
+  const shapes:Partial<Layout>["shapes"]=selected?[]:[...trimShapes];
+  if(!selected)for(const w of windows){
+    if(w===span)continue;
+    const x0=t[w[0]-1],x1=t[w[1]-1];
+    if(x0!=null&&x1!=null)shapes.push({type:"rect",x0,x1,y0:0,y1:1,yref:"paper",layer:"below",
+      fillcolor:w===region?"transparent":"rgba(14,132,119,.10)",line:{color:"#448984",width:1,dash:"dot"}});
+  }
+  if(!selected && target!=null)shapes.push({type:"line",x0:target,x1:target,y0:0,y1:1,yref:"paper",line:{color:"#b2374b",dash:"dot"}});
+  const serial=[scan.first,scan.last,...span,...region,selected].join("-");
+  const layout:Partial<Layout>&{selections:never[]}={autosize:true,paper_bgcolor:"#fff",plot_bgcolor:"#fff",
+    font:{family:"Arial",size:12,color:"#253e50"},margin:{l:65,r:curves.length===2?65:20,t:24,b:50},
+    xaxis:{...axes("Temperature","°C"),autorange:scan.direction==="cooling"?"reversed":true},
+    yaxis:{...axes(curves[0].name,curves[0].unit),type:log?"log":"linear"},
+    ...(curves[1]?{yaxis2:{...axes(curves[1].name,curves[1].unit),overlaying:"y" as const,side:"right" as const,showgrid:false}}:{}),
+    hovermode:"closest",showlegend:true,legend:{orientation:"h",y:-.22,x:0,font:{size:11}},
+    dragmode:selected?"zoom":"select",selectdirection:"h",shapes,selections:[],editrevision:serial,selectionrevision:serial};
+  return <div className="sr-chart" aria-label="Thermal graph">
+    <Plot data={data} layout={layout} config={{displaylogo:false,responsive:true,modeBarButtonsToRemove:["lasso2d"]}}
+      style={{width:"100%",height:405}} useResizeHandler
+      onSelected={event=>{
+        const xs=event?.range?.x;
+        if(!selected && xs?.length===2)setBounds(xs[0],xs[1]);
+      }}
+      onClick={event=>{
+        const p=event.points?.[0];
+        if(!selected&&pick&&p&&p.curveNumber<curves.length&&typeof p.pointIndex==="number")pick(scan.first+p.pointIndex);
+      }}
+      onRelayout={e=>{
+        if(selected)return;
+        const values=e as Record<string,unknown>;
+        trimHandles.forEach((handle,i)=>{
+          const x=values["shapes["+i+"].x0"]??values["shapes["+i+"].x1"];
+          if(handle&&typeof x==="number")setBounds(handle==="start"?x:low,handle==="end"?x:high);
+        });
+      }}/>
+    {!selected && <div className="th-readout">Rows {span[0]}–{span[1]} · {fmt(first)} → {fmt(last)} °C · {span[1]-span[0]+1} observations</div>}
+  </div>;
+}

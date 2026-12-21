@@ -1,0 +1,105 @@
+{
+  "files": {
+    "relax_A_120C.csv": {
+      "system": "A",
+      "tau_s": 1700.8478851060179,
+      "temperature_c": 120.0
+    },
+    "relax_A_135C.csv": {
+      "system": "A",
+      "tau_s": 691.9051122514785,
+      "temperature_c": 135.0
+    },
+    "relax_A_150C.csv": {
+      "system": "A",
+      "tau_s": 300.0,
+      "temperature_c": 150.0
+    },
+    "relax_A_165C.csv": {
+      "system": "A",
+      "tau_s": 137.7353307107253,
+      "temperature_c": 165.0
+    },
+    "relax_B_120C.csv": {
+      "system": "B",
+      "tau_s": 8775.448011793269,
+      "temperature_c": 120.0
+    },
+    "relax_B_135C.csv": {
+      "system": "B",
+      "tau_s": 2695.1438226721953,
+      "temperature_c": 135.0
+    },
+    "relax_B_150C.csv": {
+      "system": "B",
+      "tau_s": 900.0,
+      "temperature_c": 150.0
+    },
+    "relax_B_165C.csv": {
+      "system": "B",
+      "tau_s": 323.97976982575415,
+      "temperature_c": 165.0
+    },
+    "relax_C_120C.csv": {
+      "system": "C",
+      "tau_s": 220.44965073356363,
+      "temperature_c": 120.0
+    },
+    "relax_C_135C.csv": {
+      "system": "C",
+      "tau_s": 112.29106839271054,
+      "temperature_c": 135.0
+    },
+    "relax_C_150C.csv": {
+      "system": "C",
+      "tau_s": 60.0,
+      "temperature_c": 150.0
+    },
+    "relax_C_165C.csv": {
+      "system": "C",
+      "tau_s": 33.46526947332862,
+      "temperature_c": 165.0
+    }
+  },
+  "relaxation_temperatures_c": [
+    120.0,
+    135.0,
+    150.0,
+    165.0
+  ],
+  "synthetic": true,
+  "systems": {
+    "A": {
+      "batches": {
+        "1": 1.0,
+        "2": 0.96
+      },
+      "e_mpa": 1200.0,
+      "ea": 80.0,
+      "tau_ref": 300.0,
+      "tg_dma": 70.0,
+      "tg_dsc": 62.0
+    },
+    "B": {
+      "batches": {
+        "1": 1.02,
+        "2": 0.98
+      },
+      "e_mpa": 350.0,
+      "ea": 105.0,
+      "tau_ref": 900.0,
+      "tg_dma": 45.0,
+      "tg_dsc": 38.0
+    },
+    "C": {
+      "batches": {
+        "1": 1.0
+      },
+      "e_mpa": 2100.0,
+      "ea": 60.0,
+      "tau_ref": 60.0,
+      "tg_dma": 95.0,
+      "tg_dsc": 88.0
+    }
+  }
+}

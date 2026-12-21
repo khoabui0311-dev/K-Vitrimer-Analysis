@@ -1,0 +1,446 @@
+import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
+import {canOverlay,type Snapshot,type Transfer} from "./figureTransfer";
+import {exportFileName,sendToDownloads,type ExportFormat} from "./figureExport";
+import {useEffect,useState} from "react";
+import {api,apiBlob,errorMessage} from "./api";
+
+type Run = {id:string;curve_id:string;sample_id:string;sample_name:string;project_name:string;temperature_c:number;
+  model:string;tau_definition:string;original_filename:string;source_curve_id:string;is_current:boolean};
+type Preset = {id:string;name:string;settings:Record<string,unknown>};
+type Source = {id:string;name:string;kind:"tts"|"spectrum";created_at:string};
+type MaterialSource={analysis_id:string;measurement_id:string;technique:"DMA"|"DSC"|"Tensile";
+  sample_id:string;sample_name:string;project_name:string;specimen_label:string;source_filename:string;algorithm_version:string;
+  workspace_analysis_id?:string;label?:string|null;sheet?:string|null;window?:{row_start:number;row_end:number;direction:string}};
+type Kind = "snapshot"|"relaxation"|"kinetics"|"tts"|"shift_factors"|"spectrum"|"reconstruction"|
+  "dma_storage"|"dma_loss"|"dma_tan_delta"|"dsc_heat_flow"|"tensile_engineering"|"tensile_true";
+type Panel = {kind:Kind;snapshot?:Snapshot;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
+  modulus:"observed"|"absolute";legend:boolean;legend_position:string;kinetic_model:"Arrhenius"|"VFT";arrhenius_policy:string;
+  windows:Record<string,number[]>};
+type Design = {columns:number;panels:Panel[];style:Record<string,unknown>};
+type Project = {id:string;name:string;created_at:string};
+type Template = Project & {design:Design};
+type Saved = Project & {design:Design;stale_run_ids:string[];provenance:{panels:{panel:string;kind:Kind;run_ids:string[];
+  session_ids:string[];measurement_analysis_ids?:string[];limitations?:string[];eligibility?:{excluded:{run_id:string;reason:string;temperature_c:number}[];
+  warnings:{run_id:string;reason:string;temperature_c:number}[]}}[]}};
+const single="ACS/RSC Single-Column (85 x 75 mm)", double="ACS/RSC Double-Column (170 x 140 mm)";
+const kinds:Record<Kind,string>={snapshot:"Transferred plot",relaxation:"Relaxation observations",kinetics:"Arrhenius / VFT kinetics",
+  tts:"TTS master curve candidate",shift_factors:"TTS shift factors",spectrum:"Relaxation spectrum",
+  reconstruction:"Spectrum reconstruction",dma_storage:"DMA storage modulus E′",
+  dma_loss:"DMA loss modulus E″",dma_tan_delta:"DMA tan δ",dsc_heat_flow:"DSC heat flow",
+  tensile_engineering:"Engineering stress–strain",tensile_true:"Estimated true stress–strain"};
+const isFit=(kind:Kind)=>kind==="relaxation"||kind==="kinetics";
+const isMaterial=(kind:Kind)=>kind.startsWith("dma_")||kind.startsWith("dsc_")||kind.startsWith("tensile_");
+const materialTechnique=(kind:Kind)=>kind.startsWith("dma_")?"DMA":kind.startsWith("dsc_")?"DSC":"Tensile";
+const sourceIds=(p:Panel)=>p.snapshot?[p.snapshot.kind]:isFit(p.kind)?p.run_ids:isMaterial(p.kind)?p.measurement_analysis_ids||[]:p.session_ids;
+const fresh=(kind:Kind="relaxation"):Panel=>({kind,run_ids:[],session_ids:[],measurement_analysis_ids:[],material_yscale:"auto",xscale:"auto",modulus:"observed",
+  legend:true,legend_position:"best",kinetic_model:"Arrhenius",arrhenius_policy:"equal_temperature_mean_ln_tau_v1",windows:{}});
+const initial:Design={columns:2,panels:[fresh(),fresh("kinetics")],style:{
+  pub_preset:double,pub_w:17,pub_h:14,pub_relfont_family:"DejaVu Sans",
+  pub_rel_lbl_sz:9,pub_rel_num_sz:8,pub_rel_ms:3,pub_rel_lw:1.2,pub_rellegfont:7,pub_colorspace:"RGB"}};
+const styleKeys=Object.keys(initial.style).concat("pub_rel_mirror","pub_dpi","pub_transparent");
+function rasterTooLarge(style:Record<string,unknown>,fmt:string,dpi:number) {
+  const cmyk=String(style.pub_colorspace||"RGB").startsWith("CMYK");
+  if(!cmyk&&["pdf","svg"].includes(fmt))return false;
+  const [w,h]=style.pub_preset===single?[8.5,7.5]:style.pub_preset===double?[17,14]:[Number(style.pub_w),Number(style.pub_h)];
+  return w/2.54*h/2.54*dpi*dpi>40_000_000;
+}
+const label=(r:Run)=>r.project_name+" / "+r.sample_name+" · "+r.temperature_c+" °C · "+r.source_curve_id+" · "+r.model+" · "+r.id.slice(0,6)+(r.is_current?"":" (historical)");
+
+function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remove}:{panel:Panel;index:number;count:number;
+  runs:Run[];sessions:Source[];materials:MaterialSource[];update:(p:Partial<Panel>)=>void;move:(offset:number)=>void;remove:()=>void}) {
+  const [filter,setFilter]=useState("");
+  const kind=panel.kind,fit=isFit(kind),material=isMaterial(kind),sessionKind=kind==="tts"||kind==="shift_factors"?"tts":"spectrum";
+  const matchingMaterials=materials.filter(m=>m.technique===materialTechnique(kind));
+  const sampleOptions=Array.from(new Map((material?matchingMaterials:runs).map(r=>[r.sample_id,r])).values());
+  const shown=runs.filter(r=>!filter||r.sample_id===filter);
+  function toggle(id:string,checked:boolean){
+    const key=fit?"run_ids":material?"measurement_analysis_ids":"session_ids";
+    const ids=sourceIds(panel);
+    update({[key]:checked?[...ids,id]:ids.filter(v=>v!==id)});
+  }
+  const selected=sourceIds(panel);
+  const selectedSamples=Array.from(new Map(runs.filter(r=>panel.run_ids.includes(r.id)).map(r=>[r.sample_id,r])).values());
+  return <div className="composer-panel">
+    <div className="card-head"><h3>({String.fromCharCode(97+index)}) {kinds[kind]}</h3>
+      <div className="controls">
+        <button className="subtle" aria-label={"Move panel "+(index+1)+" earlier"} disabled={index===0} onClick={()=>move(-1)}>↑</button>
+        <button className="subtle" aria-label={"Move panel "+(index+1)+" later"} disabled={index===count-1} onClick={()=>move(1)}>↓</button>
+        <button className="subtle" disabled={count===1} onClick={remove}>Remove</button></div></div>
+    <div className="controls"><label className="field">Panel content<select value={kind} onChange={e=>{update(fresh(e.target.value as Kind));setFilter("");}}>
+      {Object.entries(kinds).filter(([id])=>id!=="snapshot").map(([v,k])=><option value={v} key={v}>{k}</option>)}</select></label>
+      {(fit||material)&&<label className="field">Filter samples<select value={filter} onChange={e=>setFilter(e.target.value)}>
+        <option value="">All samples</option>{sampleOptions.map(r=><option value={r.sample_id} key={r.sample_id}>{r.project_name} · {r.sample_name}</option>)}</select></label>}
+      {["relaxation","tts","reconstruction"].includes(kind)&&<label className="field">Time scale<select value={panel.xscale} onChange={e=>update({xscale:e.target.value as Panel["xscale"]})}>
+        <option value="auto">Auto (preserve zero)</option><option value="log">Log</option><option value="linear">Linear</option></select></label>}
+      {kind==="relaxation"&&<label className="field">Modulus<select value={panel.modulus} onChange={e=>update({modulus:e.target.value as Panel["modulus"]})}>
+        <option value="observed">G / first retained G</option><option value="absolute">Absolute (MPa)</option></select></label>}
+      {material&&<label className="field">Y scale<select value={panel.material_yscale||"auto"} onChange={e=>update({material_yscale:e.target.value})}>
+        <option value="auto">Auto (preserve zero)</option><option value="linear">Linear</option><option value="log">Log (positive values only)</option></select></label>}
+      {kind==="kinetics"&&<label className="field">Kinetic fit<select value={panel.kinetic_model} onChange={e=>update({kinetic_model:e.target.value as Panel["kinetic_model"]})}><option>Arrhenius</option><option>VFT</option></select></label>}
+      <label className="figure-check"><input type="checkbox" checked={panel.legend} onChange={e=>update({legend:e.target.checked})}/>Legend</label>
+      {panel.legend&&<label className="field">Legend position<select value={panel.legend_position||"best"} onChange={e=>update({legend_position:e.target.value})}>
+        {["best","upper left","upper right","lower left","lower right","below"].map(v=><option key={v}>{v}</option>)}</select></label>}
+    </div>
+    <p className="hint">{selected.length} selected. {fit?"Select saved fit revisions. Filter does not discard hidden selections.":material?"Choose one saved analysis per measurement in each panel. Guided windows preserve their selected rows and scan direction; use separate panels for additional windows from the same measurement. Filtering keeps selections.":"Choose saved Advanced Relaxation sessions. Incompatible overlays will be rejected; use separate panels instead."}</p>
+    <div className="composer-source">
+      {fit?shown.map(r=><label className="profile-analysis-row" key={r.id}><input type="checkbox" checked={selected.includes(r.id)}
+        disabled={!selected.includes(r.id)&&selected.length>=40} onChange={e=>toggle(r.id,e.target.checked)}/>{label(r)}</label>):material?
+        matchingMaterials.filter(m=>!filter||m.sample_id===filter).map(m=><label className="profile-analysis-row" key={m.analysis_id}>
+          <input type="checkbox" checked={selected.includes(m.analysis_id)} disabled={!selected.includes(m.analysis_id)&&(selected.length>=20||
+            matchingMaterials.some(other=>other.measurement_id===m.measurement_id&&selected.includes(other.analysis_id)))}
+            onChange={e=>toggle(m.analysis_id,e.target.checked)}/>{m.project_name} / {m.sample_name} · {m.specimen_label} · {m.source_filename}
+          {m.workspace_analysis_id&&m.window?<> · Guided {m.window.direction} · observations {m.window.row_start}–{m.window.row_end} (0-based)
+            {m.sheet?" · sheet "+m.sheet:""}{m.label?" · "+m.label:""} · {m.workspace_analysis_id.slice(0,6)}</>:
+            <> · Legacy · {m.analysis_id.slice(0,6)}</>}</label>):
+        sessions.filter(s=>s.kind===sessionKind).map(s=><label className="profile-analysis-row" key={s.id}><input type="checkbox" checked={selected.includes(s.id)}
+          disabled={!selected.includes(s.id)&&selected.length>=6} onChange={e=>toggle(s.id,e.target.checked)}/>{s.name} · {new Date(s.created_at).toLocaleString()} · {s.id.slice(0,6)}</label>)}
+      {fit&&!shown.length&&<p className="hint">No saved fits in this selection.</p>}
+      {material&&!matchingMaterials.length&&<p className="hint">Import and analyze a {materialTechnique(kind)} measurement in DMA · DSC · Rheology · Tensile first.</p>}
+      {!fit&&!material&&!sessions.some(s=>s.kind===sessionKind)&&<p className="hint">Create a {sessionKind} session in Advanced Relaxation first.</p>}
+    </div>
+    {kind==="kinetics"&&<>
+      {panel.kinetic_model==="Arrhenius"&&<label className="field">Replicate regression policy
+        <select value={panel.arrhenius_policy} onChange={e=>update({arrhenius_policy:e.target.value})}>
+          <option value="equal_temperature_mean_ln_tau_v1">Equal weight per temperature (current)</option>
+          <option value="legacy_all_observations_v0">All observations (legacy)</option></select></label>}
+      <p className="hint">{panel.arrhenius_policy==="equal_temperature_mean_ln_tau_v1"?"Equal-weight mean ln(τ) at each distinct temperature; individual replicates remain visible.":"Historical all-observation policy."}</p>
+      {selectedSamples.map(r=>{
+        const values=runs.filter(v=>v.sample_id===r.sample_id&&panel.run_ids.includes(v.id)).map(v=>v.temperature_c);
+        const current=panel.windows[r.sample_id];
+        return <div key={r.sample_id} className="window-row"><span>{r.sample_name}</span>
+          <label className="figure-check"><input type="checkbox" checked={Boolean(current)} onChange={e=>{
+            const windows={...panel.windows}; if(e.target.checked)windows[r.sample_id]=[Math.min(...values),Math.max(...values)];else delete windows[r.sample_id];update({windows});
+          }}/>Set window (°C)</label>{current&&<>
+            <input aria-label={r.sample_name+" minimum temperature"} type="number" value={current[0]} onChange={e=>update({windows:{...panel.windows,[r.sample_id]:[Number(e.target.value),current[1]]}})}/>
+            <input aria-label={r.sample_name+" maximum temperature"} type="number" value={current[1]} onChange={e=>update({windows:{...panel.windows,[r.sample_id]:[current[0],Number(e.target.value)]}})}/>
+          </>}</div>;})}
+    </>}
+  </div>;
+}
+
+export default function FigureComposer({runs,presets,incoming,received,back,visible}:{
+  runs:Run[];presets:Preset[];incoming:Transfer|null;received:()=>void;back?:()=>void;visible:boolean}) {
+  const [design,setDesign]=useState<Design>(initial);
+  const [name,setName]=useState("");
+  const [sessions,setSessions]=useState<Source[]>([]);
+  const [materials,setMaterials]=useState<MaterialSource[]>([]);
+  const [projects,setProjects]=useState<Project[]>([]);
+  const [templates,setTemplates]=useState<Project[]>([]);
+  const [templateId,setTemplateId]=useState("");
+  const [templateName,setTemplateName]=useState("");
+  const [saved,setSaved]=useState<Saved|null>(null);
+  const [preview,setPreview]=useState<{key:string;url:string}|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [fmt,setFmt]=useState("tiff");
+  const [dpi,setDpi]=useState(600);
+  const fingerprint=JSON.stringify(design);
+  const transferred=design.panels[0]?.kind==="snapshot";
+  useEffect(()=>{
+    if(!visible)return;
+    let live=true;
+    if(incoming || transferred){
+      api<Project[]>("/figure-compositions").then(items=>{if(live)setProjects(items);})
+        .catch(e=>{if(live)setError(errorMessage(e));});
+      return ()=>{live=false;};
+    }
+    Promise.all([api<Source[]>("/advanced-relaxation"),api<Project[]>("/figure-compositions"),
+        api<MaterialSource[]>("/figure-compositions/material-sources"),api<Project[]>("/figure-templates")])
+    .then(([sessions,projects,materials,templates])=>{if(live){setSessions(sessions);setProjects(projects);setMaterials(materials);setTemplates(templates);}})
+    .catch(e=>{if(live)setError(errorMessage(e));});return()=>{live=false;};},[visible,transferred]);
+  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
+  function style(key:string,value:unknown){setDesign(d=>({...d,style:{...d.style,[key]:value}}));}
+  function update(index:number,p:Partial<Panel>){setDesign(d=>({...d,panels:d.panels.map((old,i)=>i===index?{...old,...p}:old)}));}
+  function remove(index:number){setDesign(d=>({...d,columns:Math.min(d.columns,d.panels.length-1),panels:d.panels.filter((_,i)=>i!==index)}));}
+  function move(index:number,offset:number){setDesign(d=>{const panels=[...d.panels];[panels[index],panels[index+offset]]=[panels[index+offset],panels[index]];return {...d,panels};});}
+  const ready=design.panels.every(p=>sourceIds(p).length>0);
+  async function action(task:()=>Promise<void>){setBusy(true);setError("");try{await task();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
+  async function render(){await action(async()=>{
+    setPreview(null);const blob=await apiBlob("/figure-compositions/preview","POST",design);
+    setPreview({key:fingerprint,url:URL.createObjectURL(blob)});
+  });}
+  async function save(){await action(async()=>{
+    const result=await api<Saved>("/figure-compositions","POST",{...design,name});
+    setSaved(result);setProjects(old=>[result,...old]);setName(result.name);
+    if(result.design.panels[0].snapshot)setDesign(result.design);
+  });}
+  async function reopen(id:string){
+    if(!id){setSaved(null);return;}
+    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);setDesign(result.design);
+      setName(result.name);setPreview(null);setActivePanel(0);setPending(null);setFeedback("");
+      if(result.design.panels[0].snapshot)setFmt("svg");});
+  }
+  async function saveTemplate(){
+    await action(async()=>{
+      const result=await api<Template>("/figure-templates","POST",{...design,name:templateName});
+      setTemplates(old=>[result,...old]);setTemplateId(result.id);setTemplateName("");
+    });
+  }
+  async function applyTemplate(){
+    if(!templateId)return;
+    if(design.panels.some(p=>sourceIds(p).length)&&!window.confirm("Apply layout and clear current draft source selections? Saved figures are unchanged."))return;
+    await action(async()=>{
+      const template=await api<Template>("/figure-templates/"+templateId);
+      setDesign(template.design);setSaved(null);setName("");setPreview(null);
+    });
+  }
+  async function importTemplate(file:File){
+    await action(async()=>{
+      if(file.size>128*1024)throw new Error("Layout JSON must be under 128 KB.");
+      const payload=JSON.parse(await file.text());
+      const result=await api<Template>("/figure-templates/import","POST",payload);
+      setTemplates(old=>[result,...old]);setTemplateId(result.id);
+    });
+  }
+  function downloadManifest(){
+    if(!saved)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(saved,null,2)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="vitrifit-composition-"+saved.id+".json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  async function exportFile(){
+    if(!saved)return;
+    await action(async()=>{const blob=await apiBlob("/figure-compositions/"+saved.id+"/export?fmt="+fmt+"&dpi="+dpi);
+      const url=URL.createObjectURL(blob);const link=document.createElement("a");
+      link.href=url;link.download="VitriFit_Composition_"+saved.id.slice(0,8)+"."+fmt;link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    });
+  }
+  const number=(key:string,text:string,min:number,max:number,step:number)=><label className="field">{text}
+    <input type="number" min={min} max={max} step={step} value={Number(design.style[key])} onChange={e=>style(key,Number(e.target.value))}/></label>;
+  const cmyk=String(saved?.design.style.pub_colorspace||"RGB").startsWith("CMYK");
+  const overLimit=Boolean(saved&&rasterTooLarge(saved.design.style,fmt,dpi));
+  // Transfers stay in the same composer and use the same persistence and render endpoints.
+  const [pending,setPending]=useState<Transfer|null>(null);
+  const [activePanel,setActivePanel]=useState(0);
+  const [newPresets,setNewPresets]=useState<Preset[]>([]);
+  const [presetName,setPresetName]=useState("");
+  const [previewError,setPreviewError]=useState("");
+  const [feedback,setFeedback]=useState("");
+  const index=Math.min(activePanel,design.panels.length-1);
+  const current=design.panels[index];
+  const setStyle=(values:Record<string,unknown>)=>setDesign(d=>({...d,style:{...d.style,...values}}));
+  const accept=(t:Transfer,append=false)=>{
+    const panel={...fresh("snapshot"),snapshot:t.plot};
+    setError("");setPending(null);setFeedback("");setSaved(null);setPreview(null);
+    if(append){
+      const size=design.panels.length+1, columns=Math.min(2,size);
+      setDesign({...design,columns,panels:[...design.panels,panel],style:{...design.style,pub_preset:"Custom",
+        pub_w:17,pub_h:Math.ceil(size/columns)*9}});
+      setActivePanel(size-1);
+    }else{
+      setDesign({columns:1,panels:[panel],style:{...initial.style,pub_preset:"Custom",pub_w:14,pub_h:9,pub_dpi:300,pub_transparent:false}});
+      setName(t.name.slice(0,200));setFmt("svg");setActivePanel(0);
+    }
+  };
+  useEffect(()=>{
+    if(!incoming) return;
+    if(transferred) setPending(incoming); else accept(incoming);
+    received();
+  },[incoming]);
+  useEffect(()=>{
+    if(!transferred || !visible) return;
+    const controller=new AbortController();
+    setPreviewError("");
+    const timer=setTimeout(async()=>{
+      try{
+        const blob=await apiBlob("/figure-compositions/preview","POST",design,controller.signal);
+        if(!controller.signal.aborted) setPreview({key:fingerprint,url:URL.createObjectURL(blob)});
+      }catch(e){if(!controller.signal.aborted)setPreviewError(errorMessage(e));}
+    },320);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[fingerprint,visible,transferred]);
+  function saveStyle(){
+    void action(async()=>{
+      const settings={...design.style,pub_curve_styles:current.snapshot!.traces.map(plotStyle)};
+      const item=await api<{id:string}>("/figures/presets","POST",{name:presetName.trim(),settings});
+      setNewPresets(old=>[{...item,name:presetName.trim(),settings},...old]);
+      setPresetName("");setFeedback("Style saved without data or source labels.");
+    });
+  }
+  const styles=[...newPresets,...presets];
+  function applyStyle(id:string){
+    const settings=styles.find(p=>p.id===id)?.settings;
+    if(!settings)return;
+    const values=Object.fromEntries(Object.entries(settings).filter(([k,v])=>styleKeys.includes(k)&&k!=="pub_colorspace"&&v!=null));
+    const curves=settings.pub_curve_styles;
+    setDesign(d=>({...d,style:{...d.style,...values},panels:d.panels.map((p,i)=>{
+      if(!p.snapshot || i!==index || !Array.isArray(curves)) return p;
+      return {...p,snapshot:{...p.snapshot,traces:p.snapshot.traces.map((t,j)=>curves[j]?{...t,...plotStyle(curves[j])}:t)}};
+    })}));
+  }
+  if(transferred && current.snapshot){
+    const plot=current.snapshot;
+    const [width,height]=dimensions(design.style);
+    const resolution=Number(design.style.pub_dpi);
+    const transparent=Boolean(design.style.pub_transparent);
+    const valid=preview?.key===fingerprint && !previewError;
+    const blocked=rasterTooLarge(design.style,fmt,resolution)||(transparent&&fmt==="tiff");
+    const printDims=(side:"w"|"h",value:number)=>setStyle({pub_preset:"Custom",pub_w:width/10,pub_h:height/10,["pub_"+side]:value/10});
+    const mm=(side:"w"|"h",label:string,value:number)=><label className="field">{label} (mm)
+      <input type="number" step=".1" min="10" max="400" value={+value.toFixed(5)} onChange={e=>printDims(side,+e.target.value)}/></label>;
+    const sendDraft=()=>action(async()=>{
+      const blob=await apiBlob("/figure-compositions/export?fmt="+fmt+"&dpi="+resolution,"POST",design);
+      sendToDownloads(blob,exportFileName(name,fmt as ExportFormat));
+    });
+    const dataFile=()=>{
+      const content={name,design, ...(saved&&JSON.stringify(saved.design)===fingerprint?{id:saved.id,provenance:saved.provenance}:{})};
+      sendToDownloads(new Blob([JSON.stringify(content,null,2)],{type:"application/json"}),exportFileName(name,"svg").slice(0,-4)+".json");
+    };
+    return <section className="card fs-composer" aria-label="Figure Composer">
+      <fieldset className="composer-fields" disabled={busy}>
+        {pending && <div className="fs-row fs-offer"><strong>{pending.name}</strong>
+          {canOverlay(plot,pending.plot) && <button className="subtle" onClick={()=>{
+            update(index,{snapshot:{...plot,traces:[...plot.traces,...pending.plot.traces]}});
+            setPending(null);setFeedback("Added curves using the current panel axes and display units.");
+          }}>Overlay on {letter(index)}</button>}
+          <button className="primary" disabled={design.panels.length>=6} onClick={()=>accept(pending,true)}>Add as panel {letter(design.panels.length)}</button>
+          <button className="subtle" onClick={()=>accept(pending)}>Start new figure</button>
+          <button className="link-button" onClick={()=>setPending(null)}>Cancel</button></div>}
+        <div className="fs-row fs-head">
+          {back && <button className="subtle" onClick={back}>← Back to source</button>}
+          <label className="field fs-grow">Figure name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label>
+          <label className="field">Reopen composition<select aria-label="Reopen composition" value={saved?.id??""} onChange={e=>reopen(e.target.value)}>
+            <option value="">Choose saved figure</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name} · {new Date(p.created_at).toLocaleString()}</option>)}
+          </select></label>
+          <button className="primary" title="Save an independent copy to the Research Library" disabled={!valid||!name.trim()} onClick={save}>Save new figure</button>
+        </div>
+        {saved && <p className="fs-status" role="status">Research Library · {saved.name} · {saved.id.slice(0,8)}{saved.stale_run_ids.length?" · Historical revisions retained":""}. Changes stay in this draft until saved as a new figure.</p>}
+        {!saved && <p className="hint">Temporary figure · Export directly or save a copy to the Research Library.</p>}
+        {feedback && <p className="fs-status">{feedback}</p>}
+        {error && <p role="alert" className="warning">{error}</p>}
+        <div className="fs-layout">
+          <div className="fs-artwork">
+            <div className="fs-row fs-format">
+              <label className="field">Journal size<select aria-label="Journal size" value={String(design.style.pub_preset)} onChange={e=>style("pub_preset",e.target.value)}>
+                <option value="Custom">Custom</option><option value={single}>Single column</option><option value={double}>Double column</option>
+              </select></label>
+              {mm("w","Width",width)}{mm("h","Height",height)}
+              <label className="field">Columns<select aria-label="Columns" value={design.columns} onChange={e=>setDesign({...design,columns:+e.target.value})}>
+                {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n}>{n}</option>)}</select></label>
+              <label className="field fs-grow">Style preset<select aria-label="Style preset" value="" onChange={e=>applyStyle(e.target.value)}>
+                <option value="">Apply style…</option>{styles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+            </div>
+            <div className="fs-row fs-preview-title"><strong>Publication preview</strong>
+              <span>{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":previewError?"Correct settings":"Rendering…"}</span></div>
+            <div className={"fs-preview"+(transparent?" transparent":"")}>
+              {previewError?<p className="warning" role="alert">{previewError}</p>:preview?
+                <img style={{opacity:valid?1:.35}} alt="Publication rendering" src={preview.url}/>:<span>Preparing the print layout…</span>}
+            </div>
+            {design.panels.map((p,i)=>{
+              const {missing,log}=gaps(p.snapshot!);
+              return (missing+log)>0?<p className="fs-gap" key={i}>{letter(i)} {log} nonpositive point(s) hidden on log axes · {missing} missing point(s). Original rows remain in JSON.</p>:null;
+            })}
+            <div className="fs-row fs-export">
+              <label className="field">Format<select aria-label="Export format" value={fmt} onChange={e=>setFmt(e.target.value)}>
+                {["svg","pdf","png","tiff"].map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select></label>
+              <label className="field">Resolution<select aria-label="Resolution" value={resolution} onChange={e=>style("pub_dpi",+e.target.value)}>
+                {[300,600,1200].map(v=><option value={v} key={v}>{v} DPI</option>)}</select></label>
+              <label className="fs-check"><input type="checkbox" checked={transparent} onChange={e=>style("pub_transparent",e.target.checked)}/> Transparent</label>
+              <button className="primary" disabled={!valid||blocked} onClick={sendDraft}>Export figure</button>
+              <button className="subtle" onClick={dataFile}>Data JSON</button>
+            </div>
+            {blocked && <p className="warning">{transparent&&fmt==="tiff"?"TIFF needs an opaque background.":"Reduce the dimensions or DPI to stay below 40 megapixels."}</p>}
+            <p className="hint">The preview uses the print renderer at screen resolution. Export uses the current draft. {["png","tiff"].includes(fmt)?
+              Math.round(width/25.4*resolution)+" × "+Math.round(height/25.4*resolution)+" pixels.":"RGB vector output preserves text."}</p>
+            <details className="fs-type"><summary>Typography and reusable style</summary>
+              <div className="fs-row"><label className="field">Font<select aria-label="Font" value={String(design.style.pub_relfont_family)} onChange={e=>style("pub_relfont_family",e.target.value)}>
+                {Array.from(new Set([...fonts,String(design.style.pub_relfont_family)])).map(f=><option key={f}>{f}</option>)}</select></label>
+                {number("pub_rel_lbl_sz","Axis labels (pt)",4,30,1)}{number("pub_rel_num_sz","Ticks (pt)",4,30,1)}{number("pub_rellegfont","Legend (pt)",4,16,1)}</div>
+              <div className="fs-row"><label className="field fs-grow">Preset name<input value={presetName} maxLength={200} onChange={e=>setPresetName(e.target.value)}/></label>
+                <button className="subtle" disabled={!presetName.trim()} onClick={saveStyle}>Save style</button></div>
+              <p className="hint">Sizing and type apply to the whole figure. Curve styles apply by order in the active panel.</p>
+            </details>
+          </div>
+          <div>
+            <div className="fs-row fs-tabs">{design.panels.map((p,i)=><button key={i} className="subtle" aria-pressed={i===index} onClick={()=>setActivePanel(i)}>
+              {letter(i)} {p.snapshot?.kind}</button>)}</div>
+            {design.panels.length>1 && <div className="fs-row fs-order">
+              <button className="link-button" disabled={!index} onClick={()=>{move(index,-1);setActivePanel(index-1);}}>Move earlier</button>
+              <button className="link-button" disabled={index===design.panels.length-1} onClick={()=>{move(index,1);setActivePanel(index+1);}}>Move later</button>
+              <button className="link-button" onClick={()=>{remove(index);setActivePanel(0);}}>Remove panel</button>
+            </div>}
+            <PlotProperties key={index+"-"+plot.kind} plot={plot} change={snapshot=>update(index,{snapshot})}
+              legend={current.legend} position={current.legend_position} setLegend={(legend,legend_position)=>update(index,{legend,legend_position})}/>
+            <p className="hint">Send another plot to add a panel or overlay matching quantities. Figures use frozen coordinates. No scientific fit runs here.</p>
+          </div>
+        </div>
+      </fieldset>
+    </section>;
+  }
+
+  return <div className="profile-stack">
+    <section className="card"><div className="card-head"><h2>Multi-panel publication studio</h2><span className="tag">ACS/RSC dimensions</span></div>
+      <p className="muted">Compose up to six independent panels from saved DMA/DSC windows, legacy thermal and tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Existing Figure Studio projects stay unchanged.</p>
+      <fieldset disabled={busy} className="composer-fields">
+        <div className="controls"><label className="field">Figure project name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder="Figure 4 — relaxation mechanisms"/></label>
+          <label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>reopen(e.target.value)}>
+            <option value="">Choose saved composition</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label>
+        </div>
+        <div className="advanced-figure-controls"><h3>Reusable layout templates</h3>
+          <p className="hint">Save panel types, layout and appearance without sample names, source IDs, data or sample-specific temperature windows. Apply the layout to new source selections.</p>
+          <div className="controls"><label className="field">Layout template<select value={templateId} onChange={e=>setTemplateId(e.target.value)}>
+            <option value="">Select saved layout</option>{templates.map(t=><option key={t.id} value={t.id}>{t.name} · {new Date(t.created_at).toLocaleString()}</option>)}</select></label>
+            <button className="subtle" disabled={!templateId} onClick={applyTemplate}>Apply layout</button>
+            {templateId&&<a href={"/api/figure-templates/"+templateId+"/export"} download>Download layout JSON</a>}</div>
+          <div className="controls"><label className="field">New template name<input maxLength={200} value={templateName} placeholder="Relaxation + DMA publication layout" onChange={e=>setTemplateName(e.target.value)}/></label>
+            <button className="subtle" disabled={!templateName.trim()} onClick={saveTemplate}>Save current layout</button>
+            <label className="field">Import layout JSON<input type="file" accept=".json,application/json" onChange={e=>{
+              const file=e.target.files?.[0]; e.target.value=""; if(file)void importTemplate(file);
+            }}/></label></div>
+        </div>
+        <div className="advanced-figure-controls"><h3>Figure size and typography</h3>
+          <div className="controls"><label className="field">Style preset<select defaultValue="" onChange={e=>{
+            const preset=presets.find(p=>p.id===e.target.value);
+            if(preset)setDesign(d=>({...d,style:{...d.style,...Object.fromEntries(Object.entries(preset.settings).filter(([k,v])=>styleKeys.includes(k)&&v!=null))}}));
+          }}><option value="">Apply compatible style values</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          <label className="field">Journal dimensions<select value={String(design.style.pub_preset)} onChange={e=>style("pub_preset",e.target.value)}>
+            <option>{single}</option><option>{double}</option><option>Custom</option></select></label>
+          {design.style.pub_preset==="Custom"&&<>{number("pub_w","Width (cm)",1,40,.1)}{number("pub_h","Height (cm)",1,40,.1)}</>}
+          <label className="field">Columns<select value={design.columns} onChange={e=>setDesign(d=>({...d,columns:Number(e.target.value)}))}>
+            {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+          <label className="field">Font<select value={String(design.style.pub_relfont_family)} onChange={e=>style("pub_relfont_family",e.target.value)}>
+            {Array.from(new Set(["DejaVu Sans","Arial","Times New Roman","Courier New",String(design.style.pub_relfont_family)])).map(v=><option key={v}>{v}</option>)}</select></label>
+          </div>
+          <div className="controls">{number("pub_rel_lbl_sz","Axis labels (pt)",4,30,1)}{number("pub_rel_num_sz","Ticks (pt)",4,30,1)}
+            {number("pub_rel_ms","Marker (pt)",1,15,.5)}{number("pub_rel_lw","Line (pt)",.5,6,.1)}{number("pub_rellegfont","Legend (pt)",4,16,1)}
+            <label className="field">Color space<select value={String(design.style.pub_colorspace)} onChange={e=>style("pub_colorspace",e.target.value)}>
+              <option>RGB</option><option>CMYK (for Print/Publication)</option>{design.style.pub_colorspace==="CMYK"&&<option>CMYK</option>}</select></label></div>
+        </div>
+        <div className="composer-order" style={{gridTemplateColumns:"repeat("+design.columns+", minmax(0,1fr))"}}>
+          {design.panels.map((p,i)=><div key={i}><strong>({String.fromCharCode(97+i)})</strong><span>{kinds[p.kind]}</span><small>{sourceIds(p).length} sources</small></div>)}
+        </div>
+        {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions} materials={materials}
+          update={v=>update(i,v)} move={offset=>move(i,offset)} remove={()=>remove(i)}/>)}
+        <div className="controls"><button className="subtle" disabled={design.panels.length>=6}
+          onClick={()=>setDesign(d=>({...d,panels:[...d.panels,fresh()]}))}>+ Add panel</button>
+          <button className="primary" disabled={!ready} onClick={render}>Preview composition</button>
+          <button className="subtle" disabled={!ready||!name.trim()} onClick={save}>Save new figure project</button></div>
+      </fieldset>
+      {busy&&<p className="loading">Rendering / loading…</p>}
+      {error&&<p className="warning" role="alert">{error}</p>}
+      {preview&&<div className="saved-figure-preview"><h3>Current draft (RGB)</h3>
+        {preview.key===fingerprint?<img src={preview.url} alt="Rendered multi-panel figure preview"/>:<p className="hint">Draft changed. Render a new preview.</p>}</div>}
+    </section>
+    {saved&&<section className="card"><div className="card-head"><h2>Saved publication project</h2><span className="tag">{saved.name}</span></div>
+      <p className="hint">Exports below use the frozen saved design, not unsaved draft changes.</p>
+      {saved.stale_run_ids.length>0&&<p className="warning">{saved.stale_run_ids.length} historical source revisions. Original observations remain pinned.</p>}
+      <div className="saved-figure-preview"><img alt="Saved multi-panel figure" src={"/api/figure-compositions/"+saved.id+"/export?fmt=png&dpi=300&inline=true"}/></div>
+      <details><summary>Scientific provenance and limitations</summary>{saved.provenance.panels.map(p=><div key={p.panel}>
+        <h4>({p.panel}) {kinds[p.kind]}</h4><p className="hint">{p.run_ids.length} source fits · {p.session_ids.length} advanced sessions · {p.measurement_analysis_ids?.length||0} specimen analyses</p>
+        {p.limitations?.map(v=><p key={v} className="hint">{v}</p>)}
+        {p.eligibility?.excluded.map(v=><p className="warning" key={v.run_id+v.reason}>Excluded: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
+        {p.eligibility?.warnings.map(v=><p className="warning" key={v.run_id+v.reason}>Review: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
+      </div>)}</details>
+      <fieldset disabled={busy} className="composer-fields"><div className="controls">
+        <label className="field">Export format<select value={fmt} onChange={e=>setFmt(e.target.value)}><option value="tiff">TIFF</option><option value="pdf">PDF</option>
+          <option value="svg">SVG</option><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label>
+        <label className="field">Resolution<select value={dpi} onChange={e=>setDpi(Number(e.target.value))}>{[300,600,1200].map(v=><option key={v} value={v} disabled={rasterTooLarge(saved.design.style,fmt,v)}>{v} DPI{rasterTooLarge(saved.design.style,fmt,v)?" (over 40 MP)":""}</option>)}</select></label>
+        <button className="primary" disabled={overLimit||(cmyk&&["svg","png"].includes(fmt))} onClick={exportFile}>Export saved figure</button>
+        <button className="subtle" onClick={downloadManifest}>Download provenance JSON</button></div></fieldset>
+      {overLimit&&<p className="warning">The saved dimensions exceed 40 megapixels at this resolution. Choose a lower DPI or RGB vector output.</p>}
+      {cmyk&&<p className="hint">CMYK uses TIFF/JPEG/PDF only. The preview is RGB; CMYK PDF is rasterized.</p>}
+      <p className="hint">Large raster exports are limited to 40 megapixels. Increase resolution only when dimensions permit it.</p>
+    </section>}
+  </div>;
+}

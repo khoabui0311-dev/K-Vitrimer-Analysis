@@ -21,7 +21,7 @@ for source in (root / 'can_relax').rglob('*.py'):
     datas.append((str(source), str(source.relative_to(root).parent)))
 datas += collect_data_files('streamlit')
 for package in ('streamlit', 'numpy', 'pandas', 'scipy', 'matplotlib', 'plotly',
-                'openpyxl', 'scikit-learn', 'Pillow'):
+                'openpyxl', 'xlrd', 'scikit-learn', 'Pillow'):
     datas += copy_metadata(package, recursive=True)
 
 # Keep redistribution notices for the installed dependencies in the package.
@@ -40,7 +40,7 @@ if runtime_notices.exists():
     datas.append((str(runtime_notices), 'third_party_licenses/PythonRuntime'))
 
 hiddenimports = collect_submodules('can_relax') + collect_submodules('streamlit')
-hiddenimports += ['desktop.verify_bundle', 'desktop.launcher', 'openpyxl',
+hiddenimports += ['desktop.verify_bundle', 'desktop.launcher', 'openpyxl', 'xlrd',
                   'matplotlib.backends.backend_agg', 'matplotlib.backends.backend_pdf',
                   'matplotlib.backends.backend_svg']
 a = Analysis(

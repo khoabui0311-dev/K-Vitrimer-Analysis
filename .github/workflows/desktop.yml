@@ -30,7 +30,12 @@ jobs:
       - run: python -m venv .venv
       - run: .\.venv\Scripts\python.exe -m pip install -r requirements-desktop-lock.txt
       - run: .\.venv\Scripts\python.exe -m pip check
-      - run: .\.venv\Scripts\python.exe -m pytest -q --tb=short
+      # The legacy package stays locked. Test dependencies are installed in
+      # the runner Python, not the packaging venv, because the shared tests
+      # also cover FastAPI, dataset workflows and Excel import.
+      - run: python -m pip install -r requirements-desktop-lock.txt -r requirements-dev.txt -r requirements-v2.txt
+      - run: python -m pip check
+      - run: python -m pytest -q --tb=short --ignore-glob=tests/test_v2_*.py
       - run: .\.github\scripts\install_inno.ps1
       - run: .\desktop\build_windows.ps1
       - id: candidate
