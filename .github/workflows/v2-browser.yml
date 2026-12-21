@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - "vitrifit2/**"
+      - "vitrifit_dma/**"
+      - "validation/mechanical_studio_browser.py"
       - "can_relax/**"
       - "validation/thermal_workspace_browser.py"
       - "validation/thermal_import_studio_browser.py"
@@ -18,6 +20,8 @@ on:
   pull_request:
     paths:
       - "vitrifit2/**"
+      - "vitrifit_dma/**"
+      - "validation/mechanical_studio_browser.py"
       - "can_relax/**"
       - "validation/thermal_workspace_browser.py"
       - "validation/thermal_import_studio_browser.py"
@@ -63,6 +67,9 @@ jobs:
       - name: Exercise Studio shell navigation
         working-directory: .
         run: python -m validation.studio_shell_browser
+      - name: Exercise DMA and Tensile Studio
+        working-directory: .
+        run: python -m validation.mechanical_studio_browser
       - name: Exercise real thermal workspace
         working-directory: .
         run: python -m validation.thermal_workspace_browser
