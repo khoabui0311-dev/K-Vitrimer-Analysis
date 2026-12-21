@@ -23,7 +23,7 @@ export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, 
 }) {
   const [toFit, setToFit] = useState<string[]>([]);
   const [overlay, setOverlay] = useState<string[]>([]);
-  const [display, setDisplay] = useState<CurveDisplay>("normalized");
+  const [display, setDisplay] = useState<CurveDisplay>("absolute_mpa");
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
   const curveIds = curves.map(c => c.id).join("|");
@@ -32,13 +32,16 @@ export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, 
   const latest = useMemo(() => Object.fromEntries(curves.map(c => [c.id, latestCurrent(runs, c.id)])), [curves, runs]);
   useEffect(() => { setOverlay(o => o.filter(id => runs.some(r => r.id === id && r.is_current))); }, [runs]);
 
-  async function draw() {
+  useEffect(() => {
     setError(""); setData(null);
     if (overlay.length < 2) return;
-    try { setData(await api("/compare", "POST", { run_ids: overlay, mode: "curves", temperature_c: 0, kinetic_model: "Arrhenius", windows: {} })); }
-    catch (e) { setError(errorMessage(e)); }
-  }
-  useEffect(() => { void draw(); }, [overlay.join("|")]);
+    const controller = new AbortController();
+    api("/compare", "POST", { run_ids: overlay, mode: "curves", temperature_c: 0,
+      kinetic_model: "Arrhenius", windows: {} }, controller.signal)
+      .then(series => { if (!controller.signal.aborted) setData(series); })
+      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)); });
+    return () => controller.abort();
+  }, [overlay.join("|")]);
 
   const colors = ["#2563eb", "#b45309", "#0f766e", "#7c3aed", "#be185d", "#475569", "#15803d", "#9a3412"];
   const traces: Data[] = (data?.curves ?? []).flatMap((row: any, i: number) => {
@@ -86,7 +89,10 @@ export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, 
     {overlay.length < 2 ? <p className="muted">Tick “Overlay” for two or more fitted curves (or “Overlay all latest fits”) to compare measured points and fits. A single fit is shown above with “Show”.</p>
       : error ? <p className="error" role="alert">{error}</p>
       : !data ? <p className="muted">Loading overlay…</p>
-      : <div aria-label="Measured and fitted overlay"><Plot data={traces} layout={{ autosize: true, margin: { l: 60, r: 20, t: 20, b: 50 },
+      : <div aria-label="Measured and fitted overlay">
+          {data.curves.filter((row:any)=>curveDisplayData(row,display).absoluteFitUnavailable).map((row:any)=>
+            <p className="warning" key={row.run_id}>Absolute fit unavailable at {row.temperature_c} °C ({row.fit_absolute_status}). Showing measured points.</p>)}
+          <Plot data={traces} layout={{ autosize: true, margin: { l: 60, r: 20, t: 20, b: 50 },
           xaxis: { title: { text: "Instrument time (s)" }, type: "log" }, yaxis: { title: { text: data.curves?.[0] ? curveDisplayData(data.curves[0], display).yLabel : "" } },
           legend: { orientation: "h", y: -0.25 }, paper_bgcolor: "#fff", plot_bgcolor: "#fff" }}
           useResizeHandler style={{ width: "100%", height: 380 }} config={{ displaylogo: false, responsive: true }} /></div>}

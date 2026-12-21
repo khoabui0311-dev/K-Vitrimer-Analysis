@@ -70,51 +70,53 @@ def _has_inline_unit(value):
     return bool(match and match.group(2).strip())
 
 
-def _header_unit(label, kind):
+def _header_unit(label, kind, *, factors=None):
+    factors = _FACTORS[kind] if factors is None else factors
     _refuse_millipascal(label, kind)
     text = str(label).strip().lower()
     groups = re.findall(r"\(([^)]+)\)|\[([^]]+)\]", text)
     if groups:
         unit = next(part for part in groups[0] if part).strip()
-        if unit not in _FACTORS[kind]:
+        if unit not in factors:
             raise ValueError(f"Unsupported {kind} unit {unit!r} in header {label!r}.")
         return unit
     # Recognized unit suffixes are units; legacy A/B/number suffixes are IDs.
     suffix = text.rsplit("_", 1)[-1] if "_" in text else None
-    if suffix in _FACTORS[kind]:
+    if suffix in factors:
         return suffix
     if suffix in ("h", "hr", "hours", "ms", "gpa", "psi", "k", "f"):
         raise ValueError(f"Unsupported {kind} unit {suffix!r} in header {label!r}.")
     clean = re.sub(r"_[a-z0-9]+$", "", text)
     tokens = clean.split()
     for token in tokens:
-        if token in _FACTORS[kind]:
+        if token in factors:
             return token
     if len(tokens) > 1 and tokens[-1] not in ("modulus", "temperature", "time"):
         raise ValueError(f"Unrecognized unit in header {label!r}; use parentheses for units.")
     return None
 
 
-def _quantity(value, kind, header_unit=None):
+def _quantity(value, kind, header_unit=None, *, factors=None):
+    factors = _FACTORS[kind] if factors is None else factors
     match = re.fullmatch(rf"\s*({_NUMBER})\s*([^\d]*)\s*", str(value))
     if not match:
         raise ValueError(f"Invalid {kind} value: {value!r}.")
     number = float(match.group(1))
     _refuse_millipascal(match.group(2), kind)
     unit = match.group(2).strip().lower()
-    if unit and unit not in _FACTORS[kind]:
+    if unit and unit not in factors:
         raise ValueError(f"Unsupported {kind} unit {unit!r} in {value!r}.")
-    if unit and header_unit and _FACTORS[kind][unit] != _FACTORS[kind][header_unit]:
+    if unit and header_unit and factors[unit] != factors[header_unit]:
         raise ValueError(f"Conflicting {kind} units in header and value {value!r}.")
     if not np.isfinite(number):
         raise ValueError(f"Non-finite {kind} value: {value!r}.")
-    converted = number * _FACTORS[kind].get(unit or header_unit, 1.)
+    converted = number * factors.get(unit or header_unit, 1.)
     if not np.isfinite(converted):
         raise ValueError(f"Non-finite {kind} value after unit conversion: {value!r}.")
     return converted
 
 
-def _record(data, time_idx, mod_idx, labels, curve_id, temp_idx=None, temperature=None):
+def _record(data, time_idx, mod_idx, labels, curve_id, temp_idx=None, temperature=None, declared_time_unit=None):
     indices = [time_idx, mod_idx] + ([] if temp_idx is None else [temp_idx])
     block = data.iloc[:, indices].replace(r'^\s*$', np.nan, regex=True)
     # Temperature is constant curve metadata. Spreadsheets commonly enter it
@@ -145,9 +147,20 @@ def _record(data, time_idx, mod_idx, labels, curve_id, temp_idx=None, temperatur
     if incomplete.any():
         rows = ', '.join(str(int(i) + 1) for i in block.index[incomplete][:5])
         raise ValueError(f"{curve_id}: incomplete observation at file row(s) {rows}; each observation needs both time and modulus. Fill the missing value or clear both cells for an unused row.")
-    time_unit = _header_unit(labels[time_idx], "time")
+    # The legacy file-only contract rejects hours. Explicit project mapping
+    # enables hours and checks every header and inline value against the choice.
+    factors = _FACTORS["time"]
+    if declared_time_unit is not None:
+        if declared_time_unit not in ("s", "min", "h"):
+            raise ValueError("Declare the source time unit as s, min or h")
+        factors = {**factors, "h": 3600., "hr": 3600., "hour": 3600., "hours": 3600.}
+    time_unit = _header_unit(labels[time_idx], "time", factors=factors)
+    if declared_time_unit is not None:
+        if time_unit and factors[time_unit] != factors[declared_time_unit]:
+            raise ValueError("Declared source time unit conflicts with the file header")
+        time_unit = declared_time_unit
     mod_unit = _header_unit(labels[mod_idx], "mod")
-    times = [_quantity(v, "time", time_unit) for v in block.iloc[:, 0]]
+    times = [_quantity(v, "time", time_unit, factors=factors) for v in block.iloc[:, 0]]
     moduli = [_quantity(v, "mod", mod_unit) for v in block.iloc[:, 1]]
     # Undeclared units are read as canonical (validated behaviour); record that it was an assumption.
     assumed = {name: _CANONICAL[kind] for name, kind, unit, column in
@@ -161,7 +174,7 @@ def _record(data, time_idx, mod_idx, labels, curve_id, temp_idx=None, temperatur
             "Assumed_Units": assumed, "Data": pd.DataFrame({"Time": times, "Modulus": moduli})}
 
 
-def parse_curve_records(file_path):
+def parse_curve_records(file_path, *, declared_time_unit=None):
     """Return ordered {Temp, Curve_ID, Data} records, preserving replicates.
 
     Temp is Celsius; Data contains Time (seconds) and Modulus (MPa). Missing unit
@@ -187,7 +200,7 @@ def parse_curve_records(file_path):
             records.append(_record(raw.iloc[1:], start + block_kinds.index("time"),
                                    start + block_kinds.index("mod"), labels,
                                    f"curve_{len(records) + 1:03d}",
-                                   temp_idx=start + block_kinds.index("temp")))
+                                   temp_idx=start + block_kinds.index("temp"), declared_time_unit=declared_time_unit))
     else:
         if len(raw) < 3 or len(labels) % 2:
             raise ValueError("Expected Temp/Time/Modulus triplets or temperature headers above Time/Modulus pairs.")
@@ -200,7 +213,8 @@ def parse_curve_records(file_path):
             if [_kind(v) for v in quantity_labels[start:start + 2]] != ["time", "mod"]:
                 raise ValueError("Each temperature header must sit above a Time, Modulus pair.")
             records.append(_record(raw.iloc[2:], start, start + 1, quantity_labels,
-                                   f"curve_{len(records) + 1:03d}", temperature=temperature))
+                                   f"curve_{len(records) + 1:03d}", temperature=temperature,
+                                   declared_time_unit=declared_time_unit))
     return records
 
 

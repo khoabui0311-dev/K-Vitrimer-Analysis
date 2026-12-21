@@ -16,6 +16,8 @@ from matplotlib.figure import Figure
 import matplotlib.ticker as ticker
 import numpy as np
 
+from vitrifit_dma.vendor.kpa_pub_figure import size_inches
+from vitrifit_dma.vendor.kpa_journal_preflight import preflight
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
@@ -433,7 +435,7 @@ def _draw(ax,panel,sources,style):
     return None
 
 
-def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
+def render_composition(store, design, fmt="png", dpi=300, *, preview=False, preview_checks=None):
     """Return serialized artwork plus manifest; no saved data are mutated."""
     design=normalize_design(design)
     if fmt not in MIME_TYPES or type(dpi) is not int or dpi not in (300,600,1200):
@@ -444,6 +446,10 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
     if (preview or style["pub_colorspace"].startswith("CMYK") or fmt not in ("pdf","svg")) and width/2.54*height/2.54*dpi*dpi>40_000_000:
         raise ValueError("Export exceeds 40 megapixels. Reduce figure dimensions or DPI.")
     frozen = design["panels"][0]["kind"] == "snapshot"
+    relaxation = any(p["kind"] in ("relaxation", "kinetics", "tts", "shift_factors", "spectrum", "reconstruction")
+                     or p.get("snapshot", {}).get("kind") in ("relaxation", "Arrhenius", "VFT")
+                     for p in design["panels"])
+    dimensions = size_inches(width*10, height*10) if relaxation else (width/2.54, height/2.54)
     transparent = style.get("pub_transparent", False)
     if transparent and (fmt not in ("svg","png","pdf") or style["pub_colorspace"] != "RGB"):
         raise ValueError("Choose RGB PNG, SVG or PDF for transparent output")
@@ -451,7 +457,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
     with _RENDER_LOCK, mpl.rc_context({"font.family":style["pub_relfont_family"],
             "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
             "text.usetex":False,"axes.unicode_minus":False}):
-        fig=Figure(figsize=(width/2.54,height/2.54),facecolor="white",layout="constrained")
+        fig=Figure(figsize=dimensions,facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
         axes=fig.subplots(rows,columns,squeeze=False).ravel()
         for i,(panel,src,ax) in enumerate(zip(design["panels"],panels,axes)):
@@ -508,6 +514,12 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
                     or tight.y0 < -1 or tight.x1 > fig.bbox.width+1 or tight.y1 > fig.bbox.height+1):
                 raise ValueError("Panel layout is too crowded. Enlarge figure, reduce font/legend or use fewer panels.")
         fig.set_layout_engine(None)
+        if relaxation and preview and preview_checks is not None:
+            # One illustrative manuscript profile, separate from the design.
+            # Only inspect the live figure. The preview raster has screen DPI.
+            column = "single" if width <= 8.5 else "double"
+            preview_checks.update(column=column, checks=preflight(
+                fig, "acs-ami", column, stage="manuscript"))
         if frozen and not preview and fmt in ("png", "tiff", "jpg", "jpeg"):
             # Round physical dimensions to the nearest pixel instead of truncating.
             pixels = np.rint(fig.get_size_inches()*dpi)

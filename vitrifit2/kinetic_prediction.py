@@ -1,7 +1,7 @@
 """Read-only forecasts using the exact selection of a saved kinetic comparison.
 
-The comparison regression is recalculated by the existing engine from its
-saved fit/revision IDs and settings. Forecasts are not measurements, and a
+Use the pinned regression when available. Older selections are recalculated
+from their saved fit/revision IDs and settings. Forecasts are not measurements, and a
 Maxwell-equivalent viscosity threshold is not integral viscosity.
 """
 from __future__ import annotations
@@ -57,6 +57,12 @@ def _reopen(store, comparison_id):
     if len(session["run_ids"]) > MAX_RUNS:
         raise ValueError("Prediction supports at most 500 saved source fits; select fewer")
     settings = session["settings"]
+    frozen = settings.get("project_report") or settings.get("workbook_report")
+    if frozen:
+        current = {row["id"] for row in store.list_analysis_runs() if row["is_current"]}
+        if not current.issuperset(session["run_ids"]):
+            raise ValueError("A selected fit is stale after trimming; re-fit or explicitly restore its revision")
+        return session, frozen
     report = compare_runs(store, session["run_ids"], "kinetics",
                           kinetic_model=settings.get("kinetic_model", "Arrhenius"),
                           windows=settings.get("windows") or {},
@@ -174,6 +180,10 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
         raise ValueError("Duplicate forecast temperatures")
     tv_result = _tv_input(tv)
     session, report = _reopen(store, comparison_id)
+    limitations = LIMITATIONS
+    if "project_report" in session["settings"] or "workbook_report" in session["settings"]:
+        limitations = ["Forecast uses the original pinned regression. Saved fits remain unchanged.",
+                       *LIMITATIONS[1:]]
     sample = next((s for s in report["samples"] if s["sample_id"]==sample_id),None)
     if sample is None or not sample["fit_available"]:
         raise ValueError("Selected sample has no available kinetic regression in this saved comparison")
@@ -255,7 +265,7 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
             "n_distinct_temperatures":sample["n_distinct_temperatures"],"sources":source,
             "excluded": [e for e in report["eligibility"]["excluded"] if e["sample_id"]==sample_id],
             "eligibility_warnings":[e for e in report["eligibility"]["warnings"] if e["sample_id"]==sample_id],
-            "predictions":points,"tv":tv_result,"warnings":warnings,"limitations":LIMITATIONS}
+            "predictions":points,"tv":tv_result,"warnings":warnings,"limitations":limitations}
 
 
 def prediction_csv(report):

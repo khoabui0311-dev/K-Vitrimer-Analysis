@@ -25,6 +25,8 @@ import sys
 import uuid
 from datetime import datetime, timezone
 
+from vitrifit_dma.vendor import kpa_table_import
+
 FORMAT = "vitrifit-numeric-dataset-v1"
 TEMPLATE_MAGIC = "#vitrifit-numeric-template"
 TEMPLATE_VERSION = "v1"
@@ -577,10 +579,16 @@ def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
         delimiter = "\t" if suffix == ".tsv" or "\t" in head else ";" if head.count(";") > head.count(",") else ","
         if delimiter != ",":
             notes.append("Columns separated by " + ("tabs." if delimiter == "\t" else "semicolons."))
+        table = "\n".join(lines)
         try:
-            grid = list(csv.reader(io.StringIO("\n".join(lines)), delimiter=delimiter))
-        except csv.Error as exc:
-            raise ValueError(f"The text file could not be read as a table: {exc}") from None
+            # WB-IMPORT-01 preserves rectangular fields as text. The workbook
+            # also accepts ragged instrument headers and permissive CSV quoting.
+            grid = kpa_table_import.read_table(table, delimiter=delimiter, header_rows=0)["rows"]
+        except (kpa_table_import.ValidationError, csv.Error):
+            try:
+                grid = list(csv.reader(io.StringIO(table), delimiter=delimiter))
+            except csv.Error as exc:
+                raise ValueError(f"The text file could not be read as a table: {exc}") from None
         return {"sheets": [], "sheet": None, "cells": _trim_grid(grid), "notes": notes}
     if suffix == ".xlsx":
         from openpyxl import load_workbook

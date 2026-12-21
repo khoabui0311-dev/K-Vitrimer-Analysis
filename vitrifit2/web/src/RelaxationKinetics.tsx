@@ -53,7 +53,7 @@ export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenC
     if (!name?.trim()) return;
     setWorking(true); setError("");
     try {
-      const s = await api<{ id: string }>("/comparisons", "POST", { name, run_ids: chosen, mode: "kinetics",
+      const s = await api<{ id: string }>("/comparisons", "POST", { name, run_ids: chosen, mode: "kinetics", pin_kinetics: true,
         settings: { temperature_c: 0, kinetic_model: model, windows: {}, arrhenius_policy: POLICY } });
       setSaved({ id: s.id, name });
     } catch (e) { setError(errorMessage(e)); } finally { setWorking(false); }

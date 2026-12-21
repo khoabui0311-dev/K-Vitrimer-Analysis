@@ -36,7 +36,7 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
     invalid_reason = invalid_detail = ""
     policy = comparison["settings"].get("arrhenius_policy", "") if comparison["mode"] == "kinetics" and comparison["settings"].get("kinetic_model", "Arrhenius") == "Arrhenius" else ""
     regression_metadata = {}
-    frozen = comparison["settings"].get("workbook_report")
+    frozen = comparison["settings"].get("workbook_report") or comparison["settings"].get("project_report")
     if comparison["mode"] == "kinetics" and frozen:
         eligibility = frozen["eligibility"]
         included = set(eligibility["included_run_ids"])

@@ -125,7 +125,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
           next[row.d.key]={rev:row.rev,prep:row.prep,request:row.body.mapping,token:newKey("fit"),fit};
         } catch(e) {throw new Error(row.d.title+" · "+errorMessage(e)+" No batch results were replaced.");}
       }
-      setEntries(old=>({...old,...next})); setFocus(inputs[0].d.key); setStep(1); setNormalized(true);
+      setEntries(old=>({...old,...next})); setFocus(inputs[0].d.key); setStep(1);
     });
   }
   async function persist() {

@@ -2,7 +2,18 @@ import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotPrope
 import {canOverlay,type Snapshot,type Transfer} from "./figureTransfer";
 import {exportFileName,sendToDownloads,type ExportFormat} from "./figureExport";
 import {useEffect,useState} from "react";
-import {api,apiBlob,errorMessage} from "./api";
+import {api,apiBlob,compositionPreview,errorMessage} from "./api";
+
+type Advisory = {column:string; checks:{rule:string;status:string;detail:string}[]};
+
+function PreviewChecks({report}:{report:Advisory|null}) {
+  if(!report) return null;
+  return <details className="hint">
+    <summary>Artwork checks · ACS AMI {report.column} column (experimental)</summary>
+    <p>Illustrative manuscript profile based on width (single up to 85 mm). Review the exported file and your journal’s current instructions.</p>
+    <ul>{report.checks.map(c=><li key={c.rule}><strong>{c.status}</strong> · {c.rule.replaceAll("_"," ")} · {c.detail}</li>)}</ul>
+  </details>;
+}
 
 type Run = {id:string;curve_id:string;sample_id:string;sample_name:string;project_name:string;temperature_c:number;
   model:string;tau_definition:string;original_filename:string;source_curve_id:string;is_current:boolean};
@@ -129,7 +140,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const [templateId,setTemplateId]=useState("");
   const [templateName,setTemplateName]=useState("");
   const [saved,setSaved]=useState<Saved|null>(null);
-  const [preview,setPreview]=useState<{key:string;url:string}|null>(null);
+  const [preview,setPreview]=useState<{key:string;url:string;advisory:Advisory|null}|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [fmt,setFmt]=useState("tiff");
@@ -156,8 +167,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const ready=design.panels.every(p=>sourceIds(p).length>0);
   async function action(task:()=>Promise<void>){setBusy(true);setError("");try{await task();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
   async function render(){await action(async()=>{
-    setPreview(null);const blob=await apiBlob("/figure-compositions/preview","POST",design);
-    setPreview({key:fingerprint,url:URL.createObjectURL(blob)});
+    setPreview(null);const {blob,advisory}=await compositionPreview(design);
+    setPreview({key:fingerprint,url:URL.createObjectURL(blob),advisory});
   });}
   async function save(){await action(async()=>{
     const result=await api<Saved>("/figure-compositions","POST",{...design,name});
@@ -244,8 +255,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     setPreviewError("");
     const timer=setTimeout(async()=>{
       try{
-        const blob=await apiBlob("/figure-compositions/preview","POST",design,controller.signal);
-        if(!controller.signal.aborted) setPreview({key:fingerprint,url:URL.createObjectURL(blob)});
+        const {blob,advisory}=await compositionPreview(design,controller.signal);
+        if(!controller.signal.aborted) setPreview({key:fingerprint,url:URL.createObjectURL(blob),advisory});
       }catch(e){if(!controller.signal.aborted)setPreviewError(errorMessage(e));}
     },320);
     return ()=>{clearTimeout(timer);controller.abort();};
@@ -327,6 +338,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
               {previewError?<p className="warning" role="alert">{previewError}</p>:preview?
                 <img style={{opacity:valid?1:.35}} alt="Publication rendering" src={preview.url}/>:<span>Preparing the print layout…</span>}
             </div>
+            {valid && <PreviewChecks report={preview.advisory}/>}
             {design.panels.map((p,i)=>{
               const {missing,log}=gaps(p.snapshot!);
               return (missing+log)>0?<p className="fs-gap" key={i}>{letter(i)} {log} nonpositive point(s) hidden on log axes · {missing} missing point(s). Original rows remain in JSON.</p>:null;
@@ -420,7 +432,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       {busy&&<p className="loading">Rendering / loading…</p>}
       {error&&<p className="warning" role="alert">{error}</p>}
       {preview&&<div className="saved-figure-preview"><h3>Current draft (RGB)</h3>
-        {preview.key===fingerprint?<img src={preview.url} alt="Rendered multi-panel figure preview"/>:<p className="hint">Draft changed. Render a new preview.</p>}</div>}
+        {preview.key===fingerprint?<><img src={preview.url} alt="Rendered multi-panel figure preview"/>
+          <PreviewChecks report={preview.advisory}/></>:<p className="hint">Draft changed. Render a new preview.</p>}</div>}
     </section>
     {saved&&<section className="card"><div className="card-head"><h2>Saved publication project</h2><span className="tag">{saved.name}</span></div>
       <p className="hint">Exports below use the frozen saved design, not unsaved draft changes.</p>

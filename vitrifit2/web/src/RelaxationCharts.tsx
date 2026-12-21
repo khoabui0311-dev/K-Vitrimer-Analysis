@@ -1,3 +1,4 @@
+import {clickedRow} from "./relaxationPick";
 import {SendToStudio,overlayTransfer} from "./figureTransfer";
 import Plot from "react-plotly.js";
 import {useRef, useState} from "react";
@@ -17,6 +18,8 @@ function Chart({data, title, x, y, pick, height=360}:{
   data:Data[]; title:string; x:string; y:string; pick?:Pick; height?:number;
 }) {
   const ref = useRef<any>(null);
+  const [row,setRow] = useState<number|null>(null);
+  const point = row==null ? null : pick?.prep.points[row-1];
   const [error,setError] = useState(false);
   const {start_s:start,end_s:end} = pick?.prep.bounds ?? {start_s:0,end_s:0};
   const {trimShapes,trimHandles} = trimRegion(start,end);
@@ -31,6 +34,7 @@ function Chart({data, title, x, y, pick, height=360}:{
   return <div className="sr-chart" aria-label={title}>
     <Plot data={data} layout={layout} useResizeHandler style={{width:"100%",height}}
       onInitialized={(_,gd)=>{ref.current=gd;}}
+      onClick={pick ? event=>setRow(clickedRow(event)) : undefined}
       onSelected={event=>{
         const xs=event?.range?.x;
         if(!pick || !xs || xs.length<2) return;
@@ -48,6 +52,15 @@ function Chart({data, title, x, y, pick, height=360}:{
         });
       }}
       config={{responsive:true,displaylogo:false,toImageButtonOptions:{format:"svg",filename:title}}}/>
+    {pick && <div className="hint" aria-live="polite">
+      {point?.t!=null && point.g!=null ? <>
+        Workbook row {point.row} · {fmt(point.t)} s · {fmt(point.g)} MPa{" "}
+        <button type="button" className="link-button" disabled={point.t<0 || point.t>end}
+          onClick={()=>pick.change({start:String(point.t)})}>Use as start</button>
+        <button type="button" className="link-button" disabled={point.t<start}
+          onClick={()=>pick.change({end:String(point.t)})}>Use as end</button>
+      </> : "Click a measured point to inspect its workbook row."}
+    </div>}
     <button className="link-button" onClick={()=>Plotly.downloadImage(ref.current,{format:"svg",filename:title,width:1200,height:750})
       .catch(()=>setError(true))}>Export SVG</button>
     {error && <span role="alert">Could not export SVG.</span>}

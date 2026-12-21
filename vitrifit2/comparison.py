@@ -116,6 +116,41 @@ def _absolute_fit(record, retained):
     return absolute, "available", indices
 
 
+def curve_series(store, record):
+    """Read pinned measurements and verified dimensional predictions without refitting."""
+    curve = store.get_curve_revision(record["curve_id"], record["revision_id"])
+    included = []
+    excluded = []
+    for time, modulus, keep in zip(curve["time_s"], curve["modulus_mpa"], curve["mask"]):
+        (included if keep else excluded).append((time, modulus))
+    if not included:
+        return None
+    ref = included[0][1]
+    if ref <= 0:
+        raise ValueError("Curve normalization requires a positive reference modulus")
+    result = record["results"]
+    absolute_fit, absolute_fit_status, fit_indices = _absolute_fit(record, included)
+    return {
+        "time_s": [time for time, _ in included],
+        "modulus_mpa": [modulus for _, modulus in included],
+        "normalized_modulus": [modulus / ref for _, modulus in included],
+        "excluded_time_s": [time for time, _ in excluded],
+        # Absolute observations are the original pinned values, not
+        # rescaled normalized points or newly recalculated fits.
+        "excluded_modulus_mpa": [_finite(modulus) for _, modulus in excluded],
+        "excluded_normalized_modulus": [_finite(modulus / ref) for _, modulus in excluded],
+        "observed_reference_time_s": included[0][0],
+        "observed_reference_modulus_mpa": ref,
+        "fit_absolute_prediction_mpa": absolute_fit,
+        "fit_absolute_status": absolute_fit_status,
+        "fit_retained_indices": fit_indices,
+        "fit_sampled_points": len(fit_indices),
+        "retained_points": len(included),
+        "fit_time_s": result.get("fit_time_s", []),
+        "fit_normalized_prediction": result.get("fit_normalized_prediction", []),
+    }
+
+
 def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                  temperature_c: float | None = None,
                  kinetic_model: str = "Arrhenius",
@@ -185,37 +220,9 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
     if mode == "curves":
         overlays = []
         for row, record in zip(rows, records):
-            curve = store.get_curve_revision(row["curve_id"], record["revision_id"])
-            included = []
-            excluded = []
-            for time, modulus, keep in zip(curve["time_s"], curve["modulus_mpa"], curve["mask"]):
-                (included if keep else excluded).append((time, modulus))
-            if not included:
-                continue
-            ref = included[0][1]
-            if ref <= 0:
-                raise ValueError("Curve normalization requires a positive reference modulus")
-            result = record["results"]
-            absolute_fit, absolute_fit_status, fit_indices = _absolute_fit(record, included)
-            overlays.append({
-                **row, "time_s": [time for time, _ in included],
-                "modulus_mpa": [modulus for _, modulus in included],
-                "normalized_modulus": [modulus / ref for _, modulus in included],
-                "excluded_time_s": [time for time, _ in excluded],
-                # Absolute observations are the original pinned values, not
-                # rescaled normalized points or newly recalculated fits.
-                "excluded_modulus_mpa": [_finite(modulus) for _, modulus in excluded],
-                "excluded_normalized_modulus": [_finite(modulus / ref) for _, modulus in excluded],
-                "observed_reference_time_s": included[0][0],
-                "observed_reference_modulus_mpa": ref,
-                "fit_absolute_prediction_mpa": absolute_fit,
-                "fit_absolute_status": absolute_fit_status,
-                "fit_retained_indices": fit_indices,
-                "fit_sampled_points": len(fit_indices),
-                "retained_points": len(included),
-                "fit_time_s": result.get("fit_time_s", []),
-                "fit_normalized_prediction": result.get("fit_normalized_prediction", []),
-            })
+            series = curve_series(store, record)
+            if series is not None:
+                overlays.append({**row, **series})
         return {"mode": mode, "curves": overlays,
                 "tau_definition": rows[0]["tau_definition"]}
 

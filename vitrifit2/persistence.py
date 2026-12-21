@@ -276,6 +276,9 @@ class VitriFitStore:
                         sample_id, filename, digest
                     ):
                         raise ValueError("Import request already used for a different file or sample")
+                    if (json.loads(previous["metadata_json"]).get("declared_time_unit")
+                            != (metadata or {}).get("declared_time_unit")):
+                        raise ValueError("Import request already used with a different time unit")
                     curve_ids = [row["id"] for row in db.execute(
                         "SELECT id FROM curves WHERE experiment_id=? ORDER BY created_at, id",
                         (previous["id"],),

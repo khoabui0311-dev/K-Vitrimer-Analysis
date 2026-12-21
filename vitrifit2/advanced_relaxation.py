@@ -17,6 +17,7 @@ import sklearn
 from can_relax.core.kinetic_inputs import kinetic_inputs
 from can_relax.core.models import TAU_INDICES
 from can_relax.core.tts import TTSEngine
+from can_relax.vendor.kpa_rel_tts import overlap as _overlap, _supported_interpolation
 from can_relax.io.analysis_report import PARAMETERS, plain
 from can_relax.version import VERSION
 from .spectrum_solver import SOLVER_ID, solve_spectrum
@@ -50,43 +51,6 @@ def _source(store, run_id):
 def _engine():
     return {"software_version": VERSION, "numpy_version": np.__version__,
             "scipy_version": scipy.__version__, "sklearn_version": sklearn.__version__}
-
-
-def _supported_interpolation(log_grid, t, g, indices):
-    """Interpolate in log time only inside contiguous retained raw segments."""
-    values = np.full(log_grid.shape, np.nan)
-    positive = t > 0
-    t, g, indices = t[positive], g[positive], indices[positive]
-    for segment in np.split(np.arange(len(t)), np.flatnonzero(np.diff(indices) != 1)+1):
-        if len(segment) < 2:
-            continue
-        x = np.log10(t[segment])
-        covered = (log_grid >= x[0]) & (log_grid <= x[-1])
-        values[covered] = np.interp(log_grid[covered], x, g[segment])
-    return values
-
-
-def _overlap(a, b):
-    t1, y1, i1 = a
-    t2, y2, i2 = b
-    low = max(np.log10(t1[t1 > 0].min()), np.log10(t2[t2 > 0].min()))
-    high = min(np.log10(t1.max()), np.log10(t2.max()))
-    span = max(0., high-low)
-    result = {"overlap_decades": span, "grid_points": 0,
-              "supported_fraction": 0., "rmse": None, "relative_rmse": None}
-    if span <= 0:
-        return result
-    grid = np.linspace(low, high, 128)
-    ya = _supported_interpolation(grid, t1, y1, i1)
-    yb = _supported_interpolation(grid, t2, y2, i2)
-    valid = np.isfinite(ya) & np.isfinite(yb)
-    count = int(valid.sum())
-    result.update(grid_points=count, supported_fraction=count/len(grid))
-    if count >= 2:
-        scale = max(float(np.max(np.abs(ya[valid]))), float(np.max(np.abs(yb[valid]))))
-        relative = float(np.sqrt(np.mean((ya[valid]/scale-yb[valid]/scale)**2)))
-        result.update(rmse=relative*scale, relative_rmse=relative)
-    return result
 
 
 def build_tts(store, run_ids, reference_run_id, normalization="observed"):

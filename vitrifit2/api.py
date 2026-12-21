@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictFloat, StrictBool, StrictInt, ConfigDict
 
-from .comparison import compare_runs
+from .comparison import compare_runs, curve_series
 from .arrhenius_policy import MEAN_POLICY
 from .comparison_export import comparison_csv
 from .comparison_points import comparison_points_csv
@@ -236,6 +236,7 @@ class ModelComparisonRequest(BaseModel):
 
 
 class SavedComparison(BaseModel):
+    pin_kinetics: StrictBool = False
     name: str
     run_ids: list[str]
     mode: str
@@ -316,12 +317,12 @@ def list_experiments(sample_id: str, store: VitriFitStore = Depends(get_store)):
 
 
 @app.post("/api/import-preview")
-async def preview_import(file: UploadFile = File(...)):
+async def preview_import(file: UploadFile = File(...), declared_time_unit: str | None = Form(None)):
     """Inspect all detected curves and quality issues without saving the file."""
     content = await file.read(MAX_UPLOAD + 1)
     if len(content) > MAX_UPLOAD:
         raise HTTPException(413, f"File limit is {MAX_UPLOAD} bytes")
-    return preview_relaxation_upload(Path(file.filename or "").name, content)
+    return preview_relaxation_upload(Path(file.filename or "").name, content, declared_time_unit=declared_time_unit)
 
 
 @app.post("/api/samples/{sample_id}/experiments", status_code=201)
@@ -398,6 +399,15 @@ def analysis(run_id: str, store: VitriFitStore = Depends(get_store)):
     return {**run, "specimen_context": relaxation_context(store, run["curve_id"])}
 
 
+@app.get("/api/analyses/{run_id}/curve")
+def analysis_curve(run_id: str, store: VitriFitStore = Depends(get_store)):
+    record = store.get_analysis(run_id)
+    series = curve_series(store, record)
+    if series is None:
+        raise ValueError("This revision has no retained observations")
+    return {"run_id": run_id, "revision_id": record["revision_id"], **series}
+
+
 @app.get("/api/analyses/{run_id}/reliability")
 def list_reliability_reviews(run_id: str, store: VitriFitStore = Depends(get_store)):
     return store.list_fit_reliability_reviews(run_id)
@@ -458,7 +468,19 @@ def list_comparisons(store: VitriFitStore = Depends(get_store)):
 def save_comparison(req: SavedComparison, store: VitriFitStore = Depends(get_store)):
     if {"workbook_inputs", "workbook_report"}.intersection(req.settings):
         raise ValueError("Save workbook regressions from their verified analysis runs")
-    return {"id": store.save_comparison(req.name, req.mode, req.run_ids, req.settings)}
+    if "project_report" in req.settings:
+        raise ValueError("A saved project report must be computed from its analysis runs")
+    settings = dict(req.settings)
+    if req.pin_kinetics:
+        if req.mode != "kinetics":
+            raise ValueError("Only a kinetics selection can pin a regression")
+        # Never persist client-supplied regression values. Explicit save is
+        # the calculation boundary, just as for a workbook regression.
+        settings["project_report"] = compare_runs(
+            store, req.run_ids, "kinetics", kinetic_model=settings.get("kinetic_model", "Arrhenius"),
+            windows=settings.get("windows") or {},
+            arrhenius_policy=settings.get("arrhenius_policy", MEAN_POLICY))
+    return {"id": store.save_comparison(req.name, req.mode, req.run_ids, settings)}
 
 
 @app.get("/api/comparisons/{comparison_id}")
@@ -1024,11 +1046,16 @@ def list_figure_compositions(store: VitriFitStore = Depends(get_store)):
 
 @app.post("/api/figure-compositions/preview")
 def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+    advisory = {}
     try:
-        content, mime, _, _ = render_composition(store, req.model_dump(), "png", 300, preview=True)
+        content, mime, _, _ = render_composition(store, req.model_dump(), "png", 300,
+                                                 preview=True, preview_checks=advisory)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": "no-store"}
+    if advisory:
+        headers["X-VitriFit-Preflight"] = json.dumps(advisory, ensure_ascii=True)
+    return Response(content, media_type=mime, headers=headers)
 
 
 @app.post("/api/figure-compositions/export")
