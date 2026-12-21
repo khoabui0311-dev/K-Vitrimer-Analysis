@@ -3,7 +3,8 @@
 Baseline: develop `7b1631be22b9ef6b027846a0dd77adb9e3ad62e6`.
 Recovered source: archive/2026-12/claude/awesome-hypatia-ultkzm
 (`70d81491c3d02aed2ff610afae48beb9bb31dd63`).
-The archived branch/tags and main are not modified.
+The original archived source and tags are not modified. The candidate integrates
+through the normal development and promotion pull requests.
 
 ## Product decisions
 
@@ -23,6 +24,6 @@ python -m pytest tests/test_dma_engine.py tests/test_dma_import.py tests/test_dm
 ```
 
 Build React using the repository lock file: `cd vitrifit2/web && npm ci && npm run build`.
-Browser smoke: `python validation/mechanical_studio_browser.py` against a running full-profile local server on port 8000 and a disposable data folder. Browser smoke uses synthetic data only. Windows and independent scientific review remain separate qualification gates.
+Browser smoke: `python -m validation.mechanical_studio_browser` starts its own full-profile local server on port 8000 with a disposable data folder. Leave port 8000 free. Chromium can be chosen with `CHROMIUM_EXECUTABLE`. Browser smoke uses synthetic data only. Windows and independent scientific review remain separate qualification gates.
 
-Observed local verification (Linux, Python 3.12): 87 targeted tests passed (including 63 recovered original tests); TypeScript and Vite production build passed. Full-profile Chromium smoke passed with synthetic fixtures: React entry, embedded studio, demo, Tensile results, figure preview, .vdma download. Chromium used a temporary npm-provided headless binary because the preinstalled browser executable and Playwright CDN were unavailable. No runtime dependency or lockfile change. No full repository suite, real instrument qualification, independent parity suite, or Windows native build was run.
+Observed local verification (Linux, Python 3.12): 87 targeted tests passed (including 63 recovered original tests); TypeScript and Vite production build passed. Full-profile Chromium smoke passed with synthetic fixtures: React entry, embedded studio, demo, Tensile results, figure preview, .vdma download. Chromium used a temporary npm-provided headless binary because the preinstalled browser executable and Playwright CDN were unavailable. No runtime dependency or lockfile change. This initial local test did not cover the full repository suite, real instrument qualification, independent parity suite, or Windows native build. Check the exact candidate's GitHub Actions for subsequent repository and native checks.

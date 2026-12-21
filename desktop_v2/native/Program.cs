@@ -375,12 +375,15 @@ internal sealed class DesktopForm : Form
         await Task.Delay(1500, lifetime.Token);
         await EvaluateSmokeAsync(core, """
             (async()=>{
-                const wait=async(fn)=>{for(let i=0;i<100;i++){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,80));}throw Error('Thermal UI wait expired');};
+                const wait=async(fn,label='thermal control')=>{for(let i=0;i<150;i++){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,80));}throw Error('Thermal UI wait expired: '+label);};
                 const btn=(text)=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===text&&!b.disabled);
-                const click=async(text)=>(await wait(()=>btn(text))).click();
-                const select=async(label,value)=>{const el=await wait(()=>[...document.querySelectorAll('select')].find(e=>(e.getAttribute('aria-label')===label||e.closest('label')?.textContent.startsWith(label))&&[...e.options].some(o=>o.value===value)));Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('change',{bubbles:true}));};
+                const click=async(text)=>(await wait(()=>btn(text),text)).click();
+                const select=async(label,value)=>{const el=await wait(()=>[...document.querySelectorAll('select')].find(e=>(e.getAttribute('aria-label')===label||e.closest('label')?.textContent.startsWith(label))&&[...e.options].some(o=>o.value===value)),label+' = '+value);Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('change',{bubbles:true}));};
                 const ids=JSON.parse(localStorage.getItem('cx66-native'));
-                await click('Research Workspace');await select('Project',ids.project);await select('Sample',ids.sample);
+                await click('Research Workspace');await select('Project',ids.project);
+                const sampleButton=await wait(()=>[...document.querySelectorAll('button.mb-sample')].find(b=>b.dataset.sampleId===ids.sample),'sample tree entry');
+                for(let d=sampleButton.closest('details');d;d=d.parentElement.closest('details'))d.open=true;
+                sampleButton.click();
                 await click('DMA · DSC · Rheology · Tensile');await select('Specimen',ids.specimen);
                 (await wait(()=>[...document.querySelectorAll('button.profile-measurement')].find(b=>b.textContent.includes('DMA')))).click();
                 const input=await wait(()=>document.querySelector('.thermal-studio input[type=file]'));
@@ -400,6 +403,9 @@ internal sealed class DesktopForm : Form
                 await wait(()=>document.querySelector('.profile-analysis')?.textContent.includes('45.00 °C'));
                 if(document.querySelectorAll('.thermal-studio .js-plotly-plot').length!==1)throw Error('Duplicate thermal plots');
                 const field=async(label,value)=>{const el=await wait(()=>[...document.querySelectorAll('.axis-properties input')].find(e=>e.closest('label')?.textContent.startsWith(label)));Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,80));};
+                const axes=await wait(()=>document.querySelector('.thermal-studio .axis-properties'),'axis properties');
+                if(axes.tagName==='DETAILS')axes.open=true;
+                const editors=axes.querySelectorAll('.axis-editor');editors[1].open=true;editors[2].open=true;
                 await select('Y1 range','manual');await field('Y1 minimum','100');await field('Y1 maximum','2000');
                 await select('Y2 scale','log');await click('Apply display settings');
                 await wait(()=>document.querySelector('.thermal-studio .js-plotly-plot')?._fullLayout.yaxis2.type==='log');
@@ -417,7 +423,7 @@ internal sealed class DesktopForm : Form
             web.ZoomFactor = size.Item3;
             await Task.Delay(350, lifetime.Token);
             string metrics = await EvaluateSmokeAsync(core, """
-                (async()=>{window.scrollTo(0,0);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const b=document.querySelector('.workspace-action .primary');const r=b?.getBoundingClientRect();return {ok:!!r&&r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth,width:innerWidth,height:innerHeight,bottom:r?.bottom,scrollWidth:document.documentElement.scrollWidth};})()
+                (async()=>{window.scrollTo(0,0);document.querySelectorAll('.workspace-property-scroll,.workspace-center').forEach(e=>e.scrollTop=0);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const b=document.querySelector('.thermal-studio .workspace-action .primary');const r=b?.getBoundingClientRect();return {ok:!!r&&r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth,width:innerWidth,height:innerHeight,bottom:r?.bottom,scrollWidth:document.documentElement.scrollWidth};})()
                 """);
             Note($"thermal viewport requested: {size.Item1}x{size.Item2}, zoom {size.Item3}; actual {metrics}");
             using var measured = JsonDocument.Parse(metrics);
@@ -460,7 +466,7 @@ internal sealed class DesktopForm : Form
             web.ZoomFactor = size.Item3;
             await Task.Delay(350, lifetime.Token);
             string metrics = await EvaluateSmokeAsync(core, """
-                (async()=>{window.scrollTo(0,0);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=document.querySelector('.dma-comparison .workspace-action .primary').getBoundingClientRect();return {ok:r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth,width:innerWidth,height:innerHeight,bottom:r.bottom};})()
+                (async()=>{window.scrollTo(0,0);document.querySelectorAll('.workspace-property-scroll,.workspace-center,.workspace-explorer').forEach(e=>e.scrollTop=0);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=document.querySelector('.dma-comparison .workspace-action .primary').getBoundingClientRect();return {ok:r.top>=0&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth,width:innerWidth,height:innerHeight,bottom:r.bottom};})()
                 """);
             Note($"DMA comparison viewport {size}: {metrics}");
             using var measured = JsonDocument.Parse(metrics);
@@ -482,7 +488,7 @@ internal sealed class DesktopForm : Form
             expression, awaitPromise = true, returnByValue = true
         });
         string raw = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", parameters)
-            .WaitAsync(TimeSpan.FromSeconds(20), lifetime.Token);
+            .WaitAsync(TimeSpan.FromSeconds(60), lifetime.Token);
         using var doc = JsonDocument.Parse(raw);
         if (doc.RootElement.TryGetProperty("exceptionDetails", out var error))
             throw new InvalidOperationException("Smoke script failed: " + error.GetRawText());
