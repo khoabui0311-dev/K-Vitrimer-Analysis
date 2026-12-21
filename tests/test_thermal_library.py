@@ -81,6 +81,10 @@ def test_cycles_are_named_and_overlaid_unchanged():
     # A blank row between passes does not renumber them.
     ds["rows"].insert(441, [None, None])
     assert [c["first"] for c in th.trace(ds, "cycles", COLUMNS)["cycles"]] == [1, 443, 883]
+    ds["rows"][500][1] = None
+    gap = th.analyze(ds, dict(cfg, last=1322, windows=[[1, 441], [443, 882], [883, 1322]]))
+    assert [s["name"] for s in gap["series"]] == ["First heating", "First cooling", "First cooling", "Second heating"]
+    assert 501 not in gap["rows"] and any("1 row(s) with missing" in w for w in gap["warnings"])
     for bad in ([[1, 441]], [[1, 500], [883, 1000]], [[1, 100], [200, 300]]):
         with pytest.raises(ValueError):
             th.analyze(dataset(), dict(cfg, windows=bad, first=bad[0][0], last=bad[-1][1]))
@@ -192,3 +196,63 @@ def test_display_units_change_neither_results_nor_identity(tmp_path):
     with pytest.raises(ValueError, match="differ"):
         verify_sources(store, dict(panels=[dict(kind="snapshot", snapshot=dict(
             kind="TGA", traces=traces, axes=dict(x={**axis, "unit": "°C"}, y1={**axis, "unit": "mg"})))]))
+
+
+# Traits seen in TA Instruments exports, reproduced with synthetic values.
+def tga_like(temps, unit="% / °C"):
+    return {"format": nd.FORMAT, "workbook": {"id": "pan"},
+            "columns": [dict(id="t", name="Temperature", quantity="Temperature", unit="°C"),
+                        dict(id="m", name="Weight", quantity="Relative mass", unit="%"),
+                        dict(id="d", name="Deriv. Weight", quantity="DTG", unit=unit)],
+            "rows": [[t, 100 - i * .5, -.5] for i, t in enumerate(temps)], "display": dict(x="t", y1="m", y2=None)}
+
+
+def test_settling_and_isolated_repeats_are_listed_never_dropped():
+    temps = [30, 30, 29.99, 30.02, *range(31, 60), 59, *range(60, 90)]
+    ds, columns = tga_like(temps), {"t": "t", "mass": "m"}
+    scan, = th.trace(ds, "mass", columns)["scans"]
+    assert (scan["first"], scan["start"], scan["repeats"]) == (1, 4, [34])
+    cfg = dict(method="mass", columns=columns, first=4, last=len(temps), direction="heating", gas="N2",
+               mass=dict(value=10, unit="mg"), thresholds=[5])
+    with pytest.raises(ValueError, match="workbook row 34.*Excluded rows"):
+        th.analyze(ds, cfg)
+    assert th.analyze(ds, dict(cfg, excluded_rows=[34]))["thresholds"][0]["status"] == "observed_row"
+    steps = {k: v for k, v in cfg.items() if k != "thresholds"} | dict(method="steps", excluded_rows=[34])
+    r = th.analyze(ds, dict(steps, windows=[[4, 20], [30, 50]]))
+    assert metrics(r)["Step 2 change"] == 10 and [s["rows"] for s in r["series"] if s["role"] == "marker"] == [[4, 20], [30, 50]]
+    with pytest.raises(ValueError, match="used rows"):
+        th.analyze(ds, dict(steps, windows=[[4, 34]]))
+    supplied = dict(method="supplied", columns=columns | {"dtg": "d"}, first=4, last=33, direction="heating", gas="N2",
+                    mass=dict(value=10, unit="mg"), derivative="signed", tolerance=1e-9)
+    ds["rows"][15][2] = -.8
+    r = th.analyze(ds, supplied)
+    assert metrics(r)["Maximum loss rate"] == .8 and r["conversions"]["dtg"]["from"] == "%/°C"
+
+
+def test_a_noise_spike_is_flagged_but_not_smoothed():
+    ds, columns = tga_like([100 + i * .1 for i in range(200)]), {"t": "t", "mass": "m"}
+    for i, row in enumerate(ds["rows"]):
+        row[0], row[1] = round(row[0], 3), round(100 - .05 * i - (.05 if i > 91 else .02 if i > 90 else 0), 4)
+    r = th.analyze(ds, dict(method="dtg", columns=columns, first=1, last=200, direction="heating", gas="N2",
+                            mass=dict(value=10, unit="mg"), derivative="temperature", tolerance=0))
+    assert metrics(r)["Maximum loss rate"] == pytest.approx(.75) and any("Noise likely" in w for w in r["warnings"])
+
+
+def test_dma_reversal_tolerance_is_explicit_and_recorded():
+    temps = [v + (.3 if i % 5 == 0 else 0) for i, v in enumerate([-50 + .1 * k for k in range(400)])]
+    ds = tga_like([round(t, 3) for t in temps])
+    ds["columns"] = [ds["columns"][0], dict(id="x", name="Tan(delta)", quantity="Loss factor", unit="1")]
+    ds["rows"] = [[row[0], 1 / (1 + (row[0] + 30.04) ** 2 / 25)] for row in ds["rows"]]
+    ds["display"] = dict(x="t", y1="x", y2=None)
+    columns = {"t": "t", "tan": "x"}
+    assert len(th.trace(ds, "tan", columns)["scans"]) > 50
+    assert len(th.trace(ds, "tan", columns, 1.)["scans"]) == 1
+    cfg = dict(method="tan", columns=columns, first=1, last=400, direction="heating")
+    with pytest.raises(ValueError, match="First at workbook row 2"):
+        th.analyze(ds, cfg)
+    r = th.analyze(ds, dict(cfg, reversal_tolerance_c=1.))
+    assert abs(metrics(r)["Tα · tan δ peak"] + 30) < .15 and r["conditions"]["repeated_or_reversed_rows"] > 50
+    with pytest.raises(ValueError, match="reverses"):
+        th.analyze(ds, dict(cfg, reversal_tolerance_c=.05))
+    with pytest.raises(ValueError, match="DMA"):
+        th.trace(dataset(), "melting", COLUMNS, 1.)

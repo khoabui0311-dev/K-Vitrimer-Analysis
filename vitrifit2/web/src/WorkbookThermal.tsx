@@ -87,6 +87,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   const [mass,setMass]=useState(""), [massUnit,setMassUnit]=useState("mg");
   const [perGram,setPerGram]=useState(false), [transition,setTransition]=useState(false);
   const [passes,setPasses]=useState<number[]>([]);
+  const [jitter,setJitter]=useState("");
   const [energy,setEnergy]=useState(false), [sign,setSign]=useState("");
   const [frequency,setFrequency]=useState("");
   const [baseline,setBaseline]=useState(false);
@@ -150,13 +151,15 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   const refPick=signal.pickingRef(massQ);
   const heat=d?.columns.find(c=>c.key===columns.heat);
   const specific=heat?.quantity.trim().toLowerCase()===quantities.heat[1].toLowerCase();
-  const mappingKey=JSON.stringify({columns,method});
+  const tolerance=dma&&jitter.trim()&&+jitter>0?+jitter:undefined;
+  const mappingKey=JSON.stringify({columns,method,tolerance});
   const scan=trace?.scans[scanIndex]??{first:1,last:trace?.t.length??0,direction:"undetermined"};
   const chosen=(trace?.cycles??[]).filter((_,i)=>passes.includes(i));
   function resetScan(s:Scan){
-    if(tga)signal.reset([s.first,s.last]);
+    const span:Span=[s.start??s.first,s.last];
+    if(tga)signal.reset(span);
     setDirection(s.direction==="undetermined"?"heating":s.direction);
-    setRanges(windows([s.first,s.last],onset||tangent,s.direction==="cooling"));
+    setRanges(windows(span,onset||tangent,s.direction==="cooling"));
     setPick("region");setPeak(undefined);setTarget("");setBaseline(false);setError("");
   }
   useEffect(()=>{
@@ -164,7 +167,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
     let live=true;
     setTrace(null);setError("");
     if(!dataset||Object.values(columns).some(v=>!v)||!methods[technique][method])return;
-    api<TraceView>(ROOT+"/thermal/trace","POST",{dataset,config:{method,columns}}).then(view=>{
+    api<TraceView>(ROOT+"/thermal/trace","POST",{dataset,config:{method,columns,...(tolerance?{reversal_tolerance_c:tolerance}:{})}}).then(view=>{
       if(!live)return;
       setTrace(view);selectScan(0);setPasses((view.cycles??[]).map((_,i)=>i));
       const c=restore.current;
@@ -174,7 +177,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
         if(tga)signal.restore(c);
         setDirection(c.direction);
         const w=windows([c.first,c.last],onset,c.direction==="cooling");
-        setRanges({...w,a:c.a??w.a,b:c.b??w.b,c:c.c??w.c});setTransition(!!c.c);setPerGram(!!c.specific);
+        setRanges({...w,a:c.a??w.a,b:c.b??w.b,c:c.c??w.c});setTransition(!!c.c);setPerGram(!!c.specific);setJitter(String(c.reversal_tolerance_c??""));
         if(cycles)setPasses((view.cycles??[]).flatMap((p,i)=>c.windows?.some(v=>v[0]===p.first)?[i]:[]));setPick("region");
         setRate(String(c.rate?.value??""));setRateUnit(c.rate?.unit??"°C/min");
         setMass(String(c.mass?.value??""));setMassUnit(c.mass?.unit??"mg");
@@ -182,7 +185,10 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
         setBaseline(c.baseline==="endpoint_chord");setTarget(String(c.target_c??""));setPeak(c.picked_row);
         return;
       }
-      resetScan(view.scans[0]??{first:1,last:view.t.length,direction:"undetermined"});
+      // The longest pass is the useful default. A short settling pass often comes first.
+      const longest=view.scans.reduce((best,s,i,all)=>s.last-s.first>all[best].last-all[best].first?i:best,0);
+      selectScan(longest);
+      resetScan(view.scans[longest]??{first:1,last:view.t.length,direction:"undetermined"});
     }).catch(e=>{if(live)setError(errorMessage(e));});
     return ()=>{live=false;};
   },[mappingKey,dataset,technique,!!report]);
@@ -194,7 +200,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
     const i=d.columns.findIndex(c=>c.key===id);
     if(i>=0&&!d.columns[i].quantity.trim()){
       const quantity=quantities[field][field==="mass"?basis:field==="heat"&&normalized?1:0];
-      updateSheet(setColumn(d,i,{quantity}));
+      updateSheet(setColumn(d,i,{quantity,...(field==="tan"&&!d.columns[i].unit.trim()?{unit:"1"}:{})}));
     }
   }
   async function run(task:()=>Promise<void>){
@@ -213,6 +219,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
         Object.assign(config,{direction:"cycles",first:Math.min(...chosen.map(p=>p.first)),last:Math.max(...chosen.map(p=>p.last)),
           windows:chosen.map(p=>[p.first,p.last])});
       }
+      if(tolerance)config.reversal_tolerance_c=tolerance;
       if(step&&transition)config.c=ranges.c;
       if(pair){config.a=ranges.a;config.b=ranges.b;}
       if(point)config.target_c=number(target,"target temperature");
@@ -254,7 +261,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
       const r=await api<Report>(ROOT+"/thermal/revisions/"+id);
       const [sheet]=await loadSheets([r.dataset_id!]);
       focus(sheet.key,r.method);if(tga)signal.restore(r.config);map(r.config.columns);setDual(r.method==="tan"&&!!r.config.columns.storage);
-      choose(r.specimen_id!);setReport(r);
+      choose(r.specimen_id!);setJitter(String(r.config.reversal_tolerance_c??""));setReport(r);
     });
   }
   const opened=useRef("");
@@ -278,6 +285,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   }:trace;
   const ready=!!trace&&!!dataset;
   const hasLog=onset||point||method==="plateau"||(method==="tan"&&dual);
+  const repeats=(scan.repeats??[]).filter(r=>r>ranges.region[0]&&r<ranges.region[1]);
   const labels={region:"Analysis region",a:tangent?"Initial baseline":onset?"Glassy line":"Pre baseline",
     c:"Transition line",b:tangent?(method==="maxdtg"?"DTG window":"Loss line"):onset?"Transition line":"Post baseline"};
   const condition=(label:string,value:string,set:(v:string)=>void,unit:string,setUnit:(v:string)=>void,units:string[])=>
@@ -348,6 +356,12 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
         {!tga&&!energy&&!cycles&&<details><summary>Optional experimental conditions</summary>{rateField}
           {dma&&<label className="field">Frequency (Hz)<input type="number" step="any" value={frequency} onChange={e=>setFrequency(e.target.value)}/></label>}
         </details>}
+        {dma&&(jitter||(trace&&trace.scans.length>6))&&<label className="field">Accept temperature reversals below (°C)
+          <input type="number" step="any" min="0" aria-label="Reversal tolerance" placeholder="Strict" value={jitter} onChange={e=>setJitter(e.target.value)}/>
+          <small>{trace&&!jitter?`Small reversals split this data into ${trace.scans.length} passes. `:""}Every observation is kept in recorded order and the tolerance is saved.</small></label>}
+        {!cycles&&scan.start&&<p className="hint">Starts at row {scan.start}, after repeated temperatures while the scan settles.</p>}
+        {(method==="mass"||signal.steps)&&!!repeats.length&&!signal.excluded?.length&&<p className="warning">Temperature repeats or falls at {repeats.length} row(s) in the selection.{" "}
+          <button className="link-button" onClick={()=>signal.exclude(repeats)}>Exclude {repeats.length===1?"row "+repeats[0]:"these rows"}</button></p>}
         <button className="primary" disabled={!ready||busy||cycles&&chosen.length<2} onClick={analyze}>Analyze</button>
       </div>:<div className="th-panel">
         <h3>{report.analysis_id?"Saved result · "+report.analysis_id.slice(0,8):"Analysis result"}</h3>

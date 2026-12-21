@@ -319,6 +319,7 @@ class ThermalMapping(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     method: str
     columns: dict[str, str]
+    reversal_tolerance_c: float | None = None
 
 
 class ThermalSelection(ThermalMapping):
@@ -370,7 +371,7 @@ class ThermalSave(BaseModel):
 @router.post("/thermal/trace")
 def thermal_trace(dataset: dict, config: ThermalMapping):
     from .numeric_thermal import trace
-    return trace(dataset, config.method, config.columns)
+    return trace(dataset, config.method, config.columns, config.reversal_tolerance_c)
 
 
 @router.post("/thermal/analyze")

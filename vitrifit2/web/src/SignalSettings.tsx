@@ -47,7 +47,7 @@ export function useSignalSettings(method:string){
   const isRatio=(q?:string)=>["relative mass","mass percentage"].includes(q?.toLowerCase()??"");
   const normalize=(q?:string)=>percentPlot&&!isRatio(q)&&method!=="supplied";
   const needsRef=(q?:string)=>isRatio(q)||steps||method==="mass"||normalize(q);
-  const excluded=method==="mass"?parseRows(skip):[];
+  const excluded=method==="mass"||steps?parseRows(skip):[];
   function reset(span:Span){setSpans([span]);select(0);setRow(undefined);setSkip("");}
   function clear(){
     setReference("");setGas("");setClock(false);setSign("");setRow(undefined);select(0);setSpans([]);
@@ -105,12 +105,12 @@ export function useSignalSettings(method:string){
           onChange={e=>setPercentPlot(e.target.checked)}/>Plot as % of the reference</label>}
         <label className="th-check"><input type="checkbox" checked={clock||byTime} disabled={byTime}
           onChange={e=>setClock(e.target.checked)}/>Include elapsed time</label>
-        {method==="mass"&&<label className="field">Excluded rows<input aria-label="Excluded rows" value={skip}
+        {(method==="mass"||steps)&&<label className="field">Excluded rows<input aria-label="Excluded rows" value={skip}
           onChange={e=>setSkip(e.target.value)} placeholder="e.g. 12, 40–45"/></label>}
         {tied&&<label className="field">Relative tie tolerance<input type="number" step="any" min={0} max={1}
           value={tol} onChange={e=>setTol(e.target.value)}/></label>}
         <p className="hint">Use a single heating pass under one atmosphere. Calculated DTG uses three points with no smoothing.
-          {method==="mass"&&" Excluded rows stay in the workbook and are never interpolated across."}</p>
+          {(method==="mass"||steps)&&" Excluded rows stay in the workbook and are never interpolated across."}</p>
       </details>
     </>;
   }
@@ -134,16 +134,16 @@ export function useSignalSettings(method:string){
     if(method==="mass"){
       if(thresholds.trim())c.thresholds=parseList(thresholds,"losses between 0 and 100%",100);
       if(residue.trim())c.residue_at_c=parseList(residue,"residue temperatures in °C");
-      if(!excluded)throw Error("Enter excluded rows as numbers or ranges, for example 12, 40–45.");
-      if(excluded.length)c.excluded_rows=excluded;
     }
+    if(!excluded)throw Error("Enter excluded rows as numbers or ranges, for example 12, 40–45.");
+    if(excluded.length)c.excluded_rows=excluded;
     if(method==="dtg")c.derivative=derivative;
     if(method==="supplied"){
       if(!sign)throw Error("Declare the sign convention of supplied DTG.");
       c.derivative=sign;
     }
   }
-  return {steps,multi:steps,fields,controls,options,configure,restore,clear,reset,excluded,
+  return {steps,multi:steps,fields,controls,options,configure,restore,clear,reset,excluded,exclude:(rows:number[])=>setSkip(rows.join(", ")),
     change:(span:Span)=>setSpans(spans.map((v,i)=>i===index?span:v)),span:spans[index],anchors:spans,
     pickingRef:(q?:string)=>tga&&needsRef(q)&&!isRatio(q)&&reference==="row"&&!row,setRow,
     resetReference:()=>{setReference("");setRow(undefined);}};

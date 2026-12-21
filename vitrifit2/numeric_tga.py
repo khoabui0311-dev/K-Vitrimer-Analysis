@@ -13,9 +13,12 @@ STATUS = {"observed_row": "on row", "at_or_below_at_start": "already at or below
           "not_reached": "not reached", "ambiguous": "ambiguous, several crossings or a rebound",
           "masked_bracket": "not verified, the bracket spans excluded rows"}
 COMMON = {"columns", "method", "first", "last", "direction", "gas", "mass", "reference_row", "normalize"}
-EXTRAS = {"mass": {"picked_row", "thresholds", "residue_at_c", "excluded_rows"}, "steps": {"windows"},
+EXTRAS = {"mass": {"picked_row", "thresholds", "residue_at_c", "excluded_rows"}, "steps": {"windows", "excluded_rows"},
           "dtg": {"picked_row", "derivative", "tolerance"}, "maxdtg": {"a", "b", "picked_row", "tolerance"},
           "tangent": {"a", "b"}, "supplied": {"picked_row", "derivative", "tolerance"}}
+
+# A calculated extremum that stands this far above its neighbourhood is flagged, never altered.
+NOISE_SPAN_C, NOISE_RATIO = 2, Fraction(115, 100)
 
 
 def _checked(result):
@@ -51,10 +54,12 @@ def _reference(out, y, unit):
     return ref
 
 
-def _local(pair, start):
+def _local(pair, rows):
     if not isinstance(pair, list) or len(pair) != 2 or any(type(i) is not int for i in pair):
         raise ValueError("Select both window boundaries")
-    return [r - start for r in pair]
+    if any(r not in rows for r in pair):
+        raise ValueError("Window boundaries must be used rows inside the selection")
+    return [rows.index(r) for r in pair]
 
 
 def _signal(line, name, t, y, unit, rows):
@@ -123,7 +128,7 @@ def _mass(out, t, y, unit, gas, common, line, metric):
 
 def _steps(out, t, y, unit, gas, common, line, metric):
     rows = out["rows"]
-    wins = [_local(w, rows[0]) for w in out["config"].get("windows", [[rows[0], rows[-1]]])]
+    wins = [_local(w, rows) for w in out["config"].get("windows", [[rows[0], rows[-1]]])]
     result = _checked(core.tga_mass_loss_steps(t, y, gas, windows=wins, **common))
     out["construction"] = _construction(result)
     for i, step in enumerate(result["steps"], 1):
@@ -173,7 +178,7 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
         else:
             raise ValueError("Choose a derivative axis")
     else:
-        a, b = _local(cfg.get("a"), rows[0]), _local(cfg.get("b"), rows[0])
+        a, b = _local(cfg.get("a"), rows), _local(cfg.get("b"), rows)
         name, rate_unit = "Calculated dm/dT", unit + "/°C"
         if method == "tangent":
             result = core.tga_onset_two_window(t, y, gas, baseline_rows=a, loss_rows=b,
@@ -209,6 +214,14 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
         line("DTG peak", [t[p]], [shown[p]], rate_unit, "marker", [rows[p]])
         line("Mass at peak", [t[p]], [y[p]], unit, "marker", [rows[p]])
         out["peak_row"] = rows[p]
+        if method != "supplied":
+            near = sorted(-shown[i] for i in coords if abs(t[i] - t[p]) <= NOISE_SPAN_C)
+            typical = near[len(near) // 2]
+            if len(near) >= 7 and -shown[p] > NOISE_RATIO * typical:
+                out["warnings"].append(
+                    f"Noise likely sets this peak: its rate is {float(-shown[p]):.3g} {rate_unit}, but the median within "
+                    f"±{NOISE_SPAN_C} °C is {float(typical):.3g}. No smoothing is applied. Prefer the instrument DTG column "
+                    "for closely spaced data.")
         metric("DTG peak", t[p], "°C")
         metric("Maximum loss rate", -result.get("dtg_min", result.get("dtg_at_peak")), rate_unit)
         if "time" in vals:
@@ -229,8 +242,14 @@ def analyze_tga(out, vals, line, metric):
     unit, method = out["conversions"]["mass"]["to"], cfg["method"]
     if set(cfg) - COMMON - EXTRAS[method]:
         raise ValueError("Unexpected settings for this TGA method")
-    if cfg["direction"] != "heating" or any(a >= b for a, b in zip(t, t[1:])):
+    if cfg["direction"] != "heating":
         raise ValueError("Select one strictly increasing heating pass without holds or reversals")
+    held = [r for r, a, b in zip(rows[1:], t, t[1:]) if a >= b]
+    if held:
+        remedy = ("Start after them, or list isolated ones under Excluded rows" if method in ("mass", "steps") else
+                  "Select an interval without them")
+        raise ValueError("Select one strictly increasing heating pass without holds or reversals. Temperature repeats or "
+                         f"falls at {len(held)} row(s), first at workbook row {held[0]}. {remedy}.")
     if any(v < 0 for v in y):
         raise ValueError("Mass cannot be negative")
     if "time" in vals:
@@ -262,6 +281,7 @@ def analyze_tga(out, vals, line, metric):
     if ref is not None:
         metric("Reference", ref, "mg")
     if cfg.get("excluded_rows"):
+        out["construction_index_origin"] = "position in rows"
         out["conditions"]["excluded_rows"] = cfg["excluded_rows"]
         out["warnings"].append(f"{len(cfg['excluded_rows'])} excluded row(s) were not used and are not bridged.")
     out["warnings"].append("Use one declared atmosphere. No chemical mechanism is assigned.")

@@ -22,6 +22,8 @@ DMA = {"tan": ("tan",), "ratio": ("storage", "loss"), "loss": ("loss",),
 DSC = {"step", "melting", "crystallization", "cold_crystallization", "cycles"}
 TGA = {"mass", "steps", "dtg", "maxdtg", "tangent", "supplied"}
 # Cycle names are proposals: a pass reverses by at least 1 °C and spans at least 5 °C.
+# A drift smaller than this after the first observation is treated as the instrument settling.
+SETTLE_C = 2.
 CYCLE_RULE = {"reversal_threshold_c": 1., "min_span_c": 5.}
 QUANTITIES = {"t": ("Temperature",), "storage": ("Storage modulus",), "loss": ("Loss modulus",),
               "tan": ("Loss factor (tan δ)", "Loss factor", "Tan delta", "Tan δ"),
@@ -75,10 +77,47 @@ def _cycles(t):
             for c in passes if c["label"]]
 
 
-def trace(dataset, method, columns):
+def _tolerance(value, method):
+    if value is None:
+        return None
+    if method not in DMA or type(value) not in (int, float) or not .001 <= value <= 5:
+        raise ValueError("A reversal tolerance applies to DMA scans, between 0.001 and 5 °C")
+    return float(value)
+
+
+def _advance(t, span):
+    """Rows that repeat or reverse the scan, and a proposed first row after the initial settling."""
+    sign = -1 if span["direction"] == "cooling" else 1
+    best, held = None, []
+    for r in range(span["first"], span["last"]+1):
+        v = sign*t[r-1]
+        if best is not None and v <= best:
+            held.append(r)
+        else:
+            best = v
+    start = span["first"]
+    for r in held:
+        if abs(t[r-1]-t[span["first"]-1]) > SETTLE_C:
+            break
+        start = r+1
+    if span["last"]-start+1 < ta.MIN_WINDOW_POINTS:
+        start = span["first"]
+    # Rows before the proposed start may still lie at or above the first kept temperature.
+    best, repeats = None, []
+    for r in range(start, span["last"]+1):
+        v = sign*t[r-1]
+        if best is not None and v <= best:
+            repeats.append(r)
+        else:
+            best = v
+    return {**({"start": start} if start != span["first"] else {}), **({"repeats": repeats} if repeats else {})}
+
+
+def trace(dataset, method, columns, tolerance=None):
     """Plot gaps explicitly. Invalid selected observations are rejected on Analyze."""
     ds = nd.check_dataset(dataset)
     rules, idx = _mapping(ds, method, columns)
+    tolerance = _tolerance(tolerance, method)
     values = {k: [] for k in columns}
     for i, row in enumerate(ds["rows"], 1):
         for k, j in idx.items():
@@ -96,10 +135,12 @@ def trace(dataset, method, columns):
         if temp is not None:
             continue
         if stop-start >= 2:
-            for seg in ta.propose_segments(t[start:stop], reversal_threshold_c=.001):
+            for seg in ta.propose_segments(t[start:stop], reversal_threshold_c=tolerance or (.5 if method in TGA else .001)):
                 spans.append({"first": start+seg["row_start"]+1, "last": start+seg["row_end"]+1,
                               "direction": seg["direction"]})
         start = stop+1
+    if tolerance is None:
+        spans = [{**s, **_advance(t, s)} if s["direction"] in ("heating", "cooling") else s for s in spans]
     if method in TGA:
         curves = [{"name": "Mass remaining", "unit": rules["mass"]["to"], "y": values["mass"]}]
         if "dtg" in values:
@@ -161,10 +202,16 @@ def analyze(dataset, config):
     rows = list(range(first,last+1))
     vals = {k: np.array([_value(ds["rows"][r-1][j], rules[k], r) for r in rows]) for k,j in indices.items()}
     t = vals["t"]
-    if np.any(np.diff(t) * (1 if direction == "heating" else -1) <= 0):
-        raise ValueError("Repeated temperature, reversal or wrong direction. Select one strictly monotone scan.")
-    ta._window_slice(t, 0, len(t)-1, direction, .001)
+    tolerance = _tolerance(config.get("reversal_tolerance_c"), method)
+    against = np.flatnonzero(np.diff(t) * (1 if direction == "heating" else -1) <= 0)
+    if len(against) and tolerance is None:
+        r = rows[against[0]+1]
+        raise ValueError("Repeated temperature, reversal or wrong direction. Select one strictly monotone scan. "
+                         f"First at workbook row {r}, {t[against[0]+1]:g} °C ({len(against)} in the selection).")
+    ta._window_slice(t, 0, len(t)-1, direction, tolerance or .001)
     conditions = {}
+    if tolerance is not None:
+        conditions.update(reversal_tolerance_c=tolerance, repeated_or_reversed_rows=len(against))
     if "rate" in config:
         conditions["rate"] = _positive(config["rate"], "Scan rate")
     if "frequency_hz" in config:
@@ -189,6 +236,10 @@ def analyze(dataset, config):
     if "picked_row" in config and method not in ("tan","ratio","loss","melting","crystallization","cold_crystallization"):
         raise ValueError("Peak selection does not apply to this method")
     out, line, metric = _report(ds, config, rules, "DMA" if method in DMA else "DSC", conditions, rows)
+
+    if tolerance is not None:
+        out["warnings"].append(f"{len(against)} observation(s) repeat or reverse by less than {tolerance:g} °C. "
+                               "All were kept in recorded order.")
 
     def peak_mark(i, y, unit, title):
         r = rows[i]
@@ -233,8 +284,8 @@ def _tga(ds, config, rules, indices):
     if type(first) is not int or type(last) is not int or not 1 <= first < last <= len(ds["rows"]):
         raise ValueError("Select a contiguous interval on the graph")
     skip = config.get("excluded_rows", [])
-    if skip and config["method"] != "mass":
-        raise ValueError("Derivatives, onsets and steps use neighbouring rows. Select an interval without excluded rows.")
+    if skip and config["method"] not in ("mass", "steps"):
+        raise ValueError("Derivatives and onsets use neighbouring rows. Select an interval without excluded rows.")
     if len(set(skip)) != len(skip) or any(type(r) is not int or not first < r < last for r in skip):
         raise ValueError("List distinct excluded rows strictly inside the selected interval. Move its ends directly.")
     rows = [r for r in range(first, last+1) if r not in set(skip)]
@@ -243,8 +294,8 @@ def _tga(ds, config, rules, indices):
     for key, j in indices.items():
         rule = rules[key]
         scale = Fraction(str(rule["factor"]))
-        if key == "dtg" and rule["from"].endswith("/min"):
-            scale = Fraction(1000 if rule["from"].startswith("g/") else 1, 60)
+        if key == "dtg" and rule["from"].replace(" ", "").endswith("/min"):
+            scale = Fraction(1000 if rule["from"].replace(" ", "").startswith("g/") else 1, 60)
         vals[key] = []
         for r in rows:
             raw = ds["rows"][r-1][j]
@@ -279,18 +330,28 @@ def _cycle_overlay(ds, config, rules, indices):
         conditions["mass"] = _positive(config["mass"], "Sample mass")
     out, line, metric = _report(ds, config, rules, "DSC", conditions, [])
     out["label"] = "Thermal cycles"
+    labels = []
     for a, b in windows:
         label = next((n for n, c in named.items() if c["first"] <= a < b <= c["last"]), None)
         if label is None or b-a+1 < ta.MIN_WINDOW_POINTS:
             raise ValueError(f"Rows {a}–{b} are not one heating or cooling pass with at least four observations")
-        rows = list(range(a, b+1))
+        # Missing cells stay gaps: one curve per run of complete observations, nothing bridged.
+        cells = [[ds["rows"][r-1][indices[k]] for k in ("t", "heat")] for r in range(a, b+1)]
+        rows = [r for r, pair in zip(range(a, b+1), cells) if None not in pair]
+        if len(rows) < ta.MIN_WINDOW_POINTS:
+            raise ValueError(f"Rows {a}–{b} hold fewer than four complete observations")
         t, q = (np.array([_value(ds["rows"][r-1][indices[k]], rules[k], r) for r in rows]) for k in ("t", "heat"))
         q, unit = _heat_basis(q, rules["heat"]["to"], config, conditions)
-        line(label, t, q, unit, source=rows)
+        cuts = [0, *(np.flatnonzero(np.diff(rows) > 1)+1).tolist(), len(rows)]
+        for u, v in zip(cuts, cuts[1:]):
+            line(label, t[u:v], q[u:v], unit, source=rows[u:v])
+        if len(rows) < b-a+1:
+            out["warnings"].append(f"{label} · {b-a+1-len(rows)} row(s) with missing values shown as gaps.")
         metric(label+" · start", t[0], "°C")
         metric(label+" · end", t[-1], "°C")
+        labels.append(label)
         out["rows"].extend(rows)
-    if len({s["name"] for s in out["series"]}) != len(windows):
+    if len(set(labels)) != len(windows):
         raise ValueError("Select each pass once")
     out["definition"] = ("Observed passes in acquisition order. Names count passes per direction that span at least 5 °C "
                          "and reverse by at least 1 °C. No transition is assigned.")
@@ -322,7 +383,7 @@ def _dma(out, t, vals, line, metric, mark):
     if method in ("tan","ratio","loss"):
         if method == "ratio":
             result = ta.analyze_dma_window(t,e,loss,modulus_unit="MPa",row_start=0,row_end=len(t)-1,
-                                           direction=cfg["direction"],reversal_threshold_c=.001,csv_lines=rows)
+                                           direction=cfg["direction"],reversal_threshold_c=cfg.get("reversal_tolerance_c") or .001,csv_lines=rows)
             y = np.array(result["tan_delta"])
             peak = result["tan_delta_peak"]
         else:
@@ -363,7 +424,7 @@ def _dma(out, t, vals, line, metric, mark):
         out["definition"] = "Median and unweighted arithmetic mean of observed E′ over the selected interval."
         out["warnings"].append("A selected interval alone cannot establish rubbery equilibrium or a flat plateau.")
     else:
-        fits = ta._onset(t, e*1e6, np.array(rows)-1, _windows(cfg, ("glassy","transition")), 0, .001)
+        fits = ta._onset(t, e*1e6, np.array(rows)-1, _windows(cfg, ("glassy","transition")), 0, cfg.get("reversal_tolerance_c") or .001)
         if not fits["valid"]:
             raise ValueError(fits["reason"])
         out["construction"] = fits

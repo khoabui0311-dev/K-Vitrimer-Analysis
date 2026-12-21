@@ -315,6 +315,8 @@ _KNOWN_UNITS = {u for _, units in _UNITS.values() for u in units} | set(_DTG_UNI
 def conversion(quantity, unit):
     """Source value × factor + offset, in the engine's unit. Unit symbols are case-sensitive."""
     spec = _UNITS.get(quantity.casefold())
+    if isinstance(unit, str) and (not spec or unit not in spec[1]):
+        unit = re.sub(r"\s*/\s*", "/", unit)  # Instrument exports write "% / °C".
     if quantity.casefold() == "dtg" and unit in _DTG_UNITS:
         spec = (_DTG_UNITS[unit][0], {unit: _DTG_UNITS[unit][1]})
     if not spec or unit not in spec[1]:

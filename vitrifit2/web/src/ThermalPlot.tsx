@@ -7,10 +7,10 @@ import type {Trace, Transfer} from "./figureTransfer";
 
 export type Technique="DMA"|"DSC"|"TGA";
 export type Span=[number,number];
-export type Scan={first:number;last:number;direction:string;label?:string};
+export type Scan={first:number;last:number;direction:string;label?:string;start?:number;repeats?:number[]};
 export type TraceView={cycles?:Scan[];t:(number|null)[];scans:Scan[];curves:{y:(number|null)[];unit:string;name:string}[]};
 type Input={value:number;unit:string};
-export type Selection=Scan & {method:string;columns:Record<string,string>;a?:Span;b?:Span;c?:Span;specific?:boolean;rate?:Input;
+export type Selection=Scan & {method:string;columns:Record<string,string>;a?:Span;b?:Span;c?:Span;specific?:boolean;reversal_tolerance_c?:number;rate?:Input;
   mass?:Input;sign?:string;energy?:boolean;gas?:string;thresholds?:number[];reference_row?:number;
   windows?:Span[];derivative?:string;tolerance?:number;
   normalize?:boolean;residue_at_c?:number[];excluded_rows?:number[];
@@ -51,7 +51,7 @@ export function thermalTransfer(reports:Report[],log=false):Transfer {
       const signal=secondary?right:left;
       const yQuantity=tga?(secondary?"DTG":s.unit==="%"?"Relative mass":"Mass"):quantity(s.unit,signal.name);
       const label=reports.length>1?r.title+" · "+s.name.replace("Storage modulus E′","E′").replace("Tα · tan δ peak","Tα"):s.name;
-      const color=colors[(r.method==="cycles"?i*3+j:i*2+(secondary?1:0))%colors.length];
+      const color=colors[(r.method==="cycles"?i*3+named.size-1:i*2+(secondary?1:0))%colors.length];
       return {x:s.x,y:s.y,rows:s.rows,xUnit,yUnit:s.unit,role:s.role,
         xQuantity,yQuantity,axis:secondary?"y2" as const:"y1" as const,
         label,visible:true,inLegend:!repeated&&!base&&(!tga||!marker||reports.length===1),color:reports.length>1?color:base?(j%2?"#7356ae":"#508541"):marker?"#b2374b":color,
