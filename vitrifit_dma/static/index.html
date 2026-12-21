@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VitriFit DMA — temperature ramp and tensile analysis</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body><div id="app">
+<header class="topbar">
+  <button id="explorerToggle" class="icon" aria-label="Toggle sample explorer" aria-expanded="true" title="Toggle sample explorer">☰</button>
+  <div class="brand"><div class="logo">V</div><span class="wordmark">VitriFit</span><span class="subtle">DMA</span></div>
+  <div class="hline"></div><span class="breadcrumb" id="breadcrumb">Local workspace</span>
+  <div class="spacer"></div>
+  <span class="top-tag" id="topTag" hidden>Synthetic data · generated, not measured</span>
+  <button class="outline" id="newBtn" title="Start an empty project">New</button>
+  <button class="outline" id="openBtn" title="Open a .vdma project">Open project</button>
+  <button class="outline" id="saveBtn" title="Save the project (.vdma)">Save project</button>
+  <input type="file" id="openFile" accept=".vdma,application/json" hidden>
+</header>
+<div id="body">
+  <aside id="explorer" aria-label="Sample explorer"></aside>
+  <div id="workspace">
+    <nav id="tabs" class="tabbar" role="tablist" aria-label="Views">
+      <button role="tab" data-tab="data" aria-selected="false">Workbook</button>
+      <button role="tab" data-tab="dma" aria-selected="true">DMA ramp</button>
+      <button role="tab" data-tab="tensile" aria-selected="false">Tensile</button>
+      <button role="tab" data-tab="figure" aria-selected="false">Figure</button>
+      <div class="spacer"></div>
+      <div class="tab-actions"><button id="settingsBtn" aria-expanded="false">⚙ Analysis settings</button></div>
+    </nav>
+    <div id="content"><main id="main"></main><aside id="drawer" hidden aria-label="Analysis settings"></aside></div>
+  </div>
+</div>
+<footer class="statusbar"><span id="status" role="status" aria-live="polite">Ready.</span><span class="status-right" id="statusRight">Local only · files stay on this computer</span></footer>
+</div>
+<dialog id="dialog" aria-labelledby="modalHeading"><div class="modal-head"><h2 id="modalHeading"></h2><button id="modalClose" aria-label="Close dialog">×</button></div><div class="modal-body" id="modalBody"></div><div class="modal-foot" id="modalFoot"></div></dialog>
+<script type="module" src="app.js"></script>
+</body></html>

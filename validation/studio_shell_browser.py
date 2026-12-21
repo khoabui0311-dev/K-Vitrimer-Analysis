@@ -57,10 +57,10 @@ def main():
                 heading = lambda name: page.get_by_role("heading", level=1, name=name, exact=True)
                 expect(heading("Quick Analysis")).to_be_visible()
                 expect(page.locator("#vitrifit-studio")).to_have_attribute("data-workspace", "Quick Analysis")
-                expect(page.get_by_text("currently require a saved sample", exact=False)).to_be_visible()
+                expect(page.get_by_text("opens the dedicated studio without a saved sample", exact=False)).to_be_visible()
                 expect(page.get_by_label("Project", exact=True)).to_have_count(0)
                 expect(button("LCE Actuation")).to_have_count(0)
-                for label in ("IR / FTIR", "TGA"):
+                for label in ("IR / FTIR", "TGA", "DMA & Tensile"):
                     button(label).click()
                     expect(heading(label)).to_be_visible()
                     expect(page.get_by_label("Project", exact=True)).to_have_count(0)

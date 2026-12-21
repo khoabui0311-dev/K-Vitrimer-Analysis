@@ -3,6 +3,14 @@ name: VitriFit 2 native compatibility
 on:
   workflow_dispatch:
   workflow_call:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'desktop_v2/**'
+      - 'vitrifit2/**'
+      - 'vitrifit_dma/**'
+      - 'requirements*.txt'
+      - '.github/workflows/v2-native-compatibility.yml'
 permissions:
   contents: read
 concurrency:

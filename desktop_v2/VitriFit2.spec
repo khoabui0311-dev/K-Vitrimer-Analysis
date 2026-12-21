@@ -7,7 +7,8 @@ root = Path(SPECPATH).parent
 ui = root / "vitrifit2/web/dist"
 if not (ui / "index.html").is_file():
     raise RuntimeError("Build React UI first")
-datas = [(str(ui), "vitrifit2/web/dist"), (str(root / "LICENSE"), ".")]
+datas = [(str(ui), "vitrifit2/web/dist"), (str(root / "LICENSE"), "."),
+         (str(root / "vitrifit_dma/static"), "vitrifit_dma/static")]
 for package in ("fastapi", "uvicorn", "pydantic", "numpy", "pandas", "scipy",
                 "matplotlib", "plotly", "openpyxl", "xlrd", "scikit-learn", "Pillow",
                 "python-multipart", "threadpoolctl"):
@@ -38,3 +39,4 @@ pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="VitriFit2",
           debug=False, bootloader_ignore_signals=False, strip=False, upx=False, console=True)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="VitriFit2")
+

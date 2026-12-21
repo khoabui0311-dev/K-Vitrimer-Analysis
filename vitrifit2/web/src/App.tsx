@@ -56,10 +56,11 @@ function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
-type Tab = "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation" | "New Measurement" | "Relaxation Kinetics" | "Numeric Data" | "Sample Numeric Data";
+type Tab = "Mechanical Studio" | "Quick Analysis" | "Library" | "Sample Profile" | "Notes" | "Preparation" | "Analysis" | "Reliability" | "Advanced Relaxation" | "FTIR" | "TGA" | "Comparison" | "Material Matrix" | "Network Density" | "LCE Actuation" | "Figure Studio" | "Multi-panel Studio" | "Synthesis formulation" | "New Measurement" | "Relaxation Kinetics" | "Numeric Data" | "Sample Numeric Data";
 type Mode = "Quick Analysis" | "Research Workspace" | "Figure Studio";
 type ToolLink = {tab:Tab; label:string; description?:string};
 const quickTools:ToolLink[] = [
+  {tab:"Mechanical Studio",label:"DMA & Tensile",description:"Analyze temperature ramps and tensile specimens, compare replicates and export publication figures"},
   {tab:"Numeric Data",label:"Workbook",description:"Paste from Excel or Origin, open CSV / XLSX, edit and plot right away"},
   {tab:"FTIR",label:"IR / FTIR",description:"Inspect, analyse and compare spectra"},
   {tab:"TGA",label:"TGA",description:"Mass loss, decomposition and onsets"},
@@ -642,7 +643,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         {mode==="Research Workspace"&&<div className="studio-context-line" aria-label="Research context"><p className="studio-breadcrumb">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId&&researchContext?.material?" / "+researchContext.material+" / "+researchContext.batch:""}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>{sampleId&&researchContext?.unassigned&&<span className="tag">Unassigned (legacy sample)</span>}</div>}
         <p className="eyebrow">{mode.toUpperCase()}</p><h1>{pageLabel(tab)}</h1>
         <p className="lead">{tab==="New Measurement"?"Choose what you measured, the physical specimen, then import the original file":tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?(sampleId?"Saved measurements for the selected sample":"Choose a sample in the explorer, then add measurements"):
-          tab==="Sample Profile"?"Specimen-centred DMA, DSC, rheology and tensile records with traceable raw data":
+          tab==="Mechanical Studio"?"Analyze DMA and tensile directly. Save the studio project (.vdma) to keep raw files, recipes and figures.":
+          tab==="Sample Profile"?"Project-linked specimen records; for multi-specimen DMA and tensile use Quick Analysis → DMA & Tensile.":
           tab==="Notes"?"Record specimen history and analysis decisions":
           isRelaxation(tab)?"Prepare data, fit and overlay curves, and run kinetics for one relaxation run. Raw measurements and every saved revision are kept.":
           tab==="Reliability"?"Inspect optimizer evidence, residuals, uncertainty and controlled window sensitivity":
@@ -673,9 +675,12 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>:<div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
-            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. Send workbook plots and relaxation results directly to Figure Studio. DMA, DSC, rheology, tensile and LCE actuation currently require a saved sample. Use Research Workspace to open or create one. LCE also needs a specimen with a DMA / other measurement.</p>
+            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. Send workbook plots and relaxation results directly to Figure Studio. DMA & Tensile opens the dedicated studio without a saved sample. For project-linked records, use Research Workspace. LCE also needs a specimen with a DMA / other measurement.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>}
+        </section>}
+        {!alpha&&tab==="Mechanical Studio"&&<section className="card" style={{padding:0,overflow:"hidden"}}>
+          <iframe title="DMA and Tensile Studio" src="/api/mechanical-studio/" style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
         </section>}
         <SendPlot.Provider value={alpha?null:sendPlot}>
         <div hidden={studioOpen}>
@@ -1080,3 +1085,4 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     </div>
   </div>;
 }
+

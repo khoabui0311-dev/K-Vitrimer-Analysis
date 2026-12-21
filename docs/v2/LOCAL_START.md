@@ -1,12 +1,14 @@
 # Running VitriFit 2.0 locally (development beta)
 
-VitriFit 2.0 is in a separate development branch. The original Streamlit
-application and its Publication tab remain available in v1.
+The React/FastAPI VitriFit 2.0 workspace is the ongoing development baseline.
+The original Streamlit application and its Publication tab remain available
+as a legacy compatibility product.
 
 ## Windows — quick start
 
 1. Install Python 3.11+ and Node.js 22+ on your development machine.
-2. Check out the vitrifit2 branch and double-click run_v2.bat.
+2. Check out the current source and double-click run_v2.bat.
+   After a source update, rebuild with the manual commands below to avoid stale UI assets.
 3. The first startup creates a Python virtual environment, installs the
    existing scientific dependencies plus FastAPI, installs the web dependencies
    and builds the React interface. This step needs internet.
@@ -23,7 +25,7 @@ stored separately.
 
     python -m pip install -r requirements.txt -r requirements-v2.txt
     cd vitrifit2/web
-    npm install
+    npm ci
     npm run build
     cd ../..
     python run_v2.py
@@ -63,6 +65,8 @@ in another terminal, and open http://127.0.0.1:5173.
   workspace, stop v2 and relaunch with the original --data-dir (or normal
   shortcut for the default library); in source mode restore the previous
   VITRIFIT2_DATA_DIR setting.
+- DMA & Tensile Studio uses an independent in-memory workspace. Save its `.vdma`
+  project explicitly; the research library ZIP does not contain it.
 - The library ZIP covers persistent library records and their raw blobs;
   it is not a backup of all transient UI state. For FTIR, separately use
   **Save FTIR session** (pinned original bytes and settings), retain the
@@ -84,12 +88,14 @@ in another terminal, and open http://127.0.0.1:5173.
 
 ## Current feature status
 
-Implemented on the Preview 52 candidate runtime: persistent projects,
+Implemented in the current development workspace: persistent projects,
 samples, specimens, immutable uploads and revision-pinned relaxation fits;
 saved comparisons, presets and Multi-panel Studio compositions/templates
 (including explicitly pinned guided thermal windows);
 saved guided DMA/DSC window analyses, actuation/stability reports, legacy
-thermal and tensile workflows; separate FTIR and TGA candidate workspaces.
+thermal and tensile workflows; separate FTIR and TGA candidate workspaces;
+Quick Analysis → DMA & Tensile Studio for the recovered multi-specimen workflow.
+See [mechanical integration](../MECHANICAL_STUDIO_INTEGRATION.md).
 A Windows installer preview is available through the branch CI, subject
 to the exact artifact's test results.
 

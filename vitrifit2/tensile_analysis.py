@@ -27,25 +27,28 @@ def analyze_tensile(displacement_mm, force_n, *, gauge_length_mm,
             or not math.isfinite(v) for v in fit_limits)
             or not 0 <= modulus_fit_strain_min < modulus_fit_strain_max):
         raise ValueError("Invalid modulus fit window")
-    # Displacement zero must be selected by the operator before import.
-    strain = x / gauge_length_mm
-    if np.any(strain <= -1):
-        raise ValueError("Engineering strain <= -1 is physically invalid")
-    stress_mpa = force / (width_mm * thickness_mm)
-    mask = (strain >= modulus_fit_strain_min) & (strain <= modulus_fit_strain_max)
-    modulus = None
-    modulus_r2 = None
-    if np.count_nonzero(mask) >= 3 and np.ptp(strain[mask]) > 0:
-        coeff = np.polyfit(strain[mask], stress_mpa[mask], 1)
-        modulus = float(coeff[0])
-        predicted = np.polyval(coeff, strain[mask])
-        ss_tot = float(np.sum((stress_mpa[mask] - np.mean(stress_mpa[mask])) ** 2))
-        if ss_tot > 0:
-            modulus_r2 = float(1 - np.sum((stress_mpa[mask] - predicted) ** 2) / ss_tot)
+    # Keep the legacy result contract for already integrated research clients,
+    # but use the same tensile conversion and OLS engine as the new studio.
+    from vitrifit_dma import tensile
     if not isinstance(calculate_true, bool):
         raise ValueError("calculate_true must be a boolean")
-    true_strain = np.log1p(strain) if calculate_true else None
-    true_stress = stress_mpa * (1 + strain) if calculate_true else None
+    input_data = dict(sample_id="legacy", label="legacy", row_ids=list(range(len(x))),
+                      displacement=x.tolist(), force=force.tolist(),
+                      geometry={"gauge_length_mm": gauge_length_mm, "width_mm": width_mm,
+                                "thickness_mm": thickness_mm})
+    trace = tensile.build_trace(**input_data)
+    strain = np.asarray(trace["strain"])
+    if np.any(strain <= -1):
+        raise ValueError("Engineering strain <= -1 is physically invalid")
+    stress_mpa = np.asarray(trace["stress_pa"]) / 1e6
+    mask = (strain >= modulus_fit_strain_min) & (strain <= modulus_fit_strain_max)
+    fit = tensile.young_modulus(trace, {"strain_low": modulus_fit_strain_min,
+                                       "strain_high": modulus_fit_strain_max}, None)
+    modulus = fit["value"] / 1e6 if fit["valid"] else None
+    modulus_r2 = fit.get("r_squared")
+    true = tensile.build_trace(**input_data, strain_measure="true", stress_measure="true") if calculate_true else None
+    true_strain = np.asarray(true["strain"]) if true else None
+    true_stress = np.asarray(true["stress_pa"]) / 1e6 if true else None
     return {
         "engineering_strain": strain.tolist(),
         "engineering_stress_mpa": stress_mpa.tolist(),
@@ -58,8 +61,11 @@ def analyze_tensile(displacement_mm, force_n, *, gauge_length_mm,
         "modulus_fit_r2": modulus_r2,
         "modulus_fit_points": int(np.count_nonzero(mask)),
         "modulus_fit_window": [modulus_fit_strain_min, modulus_fit_strain_max],
+        "engine_version": tensile.TENSILE_ENGINE_VERSION,
+        "modulus_definition_id": fit["definition_id"],
         "warning": ("Crosshead displacement is not necessarily local gauge strain; "
                     "true stress assumes constant volume and uniform deformation. "
                     "Last recorded point is not necessarily fracture. "
                     "Modulus is omitted unless >=3 measured points occur in the specified fit window.")
     }
+

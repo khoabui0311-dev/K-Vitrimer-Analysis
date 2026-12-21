@@ -205,7 +205,9 @@ def create_material_matrix(store, name, analysis_ids, target_temperatures_c, tol
     sources, rows, measurements = [], [], set()
     for analysis_id in analysis_ids:
         source = json.loads(export_sample_analysis_manifest(store, [analysis_id]))["analyses"][0]
-        if SUPPORTED.get(source["technique"]) != (source["method"], source["algorithm_version"]):
+        if (SUPPORTED.get(source["technique"]) != (source["method"], source["algorithm_version"])
+                and (source["technique"], source["method"], source["algorithm_version"])
+                != ("Tensile", "tensile_test", "tensile_csv_studio_compat_v2")):
             raise ValueError("Unsupported saved material analysis version or technique")
         if source["measurement_id"] in measurements:
             raise ValueError("Select one saved analysis per measurement")
@@ -320,3 +322,4 @@ def material_matrix_csv(report):
                           None, None, None, None, group["group_id"], _json(group)]
                 writer.writerow([_spreadsheet_text(v) for v in fields])
     return buffer.getvalue().encode("utf-8")
+

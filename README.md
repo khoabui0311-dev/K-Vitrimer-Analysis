@@ -1,5 +1,54 @@
-# VitriFit 2.0
+# VitriFit 2.0 — research platform (development baseline)
 
+The React/FastAPI workspace (`vitrifit2`) is the baseline for continued
+development. The original Streamlit application (`can_relax`) remains
+available as a legacy compatibility product and shared scientific core.
+This is source code for research evaluation, not a new qualified installer
+or production release.
+
+## Start the current workspace
+
+On a development machine with Python 3.11+ and Node.js 22+, install dependencies
+and build the exact checked-out UI:
+
+```sh
+python -m pip install -r requirements.txt -r requirements-v2.txt
+cd vitrifit2/web
+npm ci
+npm run build
+cd ../..
+python run_v2.py
+```
+
+Open http://127.0.0.1:8000. On Windows, `run_v2.bat` is a first-start
+convenience; after updating the source, rebuild the UI as above instead of
+reusing an old `dist` directory. The server is local-only; do not expose it
+to a network.
+
+## Current workspace
+
+- **Quick Analysis:** Workbook, relaxation analysis, DMA & Tensile Studio
+  (recovered Claude workflow), FTIR and TGA. The full profile is the default.
+- **Research Workspace:** projects, materials, batches, samples, specimens,
+  original data, saved results, thermal and rheology workflows, and backups.
+- **Figure Studio:** figure recipes, comparison plots and multi-panel export.
+- **DMA & Tensile Studio:** multi-specimen analysis, explicit units and analysis
+  windows, representative/replicate comparisons, tensile engineering and true
+  measures, and publication figures. Save and reopen its `.vdma` project files
+  separately; these are not included in the persistent research library's ZIP.
+
+See the [local setup and data safety guide](docs/v2/LOCAL_START.md), the
+[mechanical integration notes](docs/MECHANICAL_STUDIO_INTEGRATION.md), and
+[Windows preview packaging](desktop_v2/README.md). Historical archive tags
+preserve the earlier branches. Only an independently qualified artifact should
+be used for production research results.
+
+---
+
+# Legacy Streamlit application (historical documentation)
+
+The remaining instructions below describe the previous Streamlit product and
+its existing release artifacts, **not** the React/FastAPI development workspace.
 Stress relaxation fitting and kinetics analysis for materials research.
 The source tree is **2.0.0-rc.3.dev.1**, a fit-reliability development preview.
 It adds multi-start two-Maxwell fitting, residual diagnostics and interactive
