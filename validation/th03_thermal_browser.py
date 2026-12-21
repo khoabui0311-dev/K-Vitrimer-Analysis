@@ -1,4 +1,4 @@
-"""Use a synthetic, isolated library and the built app. No external services."""
+"""TH-03 and TH-05. Adapted from archived TH-02 (246185fb). Uses a synthetic, isolated library and the built app. No external services."""
 import json
 import os
 import socket
@@ -61,8 +61,8 @@ def demonstrate(browser):
         page.locator(".fs-status").first.wait_for()
         return response.value.json()
 
-    def sheet(name, quantities):
-        label("Open data file").set_input_files(EX / (name+".csv"))
+    def sheet(name, quantities, folder=EX):
+        label("Open data file").set_input_files(folder / (name+".csv"))
         button("Create dataset and plot").click()
         page.get_by_role("tab", name=name).wait_for()
         for col, quantity in zip("ABCD", quantities):
@@ -249,7 +249,66 @@ def demonstrate(browser):
         label("Library project").select_option(project)
         label("Library sample").select_option(sample)
         button("Library").click()
-        for tool, reports in (("TGA",[mass,tangent,steps]),):
+        sheet("DSC-Cycles",["Temperature","Heat flow"],Path("examples/workbook/th05"))
+        technique("DSC")
+        page.locator(".th-readout").wait_for()
+        label("Scan segment").select_option("2")
+        label("Thermal method").select_option("cycles")
+        page.get_by_text("Second heating · rows 882–1321").wait_for()
+        screen("06-DSC-passes")
+        loops = analyze()
+        assert [s["name"] for s in loops["series"]]==["First heating","First cooling","Second heating"]
+        cycles = archive("Pan C")
+        assert page.locator(".th-work .ytitle").text_content()=="Heat flow (mW)"
+        screen("07-DSC-cycles")
+        method("step")
+        label("Scan segment").select_option("2")
+        region(20,90)
+        page.get_by_role("button",name="Pre baseline").click()
+        region(20,50)
+        page.get_by_role("button",name="Post baseline").click()
+        region(70,90)
+        label("Add onset and endset · transition line").check()
+        region(57,63)
+        label("Endotherm").select_option("endo-up")
+        label("Calculate apparent ΔCp · constant rate").check()
+        label("Scan rate").fill("10")
+        label("Sample mass").fill("5")
+        tg = {m["name"]:m["value"] for m in analyze(60)["metrics"]}
+        assert abs(tg["Tg onset"]-55)<1e-6 and abs(tg["Tg endset"]-65)<1e-6 and abs(tg["Apparent ΔCp"]-.3)<1e-6
+        glass = archive()
+        screen("08-DSC-Tg")
+        button("Pin for comparison").click()
+        for name,lo,hi,peak,heat in (("cold_crystallization",95,125,110,-15),("melting",165,195,180,30)):
+            method(name)
+            label("Scan segment").select_option("2")
+            region(lo,hi)
+            label("Use straight baseline through selected endpoints").check()
+            if name=="melting":
+                screen("09-DSC-baseline")
+            event = analyze(peak)
+            assert abs(event["metrics"][-1]["value"]-heat)<1e-6
+            melt = archive()
+        screen("10-DSC-melting")
+        posts.clear()
+        button("Send to Figure Studio").click()
+        capture("11-DSC-studio")
+        label("Figure name").fill("Melting")
+        assert {t["pin"]["analysis_id"] for t in save()["design"]["panels"][0]["snapshot"]["traces"]}=={melt["analysis_id"]}
+        button("← Back to source").click()
+        label("Saved thermal results").select_option(cycles["analysis_id"])
+        page.get_by_text("Saved result · "+cycles["analysis_id"][:8]).wait_for()
+        button("Send to Figure Studio").click()
+        button("Start new figure").click()
+        label("Figure name").fill("Cycles")
+        save()
+        page.goto(BASE)
+        button("Workbook").click()
+        button("Library").click()
+        label("Library project").select_option(project)
+        label("Library sample").select_option(sample)
+        button("Library").click()
+        for tool, reports in (("TGA",[mass,tangent,steps]),("DSC",[cycles,glass,melt])):
             technique(tool)
             for r in reports:
                 label("Saved thermal results").select_option(r["analysis_id"])
@@ -267,7 +326,7 @@ def demonstrate(browser):
         screen("05-TGA-library")
         assert not any("/thermal/analyze" in url for url in posts)
         assert not errors,errors
-        print("Saved and reopened TGA revisions and the figure without reanalysis.")
+        print("Saved and reopened TGA and DSC revisions and figures without reanalysis.")
     except Exception:
         print(page.locator("body").inner_text()[-1400:], errors, flush=True)
         raise

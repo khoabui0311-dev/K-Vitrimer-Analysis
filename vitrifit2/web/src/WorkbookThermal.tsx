@@ -12,7 +12,8 @@ const ROOT="/v2/numeric";
 const methods:Record<Technique,Record<string,string>>={
   DMA:{tan:"Tan δ peak · measured",ratio:"Tan δ peak · E″ / E′",loss:"Loss modulus peak",
     onset:"Storage modulus onset",point:"Storage at temperature",plateau:"Rubbery interval · storage"},
-  DSC:{step:"Glass transition · midpoint",melting:"Melting peak",crystallization:"Crystallization peak"},
+  DSC:{step:"Glass transition · midpoint",melting:"Melting peak",crystallization:"Crystallization peak",
+    cold_crystallization:"Cold crystallization · heating",cycles:"Thermal cycles · overlay"},
   TGA:tgaMethods
 };
 const quantities:Record<string,string[]>={
@@ -26,11 +27,12 @@ type Props={technique:Technique|null;datasets:WbDataset[];active:string;sampleId
   saveSheet:(d:WbDataset)=>Promise<string>;loadSheets:(ids:string[])=>Promise<WbDataset[]>;edit:(key:string)=>void};
 type LibraryItem={id:string;label:string;created_at:string;specimen:string};
 type Specimen={specimen_id:string;label:string};
-type Pick="region"|"a"|"b";
+type Pick="region"|"a"|"b"|"c";
 type Windows=Record<Pick,Span>;
 const windows=(span:Span,onset:boolean,cooling:boolean):Windows=>{
   const [a,b]=span, n=Math.max(3,Math.floor((b-a)*.2)),mid=Math.floor((b-a)/2);
-  return {region:span,a:onset&&cooling?[b-n,b]:[a,a+n],b:onset?[a+mid-Math.floor(n/2),a+mid+Math.ceil(n/2)]:[b-n,b]};
+  const c:Span=[a+mid-Math.floor(n/2),a+mid+Math.ceil(n/2)];
+  return {region:span,c,a:onset&&cooling?[b-n,b]:[a,a+n],b:onset?c:[b-n,b]};
 };
 const number=(s:string,label:string)=>{
   const v=Number(s);
@@ -83,6 +85,8 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   const [peak,setPeak]=useState<number>();
   const [rate,setRate]=useState(""), [rateUnit,setRateUnit]=useState("°C/min");
   const [mass,setMass]=useState(""), [massUnit,setMassUnit]=useState("mg");
+  const [perGram,setPerGram]=useState(false), [transition,setTransition]=useState(false);
+  const [passes,setPasses]=useState<number[]>([]);
   const [energy,setEnergy]=useState(false), [sign,setSign]=useState("");
   const [frequency,setFrequency]=useState("");
   const [baseline,setBaseline]=useState(false);
@@ -96,13 +100,13 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   const [newLabel,setLabel]=useState("");
   const [reload,refresh]=useState(0);
   const [log,setLog]=useState(false);
-  const dma=technique==="DMA",step=method==="step", onset=method==="onset",point=method==="point";
+  const dma=technique==="DMA",step=method==="step", onset=method==="onset",cycles=method==="cycles",point=method==="point";
   const signal=useSignalSettings(method);
   const tga=technique==="TGA";
   const [basis,setBasis]=useState(0);
   const tangent=method==="tangent"||method==="maxdtg";
   const pair=step||onset||tangent;
-  const isPeak=["dtg","maxdtg","supplied","melting","crystallization","tan","ratio","loss"].includes(method);
+  const isPeak=["dtg","maxdtg","supplied","melting","crystallization","cold_crystallization","tan","ratio","loss"].includes(method);
   const d=datasets.find(x=>x.key===key);
   const dataset=useMemo(()=>d&&technique?contractDataset(d,undefined,"workbook"):null,[d,technique]);
 
@@ -113,7 +117,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   }
   function focus(id:string,next=method){
     signal.clear();setBasis(0);
-    setKey(id);map({});start(next);setEnergy(false);setSign("");setRate("");setMass("");setFrequency("");
+    setKey(id);map({});start(next);setEnergy(false);setPerGram(false);setTransition(false);setSign("");setRate("");setMass("");setFrequency("");
     choose("");setLabel("");
   }
   useEffect(()=>{
@@ -148,6 +152,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   const specific=heat?.quantity.trim().toLowerCase()===quantities.heat[1].toLowerCase();
   const mappingKey=JSON.stringify({columns,method});
   const scan=trace?.scans[scanIndex]??{first:1,last:trace?.t.length??0,direction:"undetermined"};
+  const chosen=(trace?.cycles??[]).filter((_,i)=>passes.includes(i));
   function resetScan(s:Scan){
     if(tga)signal.reset([s.first,s.last]);
     setDirection(s.direction==="undetermined"?"heating":s.direction);
@@ -161,7 +166,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
     if(!dataset||Object.values(columns).some(v=>!v)||!methods[technique][method])return;
     api<TraceView>(ROOT+"/thermal/trace","POST",{dataset,config:{method,columns}}).then(view=>{
       if(!live)return;
-      setTrace(view);selectScan(0);
+      setTrace(view);selectScan(0);setPasses((view.cycles??[]).map((_,i)=>i));
       const c=restore.current;
       if(c){
         restore.current=null;
@@ -169,7 +174,8 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
         if(tga)signal.restore(c);
         setDirection(c.direction);
         const w=windows([c.first,c.last],onset,c.direction==="cooling");
-        setRanges({...w,a:c.a??w.a,b:c.b??w.b});setPick("region");
+        setRanges({...w,a:c.a??w.a,b:c.b??w.b,c:c.c??w.c});setTransition(!!c.c);setPerGram(!!c.specific);
+        if(cycles)setPasses((view.cycles??[]).flatMap((p,i)=>c.windows?.some(v=>v[0]===p.first)?[i]:[]));setPick("region");
         setRate(String(c.rate?.value??""));setRateUnit(c.rate?.unit??"°C/min");
         setMass(String(c.mass?.value??""));setMassUnit(c.mass?.unit??"mg");
         setSign(c.sign??"");setEnergy(!!c.energy);setFrequency(String(c.frequency_hz??""));
@@ -201,16 +207,23 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
     void run(async()=>{
       const config:Selection={method,columns,direction,first:ranges.region[0],last:ranges.region[1]};
       if(tga)signal.configure(config,massQ,mass,massUnit);
-      else config.energy=!dma&&energy;
+      else config.energy=!dma&&!cycles&&energy;
+      if(cycles){
+        if(chosen.length<2)throw Error("Select at least two passes.");
+        Object.assign(config,{direction:"cycles",first:Math.min(...chosen.map(p=>p.first)),last:Math.max(...chosen.map(p=>p.last)),
+          windows:chosen.map(p=>[p.first,p.last])});
+      }
+      if(step&&transition)config.c=ranges.c;
       if(pair){config.a=ranges.a;config.b=ranges.b;}
       if(point)config.target_c=number(target,"target temperature");
       if((isPeak||method==="mass")&&peak!=null)config.picked_row=peak;
-      if(!tga&&(rate||config.energy))config.rate={value:number(rate,"constant scan rate"),unit:rateUnit};
+      if(!tga&&!cycles&&(rate||config.energy))config.rate={value:number(rate,"constant scan rate"),unit:rateUnit};
       if(dma&&frequency)config.frequency_hz=number(frequency,"frequency");
       if(!dma&&!tga){
         if(sign)config.sign=sign;
-        if(!step&&baseline)config.baseline="endpoint_chord";
-        if(energy&&!specific)config.mass={value:number(mass,"sample mass"),unit:massUnit};
+        if(!step&&!cycles&&baseline)config.baseline="endpoint_chord";
+        if(perGram&&!specific)config.specific=true;
+        if((config.energy||config.specific)&&!specific)config.mass={value:number(mass,"sample mass"),unit:massUnit};
       }
       const source=d.saved&&!d.dirty?d.saved:null;
       const snapshot=source?(await api<{dataset:ContractDataset}>(ROOT+"/datasets/"+source.id)).dataset:dataset;
@@ -266,7 +279,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   const ready=!!trace&&!!dataset;
   const hasLog=onset||point||method==="plateau"||(method==="tan"&&dual);
   const labels={region:"Analysis region",a:tangent?"Initial baseline":onset?"Glassy line":"Pre baseline",
-    b:tangent?(method==="maxdtg"?"DTG window":"Loss line"):onset?"Transition line":"Post baseline"};
+    c:"Transition line",b:tangent?(method==="maxdtg"?"DTG window":"Loss line"):onset?"Transition line":"Post baseline"};
   const condition=(label:string,value:string,set:(v:string)=>void,unit:string,setUnit:(v:string)=>void,units:string[])=>
     <div className="th-condition"><label className="field">{label}<input type="number" step="any" min="0" aria-label={label}
       value={value} onChange={e=>set(e.target.value)}/></label>
@@ -308,30 +321,37 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
           </select></label>;
         })}
         <p className="hint">Selecting an unassigned column sets its workbook quantity. Check units in the sheet. <button className="link-button" onClick={()=>edit(d.key)}>Edit sheet</button></p>
-        {trace&&trace.scans.length>1&&<label className="field">Scan · choose one pass<select aria-label="Scan segment" value={scanIndex}
+        {cycles&&trace&&<div role="group" aria-label="Passes"><p className="hint">{trace.cycles?.length?"Passes to compare. Check the proposed names.":"No heating or cooling pass of at least 5 °C was found."}</p>
+          {trace.cycles?.map((p,i)=><label className="th-check" key={i}><input type="checkbox" checked={passes.includes(i)}
+            onChange={e=>setPasses(e.target.checked?[...passes,i]:passes.filter(v=>v!==i))}/>{p.label} · rows {p.first}–{p.last}</label>)}</div>}
+        {!cycles&&trace&&trace.scans.length>1&&<label className="field">Scan · choose one pass<select aria-label="Scan segment" value={scanIndex}
           onChange={e=>{selectScan(+e.target.value);resetScan(trace.scans[+e.target.value]);}}>
-          {trace.scans.map((s,i)=><option key={i} value={i}>{i+1} · {s.direction} · rows {s.first}–{s.last}</option>)}
+          {trace.scans.map((s,i)=><option key={i} value={i}>{i+1} · {s.label??s.direction} · rows {s.first}–{s.last}</option>)}
         </select></label>}
         {tga?<>
           {trace&&<p className="hint">Temperature · {direction}</p>}
           {signal.options(massQ,condition("Reference mass",mass,setMass,massUnit,setMassUnit,["mg","g","µg"]))}
-        </>:<label className="field">Direction<select aria-label="Scan direction" value={direction} onChange={e=>setDirection(e.target.value)}>
+        </>:!cycles&&<label className="field">Direction<select aria-label="Scan direction" value={direction} onChange={e=>setDirection(e.target.value)}>
           <option value="heating">Heating</option><option value="cooling">Cooling</option></select></label>}
         {point&&<label className="field">Target temperature (°C)<input type="number" step="any" value={target} onChange={e=>setTarget(e.target.value)}/></label>}
         {!tga&&!dma&&<>
           <label className="field">Endothermic direction<select aria-label="Endotherm" value={sign} onChange={e=>setSign(e.target.value)}>
-            <option value="">{step&&!energy?"Optional for midpoint":"Choose convention…"}</option><option value="endo-up">Endotherm up</option><option value="endo-down">Endotherm down</option></select></label>
-          {!step&&<label className="th-check"><input type="checkbox" checked={baseline} onChange={e=>setBaseline(e.target.checked)}/>Use straight baseline through selected endpoints</label>}
-          <label className="th-check"><input type="checkbox" checked={energy} onChange={e=>setEnergy(e.target.checked)}/>{step?"Calculate apparent ΔCp":"Calculate window ΔH"} · constant rate</label>
-          {energy&&<>{rateField}{!specific&&condition("Sample mass",mass,setMass,massUnit,setMassUnit,["mg","g","µg"])}</>}
+            <option value="">{step&&!energy?"Optional for midpoint":cycles?"Optional" :"Choose convention…"}</option><option value="endo-up">Endotherm up</option><option value="endo-down">Endotherm down</option></select></label>
+          {step&&<label className="th-check"><input type="checkbox" checked={transition} onChange={e=>{setTransition(e.target.checked);setPick(e.target.checked?"c":"region");}}/>Add onset and endset · transition line</label>}
+          {!step&&!cycles&&<label className="th-check"><input type="checkbox" checked={baseline} onChange={e=>setBaseline(e.target.checked)}/>Use straight baseline through selected endpoints</label>}
+          {!cycles&&<label className="th-check"><input type="checkbox" checked={energy} onChange={e=>setEnergy(e.target.checked)}/>{step?"Calculate apparent ΔCp":"Calculate window ΔH"} · constant rate</label>}
+          {energy&&!cycles&&rateField}
+          {(energy&&!cycles||perGram)&&!specific&&condition("Sample mass",mass,setMass,massUnit,setMassUnit,["mg","g","µg"])}
+          {!specific&&<details open={perGram||undefined}><summary>Analysis settings</summary><label className="th-check"><input type="checkbox" checked={perGram}
+            onChange={e=>setPerGram(e.target.checked)}/>Plot total heat flow per gram · W/g</label></details>}
         </>}
-        {!tga&&!energy&&<details><summary>Optional experimental conditions</summary>{rateField}
+        {!tga&&!energy&&!cycles&&<details><summary>Optional experimental conditions</summary>{rateField}
           {dma&&<label className="field">Frequency (Hz)<input type="number" step="any" value={frequency} onChange={e=>setFrequency(e.target.value)}/></label>}
         </details>}
-        <button className="primary" disabled={!ready||busy} onClick={analyze}>Analyze</button>
+        <button className="primary" disabled={!ready||busy||cycles&&chosen.length<2} onClick={analyze}>Analyze</button>
       </div>:<div className="th-panel">
         <h3>{report.analysis_id?"Saved result · "+report.analysis_id.slice(0,8):"Analysis result"}</h3>
-        <p className="hint">{report.config.direction} · rows {report.config.first}–{report.config.last}{report.peak_row?" · peak row "+report.peak_row:""}</p>
+        <p className="hint">{report.method==="cycles"?"Acquisition order":report.config.direction} · rows {report.config.first}–{report.config.last}{report.peak_row?" · peak row "+report.peak_row:""}</p>
         {tga&&<p>{report.label} · {report.config.gas}</p>}
         {report.config.sign&&<p>{report.config.sign==="endo-up"?"Endotherm up":"Endotherm down"}
           {report.config.rate&&" · "+report.config.rate.value+" "+report.config.rate.unit}
@@ -357,19 +377,19 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
       </section>
       <section>
         {view?<><div className="th-regions">
-          {report?<strong>{report.title}</strong>:signal.multi?signal.controls(scan):(pair?["region","a","b"] as const:["region"] as const).map(k=>
+          {report?<strong>{report.title}</strong>:signal.multi?signal.controls(scan):(cycles?[]:pair?(step&&transition?["region","a","b","c"] as const:["region","a","b"] as const):["region"] as const).map(k=>
             <button key={k} className="subtle" aria-pressed={pick===k} onClick={()=>setPick(k)}>{labels[k]} · {ranges[k].join("–")}</button>)}
           {hasLog&&<label className="th-check"><input type="checkbox" checked={log} onChange={e=>setLog(e.target.checked)}/>Log E′</label>}
-          {!report&&<button className="link-button" onClick={()=>resetScan(scan)}>Reset region</button>}
+          {!report&&!cycles&&<button className="link-button" onClick={()=>resetScan(scan)}>Reset region</button>}
         </div>
-        {!report&&<p className="hint">Drag across the curve, or click a dashed boundary and then drag it.{pair?" Check both line windows.":""}
+        {!report&&!cycles&&<p className="hint">Drag across the curve, or click a dashed boundary and then drag it.{pair?" Check each line window.":""}
           {signal.steps?" Select steps in acquisition order.":""}
           {refPick?" Click the reference mass.":point||method==="mass"?" Click a measured point.":isPeak?" Click a point to check a candidate peak.":""}
           {peak!=null&&<button className="link-button" onClick={()=>setPeak(undefined)}>Clear pick · row {peak}</button>}</p>}
         {!report&&view.t.includes(null)&&<p className="warning">Missing or invalid temperatures break the scan. Check the original sheet and the selected rows.</p>}
-        <ThermalPlot view={view} excluded={signal.excluded}
+        <ThermalPlot view={view} passes={!report&&cycles?chosen:undefined} excluded={signal.excluded}
           scan={report?report.config:scan} span={(signal.multi&&signal.span)||ranges[pick]} region={ranges.region} baseline={baseline}
-          windows={signal.multi?signal.anchors:pair?[ranges.region,ranges.a,ranges.b]:[]}
+          windows={signal.multi?signal.anchors:pair?[ranges.region,ranges.a,ranges.b,...(step&&transition?[ranges.c]:[])]:[]}
           pick={point||isPeak||refPick||method==="mass"?r=>{
             if(refPick)signal.setRow(r);
             else if(point)setTarget(String(view.t[r-1]));
@@ -384,7 +404,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
           <h3>Comparison</h3><p className="hint">Choose another dataset and analyze the same method to overlay. Compare conditions before interpreting differences.</p>
           {shown.map(r=><div className="sr-line" key={r.digest}>
             <strong>{r.title}</strong>
-            <span>{r.label??methods[technique][r.method]} · {r.config.direction} · {fmt(r.series[0].x[0])} → {fmt(r.series.filter(s=>s.role==="signal").at(-1)!.x.at(-1)!)} °C{r.config.gas&&" · "+r.config.gas}
+            <span>{r.label??methods[technique][r.method]}{r.method==="cycles"?"":" · "+r.config.direction} · {fmt(r.series[0].x[0])} → {fmt(r.series.filter(s=>s.role==="signal").at(-1)!.x.at(-1)!)} °C{r.config.gas&&" · "+r.config.gas}
               {r.config.frequency_hz&&" · "+r.config.frequency_hz+" Hz"}
               {r.config.rate&&" · "+r.config.rate.value+" "+r.config.rate.unit}</span>
             {report&&!compatible(report,r)&&<span>Separate axes or methods · hidden</span>}
