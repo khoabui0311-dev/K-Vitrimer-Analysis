@@ -160,3 +160,35 @@ def test_routes_accept_tga_and_dsc_selections():
                reference_row=1, thresholds=[5], residue_at_c=[120.5])
     r = client.post("/api/v2/numeric/thermal/analyze", json={"dataset": ds, "config": tga})
     assert r.status_code == 200 and r.json()["thresholds"][0]["temperature_c"] == pytest.approx(150), r.text[:300]
+
+
+def test_display_units_change_neither_results_nor_identity(tmp_path):
+    from vitrifit2.snapshot_panel import prepare_snapshot, verify_sources
+    store = VitriFitStore(tmp_path / "library")
+    sample = store.create_sample(store.create_project("TH-06"), "Synthetic")
+    sid = create_specimen(store, sample, "S1")
+    ds = dataset()
+    ds["columns"][1].update(quantity="Mass", unit="g")
+    ds["rows"] = [[100 + i, round(.01 - i * .00001, 8)] for i in range(60)]
+    key = nd.save_dataset(store, sample, request_id="units-06", title="Pan", kind="workbook", dataset=ds)["id"]
+    cfg = dict(method="mass", columns={"t": "t", "mass": "q"}, first=1, last=60, direction="heating", gas="N2",
+               reference_row=1, thresholds=[5])
+    saved = revisions.save(store, key, sid, cfg, th.analyze(ds, cfg)["digest"])
+    pin = {k: v for k, v in saved.items() if k not in ("series", "rows", "construction")}
+    axis = dict(title="Mass", scale="linear", rangeMode="auto", min="", max="", tickSpacing="", reverse=False)
+    traces = [dict(x=s["x"], y=s["y"], rows=s["rows"], role=s["role"], xUnit="°C", yUnit=s["unit"], axis="y1", label=s["name"],
+                   xQuantity="Temperature", yQuantity="Mass", visible=True, inLegend=True, color="#126a77", width=1, size=3,
+                   marker="diamond", dash="solid", pin={**pin, "series_index": i}) for i, s in enumerate(saved["series"])]
+    shown = {}
+    for unit in ("mg", "g", "µg"):
+        snap = dict(kind="TGA", traces=deepcopy(traces), axes=dict(x={**axis, "unit": "°C"}, y1={**axis, "unit": unit}))
+        verify_sources(store, dict(panels=[dict(kind="snapshot", snapshot=snap)]))
+        visible, provenance, _ = prepare_snapshot(snap, 0, 1000)
+        shown[unit] = visible[0][2][0]
+        assert snap["traces"] == traces and provenance["sources"][0]["digest"] == saved["digest"]
+    assert shown == pytest.approx({"mg": 10, "g": .01, "µg": 10000})
+    assert revisions.reopen(store, saved["analysis_id"]) == saved and len(revisions.history(store, sample)) == 1
+    traces[0]["y"][0] += .001
+    with pytest.raises(ValueError, match="differ"):
+        verify_sources(store, dict(panels=[dict(kind="snapshot", snapshot=dict(
+            kind="TGA", traces=traces, axes=dict(x={**axis, "unit": "°C"}, y1={**axis, "unit": "mg"})))]))

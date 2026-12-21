@@ -16,6 +16,7 @@ MARKERS = {"circle": "o", "square": "s", "diamond": "D", "triangle": "^", "cross
 DISPLAY_GROUPS = [nd._UNITS[q][1] for q in ("time", "relaxation modulus", "dimensionless")] + [
     {"W": 1, "mW": .001}, {"W/g": 1, "mW/mg": 1}, {"cm-1": 1, "cm⁻¹": 1},
     {"1": 1, "dimensionless": 1},
+    {"mg": 1, "g": 1000, "µg": .001}, {"mg/s": 1, "mg/min": 1/60}, {"%/s": 1, "%/min": 1/60},
 ]
 
 
