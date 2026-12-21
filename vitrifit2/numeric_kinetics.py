@@ -37,7 +37,8 @@ def _quick_record(point):
             "results": {k: point[k] for k in ("tau_s", "flags", "flag_codes", "r2")}}
 
 
-def kinetics(store, *, kinetic_model, arrhenius_policy=MEAN_POLICY, run_ids=(), previews=(), name=None):
+def kinetics(store, *, kinetic_model, arrhenius_policy=MEAN_POLICY, run_ids=(), previews=(), name=None,
+             capture=False, preview_id=None):
     if bool(run_ids) == bool(previews):
         raise ValueError("Select either saved runs or a quick series")
     if name is not None and (previews or not name.strip()):
@@ -49,7 +50,8 @@ def kinetics(store, *, kinetic_model, arrhenius_policy=MEAN_POLICY, run_ids=(), 
         raise ValueError("Select a single sample for each temperature series")
     if len({r["plateau_mode"] for r in records}) != 1:
         raise ValueError("Select a consistent plateau policy for this series")
-    report = compare_records(records, "kinetics", kinetic_model=kinetic_model, arrhenius_policy=arrhenius_policy)
+    report = compare_records(records, "kinetics", kinetic_model=kinetic_model, arrhenius_policy=arrhenius_policy,
+                             capture=capture and name is None, preview_id=preview_id)
     inputs = {r["id"]: r for r in records}
     report["weighting"] = report["arrhenius_policy"] or "individual_observations_vft"
     session = {"id": "", "name": name or "Preview", "run_ids": list(inputs)}

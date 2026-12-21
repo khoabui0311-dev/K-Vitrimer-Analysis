@@ -184,7 +184,8 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
         plateau_mode:f.mapping.plateau_mode,temperature_c:f.mapping.temperature_c,tau_s:f.results.tau_s,
         flags:f.results.flags,flag_codes:f.results.flag_codes,r2:f.results.r2}));
       const data=await api<Regression>(ROOT+"/relaxation/kinetics","POST",
-        {kinetic_model:model,arrhenius_policy:policy,run_ids:ids,previews,name:save?(name.trim()||model+" series"):undefined});
+        {kinetic_model:model,arrhenius_policy:policy,run_ids:ids,previews,capture:!save,preview_id:save?shown?.report.preview_id:undefined,
+         name:save?(name.trim()||model+" series"):undefined});
       setResult({key:ids?selectionKey(ids):key,data});
       if(save) setNotice("Saved “"+data.name+"” with "+data.run_ids.length+" fit revisions in the library.");
     });

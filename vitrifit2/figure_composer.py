@@ -24,6 +24,7 @@ from can_relax.io.analysis_report import plain
 from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
+from .kinetic_provenance import publication_report
 from .publication_export import (_physical_size, _style_axes, _kinetics,
                                  _validated_number, V1_PALETTE, DOUBLE_COLUMN)
 
@@ -142,12 +143,20 @@ def normalize_design(design, *, template=False):
         yscale = panel.get("material_yscale","auto")
         if yscale not in ("auto","linear","log"):
             raise ValueError("Unknown material Y axis scale")
+        unit = panel.get("time_unit", "s")
+        if unit not in ("s", "min", "h"):
+            raise ValueError("Select seconds, minutes or hours")
         normalized.append({"kind": kind, "run_ids": run_ids, "session_ids": session_ids,
+                           "time_unit": unit,
                            "measurement_analysis_ids":measurement_ids,"material_yscale":yscale,
                            "xscale": scale, "modulus": modulus,
                            "legend": bool(panel.get("legend", True)), "legend_position":position,
                            "kinetic_model": model, "arrhenius_policy": policy,
                            "windows": {} if template else panel.get("windows", {})})
+        if kind == "kinetics" and not template:
+            for field in ("comparison_id", "source_figure_id", "source_panel", "kinetic_report"):
+                if panel.get(field) is not None:
+                    normalized[-1][field] = panel[field]
     return {"schema": "v2-publication-composition-1", "columns": columns, "panels": normalized,
             "style": style}
 
@@ -270,6 +279,11 @@ def _prepare(store, design):
                       "temperature_c","source_curve_id","original_filename","model","tau_definition")} for r in runs]
             provenance.append({"panel":chr(97+i),"kind":kind,"sources":sources,
                                "run_ids":panel["run_ids"],"session_ids":[]})
+            if kind == "kinetics":
+                panel["kinetic_report"] = publication_report(store, runs, panel)
+                for field in ("source_figure_id", "source_panel"):
+                    panel.pop(field, None)
+                provenance[-1]["comparison_id"] = panel.get("comparison_id")
             prepared.append(runs)
         elif kind in MATERIAL_KINDS:
             selected=[]
@@ -348,21 +362,24 @@ def _draw(ax,panel,sources,style):
     if kind=="kinetics":
         # Use the same authoritative renderer and exact policy. No new fit method.
         display_sources = [{**s,"sample_name":name} for s,name in zip(sources,_sample_labels(sources))]
-        result = _kinetics(ax,display_sources,style,panel["kinetic_model"],panel["windows"],panel["arrhenius_policy"])
+        result = _kinetics(ax,display_sources,style,panel["kinetic_model"],panel["windows"],panel["arrhenius_policy"],
+                           report=panel["kinetic_report"])
         label = panel["kinetic_model"]
         if label=="Arrhenius":
             label += " · mean ln(τ) per T" if panel["arrhenius_policy"]==MEAN_POLICY else " · all observations"
         ax.set_title(label,fontsize=_validated_number(style,"pub_rel_num_sz",8,4,30),loc="right")
         return result
+    unit = panel["time_unit"]
+    factor = {"s": 1, "min": 60, "h": 3600}[unit]
     if kind=="relaxation":
         xs=[]
         for i,(r,label) in enumerate(zip(sources,_labels(sources))):
-            t,g=r["time_s"],r["modulus_mpa"]
+            t,g=r["time_s"]/factor,r["modulus_mpa"]
             y=g/g[0] if panel["modulus"]=="observed" else g
             xs.append(t)
             _series(ax,t,y,label,i,style)
         _time_axis(ax,xs,panel["xscale"])
-        ax.set_xlabel("Elapsed time (s)")
+        ax.set_xlabel(f"Elapsed time ({unit})")
         ax.set_ylabel(r"$G(t)/G_{\mathrm{ref}}$" if panel["modulus"]=="observed" else "Modulus (MPa)")
     elif kind in ("tts","shift_factors"):
         reports=[s["report"] for s in sources]
@@ -373,7 +390,7 @@ def _draw(ax,panel,sources,style):
         for s,r,group_name in zip(sources,reports,group_names):
             if kind=="tts":
                 for c in r["curves"]:
-                    x=c["shifted_time_s"]; xs.append(x)
+                    x=np.asarray(c["shifted_time_s"])/factor; xs.append(x)
                     _series(ax,x,c["modulus"],names[i],i,style)
                     i+=1
             else:
@@ -384,7 +401,7 @@ def _draw(ax,panel,sources,style):
         ref=reports[0]["settings"]["reference_temperature_c"]
         if kind=="tts":
             _time_axis(ax,xs,panel["xscale"])
-            ax.set_xlabel(r"Reduced time, $t/a_T$ (s)")
+            ax.set_xlabel(rf"Reduced time, $t/a_T$ ({unit})")
             ax.set_ylabel(r"$G(t)/G_{\mathrm{ref}}$" if reports[0]["settings"]["normalization"]=="observed" else "Modulus (MPa)")
         else:
             ax.set_xlabel("Temperature (°C)")
@@ -399,7 +416,7 @@ def _draw(ax,panel,sources,style):
         for i,(s,label) in enumerate(zip(sources,names)):
             r=s["report"]
             if kind=="spectrum":
-                t=np.asarray(r["tau_s"]); w=np.asarray(r["modal_weights_mpa"])
+                t=np.asarray(r["tau_s"])/factor; w=np.asarray(r["modal_weights_mpa"])
                 inside=np.asarray(r["within_observed_time_window"],dtype=bool)
                 if np.any(inside):
                     _series(ax,t[inside],w[inside],label,i,style)
@@ -409,10 +426,10 @@ def _draw(ax,panel,sources,style):
                             label="_nolegend_")
                     outside=True
                 xs.append(t)
-                ax.set_xlabel(r"Relaxation time, $\tau$ (s)")
+                ax.set_xlabel(rf"Relaxation time, $\tau$ ({unit})")
                 ax.set_ylabel("Discrete modal weight (MPa)")
             else:
-                t=r["time_s"];xs.append(t)
+                t=np.asarray(r["time_s"])/factor;xs.append(t)
                 _series(ax,t,r["observed_mpa"],label+" (measured)",i,style)
                 cfg=r["settings"]
                 solver_note = ", NNLS" if cfg.get("solver") == "scipy_nnls_augmented_v1" else ""
@@ -420,7 +437,7 @@ def _draw(ax,panel,sources,style):
                 # A marker-only reconstruction respects retained gaps.
                 ax.plot(t,r["reconstructed_mpa"],"+",color=V1_PALETTE[i%len(V1_PALETTE)],
                         label=recon_label,markersize=_validated_number(style,"pub_rel_ms",3,1,15))
-                ax.set_xlabel("Elapsed time (s)")
+                ax.set_xlabel(f"Elapsed time ({unit})")
                 ax.set_ylabel("Modulus (MPa)")
         _time_axis(ax,xs,panel["xscale"])
         if kind=="reconstruction":

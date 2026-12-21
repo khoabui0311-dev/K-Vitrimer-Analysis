@@ -1,3 +1,4 @@
+import {useTimeAxis} from "./useTimeAxis";
 import { useEffect, useMemo, useState } from "react";
 import Plot from "react-plotly.js";
 import type { Data } from "plotly.js";
@@ -21,6 +22,7 @@ export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, 
   onFitCurves: (curveIds: string[]) => void; onShowFit: (run: FitRun) => void;
   onUseInKinetics: (runIds: string[]) => void; onReliability: (runId: string) => void;
 }) {
+  const clock=useTimeAxis();
   const [toFit, setToFit] = useState<string[]>([]);
   const [overlay, setOverlay] = useState<string[]>([]);
   const [display, setDisplay] = useState<CurveDisplay>("absolute_mpa");
@@ -46,9 +48,9 @@ export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, 
   const colors = ["#2563eb", "#b45309", "#0f766e", "#7c3aed", "#be185d", "#475569", "#15803d", "#9a3412"];
   const traces: Data[] = (data?.curves ?? []).flatMap((row: any, i: number) => {
     const v = curveDisplayData(row, display), color = colors[i % colors.length], name = `${row.temperature_c} °C · ${row.model}`;
-    const out: Data[] = [{ type: "scatter", mode: "markers", name: name + " measured", x: row.time_s, y: v.retained, marker: { color, size: 5 }, legendgroup: row.run_id }];
+    const out: Data[] = [{ type: "scatter", mode: "markers", name: name + " measured", x: clock.values(row.time_s), y: v.retained, marker: { color, size: 5 }, legendgroup: row.run_id }];
     if (row.fit_time_s?.length && v.fit.length === row.fit_time_s.length)
-      out.push({ type: "scatter", mode: "lines", name: name + " fit", x: row.fit_time_s, y: v.fit, line: { color, width: 2 }, legendgroup: row.run_id });
+      out.push({ type: "scatter", mode: "lines", name: name + " fit", x: clock.values(row.fit_time_s), y: v.fit, line: { color, width: 2 }, legendgroup: row.run_id });
     return out;
   });
   const fmt = (x: number | undefined, d = 4) => x == null || !Number.isFinite(x) ? "—" : Number(x).toPrecision(d);
@@ -92,8 +94,9 @@ export default function RelaxationFitOverlay({ curves, runs, busy, onFitCurves, 
       : <div aria-label="Measured and fitted overlay">
           {data.curves.filter((row:any)=>curveDisplayData(row,display).absoluteFitUnavailable).map((row:any)=>
             <p className="warning" key={row.run_id}>Absolute fit unavailable at {row.temperature_c} °C ({row.fit_absolute_status}). Showing measured points.</p>)}
+          {clock.selector}
           <Plot data={traces} layout={{ autosize: true, margin: { l: 60, r: 20, t: 20, b: 50 },
-          xaxis: { title: { text: "Instrument time (s)" }, type: "log" }, yaxis: { title: { text: data.curves?.[0] ? curveDisplayData(data.curves[0], display).yLabel : "" } },
+          xaxis: { title: { text: clock.label("Instrument time") }, type: "log" }, yaxis: { title: { text: data.curves?.[0] ? curveDisplayData(data.curves[0], display).yLabel : "" } },
           legend: { orientation: "h", y: -0.25 }, paper_bgcolor: "#fff", plot_bgcolor: "#fff" }}
           useResizeHandler style={{ width: "100%", height: 380 }} config={{ displaylogo: false, responsive: true }} /></div>}
   </section>;

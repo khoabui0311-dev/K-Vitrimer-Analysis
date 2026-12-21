@@ -17,7 +17,7 @@ Returns: Selected fit gives (definition, tau_s, raw_1e, analysis). Analysis incl
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Selected input requires >=8 ordered times (s), positive modulus (MPa), °C. Choose fast/slow for dual modes. Dual_KWW only supports Zero. Automatic trim requires unique timestamps or a host group_duplicate_times override. The raw first-reference 1/e interval does not check masked gaps.
+Limits: Require matching finite vectors, >=8 ordered times (s), positive modulus (MPa), °C above absolute zero. Choose fast/slow for dual modes. Dual_KWW only supports Zero. Automatic trim requires unique timestamps or a host group_duplicate_times override. Default raw 1/e assumes contiguous rows. Supply crossing= with REL-CROSS-01 and original indices for masked selections.
 
 Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Independent scientific review deferred.
 
@@ -33,14 +33,14 @@ License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial 
 
 Sources:
     components/materials-analysis/relaxation/rel_ids.py @ git blob 74a782b7a4fd36658816449a4d39d6a7918f8393
-    components/materials-analysis/relaxation/rel_decay.py @ git blob ac267daaf8d24d3afe0f428fa24b461809756879
-    components/materials-analysis/relaxation/rel_models.py @ git blob be775570c6b6277968aea14c516918f5dc2a6d40
+    components/materials-analysis/relaxation/rel_decay.py @ git blob e14587e2f5b41d4839fca31441102dfbdd00ce3a
+    components/materials-analysis/relaxation/rel_models.py @ git blob 52292727bc667a29cab32acbdccc760c04f04795
     components/materials-analysis/relaxation/rel_processing.py @ git blob ef203bf1351cdc2c5858ea9673235ce4cedc0cfb
     components/materials-analysis/relaxation/rel_quality.py @ git blob db681e9a659d67c48531ec71e255f44688299df8
     components/materials-analysis/relaxation/rel_optimization.py @ git blob 39dffcda6ae07e758f7a8372c6fc38265cf5afbb
-    components/materials-analysis/relaxation/rel_analyzer.py @ git blob f1ba4bd2cb55786668a640f89a981856dfabb1ae
+    components/materials-analysis/relaxation/rel_analyzer.py @ git blob dc211d01d79bc6299d52f2e67bda5e59293afd12
     components/materials-analysis/relaxation/rel_observations.py @ git blob d2aa2a9e1eb7df56685abe40670e45794e133d66
-    components/materials-analysis/relaxation/rel_fit.py @ git blob e87c6973a79069a99edff744fb107667def67444
+    components/materials-analysis/relaxation/rel_fit.py @ git blob a9c5da6f98ef25000348407bd58ad0396302fe71
 
 ---- Upstream license (components/materials-analysis/relaxation/LICENSE) ----
 Academic and Research License
@@ -92,7 +92,14 @@ TAU_INDICES = {'Maxwell': (0,), 'Single_KWW': (0,), 'Dual_KWW': (1, 3), PRONY: (
 
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 
+
+def require_taus(*taus):
+    if any(not np.isfinite(tau) or tau <= 0 for tau in taus):
+        raise ValueError("Relaxation times must be finite and positive")
+
+
 def prony_log_decay(t, fraction, tau_fast, tau_slow):
+    require_taus(tau_fast, tau_slow)
     with np.errstate(divide='ignore'):
         return np.logaddexp(np.log(fraction) - t/tau_fast,
                             np.log1p(-fraction) - t/tau_slow)
@@ -100,6 +107,13 @@ def prony_log_decay(t, fraction, tau_fast, tau_slow):
 def conditional_relaxation(name, t, params, reference_time):
     """Predict G(t)/G(reference_time) in log space without resetting physical time."""
     t = np.asarray(t, dtype=float)
+    if name not in TAU_INDICES:
+        raise ValueError("Unknown relaxation model")
+    if (t.ndim > 1 or not np.all(np.isfinite(t)) or not np.isfinite(reference_time)
+            or np.ndim(params) != 1 or not np.all(np.isfinite(params))
+            or len(params) != {"Maxwell": 1, "Single_KWW": 2, "Dual_KWW": 5, PRONY: 3}[name]):
+        raise ValueError("Expected finite times and model parameters")
+    require_taus(*(params[i] for i in TAU_INDICES[name]))
     def log_decay(x):
         if name == PRONY:
             return prony_log_decay(x, *params)
@@ -144,6 +158,7 @@ class TwoMaxwell:
 class Maxwell:
     def func(self, t, tau):
         # Safety: Prevent division by zero
+        require_taus(tau)
         tau = max(tau, 1e-12)
         # Data is pre-normalized, so G0=1.0
         return np.exp(-(t / tau))
@@ -162,6 +177,7 @@ class SingleKWW:
     def func(self, t, tau, beta):
         # Safety: Take abs(t) to prevent negative power errors during fitting
         t_safe = np.abs(t)
+        require_taus(tau)
         tau = max(tau, 1e-12)
         # Data is pre-normalized, so G0=1.0
         return np.exp(-((t_safe / tau) ** beta))
@@ -177,6 +193,7 @@ class SingleKWW:
 class DualKWW:
     def func(self, t, A, tau1, beta1, tau2, beta2):
         t_safe = np.abs(t)
+        require_taus(tau1, tau2)
         tau1 = max(tau1, 1e-12)
         tau2 = max(tau2, 1e-12)
 
@@ -497,6 +514,13 @@ def residual_diagnostics(residuals):
 
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 
+
+def validate_temperature(temp, Tg=None):
+    for value in (temp,) if Tg is None else (temp, Tg):
+        if not np.isscalar(value) or not np.isfinite(value) or value <= -273.15:
+            raise ValueError("Temperatures must be finite and above absolute zero")
+
+
 class CurveAnalyzer:
     processor_type = DataProcessor
     _curve_fit = staticmethod(curve_fit)
@@ -538,6 +562,13 @@ class CurveAnalyzer:
             raise ValueError('Plateau fitting requires Maxwell, Single_KWW or Two-Maxwell (Prony)')
         if plateau_mode == 'Fixed' and (not np.isfinite(fixed_plateau) or fixed_plateau < 0):
             raise ValueError('Fixed plateau must be finite and nonnegative (MPa)')
+        validate_temperature(temp, Tg)
+        t_raw = np.asarray(df_raw['Time'], dtype=float)
+        g_raw = np.asarray(df_raw['Modulus'], dtype=float)
+        if t_raw.ndim != 1 or t_raw.shape != g_raw.shape:
+            raise ValueError("Time and modulus must be matching vectors")
+        if not np.all(np.isfinite(t_raw)) or not np.all(np.isfinite(g_raw)):
+            raise ValueError("Time and modulus must be finite")
         # --- PHYSICS BARRIER CHECK ---
         if Tg is not None:
             if temp < Tg:
@@ -547,9 +578,6 @@ class CurveAnalyzer:
                     'Reason': 'GLASSY / FROZEN (Below Tg)',
                     'Auto_Explanation': f"Temperature ({temp}°C) is below Tg ({Tg}°C). Excluded by the selected below-Tg analysis policy."
                 }
-
-        t_raw = np.asarray(df_raw['Time'])
-        g_raw = np.asarray(df_raw['Modulus'])
 
         # 1. Processing
         t_full, g_full, G0 = self.processor.trim_curve(t_raw, g_raw, max_points=None)
@@ -571,6 +599,7 @@ class CurveAnalyzer:
         The first observation must be the original retained reference. This path is
         used for controlled sampling/window sensitivity, preserving loading time.
         """
+        validate_temperature(temp, Tg)
         t, g = np.asarray(t, dtype=float), np.asarray(g, dtype=float)
         if (t.ndim != 1 or t.shape != g.shape or len(t) < 8 or
                 not np.all(np.isfinite(t)) or not np.all(np.isfinite(g)) or
@@ -761,7 +790,8 @@ def relaxation_crossing(t, g):
 
 
 def analyze_selected(t, g, temperature_c, model="Single_KWW", plateau_mode="Zero", fixed_plateau_mpa=0,
-                 component="characteristic", *, analyzer_type=CurveAnalyzer):
+                 component="characteristic", *, analyzer_type=CurveAnalyzer,
+                     crossing=relaxation_crossing):
     """Fit explicitly retained seconds and MPa at temperature_c, without auto trim.
 
     Return the tau definition, intrinsic tau in seconds, first-reference 1/e
@@ -781,17 +811,18 @@ def analyze_selected(t, g, temperature_c, model="Single_KWW", plateau_mode="Zero
         raise ValueError("Selected time and modulus must be matching vectors")
     if len(t) < 8:
         raise ValueError("At least eight measured points are required for fitting")
+    if not np.all(np.isfinite(t)) or not np.all(np.isfinite(g)):
+        raise ValueError("Selected data includes non-finite time or modulus values")
     if np.any(g <= 0):
         raise ValueError("Selected data includes non-positive modulus; exclude artifacts explicitly")
     # Fitter must receive strictly increasing time. Do not reindex source data:
     # mask indices always refer to immutable instrument row positions.
     if np.any(np.diff(t) <= 0):
         raise ValueError("Selected raw time is not strictly increasing; inspect and exclude duplicates")
-    if not np.all(np.isfinite(t)) or not np.all(np.isfinite(g)):
-        raise ValueError("Selected data includes non-finite time or modulus values")
     if np.any(t < 0):
         raise ValueError("Selected data includes negative elapsed time")
-    raw_crossing = relaxation_crossing(t, g)
+    # A host retaining row identities can supply REL-CROSS-01 here.
+    raw_crossing = crossing(t, g)
     fitter = analyzer_type()
     fitter.processor = SelectionProcessor()
     raw = {'Time': t, 'Modulus': g}
@@ -807,6 +838,8 @@ def analyze_selected(t, g, temperature_c, model="Single_KWW", plateau_mode="Zero
         tau = float(params[indices[0]])
     else:
         tau = float(params[indices[0 if component == "fast" else -1]])
+    if not all(np.isfinite(params[i]) and params[i] > 0 for i in indices):
+        raise ValueError("Fitted relaxation times must be finite and positive")
     definition = f"fit:{model}:{component}"
     analyzed["Preprocessing"].update(automatic_preprocessing=False, selection="explicit_revision_mask")
     return definition, tau, raw_crossing, analyzed

@@ -163,7 +163,8 @@ def _fit(dataset, mapping):
     clean, t, g, mask = check_mapping(mapping, dataset)
     definition, result, config = fit_selected(t[mask], g[mask], clean["temperature_c"], clean["model"],
                                               clean["plateau_mode"], clean.get("fixed_plateau_mpa", 0.0),
-                                              clean.get("component", "characteristic"))
+                                              clean.get("component", "characteristic"),
+                                              raw_indices=[i-1 for i in _selection(clean, mask)["rows"]])
     return clean, t, g, mask, definition, result, config
 
 

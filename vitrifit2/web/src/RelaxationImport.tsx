@@ -1,3 +1,4 @@
+import {useTimeAxis} from "./useTimeAxis";
 import { useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
@@ -32,6 +33,7 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
   defaultSampleId: string;
   onSaved: () => void;
 }) {
+  const clock=useTimeAxis();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [activeId, setActiveId] = useState("");
   const [previewCurveIndex, setPreviewCurveIndex] = useState(0);
@@ -173,13 +175,14 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
               </tr>)}</tbody></table></div>
             {importPreview.curves[previewCurveIndex]&&<div className="preview-curve">
               <h3>Curve preview: {importPreview.curves[previewCurveIndex].temperature_c} °C</h3>
+              {clock.selector}
               <Plot data={[{
-                x:importPreview.curves[previewCurveIndex].preview_time_s,
+                x:clock.values(importPreview.curves[previewCurveIndex].preview_time_s),
                 y:importPreview.curves[previewCurveIndex].preview_modulus_mpa,
                 type:"scatter", mode:"lines+markers", name:"Original observations",
                 line:{color:"#2563eb",width:2},marker:{size:4},
               }]} layout={{height:320, autosize:true,
-                xaxis:{title:{text:"Instrument time (s)"}}, yaxis:{title:{text:"Modulus (MPa)"}}}}
+                xaxis:{title:{text:clock.label("Instrument time")}}, yaxis:{title:{text:"Modulus (MPa)"}}}}
                 config={{responsive:true,displaylogo:false}} style={{width:"100%"}} useResizeHandler/>
               <p className="hint">The chart is decimated for inspection (up to 120 points). Import preserves every original parsed point.</p>
             </div>}

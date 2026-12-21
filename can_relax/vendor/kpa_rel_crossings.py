@@ -15,7 +15,7 @@ Returns: retained gives (indices, t, g). Observed gives status, reason, bracket 
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Use retained() on time_s, modulus_mpa and mask lists before evaluating. Caller verifies model parameters, intrinsic tau and plateau G_inf/G_ref against the same revision. No extrapolation.
+Limits: Use retained() on time_s, modulus_mpa and mask lists. Supply raw_indices for compressed rows. Caller verifies model parameters, intrinsic tau and plateau G_inf/G_ref against the same revision. No extrapolation.
 
 Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Independent scientific review deferred.
 
@@ -30,8 +30,8 @@ License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial 
 
 Sources:
     components/materials-analysis/relaxation/rel_ids.py @ git blob 74a782b7a4fd36658816449a4d39d6a7918f8393
-    components/materials-analysis/relaxation/rel_decay.py @ git blob ac267daaf8d24d3afe0f428fa24b461809756879
-    components/materials-analysis/relaxation/rel_crossings.py @ git blob 865b5c6e8c434882ab15a2bdba2956b4f6719969
+    components/materials-analysis/relaxation/rel_decay.py @ git blob e14587e2f5b41d4839fca31441102dfbdd00ce3a
+    components/materials-analysis/relaxation/rel_crossings.py @ git blob 4c395d79ce8bff51eb85874131eafc4fe1055d95
 
 ---- Upstream license (components/materials-analysis/relaxation/LICENSE) ----
 Academic and Research License
@@ -79,7 +79,14 @@ TAU_INDICES = {'Maxwell': (0,), 'Single_KWW': (0,), 'Dual_KWW': (1, 3), PRONY: (
 
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 
+
+def require_taus(*taus):
+    if any(not np.isfinite(tau) or tau <= 0 for tau in taus):
+        raise ValueError("Relaxation times must be finite and positive")
+
+
 def prony_log_decay(t, fraction, tau_fast, tau_slow):
+    require_taus(tau_fast, tau_slow)
     with np.errstate(divide='ignore'):
         return np.logaddexp(np.log(fraction) - t/tau_fast,
                             np.log1p(-fraction) - t/tau_slow)
@@ -87,6 +94,13 @@ def prony_log_decay(t, fraction, tau_fast, tau_slow):
 def conditional_relaxation(name, t, params, reference_time):
     """Predict G(t)/G(reference_time) in log space without resetting physical time."""
     t = np.asarray(t, dtype=float)
+    if name not in TAU_INDICES:
+        raise ValueError("Unknown relaxation model")
+    if (t.ndim > 1 or not np.all(np.isfinite(t)) or not np.isfinite(reference_time)
+            or np.ndim(params) != 1 or not np.all(np.isfinite(params))
+            or len(params) != {"Maxwell": 1, "Single_KWW": 2, "Dual_KWW": 5, PRONY: 3}[name]):
+        raise ValueError("Expected finite times and model parameters")
+    require_taus(*(params[i] for i in TAU_INDICES[name]))
     def log_decay(x):
         if name == PRONY:
             return prony_log_decay(x, *params)
@@ -140,10 +154,24 @@ def retained(revision):
             or not all(_finite(v) and v > 0 for v in g)
             or any(b <= a for a,b in zip(t,t[1:]))):
         raise ValueError("Retained time must be finite, nonnegative and increasing; modulus finite and positive")
+    # Compressed imports may have removed excluded workbook rows already.
+    if "raw_indices" in revision:
+        validate_indices(revision["raw_indices"], len(time))
+        indices = [int(revision["raw_indices"][i]) for i in indices]
     return indices, t, g
 
 
+def validate_indices(indices, count):
+    if (len(indices) != count or count < 2
+            or any(isinstance(i, bool) or not isinstance(i, (int, np.integer)) or i < 0 for i in indices)
+            or any(b <= a for a, b in zip(indices, indices[1:]))):
+        raise ValueError("Expected matching, strictly increasing original row indices")
+
+
 def observed_crossing(indices, t, g, fraction):
+    validate_indices(indices, len(t))
+    if len(g) != len(t):
+        raise ValueError("Time and modulus must be matching vectors")
     target = g[0]*fraction
     if not math.isfinite(target) or not 0 < target < g[0]:
         return _blank("invalid_observations", "Threshold outside numeric range")

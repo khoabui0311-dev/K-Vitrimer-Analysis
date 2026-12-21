@@ -16,7 +16,7 @@ Returns: Eligibility groups plus audit. Fits give Params, Plot and R2 or None. O
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Supply physical temperatures (°C > -273.15), positive seconds and verified selections. Ea in kJ/mol, VFT T0 in K. Exact equal-temperature log means by default for Arrhenius. Optional ols accepts ANA-OLS-01 fit_xy. VFT requires four distinct temperatures. No uncertainty propagation from fitted tau.
+Limits: Supply matching finite vectors, °C > -273.15, positive seconds and verified selections. Invalid policy inputs raise ValueError. Core KineticsEngine returns None. Ea in kJ/mol, VFT T0 in K. Exact equal-temperature log means by default for Arrhenius. Optional ols accepts ANA-OLS-01 fit_xy. VFT requires four distinct temperatures. No uncertainty propagation from fitted tau.
 
 Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Independent scientific review deferred.
 
@@ -29,11 +29,11 @@ Example:
 License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial academic and research use only. Source: khoabui0311-dev/K-Vitrimer-Analysis@7db03ece91e1172284259defcbaa5ffbc7af36f7 (see components/materials-analysis/relaxation/SOURCE.json).
 
 Sources:
-    components/materials-analysis/relaxation/rel_kinetics.py @ git blob bc48d6d64c4d3feee25b41f66a3acac9732ed883
-    components/materials-analysis/relaxation/rel_policy.py @ git blob c5fc689d3c40c0c55118c1be7152ac8613e49d06
+    components/materials-analysis/relaxation/rel_kinetics.py @ git blob acd2b026b4d976488926997859e496745def2648
+    components/materials-analysis/relaxation/rel_policy.py @ git blob 4450ee922d0901729a80d5a47ab6c16187c3b8f0
     components/materials-analysis/relaxation/rel_ids.py @ git blob 74a782b7a4fd36658816449a4d39d6a7918f8393
     components/materials-analysis/relaxation/rel_inputs.py @ git blob 78d5a6e4a013fbcce37597802d3b64c7ee443522
-    components/materials-analysis/relaxation/rel_windows.py @ git blob cf185a2af8a7938933dd2107525e5d25f9c984a7
+    components/materials-analysis/relaxation/rel_windows.py @ git blob a995c52ff10c9afec5808c05631c63905ef16644
 
 ---- Upstream license (components/materials-analysis/relaxation/LICENSE) ----
 Academic and Research License
@@ -82,18 +82,30 @@ import numpy as np
 R_GAS = 8.314462  # J/mol*K
 
 
-def _validated_inputs(temps_C, values, minimum):
-    """Require finite physical arrays and enough distinct temperatures."""
+def physical_pairs(temps_C, values):
+    """Validate before grouping, pairing or converting to Kelvin."""
     try:
         temperatures = np.asarray(temps_C, dtype=float)
         values = np.asarray(values, dtype=float)
-    except (TypeError, ValueError):
-        return None
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Expected numeric temperature and relaxation time vectors") from exc
     if (temperatures.ndim != 1 or values.ndim != 1
-            or temperatures.shape != values.shape or len(values) < minimum
-            or not np.all(np.isfinite(temperatures)) or not np.all(np.isfinite(values))
-            or np.any(temperatures <= -273.15) or np.any(values <= 0)
-            or np.unique(temperatures).size < minimum):
+            or temperatures.shape != values.shape):
+        raise ValueError("Temperature and relaxation time must be matching vectors")
+    if not np.all(np.isfinite(temperatures)) or np.any(temperatures <= -273.15):
+        raise ValueError("Temperatures must be finite and above absolute zero")
+    if not np.all(np.isfinite(values)) or np.any(values <= 0):
+        raise ValueError("Relaxation times must be finite and positive")
+    return temperatures, values
+
+
+def _validated_inputs(temps_C, values, minimum):
+    """Keep the original engine's None result on invalid or insufficient data."""
+    try:
+        temperatures, values = physical_pairs(temps_C, values)
+    except ValueError:
+        return None
+    if np.unique(temperatures).size < minimum:
         return None
     return temperatures + 273.15, values
 
@@ -230,6 +242,7 @@ def policy_settings(settings, *, historical=False):
 
 def temperature_means(temps, taus):
     """Exact measured-temperature groups; no interpolation or rounding."""
+    temps, taus = physical_pairs(temps, taus)
     groups = defaultdict(list)
     for temp, tau in zip(temps, taus):
         groups[float(temp)].append(math.log(float(tau)))
@@ -242,7 +255,7 @@ def fit_arrhenius(temps, taus, policy=MEAN_POLICY, *, ols=None):
     """Fit equal-weight mean log-tau per temperature, or reproduce legacy fit."""
     validate_policy(policy)
     if policy == LEGACY_POLICY:
-        return KineticsEngine().fit_arrhenius(temps, taus)
+        return KineticsEngine().fit_arrhenius(*physical_pairs(temps, taus))
     means = temperature_means(temps, taus)
     if len(means) < 2:
         return None
@@ -276,6 +289,7 @@ def r2_diagnostics(fit, temps, taus, policy):
     not a second fitted model. It can be negative. For <=2 distinct
     temperatures, neither diagnostic is reported.
     """
+    temps, taus = physical_pairs(temps, taus)
     basis = "temperature_means" if policy == MEAN_POLICY else "individual_observations"
     result = {"r2_basis": basis, "r2_regression": None, "r2_observations": None}
     if fit is None or len(set(temps)) <= 2:
@@ -452,9 +466,13 @@ def eligibility_for_sample(metadata, sample_id):
 
 def fit_observed_window(rows, lo, hi, index):
     """Regress observed intervals in one inclusive Celsius window, retaining membership."""
+    if not (math.isfinite(lo) and math.isfinite(hi) and lo <= hi):
+        raise ValueError("Expected a finite ordered temperature window")
     membership=[]
     points=[]
     for r in rows:
+        if not math.isfinite(r["temperature_c"]) or r["temperature_c"] <= -273.15:
+            raise ValueError("Temperatures must be finite and above absolute zero")
         if r["parent_excluded"]:
             reason="outside_parent_window"
         elif not lo<=r["temperature_c"]<=hi:
@@ -463,6 +481,8 @@ def fit_observed_window(rows, lo, hi, index):
             reason=r["observed"]["status"]
         else:
             reason=None
+            if not math.isfinite(r["reference_time_s"]) or r["reference_time_s"] < 0:
+                raise ValueError("Invalid reference time")
             points.append(r)
         membership.append({"run_id":r["run_id"],"revision_id":r["revision_id"],
                            "included":reason is None,"reason":reason})
@@ -528,6 +548,8 @@ def fit_observed_window(rows, lo, hi, index):
         warnings.append("Two-temperature slope only; R² and conditional Ea uncertainty withheld.")
         return result
     sst=math.fsum(v*v for v in dy)
+    if any(not math.isfinite(p[key]) for p in points for key in ("ln_interval", "x_1000_per_k")):
+        raise ValueError("Invalid transformed observation")
     raw_y=[p["ln_interval"] for p in points]
     ym=math.fsum(raw_y)/len(raw_y)
     obs_sst=math.fsum((y-ym)**2 for y in raw_y)

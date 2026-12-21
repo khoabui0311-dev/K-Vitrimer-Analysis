@@ -15,7 +15,7 @@ type Mapping = {first_row?: number; last_row?: number; source_rows?: number[];
   conversions?: {time: Conversion; modulus: Conversion; temperature: Conversion}; time: string; modulus: string; temperature_c: number; start_s: number; end_s: number; model: string; plateau_mode: string};
 type Fit = {grid: {rows: number[]; absolute_mpa: number[]; status: string}; dataset_id?: string; source_sha256?: string; saved: boolean; run_id?: string; revision_id?: string; dataset_sha256?: string; time_s: number[]; modulus_mpa: number[];
   mask: boolean[]; mapping: Mapping; tau_definition: string;
-  results: {tau_s: number; beta: number | null; r2: number; aicc: number; bic: number; reference_modulus_mpa: number;
+  results: {raw_1e?:{status:string;tau_s:number|null};tau_s: number; beta: number | null; r2: number; aicc: number; bic: number; reference_modulus_mpa: number;
     retained_points: number; fit_time_s: number[]; fit_normalized_prediction: number[]; flags: string[]; warnings: string[]; parameters: number[]};
   config: {scientific_engine: string; engine_identity: unknown};
   selection: {rows: number[]; count: number; start_s: number; end_s: number}};
@@ -149,6 +149,8 @@ export default function NumericRelaxationFit({dataset, savedDatasetId}: {dataset
       <table className="results" aria-label="Relaxation fit result"><tbody>
         <tr><th>Model</th><td>{fit.mapping.model} · {fit.tau_definition}</td></tr>
         <tr><th>τ (s)</th><td data-key="tau">{fmt(r.tau_s, 6)}</td></tr>
+        {r.raw_1e&&<tr><th>Observed 1/e (s)</th><td>{r.raw_1e.status==="observed"?fmt(r.raw_1e.tau_s,6):
+          r.raw_1e.status==="masked_bracket"?"Unavailable · excluded rows span the threshold":r.raw_1e.status}</td></tr>}
         <tr><th>β</th><td data-key="beta">{fmt(r.beta, 6)}</td></tr>
         <tr><th>R²</th><td data-key="r2">{fmt(r.r2, 8)}</td></tr>
         <tr><th>AICc / BIC</th><td>{fmt(r.aicc)} / {fmt(r.bic)}</td></tr>

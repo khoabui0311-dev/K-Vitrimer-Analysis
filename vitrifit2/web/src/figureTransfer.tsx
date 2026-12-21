@@ -74,8 +74,8 @@ function drawnTrace(d:Data,role:string):Trace {
     color:String(curve.line?.color??curve.marker?.color??"#176b73"),marker:curve.mode==="lines"?"none":role==="means"?"diamond":"circle",
     dash:curve.mode==="markers"?"none":"solid",pin:{}};
 }
-export function overlayTransfer(items:{title:string;fit:Fit}[],normalized:boolean,data:Data[]):Transfer {
-  const axes={x:axis("Elapsed time","s"), y1:normalized?axis("G / G(ref)","1"):axis("Relaxation modulus","MPa")};
+export function overlayTransfer(items:{title:string;fit:Fit}[],normalized:boolean,data:Data[],displayUnit="s"):Transfer {
+  const axes={x:axis("Elapsed time",displayUnit), y1:normalized?axis("G / G(ref)","1"):axis("Relaxation modulus","MPa")};
   const traces=data.map(d=>{
     const i=Number((d as PlotData).legendgroup);
     const {title,fit:f}=items[i];

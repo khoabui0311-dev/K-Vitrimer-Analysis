@@ -1,6 +1,6 @@
 """Run existing scientific models on pinned, individually trimmed curve revisions.
 
-Reuses CurveAnalyzer and the v1 crossing semantics without its automatic global
+Reuses CurveAnalyzer and original-row crossing diagnostics without its automatic global
 trim. Original measured time origin and unnormalized modulus remain available.
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ import numpy as np
 from can_relax.core.analyzer import CurveAnalyzer
 from can_relax.core.processing import DataProcessor
 from can_relax.core.models import PRONY
+from .timing import one_over_e, retained_indices
 from can_relax.vendor.kpa_rel_fit import SelectionProcessor, analyze_selected
 from .persistence import VitriFitStore
 from .fit_reliability import fit_evidence, engine_identity
@@ -29,10 +30,11 @@ def fit_saved_curve(store: VitriFitStore, curve_id: str, model: str = "Single_KW
         raise ValueError("Select the fast or slow component for multi-mode models")
 
     curve = store.get_curve(curve_id)
+    selected = retained_indices(curve)
     t = np.asarray(curve["time_s"], dtype=float)[curve["mask"]]
     g = np.asarray(curve["modulus_mpa"], dtype=float)[curve["mask"]]
     definition, result, config = fit_selected(t, g, curve["temperature_c"], model, plateau_mode,
-                                              fixed_plateau_mpa, component)
+                                              fixed_plateau_mpa, component, raw_indices=selected)
     result["revision_id"] = curve["active_revision_id"]
     run_id = store.save_analysis(curve_id, model, definition, config, result,
                                  revision_id=curve["active_revision_id"])
@@ -41,14 +43,19 @@ def fit_saved_curve(store: VitriFitStore, curve_id: str, model: str = "Single_KW
 
 
 def fit_selected(t, g, temperature_c, model="Single_KWW", plateau_mode="Zero", fixed_plateau_mpa=0,
-                 component="characteristic"):
+                 component="characteristic", *, raw_indices=None):
     """The saved-fit computation on already selected raw points (no store access, nothing written).
 
     Returns (tau_definition, result, config); the caller adds the pinned revision_id before saving.
     """
+    def crossing(times, moduli):
+        # Compute on all retained pairs, before the fitter samples a smaller grid.
+        rows = range(len(times)) if raw_indices is None else raw_indices
+        return one_over_e(rows, times, moduli)
+
     definition, tau, raw_crossing, analyzed = analyze_selected(
         t, g, temperature_c, model, plateau_mode, fixed_plateau_mpa, component,
-        analyzer_type=CurveAnalyzer,
+        analyzer_type=CurveAnalyzer, crossing=crossing,
     )
     fit = analyzed["Fits"][model]
     params = np.asarray(fit["popt"], dtype=float)
@@ -62,10 +69,11 @@ def fit_selected(t, g, temperature_c, model="Single_KWW", plateau_mode="Zero", f
         "flags": list(fit.get("flags", [])),
         "flag_codes": list(fit["flag_codes"]), "warnings": list(analyzed.get("Warnings", [])),
         "raw_1e": {
-            "status": raw_crossing["status"],
-            "tau_s": float(raw_crossing["tau"]) if raw_crossing["status"] == "observed" else None,
-            "crossing_s": float(raw_crossing["crossing_time"])
-            if raw_crossing["status"] == "observed" else None,
+            "status": "observed" if raw_crossing["status"] == "observed_interpolation" else raw_crossing["status"],
+            "tau_s": raw_crossing["elapsed_interval_s"],
+            "crossing_s": raw_crossing["crossing_time_s"],
+            "bracket_raw_indices": raw_crossing["bracket_raw_indices"],
+            "reason": raw_crossing["reason"],
         },
         "reference_time_s": float(fit_time[0]),
         "reference_modulus_mpa": float(analyzed["Raw"]["G0"]),

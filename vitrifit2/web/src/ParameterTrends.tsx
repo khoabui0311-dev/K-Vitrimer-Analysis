@@ -1,3 +1,4 @@
+import {useTimeAxis} from "./useTimeAxis";
 import {useState} from "react";
 import Plot from "react-plotly.js";
 import type {Data} from "plotly.js";
@@ -22,21 +23,22 @@ const groupName=(g:Group)=>g.project_name+" · "+g.sample_name+" · "+g.model+" 
   (g.fixed_plateau_mpa===null?"":" "+fmt(g.fixed_plateau_mpa)+" MPa");
 
 function TrendPlot({report,metric,axis,log}:{report:Report;metric:Metric;axis:string;log:boolean}){
+  const clock=useTimeAxis();
   const traces:Data[]=report.groups.flatMap((g,i)=>{
     const rows=report.rows.filter(r=>r.group_id===g.group_id&&r.status==="verified"&&r.values[metric.key]!=null);
     if(!rows.length)return [];
     return [{type:"scatter",mode:"markers",name:groupName(g),
       x:rows.map(r=>axis==="inverse"?r.x_1000_per_k:r.temperature_c),
-      y:rows.map(r=>r.values[metric.key]!),
+      y:rows.map(r=>metric.unit==="s"?clock.display(r.values[metric.key]!):r.values[metric.key]!),
       customdata:rows.map(r=>[r.temperature_c,r.run_id,r.revision_id,r.reference_time_s,r.fit_flags.length]),
       hovertemplate:"%{customdata[0]} °C<br>Value %{y:.6g}<br>Run %{customdata[1]}<br>Revision %{customdata[2]}<br>Reference time %{customdata[3]} s<br>Recorded flags %{customdata[4]}<extra></extra>",
       marker:{size:9,color:palette[i%palette.length],symbol:rows.map(r=>r.fit_flags.length||r.eligibility_warnings.length?"diamond-open":"circle")}} as Data];
   });
-  const title=metric.label+(metric.unit==="1"?"": " ("+metric.unit+")");
-  return <Plot data={traces} layout={{autosize:true,height:420,margin:{l:85,r:20,b:115,t:25},
+  const title=metric.unit==="s"?clock.label(metric.label):metric.label+(metric.unit==="1"?"": " ("+metric.unit+")");
+  return <>{metric.unit==="s"&&clock.selector}<Plot data={traces} layout={{autosize:true,height:420,margin:{l:85,r:20,b:115,t:25},
     xaxis:{title:{text:axis==="inverse"?"1000 / T (K⁻¹)":"Temperature (°C)"}},
     yaxis:{title:{text:title},type:log&&metric.positive_log_axis?"log":"linear"},
-    legend:{orientation:"h",y:-.28}}} config={{responsive:true,displaylogo:false}} useResizeHandler style={{width:"100%"}}/>;
+    legend:{orientation:"h",y:-.28}}} config={{responsive:true,displaylogo:false}} useResizeHandler style={{width:"100%"}}/></>;
 }
 
 export default function ParameterTrends({comparisonId}:{comparisonId:string}){

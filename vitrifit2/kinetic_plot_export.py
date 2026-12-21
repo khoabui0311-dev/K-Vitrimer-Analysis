@@ -1,8 +1,7 @@
 """Spreadsheet plot coordinates from an explicitly saved kinetic selection.
 
-Uses the existing comparison engine, not another scientific fitting algorithm.
-Workbook sessions and new project saves export the pinned report. Older comparisons recalculate
-from saved relaxation times and settings.
+Saved regressions export their exact report. Historical selections without a
+report require an explicit new calculation before model lines can be exported.
 """
 from __future__ import annotations
 
@@ -11,7 +10,7 @@ from io import StringIO
 import math
 
 from .arrhenius_policy import MEAN_POLICY
-from .comparison import compare_runs
+from .comparison import compare_runs as compare_runs  # historical module export
 from .comparison_points import _safe_cell
 from .persistence import VitriFitStore
 
@@ -55,11 +54,10 @@ def kinetic_plot_csv(store: VitriFitStore, comparison_id: str) -> str:
         raise ValueError("Kinetic plot CSV exceeds row limit; save a smaller comparison")
     if "workbook_report" in settings:
         return report_csv(session, settings["workbook_report"], settings["workbook_inputs"])
-    # On reopen, historical settings already supply the legacy policy.
-    report = settings.get("project_report") or compare_runs(store, ids, "kinetics",
-                          kinetic_model=settings.get("kinetic_model", "Arrhenius"),
-                          windows=settings.get("windows") or {},
-                          arrhenius_policy=settings.get("arrhenius_policy", MEAN_POLICY))
+    from .kinetic_provenance import check_report
+    if "selection_only_reason" in settings:
+        raise ValueError(settings["selection_only_reason"])
+    report = check_report(settings.get("project_report"), ids, settings)
     catalog = {r["id"]: r for r in store.list_analysis_runs()}
     if any(not catalog[run_id]["is_current"] for run_id in ids):
         raise ValueError("A saved fit is stale after trimming; no kinetic plot CSV exported")

@@ -1,8 +1,7 @@
 """Read-only forecasts using the exact selection of a saved kinetic comparison.
 
-Use the pinned regression when available. Older selections are recalculated
-from their saved fit/revision IDs and settings. Forecasts are not measurements, and a
-Maxwell-equivalent viscosity threshold is not integral viscosity.
+Forecasts require a pinned regression. An older selection without a stored
+result requires an explicit calculation and save before forecasting.
 """
 from __future__ import annotations
 
@@ -15,7 +14,7 @@ import sys
 from scipy.stats import t as student_t
 
 from .arrhenius_policy import MEAN_POLICY
-from .comparison import compare_runs
+from .comparison import compare_runs as compare_runs  # historical module export
 from .comparison_points import _safe_cell
 
 VERSION = "saved-kinetic-prediction-v2"
@@ -23,7 +22,7 @@ MAX_TEMPERATURES = 100
 MAX_RUNS = 500
 THRESHOLD_PA_S = 1e12
 LIMITATIONS = [
-    "Recalculated from the saved selection and current regression engine, not a frozen regression snapshot; saved relaxation fits are not changed.",
+    "Forecast uses the original pinned regression. Saved fits remain unchanged.",
     "Predictions are model estimates of the selected tau definition, not new measurements or a time to complete relaxation. Extrapolation can fail across glass transition, degradation or mechanism changes.",
     "Arrhenius intervals are conditional 95% confidence intervals for the fitted mean log-time at equal-weight temperature means; they omit individual fit uncertainty, replicate variance and model-selection uncertainty. They are not prediction intervals for new specimens.",
     "VFT and legacy-policy intervals and Tv uncertainty are not implemented. Two-temperature or numerically exact/near-exact Arrhenius lines have no estimated interval; a zero residual is not certainty.",
@@ -57,16 +56,12 @@ def _reopen(store, comparison_id):
     if len(session["run_ids"]) > MAX_RUNS:
         raise ValueError("Prediction supports at most 500 saved source fits; select fewer")
     settings = session["settings"]
-    frozen = settings.get("project_report") or settings.get("workbook_report")
-    if frozen:
-        current = {row["id"] for row in store.list_analysis_runs() if row["is_current"]}
-        if not current.issuperset(session["run_ids"]):
-            raise ValueError("A selected fit is stale after trimming; re-fit or explicitly restore its revision")
-        return session, frozen
-    report = compare_runs(store, session["run_ids"], "kinetics",
-                          kinetic_model=settings.get("kinetic_model", "Arrhenius"),
-                          windows=settings.get("windows") or {},
-                          arrhenius_policy=settings.get("arrhenius_policy", MEAN_POLICY))
+    from .kinetic_provenance import check_report
+    report = check_report(settings.get("project_report", settings.get("workbook_report")),
+                          session["run_ids"], settings)
+    current = {row["id"] for row in store.list_analysis_runs() if row["is_current"]}
+    if not current.issuperset(session["run_ids"]):
+        raise ValueError("A selected fit is stale after trimming; re-fit or explicitly restore its revision")
     return session, report
 
 
@@ -181,9 +176,6 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
     tv_result = _tv_input(tv)
     session, report = _reopen(store, comparison_id)
     limitations = LIMITATIONS
-    if "project_report" in session["settings"] or "workbook_report" in session["settings"]:
-        limitations = ["Forecast uses the original pinned regression. Saved fits remain unchanged.",
-                       *LIMITATIONS[1:]]
     sample = next((s for s in report["samples"] if s["sample_id"]==sample_id),None)
     if sample is None or not sample["fit_available"]:
         raise ValueError("Selected sample has no available kinetic regression in this saved comparison")

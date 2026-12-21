@@ -11,7 +11,7 @@ from scipy.stats import t as student_t
 
 from can_relax.core.kinetic_inputs import kinetic_inputs
 from can_relax.core.models import TAU_INDICES
-from can_relax.core.observations import relaxation_crossing
+from .timing import one_over_e, retained_indices
 from .arrhenius_policy import MEAN_POLICY, LIMITATIONS, fit_arrhenius, r2_diagnostics, temperature_means
 from .persistence import _json
 
@@ -96,7 +96,7 @@ def load_relaxation_source(store, run_id):
         "source_sha256": hashlib.sha256(raw).hexdigest(), "source_byte_count": len(raw),
         "experiment_id": exp["id"], "curve_id": run["curve_id"],
         "source_curve_id": revision["source_curve_id"], "revision_id": run["revision_id"],
-        "revision_sha256": _digest(revision), "run_sha256": run_digest,
+        "revision_sha256": _digest({k: v for k, v in revision.items() if k != "raw_indices"}), "run_sha256": run_digest,
         "is_current_at_save": run["is_current"], "temperature_c": revision["temperature_c"],
         "model": run["model"], "tau_definition": run["tau_definition"], "config": config,
         "fit_flags": result.get("flags", []), "fit_flag_codes": result.get("flag_codes"),
@@ -208,19 +208,17 @@ def relaxation_rows(source, run, revision):
     add("relax_fit_plateau:" + signature, "Fitted plateau · " + policy, "MPa",
         evidence.get("plateau_mpa") if evidence and evidence.get("plateau_mode") == config.get("plateau_mode") and _finite(evidence.get("plateau_mpa")) and evidence["plateau_mpa"] >= 0 else None,
         "Saved model plateau; not verified equilibrium or rubbery plateau. Zero/Fixed may be imposed.")
-    crossing = relaxation_crossing(t, g)
-    kept = np.flatnonzero(mask)
+    kept = retained_indices(revision)
+    crossing = one_over_e(kept, t, g)
     crossing_detail = "Crossing status: " + crossing["status"]
-    if crossing["status"] == "observed":
-        i = int(np.flatnonzero((g[:-1] > g[0]/np.e) & (g[1:] <= g[0]/np.e))[0])
-        crossing_detail += f"; bracket original rows {kept[i]}–{kept[i+1]} (zero-based)."
-        if kept[i+1] != kept[i]+1:
-            crossing_detail += " Excluded points lie between the bracket observations."
+    if crossing["bracket_raw_indices"]:
+        left, right = crossing["bracket_raw_indices"]
+        crossing_detail += f"; bracket original rows {left}–{right} (zero-based)."
     add("relax_raw_1e", "First-retained-observation 1/e interval", "s",
-        float(crossing["tau"]) if crossing["status"] == "observed" else None,
+        crossing["elapsed_interval_s"],
         "Linear interpolation within a unique observed downward crossing; relative to first retained observation. Not fitted τ. "
         + crossing_detail,
-        None if crossing["status"] == "observed" else "not_captured")
+        None if crossing["status"] == "observed_interpolation" else "not_captured")
     add("relax_reference_modulus", "First retained modulus (see conditions)", "MPa", float(g[0]),
         "First included measured modulus; not equilibrium modulus or rubbery plateau.", index=int(kept[0]))
     add("relax_final_modulus", "Last retained modulus (see conditions)", "MPa", float(g[-1]),
