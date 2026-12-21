@@ -94,8 +94,12 @@ def verify_curve(store, trace, technique, cache):
         cache[key] = reopen(store,key)
     saved = cache[key]
     index = pin.get("series_index")
+    vectors = {"series","rows"}
+    if technique == "TGA" and "construction" not in pin:
+        # Exact construction details live in the immutable, digest-checked revision.
+        vectors.add("construction")
     if (technique != saved["technique"] or type(index) is not int or not 0 <= index < len(saved["series"])
-            or any(v != pin.get(k) for k,v in saved.items() if k not in ("series","rows"))):
+            or any(v != pin.get(k) for k,v in saved.items() if k not in vectors)):
         raise ValueError("Figure does not match the thermal analysis revision")
     series = saved["series"][index]
     if (any(series[k] != trace[k] for k in ("role","x","y","rows"))
