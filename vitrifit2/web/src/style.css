@@ -657,3 +657,15 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .th-panel .th-table th,.th-panel .th-table td {white-space:normal;padding:5px 4px;font-size:12px}
 .th-table th:first-child {text-align:left}
 .th-table small {color:#496675}
+.ft-spectrum {display:grid;gap:5px;border-bottom:1px solid #dce5e9;padding-bottom:7px}
+.ft-spectrum .th-check span {overflow-wrap:anywhere}
+.ft-spectrum small {color:#496675}
+.ft-spectrum .link-button {justify-self:start}
+.ft-work i {display:inline-block;flex:none;width:14px;height:4px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.ft-pair {display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:12px}
+.ft-pair span {grid-column:1/-1;font-weight:600;color:#496675}
+.ft-work .ft-pair input {min-width:0;width:100%}
+.ft-tools {align-items:end}
+.ft-tools .ft-offset {margin-left:auto}
+.ft-tools .ft-offset input {width:95px}
+.ft-work .sr-warn {overflow-wrap:anywhere}

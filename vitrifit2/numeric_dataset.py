@@ -572,6 +572,19 @@ def _decode_text(data: bytes):
         return decode_instrument_text(data, "windows-1252"), "Windows-1252 (the file is not UTF-8)"
 
 
+_PLAIN_NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?")
+
+
+def _number_row(line, delimiter):
+    fields = [f.strip() for f in line.split(delimiter)]
+    return len(fields) > 1 and sum(bool(f) for f in fields) > 1 and all(not f or _PLAIN_NUMBER.fullmatch(f) for f in fields)
+
+
+def _number_rows(lines, delimiter):
+    """Three rows of whole numbers around a delimiter show that a comma beside it is a decimal mark."""
+    return sum(_number_row(line, delimiter) for line in lines[:200]) >= 3
+
+
 def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
     """Read a CSV/TSV/TXT or XLSX/XLS file into a rectangular grid of cell text for the workbook.
 
@@ -594,7 +607,11 @@ def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
             notes.append(f"Read as {encoding}.")
         lines = _lines(text.lstrip("\ufeff"))
         head = "\n".join(lines[:20])
-        delimiter = "\t" if suffix == ".tsv" or "\t" in head else ";" if head.count(";") > head.count(",") else ","
+        delimiter = "\t" if suffix == ".tsv" or "\t" in head else ";" if head.count(";") > head.count(",") or _number_rows(lines, ";") else ","
+        if delimiter == "," and _number_rows(lines, None):
+            notes.append("Columns separated by spaces.")
+            return {"sheets": [], "sheet": None, "notes": notes, "cells": _trim_grid(
+                [line.split() if _number_row(line, None) else re.split(r"\s{2,}", line.strip()) for line in lines])}
         if delimiter != ",":
             notes.append("Columns separated by " + ("tabs." if delimiter == "\t" else "semicolons."))
         try:

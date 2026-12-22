@@ -5,7 +5,7 @@ import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
 import ThermalWorkspace from "./ThermalWorkspace";
 import DmaConditions from "./DmaConditions";
-import type {Technique} from "./ThermalPlot";
+import type {WorkbookTechnique as Technique} from "./ThermalPlot";
 
 type Measurement = {measurement_id:string;specimen_id:string;technique:string;method:string;
   conditions:Record<string,unknown>;files:{file_id:string;filename:string;sha256:string}[]};
@@ -256,7 +256,7 @@ export default function SampleProfile({sampleId,open,openRevision}:{sampleId:str
       <div className="card-head"><h2>{profile?.name||"Loading sample..."}</h2>
         <button className="subtle" disabled={busy} onClick={addSpecimen}>+ New specimen</button></div>
       <p className="muted">Sample → physical specimen → measurement → immutable raw file → analysis.</p>
-      <div className="profile-techniques">{["DMA","DSC","Rheology","Tensile","TGA"].map(t=>
+      <div className="profile-techniques">{["DMA","DSC","Rheology","Tensile","TGA","FTIR"].map(t=>
         <div key={t}><strong>{t}</strong><small>{profile?.techniques[t]?.length||0} measurements</small></div>)}</div>
       <label className="field">Specimen<select aria-label="Specimen" value={specimenId} disabled={busy} onChange={e=>{setSpecimenId(e.target.value);setMeasurementId("");setConditions("{}");}}>
         <option value="">Choose specimen</option>{profile?.specimens.map(s=>

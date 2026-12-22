@@ -245,3 +245,22 @@ def test_api_rejects_unknown_or_nonfinite_settings(client):
     for cfg in (config(smooth=True), config({**B1, "anchors": ["1630"]}), config(method="ftir"), config(tolerance=1e-9),
                 config({**B1, "anchors": ["1630", "nan"]}), config(tolerance="inf"), {**config(), "bands": []}):
         assert http.post("/api/v2/numeric/ftir/analyze", json={"dataset": ds, "config": cfg}).status_code == 422
+
+
+@pytest.mark.parametrize("text,cells", [
+    # Two decimal commas outnumber one semicolon in every row.
+    ("cm-1;%T\n4000,5;98,1\n3999,5;98,2\n3998,5;101,3\n", ["4000,5", "98,1"]),
+    ("Wavenumber  Absorbance\n4000.5 0.1\n3999.5   0.2\n 3998.5 0.3\n", ["4000.5", "0.1"]),
+    ("a,b\n4000.5,0.1\n3999.5,0.2\n3998.5,0.3\n", ["4000.5", "0.1"]),
+    ("a,b\n4000.5, 0.1\n3999.5, 0.2\n3998.5, 0.3\n", ["4000.5", " 0.1"]),
+])
+def test_text_import_finds_the_column_delimiter(text, cells):
+    from vitrifit2.numeric_dataset import read_sheet
+    grid = read_sheet("spectrum.txt", text.encode())["cells"]
+    assert [len(r) for r in grid] == [2]*4 and grid[1] == cells
+
+
+def test_instrument_export_reads_two_columns():
+    from vitrifit2.numeric_dataset import read_sheet
+    grid = read_sheet("x.csv", (EX/"Instrument-export.csv").read_bytes())["cells"]
+    assert grid[10][:2] == ["1000,0000", "102,8016"]

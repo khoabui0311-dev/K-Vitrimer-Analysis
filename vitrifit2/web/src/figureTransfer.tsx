@@ -13,8 +13,9 @@ export type Trace = CurveStyle & {
   x:(number|null)[]; y:(number|null)[]; rows:number[]; label:string; axis:"y1"|"y2"; visible:boolean;
   xUnit:string; yUnit:string; xQuantity:string; yQuantity:string; inLegend:boolean;
   role:string; pin:Record<string,unknown>;
+  offset?:number; // Drawing only. The coordinates stay those of the saved result.
 };
-export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"; axes:{x:Axis; y1:Axis; y2?:Axis};
+export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"; axes:{x:Axis; y1:Axis; y2?:Axis};
   traces:Trace[]; kinetics?:Omit<Regression,"csv">};
 export type Transfer = {plot:Snapshot; name:string};
 export const SendPlot = createContext<((t:Transfer)=>void)|null>(null);
