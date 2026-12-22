@@ -3,11 +3,15 @@
     OUT=shots python validation/fs03_figure_records_browser.py            # all parts
     OUT=shots python validation/fs03_figure_records_browser.py labels     # one part
 """
+import hashlib
+import json
 import subprocess
 import sys
 import tempfile
 from math import exp
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -136,7 +140,108 @@ def labels(u, fixture):
     print("Same name and temperature: each dataset identified on screen, in SVG and after reopening", flush=True)
 
 
-PARTS = {"labels": (labels, 5173)}
+def record(u, button="Data JSON"):
+    with u.p.expect_download() as d:
+        u.b(button).click()
+    return d.value.suggested_filename, json.loads(Path(d.value.path()).read_text())
+
+
+def post(u, path, body):
+    try:
+        with urlopen(Request(u.base + "/api/figure-compositions" + path, json.dumps(body).encode(),
+                             {"Content-Type": "application/json"})) as r:
+            return r.status, r.headers, r.read()
+    except HTTPError as e:
+        return e.code, e.headers, e.read()
+
+
+def records(u, fixture):
+    project, sample, series = fixture
+    path, columns = write("no_units", ("Temperature,Signal",), [(t, t * t / 100) for t in range(20, 121, 10)])
+    u.p.goto(u.base)
+    u.b("Workbook").click()
+    u.sheet(path, ["Temperature", "Signal"])
+    u.send()
+    u.ready()
+    for i, limits in ((0, ("50", "100")), (1, ("30", "90"))):
+        axis = u.p.locator(".fs-axis").nth(i)
+        axis.locator("summary").click()
+        axis.locator("label.field").filter(has_text=" range").locator("select").select_option("manual")
+        for j, limit in enumerate(limits):
+            axis.locator(".axis-limits input").nth(j).fill(limit)
+    u.p.get_by_text("7 of 11 point(s) outside the axis limits").wait_for()
+    u.ready()
+
+    def complete(r):
+        text = " ".join(r["warnings"])
+        assert "7 of 11 point(s) outside" in text and "Unit not set: Signal (X), Signal (Y)" in text
+        assert "not saved in the Research Library: no_units" in text
+        found, = r.get("current_provenance", r["provenance"])["panels"][0]["sources"]
+        trace, = r["design"]["panels"][0]["snapshot"]["traces"]
+        assert found["verification"] == "not_saved" and trace["pin"].items() <= found.items()
+        assert found["workbook_id"] and [trace["x"], trace["y"]] == columns
+        return found
+
+    # Direct export. No save, but a record that belongs to exactly this file.
+    first = complete(record(u)[1])
+    assert u.p.get_by_text("not printed on the artwork").count() == 1
+    for fmt in ("svg", "pdf", "png", "tiff"):
+        file = u.export("direct", fmt)
+        name, r = record(u, "Download its provenance record")
+        assert r["state"] == "draft" and "id" not in r and complete(r) == first
+        assert r["artwork"]["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest()
+        assert r["artwork"]["file"].rsplit(".", 1)[0] == name.rsplit(".", 1)[0]
+    assert u.saved() == []
+    u.shot("after-3-record")
+    print("Direct exports: warnings, source identity and file digest recorded without a save", flush=True)
+
+    saved = u.save()
+    r = record(u)[1]
+    complete(r)
+    assert (r["state"], r["id"], r["provenance"]) == ("saved", saved["id"], saved["provenance"])
+    u.f("Curve color").fill("#111111")
+    u.ready()
+    r = record(u)[1]
+    complete(r)
+    assert r["state"] == "draft" and "id" not in r
+    assert u.p.get_by_text("Download its provenance record").count() == 0
+    # The record is still available while the limits are wrong.
+    u.p.locator(".fs-axis").first.locator(".axis-limits input").first.fill("500")
+    u.p.locator(".fs-preview [role=alert]").wait_for()
+    r = record(u)[1]
+    assert r["provenance"] is None and r["warnings"][0].startswith("Sources were not checked")
+    print("Saved, edited and unrenderable drafts: each record states the current draft", flush=True)
+
+    # A saved fit is compared with the library. An altered copy is never called verified.
+    u.back()
+    u.b("Library").click()
+    u.f("Library project").select_option(project)
+    u.f("Library sample").select_option(sample)
+    u.b("Library").click()
+    u.b("Stress relaxation").click()
+    u.f("Saved kinetics").select_option(series["id"])
+    u.p.get_by_text("Reopened the saved regression", exact=False).wait_for()
+    u.p.locator(".sr-title nav button").nth(1).click()
+    u.send("Start new figure")
+    u.ask().get_by_role("button", name="Discard changes").click()
+    u.b("(a) relaxation").wait_for()
+    u.ready()
+    r = record(u)[1]
+    sources = r["provenance"]["panels"][0]["sources"]
+    assert {s["verification"] for s in sources} == {"matches_library"} and r["warnings"] == [] == u.notices()
+    assert all(s["run_id"] and s["revision_id"] and s["dataset_sha256"] for s in sources)
+    design = r["design"]
+    design["panels"][0]["snapshot"]["traces"][0]["y"][50] *= 1.05
+    status, headers, _ = post(u, "/preview", design)
+    assert status == 200 and "Does not match its saved source" in headers["X-VitriFit-Notices"]
+    reply = json.loads(post(u, "/provenance", design)[2])
+    states = [s["verification"] for s in reply["provenance"]["panels"][0]["sources"]]
+    assert states[0] == "differs" and set(states[1:]) == {"matches_library"}
+    assert post(u, "", {**design, "name": "altered"})[0] >= 400
+    print("Saved fits verified; an altered coordinate is marked in the preview and the record", flush=True)
+
+
+PARTS = {"labels": (labels, 5173), "records": (records, 8000)}
 for part, (work, port) in PARTS.items():
     setattr(fs02, part, work)
     fs02.PORTS[part] = port

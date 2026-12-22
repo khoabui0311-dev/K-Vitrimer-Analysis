@@ -90,11 +90,11 @@ def _same(actual, expected):
         for a, b in zip(actual, expected))
 
 
-def verify_sources(store, design):
+def verify_sources(store, design, caches=None):
     """Check library claims at the save boundary. Reopening uses the stored vectors alone."""
     from .numeric_relaxation import get_fit
 
-    fits, datasets, thermal, rheology = {}, {}, {}, {}
+    fits, datasets, thermal, rheology = caches or ({}, {}, {}, {})
 
     def checked_fit(key, pin):
         if key not in fits:
@@ -229,6 +229,37 @@ def _unsaved(snap, trace):
     if snap["kind"] in THERMAL:
         return not pin.get("analysis_id")
     return not (pin.get("run_id") or pin.get("dataset_id"))
+
+
+def record_sources(store, design, manifest):
+    """State for each curve whether it equals its saved record. Coordinates and artwork are not changed.
+
+    verification: matches_library, not_saved, differs or not_found. Only a completed comparison gives a match.
+    """
+    caches = ({}, {}, {}, {})
+    for panel, entry in zip(design["panels"], manifest["panels"]):
+        if panel["kind"] != "snapshot":
+            continue
+        snap, differs, missing = panel["snapshot"], [], []
+        for trace, source in zip(snap["traces"], entry["sources"], strict=True):
+            source["coordinates_sha256"] = hashlib.sha256(nd.canonical(
+                {k: trace[k] for k in ("x", "y", "rows", "xUnit", "yUnit")}).encode()).hexdigest()
+            name = str(trace["pin"].get("title") or trace["label"])
+            try:
+                verify_sources(store, {"panels": [{"kind": "snapshot", "snapshot": {**snap, "traces": [trace]}}]}, caches)
+                source["verification"] = "not_saved" if _unsaved(snap, trace) else "matches_library"
+            except KeyError:
+                source["verification"] = "not_found"
+                missing.append(name)
+            except (ValueError, TypeError, AttributeError, IndexError, OSError) as exc:
+                source.update(verification="differs", verification_detail=str(exc)[:200])
+                differs.append(name)
+        if differs:
+            entry["disclosures"].append("Does not match its saved source: " + _names(differs) + ". Send the plot again.")
+        if missing:
+            entry["disclosures"].append("Saved source not found in this library: " + _names(missing)
+                                        + ". Coordinates cannot be verified.")
+    return manifest
 
 
 def prepare_snapshot(snap, index, remaining):
