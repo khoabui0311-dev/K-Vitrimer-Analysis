@@ -43,7 +43,7 @@ Sources:
     components/materials-analysis/thermal/thermal_linear_peak.py @ git blob 37123886fc16c3e928b8b4a889503b25fc420a2b
     components/materials-analysis/ftir/ftir_band.py @ git blob 6e135543536e68b5ce976ad54055ea1b9cb4b136
     components/materials-analysis/ftir/ftir_ratio.py @ git blob 9c7eae58384cd2b9bf31e6fd861b0b3c24312201
-    components/materials-analysis/ftir/ftir_tools.py @ git blob 9f3a1cc381d046e3b86a5c07821f12825fc17be1
+    components/materials-analysis/ftir/ftir_tools.py @ git blob b49cebd38324c235fa60347947c91fec83a7de8c
 
 ---- Upstream license (components/materials-analysis/ftir/LICENSE) ----
 Academic and Research License
@@ -754,9 +754,10 @@ def ftir_compare(before: dict, after: dict) -> dict:
             ends = [sorted(value(c) for c in r["limits_cm_inv"][key]) for r in (u, v)]
             if any(abs(p - q) > step for p, q in zip(*ends)):
                 raise FtirBandError(f"band {i} uses different {key} limits in the two spectra")
-        position = change(value(u["peak_wavenumber_cm_inv"]), value(v["peak_wavenumber_cm_inv"]), "position", False)
+        at = [value(r["peak_wavenumber_cm_inv"]) for r in (u, v)]
+        position = change(*at, "position", False)
         bands.append({"position_cm_inv": {**position, "sampling_step": float(step),
-                                          "within_sampling": abs(position["change"]) <= step},
+                                          "within_sampling": abs(at[1] - at[0]) <= step},
                       "height": change(value(u["peak_height"]), value(v["peak_height"]), "height"),
                       "area": change(value(u["signed_area"]), value(v["signed_area"]), "area")})
     ratios = [{"target": u["target"], "reference": u["reference"], "quantity": u["quantity"],

@@ -72,3 +72,15 @@ test("result rows show the change against the first spectrum", () => {
   const csv = resultCsv([report("=A", 2), report("B", 1)], [change]);
   assert.match(csv, /"'=A","B1 position"/); assert.match(csv, /"B","B1 area","50","AU·cm⁻¹","-50","-50"/);
 });
+
+test("a peak shift is marked only when the server places it within one sampling step", () => {
+  const note = (shift, within_sampling) => {
+    const c = structuredClone(change);
+    c.bands[0].position_cm_inv = {change: shift, sampling_step: .1, within_sampling};
+    return resultRows([report("A", 2), report("B", 1)], [c])[0].cells[1].note;
+  };
+  assert.equal(note(.1, true), "within one sampling step");
+  assert.equal(note(-.1, true), "within one sampling step");
+  assert.equal(note(.2, false), undefined);
+  assert.equal(note(0, true), undefined);
+});

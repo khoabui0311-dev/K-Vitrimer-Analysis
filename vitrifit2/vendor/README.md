@@ -2,7 +2,7 @@
 
 Unmodified single-file copies from the KPA Library toolbox at commit `92b4a69283449edbbfc369d28bdcd2123c34b994`. [pins.json](pins.json) holds the
 Git blob of each file and `tests/test_thermal_library.py` checks them.
-FTIR-CORE-01 comes from commit `7986da5d8c12e4a225e43c283f97411b34e3b572`.
+FTIR-CORE-01 comes from commit `510f9a8e3cba13c3fbb261a31f921786dcfa474a`.
 
 | File | Library ID | Used by |
 |---|---|---|

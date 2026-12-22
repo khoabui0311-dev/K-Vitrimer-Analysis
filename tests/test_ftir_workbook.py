@@ -185,6 +185,25 @@ def test_before_after():
         ftir.compare({}, [{}])
 
 
+@pytest.mark.parametrize("wave_unit,scale", [("cm⁻¹", 1), ("m⁻¹", 100)])
+@pytest.mark.parametrize("descending", [False, True])
+@pytest.mark.parametrize("step", [.1, .2, .25])
+def test_a_shift_of_one_sampling_step_is_within_sampling(step, descending, wave_unit, scale):
+    def result(signal):
+        points = [[round((1000 + i * step) * scale, 6), v] for i, v in enumerate(signal)]
+        ends = ["1000", str(round(1000 + 4 * step, 6))]
+        return ftir.analyze(make(points[::-1] if descending else points, wave_unit=wave_unit),
+                            config({"anchors": ends, "band": ends}, tolerance="0"))["construction"]
+    first, one, two = ([0, 2, 1, 0, 0], [0, 1, 2, 0, 0], [0, 1, 0, 2, 0])
+    client = TestClient(api.app)
+    for before, after in ((first, one), (one, first)):
+        r = client.post("/api/v2/numeric/ftir/compare", json={"before": result(before), "after": [result(after)]}).json()
+        shift = r["changes"][0]["bands"][0]["position_cm_inv"]
+        assert shift["within_sampling"] is True and abs(shift["change"]) == shift["sampling_step"] == step
+    over, = ftir.compare(result(first), [result(two)])["changes"]
+    assert over["bands"][0]["position_cm_inv"]["within_sampling"] is False
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("VITRIFIT2_DATA_DIR", str(tmp_path/"library"))
