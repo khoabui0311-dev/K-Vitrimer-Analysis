@@ -5,6 +5,7 @@ to the internet or a laboratory LAN.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -1098,6 +1099,26 @@ def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(ge
     if notices:
         headers["X-VitriFit-Notices"] = json.dumps(notices, ensure_ascii=True)
     return Response(content, media_type=mime, headers=headers)
+
+
+@app.post("/api/figure-compositions/studio-preview")
+def preview_transferred(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+    """Preview of transferred plots with everything the editor shows beside it. Nothing is stored."""
+    from .snapshot_panel import record_sources
+
+    if any(p.kind != "snapshot" for p in req.panels):
+        raise ValueError("Send a plot to Figure Studio first")
+    advisory, studio = {}, {}
+    try:
+        content, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True,
+                                                          preview_checks=advisory, studio=studio)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    record_sources(store, design, manifest)
+    notices = _panel_notes(manifest, "disclosures")
+    return JSONResponse({"png_base64": base64.b64encode(content).decode("ascii"), "advisory": advisory or None,
+                         "notices": notices, "caption": _panel_notes(manifest, "caption_notes"), **studio},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/figure-compositions/export")

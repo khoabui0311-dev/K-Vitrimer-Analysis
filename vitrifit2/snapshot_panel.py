@@ -9,6 +9,7 @@ import numpy as np
 from matplotlib import ticker
 
 from . import numeric_dataset as nd
+from . import mechanical_panel
 
 # Snapshots of saved workbook analyses: series with construction lines and markers.
 THERMAL = ("DMA", "DSC", "TGA", "FTIR")
@@ -20,6 +21,7 @@ DISPLAY_GROUPS = [nd._UNITS[q][1] for q in ("time", "relaxation modulus", "dimen
     {"W": 1, "mW": .001}, {"W/g": 1, "mW/mg": 1}, {"cm-1": 1, "cm⁻¹": 1},
     {"1": 1, "dimensionless": 1},
     {"mg": 1, "g": 1000, "µg": .001}, {"mg/s": 1, "mg/min": 1/60}, {"%/s": 1, "%/min": 1/60},
+    {"J/m³": 1, "kJ/m³": 1e3, "MJ/m³": 1e6},
 ]
 
 
@@ -123,6 +125,9 @@ def verify_sources(store, design, caches=None):
                     checked_fit(key, source)
         for trace in snap["traces"]:
             pin = trace["pin"]
+            if snap["kind"] in mechanical_panel.KINDS:
+                mechanical_panel.check_trace(snap, trace)
+                continue
             if snap["kind"] in THERMAL:
                 from .thermal_revisions import verify_curve
                 verify_curve(store, trace, snap["kind"], thermal)
@@ -222,6 +227,8 @@ def _names(items, limit=4):
 def _unsaved(snap, trace):
     """True when a curve has no saved record that verify_sources could compare with."""
     pin = trace["pin"]
+    if snap["kind"] in mechanical_panel.KINDS:
+        return True
     if snap.get("kinetics"):
         return not snap["kinetics"].get("id")
     if trace["role"] == "rheology":
@@ -263,7 +270,7 @@ def record_sources(store, design, manifest):
 
 
 def prepare_snapshot(snap, index, remaining):
-    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", *THERMAL):
+    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", *THERMAL, *mechanical_panel.KINDS):
         raise ValueError("Missing plot snapshot")
     axes, traces = snap.get("axes"), snap.get("traces")
     if not isinstance(axes, dict) or set(axes) not in ({"x","y1"}, {"x","y1","y2"}):
@@ -279,6 +286,10 @@ def prepare_snapshot(snap, index, remaining):
         roles = tuple(expected)
     elif kinetic is not None:
         raise ValueError("Unexpected kinetic report")
+    elif snap["kind"] in mechanical_panel.KINDS:
+        roles = mechanical_panel.ROLES[snap["kind"]]
+        if snap["kind"] == "Statistics":
+            mechanical_panel.check_statistics(snap)
     elif thermal:
         roles = ("signal","baseline","marker","reference")
     else:
@@ -313,12 +324,15 @@ def prepare_snapshot(snap, index, remaining):
         count += len(trace["x"])
         if count > remaining:
             raise ValueError("Composition exceeds 100,000 coordinates. Use fewer sources or panels.")
-        constructed = kinetic or (thermal and trace["role"] != "signal")
+        constructed = kinetic or (thermal and trace["role"] != "signal") or trace["role"] in ("group", "specimen") \
+            or snap["kind"] == "Mechanical" and trace["role"] == "fit"
         if (not trace["x"] or len(trace["x"]) != len(trace["y"])
                 or len(trace["rows"]) != len(trace["x"]) and (not constructed or trace["rows"])):
             raise ValueError("Coordinate and source row counts disagree")
         if any(type(r) is not int or r < 1 for r in trace["rows"]):
             raise ValueError("Expected positive workbook row numbers")
+        if snap["kind"] in mechanical_panel.KINDS:
+            mechanical_panel.check_trace(snap, trace)
         # A drawing offset separates stacked spectra. The stored coordinates stay those of the saved result.
         offset = _number(trace.get("offset", 0))
         if offset and snap["kind"] != "FTIR":
@@ -363,7 +377,9 @@ def prepare_snapshot(snap, index, remaining):
     if unitless:
         disclosures.append("Unit not set: " + _names(unitless) + ". Set it in the source workbook.")
     if unsaved:
-        disclosures.append("Source not saved in the Research Library: " + _names(unsaved)
+        disclosures.append(mechanical_panel.NOT_SAVED + _names(unsaved) + ". Save that project file (.vdma)."
+                           if snap["kind"] in mechanical_panel.KINDS else
+                           "Source not saved in the Research Library: " + _names(unsaved)
                            + ". Coordinates cannot be verified.")
     run_ids = {pin["run_id"] for pin in sources if pin.get("run_id")}
     if kinetic:
@@ -372,6 +388,10 @@ def prepare_snapshot(snap, index, remaining):
                   "run_ids":sorted(run_ids), "session_ids":[], "limitations":notes, "disclosures":disclosures,
                   "comparison_id":kinetic.get("id") if kinetic else None,
                   "snapshot_sha256":hashlib.sha256(nd.canonical(snap).encode()).hexdigest()}
+    if snap["kind"] in mechanical_panel.KINDS:
+        for trace, source in zip(traces, sources):
+            source.update({k: trace[k] for k in ("stats",) if k in trace})
+        provenance["caption_notes"] = mechanical_panel.caption_notes(snap, _factor) if snap["kind"] == "Statistics" else []
     if thermal:
         from .material_publication import WORKSPACE_SOURCE_PREFIX
         provenance["measurement_analysis_ids"] = sorted({
@@ -390,6 +410,7 @@ def apply_axis(ax, which, settings):
     get_limits = getattr(ax, "get_"+which+"lim")
     if settings["rangeMode"] == "manual":
         getattr(ax, "set_"+which+"lim")(_number(settings["min"]), _number(settings["max"]))
+    mechanical_panel.from_zero(ax, which, settings)
     if settings.get("reverse"):
         getattr(ax, "invert_"+which+"axis")()
     if settings.get("tickSpacing"):

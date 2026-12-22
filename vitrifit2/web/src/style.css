@@ -603,6 +603,8 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-preview.transparent {background:repeating-conic-gradient(#eee 0 25%,white 0 50%) 0 0/16px 16px}
 .fs-preview img {display:block;width:100%;height:auto;max-height:490px;object-fit:contain}
 .fs-gap {color:#924e17;font-size:12px}
+.fs-caption {margin:8px 0;padding:8px 12px;background:#f6f9fa;border:1px solid #dbe5e9;border-radius:8px;font-size:12px}
+.fs-caption p {margin:5px 0;user-select:text}
 .fs-unsaved {max-width:440px;border:1px solid #c9d8dc;border-radius:10px;padding:20px;color:#28454d;box-shadow:0 12px 40px #0b2a3340}
 .fs-unsaved::backdrop {background:#0b2a3366}
 .fs-tabs button {font-size:13px;padding:6px 9px}

@@ -21,7 +21,8 @@ from vitrifit_dma.vendor.kpa_journal_preflight import preflight
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
-from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS
+from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS, _factor
+from .mechanical_panel import draw_statistics
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
 from .kinetic_provenance import publication_report
@@ -208,7 +209,8 @@ def _series(ax, x, y, label, idx, style, *, line=False, trace=None):
                 markerfacecolor="none" if measured or trace["role"] == "means" else trace["color"],
                 alpha=.68 if measured else 1.,
                 marker=MARKERS[trace["marker"]], markersize=float(trace["size"]),
-                linewidth=float(trace["width"]), label=label, markeredgewidth=.5)
+                linewidth=float(trace["width"]), label=label,
+                markeredgewidth=float(trace["width"]) if trace["marker"] == "cross" and "sent_sha256" in trace["pin"] else .5)
         return
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     if x.ndim != 1 or x.shape != y.shape or not len(x) or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
@@ -334,6 +336,10 @@ def _draw(ax,panel,sources,style):
     if kind == "snapshot":
         axes = panel["snapshot"]["axes"]
         right = None
+        if panel["snapshot"]["kind"] == "Statistics":
+            draw_statistics(ax, panel["snapshot"], sources, _factor, style["pub_rel_num_sz"], style["panel_mm"])
+            apply_axis(ax, "y", axes["y1"])
+            return None
         if any(t["axis"] == "y2" for t, _, _ in sources):
             right = ax.twinx()
             props = _style_axes(right, style, "relaxation")
@@ -457,7 +463,7 @@ def _draw(ax,panel,sources,style):
     return None
 
 
-def render_composition(store, design, fmt="png", dpi=300, *, preview=False, preview_checks=None):
+def render_composition(store, design, fmt="png", dpi=300, *, preview=False, preview_checks=None, studio=None):
     """Return serialized artwork plus manifest; no saved data are mutated."""
     design=normalize_design(design)
     if fmt not in MIME_TYPES or type(dpi) is not int or dpi not in (300,600,1200):
@@ -495,6 +501,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                 "pub_kinlegfont":style["pub_rellegfont"],"pl_1":"","pl_2":""}
             # Clear inherited v1 custom axis limits for new independent panels.
             ps["pub_kin_cust_lims"]=False
+            ps["panel_mm"]=width*10/columns
             labels=_style_axes(ax,ps,"kinetics" if panel["kind"]=="kinetics" else "relaxation")
             before = len(fig.axes)
             eligibility=_draw(ax,panel,src,ps)

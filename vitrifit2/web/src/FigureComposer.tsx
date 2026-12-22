@@ -1,10 +1,10 @@
 import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
-import {canOverlay,type Snapshot,type Transfer} from "./figureTransfer";
+import {canOverlay,transferPlots,type Snapshot,type Transfer} from "./figureTransfer";
 import {autoSize,chosenSize,grownSize,overlayTraces,sharedNames,transferTraces} from "./figureDraft";
 import {UnsavedFigure} from "./UnsavedFigure";
 import {exportFileName,sendToDownloads,sha256,type ExportFormat} from "./figureExport";
 import {useEffect,useState} from "react";
-import {api,apiBlob,compositionPreview,errorMessage} from "./api";
+import {api,apiBlob,compositionPreview,studioPreview,errorMessage} from "./api";
 
 type Artwork={file:string;format:string;dpi?:number;sha256?:string};
 type Advisory = {column:string; checks:{rule:string;status:string;detail:string}[]};
@@ -160,7 +160,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const [templateId,setTemplateId]=useState("");
   const [templateName,setTemplateName]=useState("");
   const [saved,setSaved]=useState<Saved|null>(null);
-  const [preview,setPreview]=useState<{key:string;url:string;advisory:Advisory|null;notices:string[]}|null>(null);
+  const [preview,setPreview]=useState<{key:string;url:string;advisory:Advisory|null;notices:string[];caption:string[]}|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [fmt,setFmt]=useState("tiff");
@@ -219,7 +219,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   }
   async function render(){await action(async()=>{
     setPreview(null);const {blob,...checks}=await compositionPreview(design);
-    setPreview({key:fingerprint,url:URL.createObjectURL(blob),...checks});
+    setPreview({key:fingerprint,url:URL.createObjectURL(blob),caption:[],...checks});
   });}
   async function save(){return action(async()=>{
     const result=await api<Saved>("/figure-compositions","POST",{...design,name});
@@ -287,14 +287,15 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const current=design.panels[index];
   const setStyle=(values:Record<string,unknown>)=>setDesign(d=>({...d,style:{...d.style,...values}}));
   const accept=(t:Transfer,append=false)=>{
-    const panel={...fresh("snapshot"),snapshot:{...t.plot,traces:transferTraces(t.plot)}};
-    setError("");setPending(null);setFeedback("");setSaved(null);setPreview(null);
+    const added=transferPlots(t).map(plot=>({...fresh("snapshot"),legend:plot.kind!=="Statistics",
+      snapshot:{...plot,traces:transferTraces(plot)}}));
+    setError("");setPending(null);setFeedback((t.notes??[]).join(" "));setSaved(null);setPreview(null);
     if(append){
-      const size=design.panels.length+1, columns=Math.min(2,size);
-      setDesign({...design,columns,panels:[...design.panels,panel],style:{...design.style,...grownSize(design.style,size)}});
-      setActivePanel(size-1);
+      const size=design.panels.length+added.length, columns=Math.min(2,size);
+      setDesign({...design,columns,panels:[...design.panels,...added],style:{...design.style,...grownSize(design.style,size)}});
+      setActivePanel(design.panels.length);
     }else{
-      const next={columns:1,panels:[panel],style:{...initial.style,...autoSize(1),pub_dpi:300,pub_transparent:false}};
+      const next={columns:Math.min(2,added.length),panels:added,style:{...initial.style,...autoSize(added.length),pub_dpi:300,pub_transparent:false}};
       const title=t.name.slice(0,200);
       setDesign(next);setClean(state(next,title));setName(title);setFmt("svg");setActivePanel(0);
     }
@@ -310,8 +311,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     setPreviewError("");
     const timer=setTimeout(async()=>{
       try{
-        const {blob,...checks}=await compositionPreview(design,controller.signal);
-        if(!controller.signal.aborted) setPreview({key:fingerprint,url:URL.createObjectURL(blob),...checks});
+        const next=await studioPreview(design,controller.signal);
+        if(controller.signal.aborted)URL.revokeObjectURL(next.url);else setPreview({key:fingerprint,...next});
       }catch(e){if(!controller.signal.aborted)setPreviewError(errorMessage(e));}
     },320);
     return ()=>{clearTimeout(timer);controller.abort();};
@@ -345,6 +346,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     const [width,height]=dimensions(design.style);
     const resolution=Number(design.style.pub_dpi);
     const transparent=Boolean(design.style.pub_transparent);
+    const incomingPanels=pending?transferPlots(pending).length:0;
     const valid=preview?.key===fingerprint && !previewError;
     const blocked=rasterTooLarge(design.style,fmt,resolution)||(transparent&&fmt==="tiff");
     const printDims=(side:"w"|"h",value:number)=>{setStyle({...chosenSize,pub_preset:"Custom",pub_w:width/10,pub_h:height/10,["pub_"+side]:value/10});};
@@ -370,11 +372,11 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       {unsaved}
       <fieldset className="composer-fields" disabled={busy}>
         {pending && <div className="fs-row fs-offer"><strong>{pending.name}</strong>
-          {canOverlay(plot,pending.plot) && <button className="subtle" onClick={()=>{
+          {!pending.more?.length && canOverlay(plot,pending.plot) && <button className="subtle" onClick={()=>{
             update(index,{snapshot:{...plot,traces:overlayTraces(plot,pending.plot)}});
             setPending(null);setFeedback("Added curves using the current panel axes and display units.");
           }}>Overlay on {letter(index)}</button>}
-          <button className="primary" disabled={design.panels.length>=6} onClick={()=>accept(pending,true)}>Add as panel {letter(design.panels.length)}</button>
+          <button className="primary" disabled={design.panels.length+incomingPanels>6} onClick={()=>accept(pending,true)}>{incomingPanels>1?"Add as panels "+letter(design.panels.length)+" to "+letter(design.panels.length+incomingPanels-1):"Add as panel "+letter(design.panels.length)}</button>
           <button className="subtle" onClick={()=>guard(()=>accept(pending))}>Start new figure</button>
           <button className="link-button" onClick={()=>setPending(null)}>Cancel</button></div>}
         <div className="fs-row fs-head">
@@ -409,6 +411,10 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
             </div>
             {valid && preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
             {valid && <PreviewChecks report={preview.advisory}/>}
+            {valid && preview.caption.length>0 && <details className="fs-caption" open><summary>For the caption (not printed on the artwork)</summary>
+              {preview.caption.map(n=><p key={n}>{n}</p>)}
+              <button className="link-button" onClick={()=>void navigator.clipboard.writeText(preview.caption.join("\n")).then(()=>setFeedback("Caption text copied."),()=>setFeedback("Copying was refused. Select the text instead."))}>Copy caption text</button>
+            </details>}
             {design.panels.map((p,i)=>{
               const {missing,log}=gaps(p.snapshot!);
               return (missing+log)>0?<p className="fs-gap" key={i}>{letter(i)} {log} nonpositive point(s) hidden on log axes · {missing} missing point(s). Original rows remain in JSON.</p>:null;

@@ -56,6 +56,10 @@ export function PlotProperties({plot,change,legend,position,setLegend}:{
         {["none","circle","square","diamond","triangle","cross"].map(v=><option key={v}>{v}</option>)}</select></label>
       <label className="field">Size (pt)<input aria-label="Marker size" type="number" step=".5" min="1" max="20" value={current.size} onChange={e=>edit({size:Number(e.target.value)})}/></label>
     </div>
+    {plot.statistics && <div className="fs-row"><label className="field">Show groups as<select aria-label="Group display" value={plot.statistics.display}
+      onChange={e=>change({...plot,statistics:{...plot.statistics!,display:e.target.value as "bar"|"points"}})}>
+      <option value="bar">Bars, mean ± SD</option><option value="points">Points, mean ± SD</option></select></label>
+      <label className="fs-check"><input type="checkbox" checked={plot.statistics.points} onChange={e=>change({...plot,statistics:{...plot.statistics!,points:e.target.checked}})}/> Show specimens</label></div>}
     {plot.kind==="FTIR" && <div className="fs-row"><label className="field">Vertical offset ({current.yUnit})<input aria-label="Curve offset" type="number" step="any"
       value={current.offset??0} onChange={e=>change({...plot,traces:plot.traces.map(t=>t.pin.analysis_id===current.pin.analysis_id&&t.pin.digest===current.pin.digest?{...t,offset:Number(e.target.value)}:t)})}/></label></div>}
     <div className="fs-row">
@@ -81,6 +85,9 @@ export function PlotProperties({plot,change,legend,position,setLegend}:{
     })}
     <details className="fs-source"><summary>Curve source and units</summary>
       <p>{current.xQuantity||"X"} ({current.xUnit}) → {current.yQuantity||"Y"} ({current.yUnit}) · {current.x.length} points</p>
+      {current.stats && <p>n = {current.stats.n} · mean = {current.stats.mean} · SD = {current.stats.sd??"not defined"} ({current.yUnit}, n − 1)</p>}
+      {(["members","skipped"] as const).map(k=>Array.isArray(current.pin[k])&&(current.pin[k] as {title?:string;dataset_sha256?:string}[]).map((m,i)=>
+        <p key={k+i}>{k==="members"?"Specimen":"Without a valid value"} · {m.title} · {m.dataset_sha256}</p>))}
       {Object.entries(current.pin).filter(([,v])=>typeof v==="string"||typeof v==="number").map(([k,v])=>
         <p key={k}>{k.replaceAll("_"," ")} · {String(v)}</p>)}
       {plot.kinetics && <>
