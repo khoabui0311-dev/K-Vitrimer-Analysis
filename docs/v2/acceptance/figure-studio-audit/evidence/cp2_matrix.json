@@ -1,0 +1,114 @@
+[
+ {
+  "check": "Linear axes with s→min and MPa→GPa",
+  "expected": "error < 1e-4 of span",
+  "actual": "1.8e-09",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Render leaves stored coordinates unchanged",
+  "expected": "same canonical JSON",
+  "actual": "same",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Log–log power law, MPa→kPa",
+  "expected": "error < 1e-4 of span",
+  "actual": "2.5e-09",
+  "verdict": "PASS",
+  "note": "13 of 13 vertices kept"
+ },
+ {
+  "check": "Reversed X with manual limits, W→mW",
+  "expected": "error < 1e-4 of span",
+  "actual": "1.8e-09",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Right-axis tan δ over log E′",
+  "expected": "error < 1e-4 of span",
+  "actual": "2.3e-09",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Zero, negative and missing values are gaps, never joined",
+  "expected": "one joined pair (10→30 s) and 3 gaps noted",
+  "actual": "segments [2]; ['c · 3 gap(s) on the displayed axes. Source data retained.']",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Dense curve (20,001 points): export thinning stays below line width",
+  "expected": "< 0.25 pt on paper",
+  "actual": "0.164 pt; 2171 vertices",
+  "verdict": "PASS",
+  "note": "Matplotlib path.simplify is on; not disclosed in UI"
+ },
+ {
+  "check": "Computed panel: G/Gref uses first retained point",
+  "expected": "exp(-(t-t0)/50)",
+  "actual": "match",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Scale/modulus display edits leave the saved fit unchanged",
+  "expected": "same record",
+  "actual": "same",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Pinned workbook plot saves",
+  "expected": "accepted",
+  "actual": "accepted",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "2 % change to one pinned coordinate is refused on save",
+  "expected": "refused",
+  "actual": "refused: Plotted column differs from the saved dataset",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "…and refused on draft export",
+  "expected": "refused",
+  "actual": "exported",
+  "verdict": "FAIL",
+  "note": "export route renders with store=None; needs edited request, not reachable from UI controls"
+ },
+ {
+  "check": "Unsaved-workbook source is marked as unverified in provenance",
+  "expected": "a limitation/flag",
+  "actual": "accepted; limitations=none",
+  "verdict": "FAIL",
+  "note": ""
+ },
+ {
+  "check": "Unit suffix is always the plotted unit",
+  "expected": "title ends with (MPa)",
+  "actual": "E′ (GPa) (MPa)",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Undeclared unit is disclosed on the figure or in its notes",
+  "expected": "warning",
+  "actual": "label 'Storage' without unit; limitations=[]",
+  "verdict": "FAIL",
+  "note": ""
+ },
+ {
+  "check": "Points outside manual limits are disclosed",
+  "expected": "note of 1 point outside",
+  "actual": "limitations=[]",
+  "verdict": "FAIL",
+  "note": ""
+ }
+]

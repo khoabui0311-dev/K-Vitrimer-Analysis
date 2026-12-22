@@ -1,0 +1,68 @@
+[
+ [
+  "size before adding a panel",
+  [
+   "ACS/RSC Double-Column (170 x 140 mm)",
+   14,
+   9
+  ]
+ ],
+ [
+  "size after adding a panel",
+  [
+   "Custom",
+   17,
+   9
+  ]
+ ],
+ [
+  "panels",
+  [
+   "DMA",
+   "relaxation",
+   "workbook",
+   "DSC"
+  ]
+ ],
+ [
+  "170×140 mm with defaults",
+  "rendered"
+ ],
+ [
+  "line widths per panel (first curve)",
+  [
+   1.55,
+   1.2,
+   1.6,
+   1.55
+  ]
+ ],
+ [
+  "shared legend control",
+  0
+ ],
+ [
+  "saved",
+  201
+ ],
+ [
+  "saved design equals draft",
+  true
+ ],
+ [
+  "reopened design identical",
+  true
+ ],
+ [
+  "reopened PNG identical bytes",
+  true
+ ],
+ [
+  "DMA & Tensile Studio: 'Send to Figure Studio' buttons",
+  0
+ ],
+ [
+  "page errors",
+  []
+ ]
+]

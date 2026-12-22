@@ -1,0 +1,11 @@
+INFO:     Started server process [1702]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:5173 (Press CTRL+C to quit)
+Quick workbook dual-axis, preset, SVG and JSON
+Ten relaxation curves. Saved and reopened. Exported frozen Arrhenius.
+Two-panel publication. SVG 170 × 90 mm. PNG & TIFF 2008 × 1063 at 300 dpi. No solver POST.
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1702]

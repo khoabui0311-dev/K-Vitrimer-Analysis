@@ -1,0 +1,76 @@
+[
+ [
+  "zoomed x range",
+  [
+   59.8,
+   109.9
+  ]
+ ],
+ [
+  "selection before zoom",
+  "Rows 16–131 · 35 → 150 °C · 116 observations"
+ ],
+ [
+  "selection after zoom",
+  "Rows 16–131 · 35 → 150 °C · 116 observations"
+ ],
+ [
+  "analysis requests caused by zoom",
+  0
+ ],
+ [
+  "peak after zoomed analysis (known 85 °C, 0.635)",
+  [
+   85.0,
+   0.635
+  ]
+ ],
+ [
+  "zoom carried into the figure",
+  "auto"
+ ],
+ [
+  "points transferred (35–150 °C = 116)",
+  116
+ ],
+ [
+  "B peak (known 95 °C, 0.635)",
+  [
+   95.0,
+   0.635
+  ]
+ ],
+ [
+  "overlay offered",
+  1
+ ],
+ [
+  "overlay: legend label / colour / source",
+  [
+   [
+    "tan δ",
+    "#126a77",
+    "DMA-A"
+   ],
+   [
+    "Tα · tan δ peak",
+    "#b2374b",
+    "DMA-A"
+   ],
+   [
+    "tan δ",
+    "#126a77",
+    "DMA-B"
+   ],
+   [
+    "Tα · tan δ peak",
+    "#b2374b",
+    "DMA-B"
+   ]
+  ]
+ ],
+ [
+  "page errors",
+  []
+ ]
+]

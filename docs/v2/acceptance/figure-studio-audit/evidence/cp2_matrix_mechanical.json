@@ -1,0 +1,51 @@
+[
+ {
+  "check": "F1: E′ log axis (exported SVG)",
+  "expected": "error < 0.2 % of span",
+  "actual": "5.6e-09",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "F1: tan δ right axis = E″/E′",
+  "expected": "error < 0.2 % of span",
+  "actual": "1.4e-08",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "Export leaves the trace unchanged",
+  "expected": "same",
+  "actual": "same",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "T4: bar height = mean",
+  "expected": "[13.0, 20.0]",
+  "actual": "[13.0, 20.0]",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "T4: error bar = sample SD (n−1)",
+  "expected": "3.605551",
+  "actual": "[3.605551, 0.0]",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "T4: single specimen shows no invented error bar",
+  "expected": "none, 0 or NaN",
+  "actual": "[0.0]",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "check": "T4: n or error definition appears on the figure or in the export notes",
+  "expected": "n / SD stated",
+  "actual": "neither on artwork",
+  "verdict": "FAIL",
+  "note": "caption must state mean ± SD and n; CSV has it"
+ }
+]
