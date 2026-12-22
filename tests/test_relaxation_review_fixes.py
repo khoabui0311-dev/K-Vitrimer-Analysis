@@ -135,20 +135,22 @@ def test_r3_unresolved_modes_leave_every_kinetic_path(tmp_path):
         build_tts(store, ids, ids[0])
 
 
-def test_r1_resolved_dual_modes_stay_usable_without_warnings(tmp_path):
+def test_r1_recovered_dual_modes_stay_visible_but_leave_kinetics(tmp_path):
     t, previews = np.linspace(0., 20000., 2001), []
     for i, (temp, scale) in enumerate([(110., 1.), (130., .6), (150., .3)]):
         g = .3*np.exp(-(t/(20*scale))**.6) + .7*np.exp(-(t/(1000*scale))**.8)
         _, result, _ = fit_selected(t, 2*g, temp, "Dual_KWW", component="slow")
         assert result["tau_s"] == pytest.approx(1000*scale, rel=1e-6)
         evidence = result["reliability"]
-        assert evidence["optimizer"]["attempted_starts"] == 13
+        assert evidence["optimizer"]["attempted_starts"] > 13
+        assert evidence["mode_resolution"]["status"] == "not_established"
         assert evidence["optimizer_method"].startswith("deterministic multi-start")
         previews.append(dict(workbook_id=str(i), title=str(i), model="Dual_KWW", component="slow",
                              plateau_mode="Zero", temperature_c=temp,
                              **{k: result[k] for k in ("tau_s", "r2", "flags", "flag_codes", "mode_resolution")}))
     report = numeric_kinetics.kinetics(VitriFitStore(tmp_path), kinetic_model="Arrhenius", previews=previews)["report"]
-    assert report["samples"][0]["n_observations"] == 3 and not report["eligibility"]["warnings"]
+    assert not report["samples"] and not report["eligibility"]["warnings"]
+    assert {e["reason"] for e in report["eligibility"]["excluded"]} == {"modes_unresolved"}
 
 
 def test_r4_evidence_states_reference_noise_treatment():

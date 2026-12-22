@@ -16,7 +16,7 @@ export const uncertaintyNote = (u?: Uncertainty | null) => u
   : "Historical standard errors omit noise in the reference point and are likely too small. Do not use them as uncertainties. Fit again for a corrected estimate.";
 export const REASONS: Record<string, string> = {
   modes_unresolved: "Unresolved two-mode fit; excluded",
-  legacy_mode_resolution_unverified: "Saved before mode checks; fit again to verify the two modes",
+  legacy_mode_resolution_unverified: "Saved without the current mode checks; two modes not verified",
 };
 export const LEGACY = "legacy_all_observations_v0";
 export type Method = {model: string; component: string; plateau_mode: string; fixed: string};

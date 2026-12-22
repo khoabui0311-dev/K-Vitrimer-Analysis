@@ -61,12 +61,40 @@ def test_forced_wrong_minimum_is_refused_on_every_path(tmp_path, monkeypatch, am
     assert report == dict(saved=0, preview=0, tts=False, material=[False]*3)
 
 
-@pytest.mark.parametrize("amplitude,usable", [(.049, False), (.051, True), (.42, True)])
-def test_true_minimum_is_found_and_only_the_stated_cutoff_decides(tmp_path, amplitude, usable):
+@pytest.mark.parametrize("amplitude", [.049, .051, .42])
+def test_true_minimum_is_found_and_stays_exploratory(tmp_path, amplitude):
     report, fast = eligibility(tmp_path, amplitude)
     np.testing.assert_allclose(fast, [11., 11*.68, 11*.39], rtol=1e-4)
-    n = 3 if usable else 0
-    assert report == dict(saved=n, preview=n, tts=usable, material=[usable]*3)
+    assert report == dict(saved=0, preview=0, tts=False, material=[False]*3)
+
+
+def test_fit_saved_by_the_frozen_candidate_is_warned_and_unchanged(tmp_path, monkeypatch):
+    """The frozen candidate saved the wrong minimum as "no_screening_flag"."""
+    monkeypatch.setattr(science, "CurveAnalyzer", HistoricalSearch)
+    store = VitriFitStore(tmp_path)
+    sample = store.create_sample(store.create_project("Project"), "Sample")
+    ids = []
+    for i, scale in enumerate((1., .68, .39)):
+        g = .049*np.exp(-(T/(11*scale))**.59) + .951*np.exp(-(T/(820*scale))**.87)
+        curve = store.import_experiment(sample, "a.csv", str(i).encode(), [dict(
+            source_curve_id="one", temperature_c=105.+20*i, time_s=T.tolist(), modulus_mpa=(2*g).tolist())])["curve_ids"][0]
+        run = store.get_analysis(science.fit_saved_curve(store, curve, "Dual_KWW", component="slow")["run_id"])
+        result = run["results"]
+        clean = {"status": "no_screening_flag", "reasons": []}
+        result.update(flags=[], flag_codes=[], mode_resolution=clean)
+        result["reliability"].update(mode_resolution=clean)
+        result["reliability"]["engine"]["policy"] = "retained-mask-conditional-multistart-reference-noise-v2"
+        ids.append(store.save_analysis(curve, "Dual_KWW", run["tau_definition"], run["config"], result))
+    before = [store.get_analysis(i) for i in ids]
+    report = compare_runs(store, ids, "kinetics")["eligibility"]
+    assert len(report["included"]) == 3
+    assert {w["reason"] for w in report["warnings"]} == {"legacy_mode_resolution_unverified"}
+    with pytest.raises(ValueError, match="legacy_mode_resolution_unverified"):
+        build_tts(store, ids, ids[0])
+    source, run, revision = load_relaxation_source(store, ids[0])
+    relaxation_rows(source, run, revision)
+    assert source["kinetic_eligibility"] == {"eligible": False, "reason": "legacy_mode_resolution_unverified"}
+    assert [store.get_analysis(i) for i in ids] == before
 
 
 def test_single_mode_fits_stay_usable(tmp_path):

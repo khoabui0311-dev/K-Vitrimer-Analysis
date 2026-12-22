@@ -1,6 +1,6 @@
 # Stress relaxation Library candidate
 
-The review corrections stacked on [Library draft #51](https://github.com/khoabui0311-dev/Library/pull/51), at `2ce9dc2187d226f3e2b45d0ed81c73499029b01c`, supply the five experimental REL tools. [pins.json](pins.json) records the exact generated Git blobs and the identical existing shared files from [the DMA vendor directory](../../vitrifit_dma/vendor/README.md). Each file comes from `toolbox/` with the same basename. Keep the header and Academic and Research License. Regenerate upstream and copy verbatim when updating. No qualification or release is implied.
+The relaxation corrections stacked on [Library draft #58](https://github.com/khoabui0311-dev/Library/pull/58), at `251a07aa932e6e516388b7bce8eeafb4c925a56e`, supply the five experimental REL tools. [pins.json](pins.json) records the exact generated Git blobs and the identical existing shared files from [the DMA vendor directory](../../vitrifit_dma/vendor/README.md). Each file comes from `toolbox/` with the same basename. Keep the header and Academic and Research License. Regenerate upstream and copy verbatim when updating. No qualification or release is implied.
 
 Tool | Consumer and boundary
 ---|---
@@ -26,8 +26,9 @@ Targeted contracts cover vendor identity, original-row masks, Quick and project 
 
 ## Corrections after the independent review
 
-- Dual KWW uses 13 deterministic starts. New fits record the policy `retained-mask-conditional-multistart-reference-noise-v2`. Fits saved under the earlier policy keep their numbers and stay readable.
-- Fits coded `modes_unresolved` are excluded from kinetics, TTS and material links. Dual KWW fits saved before this check stay in kinetics with the warning `legacy_mode_resolution_unverified`. New TTS sessions and material links refuse them until they are fitted again.
+- Dual KWW uses 13 grid starts and about 15 scan starts, which find weak modes. More starts do not guarantee the best fit. New fits record the policy `retained-mask-conditional-multistart-scan-v3`. Fits saved under earlier policies keep their numbers and stay readable.
+- Dual KWW times are exploratory. Every new Dual KWW fit is coded `modes_unresolved`, even when it passes the provisional screens (`not_established`), because noise can move the best fit to wrong times. The fit, residuals and reasons stay visible. Two-Maxwell and single-mode fits are not affected.
+- Fits coded `modes_unresolved` are excluded from kinetics, TTS and material links. Dual KWW fits saved without the code, including v2-policy fits, stay in kinetics with the warning `legacy_mode_resolution_unverified`. New TTS sessions and material links refuse them.
 - Standard errors include noise in the reference point, assuming independent errors of equal variance. They are too small if noise grows with modulus. Historical errors are kept and labelled as unreliable.
 - TTS, spectrum and comparison point exports use original rows and state what an index means in `row_identity`. Sessions saved earlier are unchanged and read `not_recorded`.
 

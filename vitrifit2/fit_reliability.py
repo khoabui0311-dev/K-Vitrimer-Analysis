@@ -15,10 +15,12 @@ from can_relax.io.analysis_report import PARAMETERS, plain
 from can_relax.version import VERSION
 
 EVIDENCE_VERSION = "v2-fit-evidence-1"
-ENGINE_POLICY = "retained-mask-conditional-multistart-reference-noise-v2"
+ENGINE_POLICY = "retained-mask-conditional-multistart-scan-v3"
 # Saved v1 fits keep their numbers and stay readable. Their Dual_KWW search used
 # one start and their covariance omitted noise in the reference point.
-SUPPORTED_POLICIES = (ENGINE_POLICY, "retained-mask-conditional-multistart-prony-v1")
+# The v2 Dual_KWW search could miss weak modes and pass the mode screens.
+SUPPORTED_POLICIES = (ENGINE_POLICY, "retained-mask-conditional-multistart-reference-noise-v2",
+                      "retained-mask-conditional-multistart-prony-v1")
 
 
 def engine_identity():
