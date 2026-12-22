@@ -391,7 +391,7 @@ def _draw(ax,panel,sources,style):
     elif kind in ("tts","shift_factors"):
         reports=[s["report"] for s in sources]
         if any(tts_unqualified(r) for r in reports):
-            label_axes(ax)
+            label_axes(ax, "lower left")
         xs=[]
         i=0
         names=_labels([item for r in reports for item in r["sources"]])

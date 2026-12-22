@@ -431,7 +431,7 @@ def _fixed_temperature(ax, runs: list[dict], style: dict, temp: float | None) ->
         counts[name] += 1
         labels.append(f"{name} (rep {counts[name]})" if totals[name] > 1 else name)
     if any(unqualified_reason(r) for r in matched):
-        label_axes(ax)
+        label_axes(ax, "beside")
     factor, unit = _display_time(style)
     ax.bar(xx, np.asarray(taus)/factor, color=[V1_PALETTE[i%len(V1_PALETTE)] for i in range(len(matched))])
     ax.set_xticks(xx, labels=labels)
