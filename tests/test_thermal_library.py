@@ -49,7 +49,7 @@ def metrics(r):
 
 def test_vendor_files_match_the_pinned_library_blobs():
     pins = json.loads((ROOT / "vitrifit2/vendor/pins.json").read_text())
-    assert len(pins["commit"]) == 40 and {t["id"] for t in pins["tools"]} == {"TGA-CORE-01", "DSC-CORE-01"}
+    assert len(pins["commit"]) == 40 and {t["id"] for t in pins["tools"]} == {"TGA-CORE-01", "DSC-CORE-01", "FTIR-CORE-01"}
     for tool in pins["tools"]:
         data = (ROOT / tool["path"]).read_bytes().replace(b"\r\n", b"\n")
         assert hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == tool["git_blob_sha"], tool["id"]

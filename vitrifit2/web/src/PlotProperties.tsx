@@ -56,6 +56,8 @@ export function PlotProperties({plot,change,legend,position,setLegend}:{
         {["none","circle","square","diamond","triangle","cross"].map(v=><option key={v}>{v}</option>)}</select></label>
       <label className="field">Size (pt)<input aria-label="Marker size" type="number" step=".5" min="1" max="20" value={current.size} onChange={e=>edit({size:Number(e.target.value)})}/></label>
     </div>
+    {plot.kind==="FTIR" && <div className="fs-row"><label className="field">Vertical offset ({current.yUnit})<input aria-label="Curve offset" type="number" step="any"
+      value={current.offset??0} onChange={e=>change({...plot,traces:plot.traces.map(t=>t.pin.analysis_id===current.pin.analysis_id&&t.pin.digest===current.pin.digest?{...t,offset:Number(e.target.value)}:t)})}/></label></div>}
     <div className="fs-row">
       <label><input type="checkbox" checked={legend} onChange={e=>setLegend(e.target.checked,position)}/> Legend</label>
       {legend && <><select aria-label="Legend position" value={position} onChange={e=>setLegend(true,e.target.value)}>

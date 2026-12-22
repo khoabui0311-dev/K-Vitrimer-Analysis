@@ -304,7 +304,13 @@ _UNITS = {
     "mass": ("mg", {"mg": 1., "g": 1000., "µg": .001}),
     "relative mass": ("%", {"%": 1., "1": 100., "fraction": 100.}),
     "mass percentage": ("%", {"%": 1.}),
+    "wavenumber": ("cm⁻¹", {"cm⁻¹": 1., "cm^-1": 1., "cm-1": 1., "1/cm": 1., "m⁻¹": .01, "m^-1": .01}),
+    "absorbance": ("AU", {"AU": 1., "1": 1.}),
+    "transmittance": ("%", {"%": 1., "%T": 1., "fraction": 100., "1": 100.}),
+    "arbitrary intensity": ("a.u.", {"a.u.": 1., "1": 1.}),
 }
+# Spellings of one unit. A column name may use either next to its declared unit.
+_SPELLINGS = {"cm^-1": "cm⁻¹", "cm-1": "cm⁻¹", "1/cm": "cm⁻¹", "m^-1": "m⁻¹", "%T": "%"}
 # TH-02. A supplied derivative keeps its own mass basis and axis. K and °C are equal as differences.
 _DTG_UNITS = {
     f"{num}/{den}": (f"{basis}/{axis}", scale/div)
@@ -340,7 +346,8 @@ def scientific_column(column, required, *, legacy=False):
         raise ValueError("The modulus column must be absolute relaxation modulus in 'MPa', 'Pa', 'kPa' or 'GPa'")
     # Only flag explicit unit labels. Never derive a unit or quantity from a name.
     label = re.search(r"[\[(]\s*([^()\[\]]+?)\s*[\])]$", name)
-    if label and label[1] in _KNOWN_UNITS and label[1] != column["unit"]:
+    if label and label[1] in _KNOWN_UNITS and \
+            _SPELLINGS.get(label[1], label[1]) != _SPELLINGS.get(column["unit"], column["unit"]):
         raise ValueError(f"Column '{name}' conflicts with unit '{column['unit']}'. Correct the name or unit.")
     return {"id": column["id"], "name": name, **conversion(quantity, column["unit"])}
 
@@ -567,6 +574,19 @@ def _decode_text(data: bytes):
         return decode_instrument_text(data, "windows-1252"), "Windows-1252 (the file is not UTF-8)"
 
 
+_PLAIN_NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?")
+
+
+def _number_row(line, delimiter):
+    fields = [f.strip() for f in line.split(delimiter)]
+    return len(fields) > 1 and sum(bool(f) for f in fields) > 1 and all(not f or _PLAIN_NUMBER.fullmatch(f) for f in fields)
+
+
+def _number_rows(lines, delimiter):
+    """Three rows of whole numbers around a delimiter show that a comma beside it is a decimal mark."""
+    return sum(_number_row(line, delimiter) for line in lines[:200]) >= 3
+
+
 def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
     """Read a CSV/TSV/TXT or XLSX/XLS file into a rectangular grid of cell text for the workbook.
 
@@ -589,7 +609,11 @@ def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
             notes.append(f"Read as {encoding}.")
         lines = _lines(text.lstrip("\ufeff"))
         head = "\n".join(lines[:20])
-        delimiter = "\t" if suffix == ".tsv" or "\t" in head else ";" if head.count(";") > head.count(",") else ","
+        delimiter = "\t" if suffix == ".tsv" or "\t" in head else ";" if head.count(";") > head.count(",") or _number_rows(lines, ";") else ","
+        if delimiter == "," and _number_rows(lines, None):
+            notes.append("Columns separated by spaces.")
+            return {"sheets": [], "sheet": None, "notes": notes, "cells": _trim_grid(
+                [line.split() if _number_row(line, None) else re.split(r"\s{2,}", line.strip()) for line in lines])}
         if delimiter != ",":
             notes.append("Columns separated by " + ("tabs." if delimiter == "\t" else "semicolons."))
         table = "\n".join(lines)

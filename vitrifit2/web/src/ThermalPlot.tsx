@@ -6,6 +6,7 @@ import {fmt} from "./relaxationSeries";
 import type {Trace, Transfer} from "./figureTransfer";
 
 export type Technique="DMA"|"DSC"|"TGA";
+export type WorkbookTechnique=Technique|"FTIR";
 export type Span=[number,number];
 export type Scan={first:number;last:number;direction:string;label?:string;start?:number;repeats?:number[]};
 export type TraceView={cycles?:Scan[];t:(number|null)[];scans:Scan[];curves:{y:(number|null)[];unit:string;name:string}[]};

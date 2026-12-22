@@ -213,12 +213,14 @@ def test_target_peak_position_echoed_per_row():
     assert {r["peak_wavenumber_target"]["float"] for r in out["rows"]} == {1014.0}
 
 
-def test_module_imports_stdlib_and_cl17_only():
-    tree = ast.parse(pathlib.Path(fr.__file__).read_text(encoding="utf-8"))
+def test_engine_imports_stdlib_only():
+    from vitrifit2.vendor import kpa_ftir
+    assert fr.band_ratio is kpa_ftir.band_ratio
+    tree = ast.parse(pathlib.Path(kpa_ftir.__file__).read_text(encoding="utf-8"))
     mods = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             mods |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             mods.add("." * node.level + (node.module or ""))
-    assert mods <= {"__future__", "fractions", ".ftir_band_analysis"}
+    assert mods <= {"__future__", "decimal", "fractions", "math", "re"}

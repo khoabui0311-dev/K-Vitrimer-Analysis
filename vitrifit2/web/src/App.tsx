@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import type { Data, Layout, PlotRelayoutEvent } from "plotly.js";
 import SampleProfile from "./SampleProfile";
-import type {Technique as WorkbookTechnique} from "./ThermalPlot";
+import type {WorkbookTechnique} from "./ThermalPlot";
 import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
 import NewMeasurement from "./NewMeasurement";
@@ -715,7 +715,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>:<div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
-            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. DMA, DSC and TGA temperature scans open from the same toolbar. Send workbook plots and results directly to Figure Studio. DMA & Tensile opens the dedicated studio without a saved sample. For project-linked records, use Research Workspace. LCE also needs a specimen with a DMA / other measurement.</p>
+            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. DMA, DSC and TGA temperature scans and FTIR spectra open from the same toolbar. Send workbook plots and results directly to Figure Studio. DMA & Tensile opens the dedicated studio without a saved sample. For project-linked records, use Research Workspace. LCE also needs a specimen with a DMA / other measurement.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>}
         </section>}

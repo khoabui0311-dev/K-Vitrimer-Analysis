@@ -1,5 +1,6 @@
 import WorkbookThermal from "./WorkbookThermal";
-import type {Technique as WorkbookTechnique} from "./ThermalPlot";
+import WorkbookFtir from "./WorkbookFtir";
+import type {WorkbookTechnique} from "./ThermalPlot";
 import {SendToStudio,workbookTransfer} from "./figureTransfer";
 import {useEffect, useMemo, useRef, useState} from "react";
 import AxisProperties, {usePlotProperties} from "./AxisProperties";
@@ -264,7 +265,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
       {!thermal && !relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>}
       {!alpha && !thermal && !relaxation && <button className="primary" disabled={busy || !!importing}
         onClick={() => {setRelaxation(true); setNotice(""); setError("");}}>Stress relaxation</button>}
-      {!alpha&&!thermal&&!relaxation&&(["DMA","DSC","TGA"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
+      {!alpha&&!thermal&&!relaxation&&(["DMA","DSC","TGA","FTIR"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
         onClick={()=>{setThermal(tool);setNotice("");setError("");}}>{tool}</button>)}
       <input ref={fileInput} type="file" hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f); }}/>
@@ -295,10 +296,13 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     </div>}
 
     </fieldset>
-    {!alpha && <WorkbookThermal technique={thermal} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
-      initialId={revision?.id} consumed={consumed}
+    {!alpha && <WorkbookThermal technique={thermal==="FTIR"?null:thermal} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
+      initialId={revision?.technique==="FTIR"?undefined:revision?.id} consumed={consumed}
       setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
       chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setThermal(null);}}/>}
+    {!alpha && <WorkbookFtir visible={thermal==="FTIR"} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
+      initialId={revision?.technique==="FTIR"?revision.id:undefined} consumed={consumed} setBusy={setSeriesBusy} updateSheet={update}
+      saveSheet={saveSheet} loadSheets={loadSheets} chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setThermal(null);}}/>}
     {!alpha && <WorkbookRelaxation visible={relaxation} datasets={wb.datasets} active={wb.active}
       sampleId={sampleId} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets} setBusy={setSeriesBusy}
       chooseLibrary={() => setShowLibrary(true)} edit={key => {setWb(w => ({...w, active:key})); setRelaxation(false);}}/>}

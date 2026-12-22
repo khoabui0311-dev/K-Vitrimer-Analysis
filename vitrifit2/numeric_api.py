@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -377,9 +377,43 @@ class TgaSelection(ThermalMapping):
     smoothing: Smoothing | None = None
 
 
+Wavenumbers = Annotated[list[Annotated[str, Field(max_length=40)]], Field(min_length=2, max_length=2)]
+
+
+class FtirMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    method: Literal["spectrum"]
+    columns: dict[str, str]
+    convert: Literal["absorbance", "transmittance_percent"] | None = None
+
+
+class FtirBandSelection(BaseModel):
+    """Baseline anchors and integration limits in cm⁻¹, as decimal text."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    anchors: Wavenumbers
+    band: Wavenumbers
+    peak: str | None = Field(default=None, max_length=40)
+    name: str | None = Field(default=None, max_length=40)
+
+
+class FtirSelection(FtirMapping):
+    bands: list[FtirBandSelection] = Field(min_length=1, max_length=12)
+    range: Wavenumbers | None = None
+    polarity: Literal["peak", "dip"] | None = None
+    reference: int | None = None
+    normalize: Literal["height", "area"] | None = None
+    tolerance: str = Field(max_length=40)
+
+
+class FtirChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    before: dict
+    after: list[dict] = Field(min_length=1, max_length=8)
+
+
 class ThermalSave(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    config: TgaSelection | ThermalSelection
+    config: FtirSelection | TgaSelection | ThermalSelection
     digest: str
     specimen_id: str
 
@@ -394,6 +428,24 @@ def thermal_trace(dataset: dict, config: ThermalMapping):
 def thermal_preview(dataset: dict, config: TgaSelection | ThermalSelection):
     from .numeric_thermal import analyze
     return analyze(dataset, config.model_dump(exclude_none=True))
+
+
+@router.post("/ftir/trace")
+def ftir_trace(dataset: dict, config: FtirMapping):
+    from .numeric_ftir import trace
+    return trace(dataset, config.columns, config.convert)
+
+
+@router.post("/ftir/analyze")
+def ftir_preview(dataset: dict, config: FtirSelection):
+    from .numeric_ftir import analyze
+    return analyze(dataset, config.model_dump(exclude_none=True))
+
+
+@router.post("/ftir/compare")
+def ftir_change(req: FtirChange):
+    from .numeric_ftir import compare
+    return compare(req.before, req.after)
 
 
 @router.post("/datasets/{dataset_id}/thermal", status_code=201)

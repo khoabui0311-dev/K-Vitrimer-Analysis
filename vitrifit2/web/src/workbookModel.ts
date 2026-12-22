@@ -24,10 +24,10 @@ export const TEMPLATE_MAGIC = "#vitrifit-numeric-template";
 export const QUANTITY_SUGGESTIONS = ["Time", "Temperature", "Relaxation modulus", "Normalized modulus", "Storage modulus",
   "Shear modulus", "Tensile modulus", "Dimensionless",
   "Loss modulus", "Loss factor (tan δ)", "Complex viscosity", "Angular frequency", "Frequency", "Stress", "Strain",
-  "Force", "Displacement", "Length", "Mass", "Mass loss", "Heat flow", "Mass-normalized heat flow", "Wavenumber", "Absorbance", "Transmittance",
+  "Force", "Displacement", "Length", "Mass", "Mass loss", "Heat flow", "Mass-normalized heat flow", "Wavenumber", "Absorbance", "Transmittance", "Arbitrary intensity",
   "Relative mass", "Mass percentage", "DTG"];
 export const UNIT_SUGGESTIONS = ["s", "min", "h", "°C", "K", "Pa", "kPa", "MPa", "GPa", "Pa·s", "1", "%", "Hz", "rad/s",
-  "N", "mm", "µm", "mg", "g", "mW", "W", "W/g", "mW/mg", "mW/g", "W/kg", "cm⁻¹", "AU",
+  "N", "mm", "µm", "mg", "g", "mW", "W", "W/g", "mW/mg", "mW/g", "W/kg", "cm⁻¹", "m⁻¹", "AU", "a.u.",
   "µg", "mg/°C", "%/°C", "mg/s", "%/s", "mg/min", "%/min", "fraction"];
 
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -75,11 +75,30 @@ function splitCsvLine(line: string): string[] {
 }
 
 /** Header layout of an imported grid; every choice is shown to and changeable by the researcher. */
-export type HeaderLayout = {namesRow: number | null; unitsRow: number | null; dataRow: number; splitUnits: boolean};
+export type HeaderLayout = {namesRow: number | null; unitsRow: number | null; dataRow: number; splitUnits: boolean;
+  /** One past the last data row. Later rows are not imported; the import step says so. */
+  endRow?: number;
+  decimalComma?: boolean};
+const COMMA_NUMBER = /^[+-]?\d*,\d+(?:[eE][+-]?\d+)?$/;
+export const commaToPoint = (c: string) => COMMA_NUMBER.test(c.trim()) ? c.replace(",", ".") : c;
+const pointGrid = (grid: string[][], on?: boolean) => on ? grid.map(r => r.map(commaToPoint)) : grid;
+const numbers = (r: string[]) => r.filter(c => cellState(c) === "number").length;
+const firstCell = (r: string[]) => r.find(c => c.trim()) ?? "";
 const isTextRow = (row: string[]) => row.some(c => cellState(c) === "invalid");
 /** Suggests where names, units and data start: leading rows containing text are header rows. The suggestion is
  * only structural (which row) -- it never assigns a quantity or a unit that is not written in the file. */
-export function suggestLayout(grid: string[][]): HeaderLayout {
+export function suggestLayout(source: string[][]): HeaderLayout {
+  // Decimal commas only when some cells need them and no cell uses a decimal point.
+  const decimalComma = source.some(r => r.some(c => COMMA_NUMBER.test(c.trim()))) && !source.some(r => r.some(c => /^[+-]?\d*\.\d+$/.test(c.trim())));
+  const grid = pointGrid(source, decimalComma), layout = headerRows(grid);
+  // Text after the last row with two numbers, such as an instrument information block, is proposed as not imported.
+  let last = grid.length;
+  while (last > layout.dataRow && numbers(grid[last - 1]) < 2) last--;
+  const tail = grid.slice(last).find(r => r.some(c => c.trim()));
+  const cut = last > layout.dataRow && tail && cellState(firstCell(tail)) === "invalid";
+  return {...layout, ...(cut ? {endRow: last} : {}), ...(decimalComma ? {decimalComma} : {})};
+}
+function headerRows(grid: string[][]): HeaderLayout {
   if (grid[0]?.[0]?.trim() === TEMPLATE_MAGIC) return {namesRow: 1, unitsRow: 2, dataRow: 3, splitUnits: false};
   let lead = 0;
   while (lead < grid.length && lead < 6 && isTextRow(grid[lead])) lead++;
@@ -87,6 +106,14 @@ export function suggestLayout(grid: string[][]): HeaderLayout {
   if (lead === 1) return {namesRow: 0, unitsRow: null, dataRow: 1, splitUnits: false};
   // Instrument sheets put a single title cell above the names and units.
   const filled = (r: string[]) => r.filter(c => c.trim()).length;
+  if (lead === 6) {
+    // A longer metadata block: the table starts at the first of three consecutive numeric rows.
+    const start = grid.findIndex((_, i) => i >= 6 && [0, 1, 2].every(k => i + k < grid.length && numbers(grid[i + k]) > 1 && !isTextRow(grid[i + k])));
+    if (start > 6) {
+      const above = grid[start - 1];
+      return {namesRow: filled(above) > 1 && above.every(c => cellState(c) !== "number") ? start - 1 : null, unitsRow: null, dataRow: start, splitUnits: false};
+    }
+  }
   if (lead === 3 && filled(grid[0]) === 1 && filled(grid[1]) > 1) return {namesRow: 1, unitsRow: 2, dataRow: 3, splitUnits: false};
   return {namesRow: 0, unitsRow: 1, dataRow: lead, splitUnits: false};   // e.g. Origin: long name, units, comments
 }
@@ -119,7 +146,7 @@ export function datasetFromGrid(grid: string[][], layout: HeaderLayout, title: s
     const split = layout.splitUnits && !units[i] ? splitNameUnit(n) : null;
     return {key: newKey("k"), name: split ? split.name : n, quantity: "", unit: split ? split.unit : units[i]};
   });
-  const cells = grid.slice(layout.dataRow).map(r => pad(r));
+  const cells = pointGrid(grid.slice(layout.dataRow, layout.endRow), layout.decimalComma).map(r => pad(r));
   while (cells.length && cells[cells.length - 1].every(c => c === "")) cells.pop();
   if (!cells.length) cells.push(columns.map(() => ""));
   return {key: newKey("d"), title, columns, cells, plot: {x: columns[0].key, y: [columns[1].key], y2: []}, source, saved: null, dirty: false, rev: 0};

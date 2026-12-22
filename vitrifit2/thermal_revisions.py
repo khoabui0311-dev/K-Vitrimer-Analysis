@@ -14,7 +14,7 @@ def save(store, dataset_id, specimen_id, config, expected_digest):
     if result["digest"] != expected_digest:
         raise ValueError("The plotted dataset or settings changed. Analyze again before saving.")
     tech = result["technique"]
-    method = "calorimetry" if tech == "DSC" else "temperature_ramp"
+    method = {"DSC": "calorimetry", "FTIR": "spectrum"}.get(tech, "temperature_ramp")
     pin = {k:rec[k] for k in ("dataset_sha256", "source_sha256", "sample_id", "title")}
     pin.update(dataset_id=dataset_id, specimen_id=specimen_id, analysis_method=result["method"])
     _ensure_workspace_schema(store)
@@ -46,9 +46,9 @@ def save(store, dataset_id, specimen_id, config, expected_digest):
         parent = db.execute("""
             SELECT id FROM v2_thermal_workspace_analyses
             WHERE measurement_id=? AND algorithm_version=? AND json_extract(config_json,'$.analysis_method')=?
-              AND (?='DMA' OR (json_extract(results_json,'$.config.first')<=? AND json_extract(results_json,'$.config.last')>=?))
+              AND (? IN ('DMA','FTIR') OR (json_extract(results_json,'$.config.first')<=? AND json_extract(results_json,'$.config.last')>=?))
             ORDER BY rowid DESC LIMIT 1
-        """, (mid,nt.VERSION,result["method"],tech,config["last"],config["first"])).fetchone()
+        """, (mid,nt.VERSION,result["method"],tech,config.get("last"),config.get("first"))).fetchone()
         label = f"{tech} · {result.get('label') or result['metrics'][0]['name']} · {rec['title']}"[:120]
         db.execute("INSERT INTO v2_thermal_workspace_analyses VALUES (?,?,?,?,?,?,?,?,?,?)",
                    (aid, mid, fid, parent["id"] if parent else None, method, nt.VERSION, label,
@@ -95,7 +95,7 @@ def verify_curve(store, trace, technique, cache):
     saved = cache[key]
     index = pin.get("series_index")
     vectors = {"series","rows"}
-    if technique == "TGA" and "construction" not in pin:
+    if technique in ("TGA", "FTIR") and "construction" not in pin:
         # Exact construction details live in the immutable, digest-checked revision.
         vectors.add("construction")
     if (technique != saved["technique"] or type(index) is not int or not 0 <= index < len(saved["series"])
@@ -103,5 +103,5 @@ def verify_curve(store, trace, technique, cache):
         raise ValueError("Figure does not match the thermal analysis revision")
     series = saved["series"][index]
     if (any(series[k] != trace[k] for k in ("role","x","y","rows"))
-            or trace["xUnit"] != "°C" or trace["yUnit"] != series["unit"]):
+            or trace["xUnit"] != saved.get("x_unit", "°C") or trace["yUnit"] != series["unit"]):
         raise ValueError("Figure coordinates differ from the saved thermal result")
