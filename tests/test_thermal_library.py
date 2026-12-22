@@ -304,6 +304,9 @@ def test_smoothed_dtg_is_opt_in_recorded_and_named_apart():
     assert [w["window_c"] for w in r["sensitivity"]["windows"]] == [.5, 1, 2] and r["conditions"]["peak_status"] == "no flag raised"
     assert r["series"][0]["y"] == raw["series"][0]["y"] and r["series"][1]["name"].startswith("Smoothed dm/dT")
     assert r["label"] == "Smoothed DTG · 1 °C window" and r["construction"]["definition_id"] == "tga_dtg_local_quadratic_v1"
+    sparse = dict(ds, rows=ds["rows"][::10])                                  # 1 °C per row: only 10 °C holds enough
+    lone = th.analyze(sparse, dict(cfg, last=40, smoothing=dict(SMOOTH, window_c=10.)))
+    assert "DTG peak · smoothed · sensitivity not checked" in metrics(lone) and any("too far apart" in w for w in lone["warnings"])
     for bad in (dict(SMOOTH, order=3), dict(SMOOTH, window_c=0), dict(SMOOTH, window_c=.1), {"window_c": 1.}):
         with pytest.raises(ValueError):
             th.analyze(ds, dict(cfg, smoothing=bad))

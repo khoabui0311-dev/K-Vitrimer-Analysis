@@ -471,11 +471,8 @@ def _tangent(out, name, result, fit, unit, line, metric):
     if not result["valid"]:
         out["warnings"].append(f"Onset and endset by {name} not reported. {result['reason']}")
         return
-    check = result.get("sensitivity", {})
-    mark = ""
-    if check.get("noise_sensitive"):
-        mark = " · noise-sensitive"
-        out["warnings"].append(f"Noise-sensitive {name}, not a reliable value: " + "; ".join(check["reasons"]) + ".")
+    from .numeric_tga import sensitivity_mark
+    mark = sensitivity_mark(out, result["sensitivity"], name) if "sensitivity" in result else ""
     for key in ("onset", "endset"):
         line(f"Tg {key} · {name}", [result[key+"_temperature_c"]], [result[key+"_value"]], unit, "marker")
         metric(f"Tg {key} · {name}{mark}", result[key+"_temperature_c"], "°C")

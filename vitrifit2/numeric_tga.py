@@ -156,21 +156,32 @@ def _smoothing(cfg):
     return spec
 
 
+def sensitivity_mark(out, check, what):
+    """Marker and warning from a comparison of smoothing windows. Too few rows to compare is not called noise."""
+    if not check["noise_sensitive"]:
+        return ""
+    windows = check["windows"]
+    if sum(w["valid"] for w in windows) < 2 and all(w["valid"] or w.get("too_few_rows") for w in windows):
+        out["warnings"].append(f"Smoothing sensitivity of this {what} not checked: rows are too far apart to compare windows.")
+        return " · sensitivity not checked"
+    out["warnings"].append(f"Noise-sensitive {what}, not a reliable value: " + "; ".join(check["reasons"]) + ".")
+    return " · noise-sensitive"
+
+
 def _flag(out, result, check, kind, unit):
     """Say why a peak is fragile. Returns the marker added to its metric names. No value is changed."""
     named = lambda peaks: ", ".join(f"{float(p['temperature_c']):.4g} °C ({float(p['rate']):.3g} {unit})" for p in peaks)
     mark = ""
-    if check["noise_sensitive"]:
+    if kind == "smoothed":
+        mark = sensitivity_mark(out, check, "peak")
+    elif check["noise_sensitive"]:
         # An instrument column is already processed upstream, so a narrow real peak is as likely as noise.
         mark = "" if kind == "supplied" else " · noise-sensitive"
-        if kind == "smoothed":
-            out["warnings"].append("Noise-sensitive peak, not a reliable value: " + "; ".join(check["reasons"]) + ".")
-        else:
-            text = (f"its rate is {float(check['peak_rate']):.3g} {unit}, but the median within ±{check['span_c']} °C is "
-                    f"{float(check['median_rate']):.3g}.")
-            out["warnings"].append("Very sharp peak or noise in the supplied column: " + text if kind == "supplied" else
-                                   "Noise likely sets this peak, not a reliable value: " + text +
-                                   " Nothing was smoothed. Compare with local quadratic smoothing or the instrument DTG column.")
+        text = (f"its rate is {float(check['peak_rate']):.3g} {unit}, but the median within ±{check['span_c']} °C is "
+                f"{float(check['median_rate']):.3g}.")
+        out["warnings"].append("Very sharp peak or noise in the supplied column: " + text if kind == "supplied" else
+                               "Noise likely sets this peak, not a reliable value: " + text +
+                               " Nothing was smoothed. Compare with local quadratic smoothing or the instrument DTG column.")
     others = result.get("competing_peaks", check.get("competing_peaks"))
     if others:
         out["warnings"].append(f"Other loss peaks are within 15% of this rate: {named(others)}. The choice of the fastest "

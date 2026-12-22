@@ -654,5 +654,6 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .th-table {overflow-x:auto;margin-top:8px}
 .th-table table {border-collapse:collapse;font-size:13px;min-width:100%}
 .th-table th,.th-table td {padding:5px 10px;border-bottom:1px solid #dbe5e8;text-align:right;white-space:nowrap}
+.th-panel .th-table th,.th-panel .th-table td {white-space:normal;padding:5px 4px;font-size:12px}
 .th-table th:first-child {text-align:left}
 .th-table small {color:#496675}
