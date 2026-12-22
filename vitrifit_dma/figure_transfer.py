@@ -18,11 +18,11 @@ MAX_POINTS = 100_000
 MAX_TRACES = 80
 DASH = {"-": "solid", "--": "dash", ":": "dot", "-.": "dashdot"}
 STATISTIC = {  # quantity: (axis title, quantity name, stored unit)
-    "young_modulus": ("E", "Young's modulus", "Pa"), "tensile_strength": ("σmax", "Tensile strength", "Pa"),
-    "stress_at_break": ("σb", "Stress at break", "Pa"), "strain_at_break": ("εb", "Strain at break", "fraction"),
+    "young_modulus": ("<i>E</i>", "Young's modulus", "Pa"), "tensile_strength": ("<i>σ</i>_{max}", "Tensile strength", "Pa"),
+    "stress_at_break": ("<i>σ</i>_{b}", "Stress at break", "Pa"), "strain_at_break": ("<i>ε</i>_{b}", "Strain at break", "fraction"),
     "toughness": ("Toughness", "Toughness", "J/m³"),
-    "tan_delta_peak_temperature": ("Tα", "Tan δ peak temperature", "°C"),
-    "crosslink_density": ("ν", "Crosslink density", "mol/m³")}
+    "tan_delta_peak_temperature": ("<i>T</i>_{α}", "Tan δ peak temperature", "°C"),
+    "crosslink_density": ("<i>ν</i>", "Crosslink density", "mol/m³")}
 
 
 def _sha(value):

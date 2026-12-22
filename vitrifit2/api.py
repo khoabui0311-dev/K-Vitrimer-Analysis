@@ -208,6 +208,7 @@ class CompositionPanel(BaseModel):
     modulus: str = "observed"
     legend: bool = True
     legend_position: str = "best"
+    annotations: list[dict] = Field(default_factory=list, max_length=40)
     kinetic_model: str = "Arrhenius"
     arrhenius_policy: str = MEAN_POLICY
     windows: dict[str, list[float]] = Field(default_factory=dict)
@@ -1101,9 +1102,19 @@ def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(ge
     return Response(content, media_type=mime, headers=headers)
 
 
+@app.get("/api/figure-studio/options")
+def figure_options():
+    """Fonts that can be drawn on this computer, and the page rules with the source of each."""
+    from .figure_layout import JOURNALS
+    from .figure_text import fonts
+
+    return {"fonts": fonts(), "journals": JOURNALS}
+
+
 @app.post("/api/figure-compositions/studio-preview")
 def preview_transferred(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
     """Preview of transferred plots with everything the editor shows beside it. Nothing is stored."""
+    from .figure_layout import source_check
     from .snapshot_panel import record_sources
 
     if any(p.kind != "snapshot" for p in req.panels):
@@ -1116,6 +1127,7 @@ def preview_transferred(req: CompositionDraft, store: VitriFitStore = Depends(ge
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     record_sources(store, design, manifest)
     notices = _panel_notes(manifest, "disclosures")
+    studio["checks"].append(source_check(notices))
     return JSONResponse({"png_base64": base64.b64encode(content).decode("ascii"), "advisory": advisory or None,
                          "notices": notices, "caption": _panel_notes(manifest, "caption_notes"), **studio},
                         headers={"Cache-Control": "no-store"})

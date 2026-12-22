@@ -8,6 +8,8 @@ from matplotlib import ticker
 
 from vitrifit_dma.figure_transfer import coordinates_digest
 
+from .figure_text import has_markup, mathtext, plain
+
 KINDS = ("Mechanical", "Statistics")
 ROLES = {"Mechanical": ("signal", "marker", "fit"), "Statistics": ("group", "specimen")}
 NOT_SAVED = "Source kept in the DMA & Tensile Studio project, not in the Research Library: "
@@ -65,15 +67,16 @@ def caption_notes(snap, factor):
         s, skipped = t["stats"], len(t["pin"].get("skipped") or [])
         k = factor(t["yUnit"], axis["unit"])
         sd = "" if s["sd"] is None else f" ± {s['sd'] * k:.3g}"
-        parts.append(f"{t['label']}, {s['mean'] * k:.4g}{sd} (n = {s['n']}"
+        parts.append(f"{plain(t['label'])}, {s['mean'] * k:.4g}{sd} (n = {s['n']}"
                      + (f"; {skipped} without a valid value" if skipped else "") + ")")
     unit = "" if axis["unit"] == "1" else f" ({axis['unit']})"
-    return notes + [f"{axis['title']}{unit}: " + "; ".join(parts) + "."]
+    return notes + [f"{plain(axis['title'])}{unit}: " + "; ".join(parts) + "."]
 
 
-def draw_statistics(ax, snap, visible, factor, font_pt, width_mm):
+def draw_statistics(ax, snap, visible, factor, style):
     """Bars (Library SCIPLOT-01 plot_bar) or points with mean ± SD, in the order of the curve list."""
     axis = snap["axes"]["y1"]
+    font_pt, width_mm = style["pub_rel_num_sz"], style["panel_mm"]
     bars, points = snap["statistics"]["display"] == "bar", snap["statistics"]["points"]
     values = [np.asarray(y, dtype=float) for _, _, y in visible]
     if bars:
@@ -101,7 +104,9 @@ def draw_statistics(ax, snap, visible, factor, font_pt, width_mm):
                 ax.errorbar(i + .2, t["stats"]["mean"] * k, yerr=(t["stats"]["sd"] or 0) * k, fmt="_", color="0.15",
                             capsize=2.5, lw=float(t["width"]), markersize=8)
     names = [t["label"] for t, _, _ in visible]
-    ax.set_xticks(range(len(names)), names, parse_math=False)
+    marked = style.get("pub_text_mode") == "scientific" and any(map(has_markup, names))
+    ax.set_xticks(range(len(names)), [mathtext(n) for n in names] if marked else names, parse_math=marked)
+    names = [plain(n) for n in names] if marked else names
     ax.set_xlim(-.6, len(names) - .4)
     ax.xaxis.set_minor_locator(ticker.NullLocator())
     ax.tick_params(axis="x", which="both", length=0)
