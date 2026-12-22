@@ -17,6 +17,14 @@ def unqualified_runs(report):
     return {}
 
 
+def labelled_eligibility(report):
+    """Eligibility for display. An older report gets its label in a copy, never in the record."""
+    eligibility = report["eligibility"]
+    if "unqualified" in eligibility:
+        return eligibility
+    return {**eligibility, "unqualified": [{"run_id": key, "reason": reason} for key, reason in unqualified_runs(report).items()]}
+
+
 def choice_differs(report, chosen):
     """True when named runs disagree with a saved regression. None makes no claim."""
     if chosen is None:

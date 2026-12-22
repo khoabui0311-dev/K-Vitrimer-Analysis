@@ -24,7 +24,7 @@ from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from .thermodynamic_figures import draw_eyring, draw_van_t_hoff
 from .arrhenius_policy import MEAN_POLICY
 from .persistence import VitriFitStore
-from .qualification import figure_choice, label_axes, unqualified_runs
+from .qualification import figure_choice, label_axes, labelled_eligibility, unqualified_runs
 
 # Same sequence as can_relax.gui.app.PLOTLY_STYLE["colorway"].
 V1_PALETTE = ("#6366f1", "#f43f5e", "#10b981", "#f59e0b", "#3b82f6", "#8b5cf6")
@@ -180,7 +180,7 @@ def figure_eligibility(store: VitriFitStore, run_ids: list[str],
         report = (publication_report(store, runs, composition) if "kinetic_report" in composition
                   else saved_report(store, run_ids, composition))
         if report is not None:
-            return report["eligibility"]
+            return labelled_eligibility(report)
     observable = "reference_modulus" if kind == "van_t_hoff" else "tau"
     _, eligibility = kinetic_inputs(runs, observable, composition.get("windows"),
                                     figure_choice(composition, runs) if observable == "tau" else ())
@@ -502,8 +502,11 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
                     _relaxation(ax, runs, settings)
                 elif kind == "kinetics":
                     spec = {"kinetic_model": kinetic_model, "arrhenius_policy": arrhenius_policy,
-                            "windows": windows, "comparison_id": comparison_id,
-                            "exploratory_run_ids": list(exploratory or ())}
+                            "windows": windows, "comparison_id": comparison_id}
+                    # None: a figure saved before the choice existed records none, so its
+                    # saved regression stands and is labelled. [] leaves unqualified fits out.
+                    if exploratory is not None:
+                        spec["exploratory_run_ids"] = list(exploratory)
                     if kinetic_report is not None:
                         spec["kinetic_report"] = kinetic_report
                     report = publication_report(store, runs, spec)

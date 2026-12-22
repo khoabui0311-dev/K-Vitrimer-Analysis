@@ -1,6 +1,6 @@
 # Stress relaxation Library candidate
 
-The relaxation corrections stacked on [Library draft #58](https://github.com/khoabui0311-dev/Library/pull/58), at `015c7c0937060685f37e5cc447959e802e5dba4a`, supply the five experimental REL tools. [pins.json](pins.json) records the exact generated Git blobs and the identical existing shared files from [the DMA vendor directory](../../vitrifit_dma/vendor/README.md). Each file comes from `toolbox/` with the same basename. Keep the header and Academic and Research License. Regenerate upstream and copy verbatim when updating. No qualification or release is implied.
+The relaxation corrections stacked on [Library draft #58](https://github.com/khoabui0311-dev/Library/pull/58), at `acad2bb68a8dce68e3ddb27050d89b895b01a0ff`, supply the five experimental REL tools. [pins.json](pins.json) records the exact generated Git blobs and the identical existing shared files from [the DMA vendor directory](../../vitrifit_dma/vendor/README.md). Each file comes from `toolbox/` with the same basename. Keep the header and Academic and Research License. Regenerate upstream and copy verbatim when updating. No qualification or release is implied.
 
 Tool | Consumer and boundary
 ---|---
@@ -30,7 +30,7 @@ Targeted contracts cover vendor identity, original-row masks, Quick and project 
 - The researcher chooses the model, mode, plateau and fits. The software never switches a model or mode, and failed or flagged fits stay visible.
 - Dual KWW times are unqualified. Every new Dual KWW fit is coded `modes_unresolved`, even when it passes the provisional screens (`not_established`), because noise can move the best fit to wrong times. Fits saved without the code, including v2-policy fits, are `legacy_mode_resolution_unverified`. Two-Maxwell and single-mode fits are not affected.
 - Unqualified times are left out of kinetics and TTS by default. The researcher can tick them. The choice is saved as `exploratory_run_ids`, and the result is labelled `unqualified` on screen, in the saved report, in CSV files and on exported figures. `not_flagged` means no recorded reason, not validated. Times outside the measured window stay excluded.
-- Regressions saved before the label existed keep their numbers and selection. They are labelled when read and never rewritten. Selections saved without a regression leave unqualified times out.
+- Regressions saved before the label existed keep their numbers and selection. They are labelled when read and never rewritten. This includes saved figures: a figure without a recorded choice keeps its saved regression, while an empty choice leaves unqualified times out. Selections saved without a regression leave unqualified times out.
 - The v1 desktop follows the same rule for kinetics, TTS, reports, figures and imported `fit_parameters.csv` files. A project saved without a recorded choice reopens without the unresolved fits.
 - Material Matrix has no such choice. It shows the fitted time as `kinetic_excluded` and leaves it out of the Arrhenius fit.
 - Standard errors include noise in the reference point, assuming independent errors of equal variance. They are too small if noise grows with modulus. Historical errors are kept and labelled as unreliable.

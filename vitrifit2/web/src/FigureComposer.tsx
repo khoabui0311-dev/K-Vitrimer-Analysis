@@ -1,4 +1,4 @@
-import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason} from "./Qualification";
+import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason,unqualifiedRuns} from "./Qualification";
 import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
 import {canOverlay,type Snapshot,type Transfer} from "./figureTransfer";
 import {autoSize,isAutoSize,overlayTraces} from "./figureDraft";
@@ -28,7 +28,7 @@ type MaterialSource={analysis_id:string;measurement_id:string;technique:"DMA"|"D
 type Kind = "snapshot"|"relaxation"|"kinetics"|"tts"|"shift_factors"|"spectrum"|"reconstruction"|
   "dma_storage"|"dma_loss"|"dma_tan_delta"|"dsc_heat_flow"|"tensile_engineering"|"tensile_true";
 type Regression = {id:string;name:string;mode:string};
-type Panel = {kind:Kind;comparison_id?:string;source_figure_id?:string;source_panel?:number;kinetic_report?:unknown;time_unit?:string;snapshot?:Snapshot;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
+type Panel = {kind:Kind;comparison_id?:string;source_figure_id?:string;source_panel?:number;kinetic_report?:Parameters<typeof unqualifiedRuns>[0];time_unit?:string;snapshot?:Snapshot;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
   modulus:"observed"|"absolute";legend:boolean;legend_position:string;kinetic_model:"Arrhenius"|"VFT";arrhenius_policy:string;
   windows:Record<string,number[]>;exploratory_run_ids?:string[]};
 type Design = {columns:number;panels:Panel[];style:Record<string,unknown>};
@@ -504,10 +504,10 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       <p className="hint">Exports below use the frozen saved design, not unsaved draft changes.</p>
       {saved.stale_run_ids.length>0&&<p className="warning">{saved.stale_run_ids.length} historical source revisions. Original observations remain pinned.</p>}
       <div className="saved-figure-preview"><img alt="Saved multi-panel figure" src={"/api/figure-compositions/"+saved.id+"/export?fmt=png&dpi=300&inline=true"}/></div>
-      <details><summary>Scientific provenance and limitations</summary>{saved.provenance.panels.map(p=><div key={p.panel}>
+      <details><summary>Scientific provenance and limitations</summary>{saved.provenance.panels.map((p,i)=><div key={p.panel}>
         <h4>({p.panel}) {kinds[p.kind]}</h4><p className="hint">{p.run_ids.length} source fits · {p.session_ids.length} advanced sessions · {p.measurement_analysis_ids?.length||0} specimen analyses</p>
         {p.limitations?.map(v=><p key={v} className="hint">{v}</p>)}
-        <UnqualifiedNote show={Boolean(p.eligibility?.unqualified?.length)}/>
+        <UnqualifiedNote show={Boolean(p.eligibility?.unqualified?.length||unqualifiedRuns(saved.design.panels[i]?.kinetic_report).length)}/>
         {p.eligibility?.excluded.map(v=><p className="warning" key={v.run_id+v.reason}>Excluded: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
         {p.eligibility?.warnings.map(v=><p className="warning" key={v.run_id+v.reason}>Review: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
       </div>)}</details>
