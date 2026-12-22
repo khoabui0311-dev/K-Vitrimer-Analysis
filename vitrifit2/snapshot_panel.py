@@ -232,6 +232,9 @@ def prepare_snapshot(snap, index, remaining):
             raise ValueError("Invalid curve styling or source reference")
         if (trace["role"] == "rheology") != ("rheology_id" in trace["pin"]):
             raise ValueError("Rheology curves require a matching source pin")
+        if trace["role"] == "rheology" and trace["pin"]["rheology_id"] is None:
+            from .rheology_snapshot import QUICK_NOTE
+            notes.append(f"{trace['label']} · {QUICK_NOTE}")
         for key in ("run_id", "dataset_id", "revision_id", "comparison_id", "analysis_id", "rheology_id"):
             if trace["pin"].get(key) is not None:
                 _text(trace["pin"][key])
@@ -258,9 +261,6 @@ def prepare_snapshot(snap, index, remaining):
                 raise ValueError("Kinetic coordinates must match the frozen report")
         sources.append({**trace["pin"], "role":trace["role"], "label":trace["label"],
                         "quantity":trace["yQuantity"], "unit":trace["yUnit"], "visible":trace["visible"]})
-        if trace["role"] == "rheology" and trace["pin"]["rheology_id"] is None:
-            from .rheology_snapshot import QUICK_NOTE
-            notes.append(f"{trace['label']} · {QUICK_NOTE}")
         if not trace["visible"]:
             continue
         if trace["marker"] == trace["dash"] == "none":
