@@ -315,11 +315,22 @@ def workbook_series(sample_id: str, store: VitriFitStore = Depends(store_depende
     return numeric_kinetics.list_saved(store, sample_id)
 
 # TH-01. The workbook payload and dataset read path are shared with relaxation.
+class LocalQuadratic(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    order: int
+    window_c: float
+
+
+class Smoothing(LocalQuadratic):
+    method: Literal["local_quadratic"]
+
+
 class ThermalMapping(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     method: str
     columns: dict[str, str]
     reversal_tolerance_c: float | None = None
+    cycle_rule: dict[str, float] | None = None
 
 
 class ThermalSelection(ThermalMapping):
@@ -331,6 +342,8 @@ class ThermalSelection(ThermalMapping):
     c: list[int] | None = None
     windows: list[list[int]] | None = Field(default=None, min_length=2, max_length=6)
     specific: bool | None = None
+    inflection: LocalQuadratic | None = None
+    passes_confirmed: bool | None = None
     target_c: float | None = None
     picked_row: int | None = None
     rate: dict | None = None
@@ -359,6 +372,7 @@ class TgaSelection(ThermalMapping):
     b: list[int] | None = None
     derivative: Literal["temperature", "time", "signed", "loss_positive"] | None = None
     tolerance: float | None = None
+    smoothing: Smoothing | None = None
 
 
 class ThermalSave(BaseModel):
@@ -371,7 +385,7 @@ class ThermalSave(BaseModel):
 @router.post("/thermal/trace")
 def thermal_trace(dataset: dict, config: ThermalMapping):
     from .numeric_thermal import trace
-    return trace(dataset, config.method, config.columns, config.reversal_tolerance_c)
+    return trace(dataset, config.method, config.columns, config.reversal_tolerance_c, config.cycle_rule)
 
 
 @router.post("/thermal/analyze")

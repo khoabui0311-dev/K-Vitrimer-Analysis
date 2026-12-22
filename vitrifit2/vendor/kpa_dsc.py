@@ -1,4 +1,4 @@
-r"""DSC-CORE-01 (experimental) - DSC from explicit selections: Tg midpoint, onset and endset, apparent delta Cp, melting and crystallization peaks, enthalpy, and heating/cooling cycles.
+r"""DSC-CORE-01 (experimental) - DSC from explicit selections: Tg midpoint, onset and endset by manual or inflection tangent, apparent delta Cp, melting and crystallization peaks, enthalpy, and heating/cooling cycles.
 
 EXPERIMENTAL: not independently reviewed; check the output before relying on it.
 
@@ -9,6 +9,7 @@ Do not edit the copy; fix the component in the Library and copy the regenerated 
 Entry points:
     analyze_dsc_window(temperature_c, heat_flow, *, heat_flow_unit, row_start, row_end, direction, reversal_threshold_c, scan_rate_c_min=None, csv_lines=None, midpoint_windows=None)
     dsc_tg_onset_endset(temperature_c, heat_flow, *, direction, midpoint, transition)
+    dsc_tg_inflection_tangent(temperature_c, heat_flow, *, direction, midpoint, window_c, polynomial_order=2, compare_windows_c=(0.5, 1, 2))
     dsc_apparent_delta_cp(step_height, *, heat_flow_unit, scan_rate_k_s, endotherm, mass_mg=None)
     dsc_peak(temperature_c, heat_flow, *, event, endotherm, direction)
     dsc_enthalpy(signed_area, *, heat_flow_unit, scan_rate_k_s, mass_mg=None)
@@ -20,7 +21,7 @@ Returns: Plain mappings and floats. The midpoint and the onset/endset report val
 
 Requires: numpy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Temperatures in C, scan rate in K/s, mass in mg, heat flow in mW, W/g or mW/mg. The endothermic direction is always declared. Mass is refused for heat flow that is already normalized. The event is identified by the user. Straight endpoint baseline only. The onset/endset method is an operational VitriFit definition pending owner approval, not ASTM E1356 or ISO 11357-2. No smoothing, thermal-lag or calibration correction. DSC Tg is not DMA T-alpha.
+Limits: Temperatures in C, scan rate in K/s, mass in mg, heat flow in mW, W/g or mW/mg. The endothermic direction is always declared. Mass is refused for heat flow that is already normalized. The event is identified by the user. Straight endpoint baseline only. Both onset/endset methods are operational definitions, not ASTM E1356 or ISO 11357-2. Smoothing is used only for the inflection tangent, with a declared window. No thermal-lag or calibration correction. DSC Tg is not DMA T-alpha.
 
 Validation: Synthetic known-answer cases in tests/test_thermal.py. Development checks only. Independent scientific qualification and authentic instrument data are pending.
 
@@ -39,7 +40,8 @@ Sources:
     components/materials-analysis/thermal/thermal_segments.py @ git blob ba0b72a963419ab860227f7b232ed998e4584e64
     components/materials-analysis/thermal/dsc_midpoint.py @ git blob 9bcf585d8b62fb6ab20c3262a2f7bc1d2a2a4c38
     components/materials-analysis/thermal/thermal_linear_peak.py @ git blob 37123886fc16c3e928b8b4a889503b25fc420a2b
-    components/materials-analysis/thermal/dsc_tools.py @ git blob 6f2c6cd956d9b3cc959989d8ecd713aaa57d9665
+    components/materials-analysis/thermal/thermal_local_quadratic.py @ git blob 63ba3b92e8f9af46f94ec22d0f83c3cbd8ae4db3
+    components/materials-analysis/thermal/dsc_tools.py @ git blob 0639d23a522eee7c8f1e8c9ee372a3d17f0b7772
 
 ---- Upstream license (components/materials-analysis/thermal/LICENSE) ----
 Academic and Research License
@@ -350,20 +352,150 @@ def linear_peak(x, y, a, b, c, d, sign, tol):
     return slope, corrected, best, k, area
 
 
+# ---- from components/materials-analysis/thermal/thermal_local_quadratic.py
+# Local quadratic least squares on the recorded coordinates, for smoothing and first derivatives.
+#
+# ``local_quadratic_uniform_v1``: at an observed row, an unweighted polynomial of order 2 is fitted to the
+# observations whose temperature lies within half the window on either side. Its value and slope at that row
+# are the smoothed value and derivative. Spacing may be unequal: no resampling and no equal-step assumption.
+#
+# * A window never crosses a gap in the original row numbers.
+# * A row gets no estimate unless its whole window lies inside one run of adjacent rows and holds at least
+#   MIN_SIDE observations on each side. Ends are left out, never extrapolated or fitted one-sided.
+# * Arithmetic is exact, so results do not depend on platform, coordinate origin or unit.
+
+# VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
+
+
+LOCAL_QUADRATIC_ID = "local_quadratic_uniform_v1"
+POLYNOMIAL_ORDER = 2
+MIN_SIDE = 2
+SUGGESTED_WINDOW_C = 1
+COMPARE_WINDOWS_C = (Fraction(1, 2), Fraction(1), Fraction(2))
+MAX_WINDOW_C = 10
+# Declared limits for a noise-sensitive result across the compared windows. Heuristics, not uncertainties.
+MAX_SHIFT_C = 1
+MAX_RATE_RATIO = Fraction(115, 100)
+
+
+def _integers(values):
+    scale = math.lcm(*(v.denominator for v in values))
+    return [v.numerator * (scale // v.denominator) for v in values], scale
+
+
+def local_quadratic(axis, x, y, *, width, rows=None, targets=None):
+    """[(position, value, slope, n_points)] for the target positions that have a complete window.
+
+    ``axis`` is strictly increasing and defines the window. ``x`` is the fit coordinate (the axis itself, or time).
+    It may repeat, as a clock of limited resolution does. Fewer than three distinct values give no estimate.
+    All are Fractions. ``rows`` gives original row numbers. ``targets`` = (first, last) limits where estimates are
+    made. Windows may still use supplied observations outside it.
+    """
+    n = len(axis)
+    if not n or len(x) != n or len(y) != n or rows is not None and len(rows) != n:
+        raise ValueError("Local fit needs equally long observations")
+    if any(b <= a for a, b in zip(axis, axis[1:])):
+        raise ValueError("Local fit needs strictly increasing positions")
+    ids = range(n) if rows is None else rows
+    first, last = (0, n - 1) if targets is None else targets
+    scaled, _ = _integers([*axis, Fraction(width) / 2])
+    p, half = scaled[:-1], scaled[-1]
+    if half <= 0:
+        raise ValueError("The smoothing window must be positive")
+    X, dx = _integers(x)
+    Y, dy = _integers(y)
+    out, start = [], 0
+    while start < n:
+        stop = start
+        while stop + 1 < n and ids[stop + 1] == ids[stop] + 1:
+            stop += 1
+        lo = hi = start
+        for i in range(start, stop + 1):
+            while p[i] - p[lo] > half:
+                lo += 1
+            while hi < stop and p[hi + 1] - p[i] <= half:
+                hi += 1
+            if (not first <= i <= last or p[i] - p[start] < half or p[stop] - p[i] < half
+                    or i - lo < MIN_SIDE or hi - i < MIN_SIDE):
+                continue
+            s1 = s2 = s3 = s4 = t0 = t1 = t2 = 0
+            for u, v in zip(X[lo:hi + 1], Y[lo:hi + 1]):
+                u -= X[i]
+                uu = u * u
+                s1 += u
+                s2 += uu
+                s3 += uu * u
+                s4 += uu * uu
+                t0 += v
+                t1 += u * v
+                t2 += uu * v
+            s0 = hi - lo + 1
+            a, b, c = s2 * s4 - s3 * s3, s1 * s4 - s2 * s3, s1 * s3 - s2 * s2
+            det = s0 * a - s1 * b + s2 * c
+            if not det:
+                continue
+            value = t0 * a - s1 * (t1 * s4 - s3 * t2) + s2 * (t1 * s3 - s2 * t2)
+            slope = s0 * (t1 * s4 - s3 * t2) - t0 * b + s2 * (s1 * t2 - t1 * s2)
+            out.append((i, Fraction(value, det * dy), Fraction(slope * dx, det * dy), s0))
+        start = stop + 1
+    return out
+
+
+def smoothing_window(value, order=POLYNOMIAL_ORDER):
+    """Checked window width in deg C as an exact number."""
+    if type(order) is not int or order != POLYNOMIAL_ORDER:
+        raise ValueError(f"Only polynomial order {POLYNOMIAL_ORDER} is available")
+    if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)) or not math.isfinite(value):
+        raise ValueError("Give the smoothing window in °C as a number")
+    width = value if isinstance(value, Fraction) else Fraction(repr(value))
+    if not 0 < width <= MAX_WINDOW_C:
+        raise ValueError(f"The smoothing window must be above 0 and at most {MAX_WINDOW_C} °C")
+    return width
+
+
+def smoothing_record(width, estimates):
+    """Every parameter needed to repeat the smoothing."""
+    counts = [e[3] for e in estimates]
+    return {"method": LOCAL_QUADRATIC_ID, "polynomial_order": POLYNOMIAL_ORDER, "window_c": width,
+            "window_meaning": "full width in temperature, centred on the row", "weights": "uniform",
+            "ends_and_gaps": "no estimate without a complete window of adjacent rows",
+            "minimum_points_each_side": MIN_SIDE, "points_per_window": (min(counts), max(counts)),
+            "rows_with_estimate": len(counts)}
+
+
+def window_shift(results, keys):
+    """Compare temperatures named by ``keys`` over windows. Returns (largest shift or None, reasons).
+
+    A window too narrow for the row spacing says nothing about noise and is left out.
+    """
+    reasons = [f"no result with a {float(r['window_c']):g} °C window" for r in results
+               if not r["valid"] and not r.get("too_few_rows")]
+    good = [r for r in results if r["valid"]]
+    if len(good) < 2:
+        return None, reasons or ["fewer than two windows could be compared"]
+    shift = max(max(r[k] for r in good) - min(r[k] for r in good) for k in keys)
+    if shift > MAX_SHIFT_C:
+        reasons.append(f"temperature moves by {float(shift):.3g} °C between windows")
+    return shift, reasons
+
+
 # ---- from components/materials-analysis/thermal/dsc_tools.py
 # DSC glass transition, thermal events, enthalpy and thermal cycles from explicit user selections.
 #
 # * Midpoint: ``dsc_midpoint_half_step_height_v1`` (approved, unchanged).
 # * Onset and endset: ``dsc_tg_two_tangent_onset_endset_v1``. A least-squares line through a USER-SELECTED
 #   transition window is intersected with the extrapolated pre baseline (onset) and post baseline (endset).
-#   Onset is the first in scan order, so on cooling it is the higher temperature. This is an operational
-#   definition. It is not the inflection tangent of ASTM E1356 / ISO 11357-2 and claims no conformity.
+#   Onset is the first in scan order, so on cooling it is the higher temperature. Operational definition.
+# * Onset and endset, second method: ``dsc_tg_inflection_tangent_v1``. Same intersections, with the tangent at the
+#   steepest point between the baselines. Slopes come from a local quadratic of declared window, always returned
+#   with a comparison of the 0.5, 1 and 2 C windows. Neither method claims ASTM E1356 or ISO 11357-2 conformity.
 # * Events: ``dsc_endpoint_baseline_peak_v1``, the unique interior observed extremum above a straight line
 #   through the two window endpoints, with the signed trapezoid area over |dT|. The user identifies the event.
 # * Enthalpy: area / scan speed (and / mass for total heat flow). Endothermic is positive.
 #
-# Temperatures in deg C, heat flow in mW or W/g, scan speed in K/s, mass in mg. No smoothing, no thermal-lag
-# or calibration correction, no automatic event assignment. DSC Tg is not the DMA alpha-relaxation temperature.
+# Temperatures in deg C, heat flow in mW or W/g, scan speed in K/s, mass in mg. Heat flow is never
+# smoothed except to locate and draw the inflection tangent. No thermal-lag or calibration correction, no automatic
+# event assignment. DSC Tg is not the DMA alpha-relaxation temperature.
 
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 
@@ -372,6 +504,7 @@ def linear_peak(x, y, a, b, c, d, sign, tol):
 
 
 TG_TANGENT_METHOD = "dsc_tg_two_tangent_onset_endset_v1"
+TG_INFLECTION_METHOD = "dsc_tg_inflection_tangent_v1"
 PEAK_METHOD = "dsc_endpoint_baseline_peak_v1"
 CYCLE_METHOD = "dsc_cycle_order_v1"
 ENDOTHERM = {"endo-up": 1, "endo-down": -1}
@@ -430,14 +563,7 @@ def dsc_apparent_delta_cp(step_height, *, heat_flow_unit, scan_rate_k_s, endothe
     return _orientation(endotherm) * step_height / specific_divisor(heat_flow_unit, scan_rate_k_s, mass_mg)
 
 
-def dsc_tg_onset_endset(temperature_c, heat_flow, *, direction, midpoint, transition):
-    """Extrapolated onset and endset around an existing valid midpoint result.
-
-    ``midpoint`` is the ``dsc_midpoint`` mapping of analyze_dsc_window for the same arrays: its pre and post
-    lines are used as they are. ``transition`` = {'row_start', 'row_end'} (inclusive, zero-based positions)
-    selects the points of the step. Reported only if, in scan order,
-    pre end < onset < midpoint < endset < post start and the tangent runs along the step.
-    """
+def _tg_scan(temperature_c, heat_flow, direction):
     t, q = np.asarray(temperature_c, dtype=float), np.asarray(heat_flow, dtype=float)
     if t.ndim != 1 or t.shape != q.shape or not np.all(np.isfinite(t)) or not np.all(np.isfinite(q)):
         raise ValueError("Paired finite temperature and heat-flow observations required")
@@ -446,6 +572,34 @@ def dsc_tg_onset_endset(temperature_c, heat_flow, *, direction, midpoint, transi
     s = 1. if direction == "heating" else -1.
     if not np.all(np.diff(t) * s > 0):
         raise ValueError("Temperature must advance strictly in the scan direction")
+    return t, q, s
+
+
+def _tg_intersections(t, s, midpoint, slope, intercept):
+    """Reason for refusal, or the onset and endset of one tangent against both baselines."""
+    pre, post = midpoint["pre"], midpoint["post"]
+    rise = s * (1. if midpoint["step_height"] > 0 else -1.)
+    if not (rise * (slope - pre["slope_per_c"]) > 0 and rise * (slope - post["slope_per_c"]) > 0):
+        return "The transition line is not steeper than both baselines along the step", None
+    onset, endset = (float((intercept - line["intercept"]) / (line["slope_per_c"] - slope)) for line in (pre, post))
+    path = [s * v for v in (t[pre["row_end"]], onset, midpoint["midpoint_temperature_c"], endset, t[post["row_start"]])]
+    if not all(math.isfinite(v) for v in path) or not all(u < v for u, v in zip(path, path[1:])):
+        return (f"Constructed onset {onset:.6g} °C and endset {endset:.6g} °C do not follow pre baseline, onset, "
+                "midpoint, endset, post baseline in scan order. Adjust the windows."), None
+    return None, dict(onset_temperature_c=onset, endset_temperature_c=endset,
+                      onset_value=float(pre["slope_per_c"] * onset + pre["intercept"]),
+                      endset_value=float(post["slope_per_c"] * endset + post["intercept"]))
+
+
+def dsc_tg_onset_endset(temperature_c, heat_flow, *, direction, midpoint, transition):
+    """Extrapolated onset and endset around an existing valid midpoint result.
+
+    ``midpoint`` is the ``dsc_midpoint`` mapping of analyze_dsc_window for the same arrays: its pre and post
+    lines are used as they are. ``transition`` = {'row_start', 'row_end'} (inclusive, zero-based positions)
+    selects the points of the step. Reported only if, in scan order,
+    pre end < onset < midpoint < endset < post start and the tangent runs along the step.
+    """
+    t, q, s = _tg_scan(temperature_c, heat_flow, direction)
     if not isinstance(transition, dict) or set(transition) != {"row_start", "row_end"}:
         raise ValueError("Transition window needs row_start and row_end")
     a, b = transition["row_start"], transition["row_end"]
@@ -467,19 +621,83 @@ def dsc_tg_onset_endset(temperature_c, heat_flow, *, direction, midpoint, transi
     slope, intercept, r2 = _fit_line(t[a:b + 1], q[a:b + 1])
     out["transition"] = {"row_start": a, "row_end": b, "n_points": b - a + 1, "slope_per_c": slope,
                          "intercept": intercept, "r_squared": r2}
-    rise = s * (1. if midpoint["step_height"] > 0 else -1.)
-    if not (rise * (slope - pre["slope_per_c"]) > 0 and rise * (slope - post["slope_per_c"]) > 0):
-        out["reason"] = "The transition line is not steeper than both baselines along the step"
+    reason, found = _tg_intersections(t, s, midpoint, slope, intercept)
+    if reason:
+        out["reason"] = reason
         return out
-    onset, endset = (float((intercept - line["intercept"]) / (line["slope_per_c"] - slope)) for line in (pre, post))
-    path = [s * v for v in (t[pre["row_end"]], onset, midpoint["midpoint_temperature_c"], endset, t[post["row_start"]])]
-    if not all(math.isfinite(v) for v in path) or not all(u < v for u, v in zip(path, path[1:])):
-        out["reason"] = (f"Constructed onset {onset:.6g} °C and endset {endset:.6g} °C do not follow pre baseline, onset, "
-                         "midpoint, endset, post baseline in scan order. Adjust the windows.")
+    out.update(valid=True, **found)
+    return out
+
+
+def _inflection(t, q, s, midpoint, exact, width):
+    """Steepest local slope along the step strictly between the baselines, with its tangent intersections."""
+    axis, x, y = exact
+    a, b = midpoint["pre"]["row_end"] + 1, midpoint["post"]["row_start"] - 1
+    fits = local_quadratic(axis, x, y, width=width, targets=(a, b))
+    if len(fits) < 3:
+        return "Too few observations with a complete smoothing window between the baselines", None, fits
+    # Along the scan, heat flow moves by the step height. Orient dq/dT accordingly.
+    rise = 1 if s * midpoint["step_height"] > 0 else -1
+    best = max(rise * f[2] for f in fits)
+    tied = [k for k, f in enumerate(fits) if best - rise * f[2] <= PEAK_TIE * abs(best)]
+    if best <= 0:
+        return "Heat flow does not move along the step between the baselines", None, fits
+    if len(tied) != 1:
+        return (f"No single steepest point: {len(tied)} rows share the steepest slope. Coarse heat-flow resolution or a "
+                "straight step does this. A wider window may separate them."), None, fits
+    k = tied[0]
+    if k in (0, len(fits) - 1):
+        return "The steepest slope lies at the edge of the searched interval. Adjust the baseline windows.", None, fits
+    i, value, slope, n = fits[k]
+    slope, value = float(slope), float(value)
+    intercept = value - slope * float(t[i])
+    reason, found = _tg_intersections(t, s, midpoint, slope, intercept)
+    if reason:
+        return reason, None, fits
+    return None, {**found, "inflection_temperature_c": float(t[i]),
+                  "inflection": {"row": i, "temperature_c": float(t[i]), "smoothed_value": value,
+                                 "observed_value": float(q[i]), "slope_per_c": slope, "intercept": intercept,
+                                 "n_points": n}}, fits
+
+
+def dsc_tg_inflection_tangent(temperature_c, heat_flow, *, direction, midpoint, window_c,
+                              polynomial_order=POLYNOMIAL_ORDER, compare_windows_c=COMPARE_WINDOWS_C):
+    """Onset and endset from the tangent at the inflection point of the step, around a valid midpoint.
+
+    The inflection is the observed row with the steepest local-quadratic slope along the step, strictly between the
+    pre and post baselines. The tangent uses that local value and slope. The baselines and the midpoint are used as
+    they are. ``sensitivity`` repeats the result for ``compare_windows_c`` and sets ``noise_sensitive`` when a window
+    with enough rows gives none, fewer than two windows can be compared or a temperature moves by more than MAX_SHIFT_C. It is a flag, not an uncertainty.
+    """
+    width = smoothing_window(window_c, polynomial_order)
+    widths = sorted({width, *(smoothing_window(w) for w in compare_windows_c)})
+    t, q, s = _tg_scan(temperature_c, heat_flow, direction)
+    out = {"method": TG_INFLECTION_METHOD, "valid": False, "onset_temperature_c": None, "endset_temperature_c": None,
+           "reason": None,
+           "definition": ("Intersections of the tangent at the steepest point of the step with the extrapolated pre "
+                          "baseline (onset) and post baseline (endset), in scan order"),
+           "caveat": ("Operational. Depends on both baselines and the smoothing window. Not an ASTM E1356 or "
+                      "ISO 11357-2 result.")}
+    if not isinstance(midpoint, dict) or not midpoint.get("valid"):
+        out["reason"] = "Onset and endset need a valid midpoint between the same baselines"
         return out
-    out.update(valid=True, onset_temperature_c=onset, endset_temperature_c=endset,
-               onset_value=float(pre["slope_per_c"] * onset + pre["intercept"]),
-               endset_value=float(post["slope_per_c"] * endset + post["intercept"]))
+    x = [Fraction(repr(float(v))) for v in t]
+    exact = (x if s > 0 else [-v for v in x]), x, [Fraction(repr(float(v))) for v in q]
+    compared = []
+    for w in widths:
+        reason, found, fits = _inflection(t, q, s, midpoint, exact, w)
+        if w == width:
+            if fits:
+                out["smoothing"] = {**smoothing_record(width, fits), "window_c": float(width)}
+            out["reason"] = reason
+            out.update(found or {}, valid=reason is None)
+        compared.append({"window_c": float(w), "valid": reason is None, **(
+            {"reason": reason, "too_few_rows": len(fits) < 3} if reason else
+            {k: found[k] for k in ("inflection_temperature_c", "onset_temperature_c", "endset_temperature_c")})})
+    if out["valid"]:
+        shift, reasons = window_shift(compared, ("inflection_temperature_c", "onset_temperature_c", "endset_temperature_c"))
+        out["sensitivity"] = {"windows": compared, "shift_c": shift, "limits": {"shift_c": MAX_SHIFT_C},
+                              "noise_sensitive": bool(reasons), "reasons": reasons}
     return out
 
 

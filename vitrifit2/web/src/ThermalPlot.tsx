@@ -9,10 +9,12 @@ export type Technique="DMA"|"DSC"|"TGA";
 export type Span=[number,number];
 export type Scan={first:number;last:number;direction:string;label?:string;start?:number;repeats?:number[]};
 export type TraceView={cycles?:Scan[];t:(number|null)[];scans:Scan[];curves:{y:(number|null)[];unit:string;name:string}[]};
+export type CycleRule={reversal_threshold_c:number;min_span_c:number};
 type Input={value:number;unit:string};
 export type Selection=Scan & {method:string;columns:Record<string,string>;a?:Span;b?:Span;c?:Span;specific?:boolean;reversal_tolerance_c?:number;rate?:Input;
   mass?:Input;sign?:string;energy?:boolean;gas?:string;thresholds?:number[];reference_row?:number;
-  windows?:Span[];derivative?:string;tolerance?:number;
+  windows?:Span[];derivative?:string;tolerance?:number;smoothing?:{method:"local_quadratic";order:number;window_c:number};
+  inflection?:{order:number;window_c:number};cycle_rule?:CycleRule;passes_confirmed?:boolean;
   normalize?:boolean;residue_at_c?:number[];excluded_rows?:number[];
   frequency_hz?:number;baseline?:string;target_c?:number;picked_row?:number};
 type Series={x:number[];y:number[];role:"signal"|"marker"|"baseline"|"reference";rows:number[];name:string;unit:string};
@@ -20,7 +22,8 @@ export type Report={label?:string;construction?:unknown;technique:Technique;meth
   definition:string;metrics:{name:string;value:number;unit:string}[];warnings:string[];digest:string;
   analysis_id?:string;dataset_id?:string;specimen_id?:string;dataset_sha256:string;workbook_id:string;
   conditions:Record<string,unknown>;conversions:Record<string,{from:string;to:string}>;source_sha256?:string;
-  rows:number[];created_at?:string;parent_id?:string;peak_row?:number};
+  rows:number[];created_at?:string;parent_id?:string;peak_row?:number;
+  sensitivity?:{noise_sensitive:boolean;reasons:string[];windows:({window_c:number;status:string}&Record<string,number|string>)[]}};
 
 const colors=["#126a77","#ba581d","#5556a8","#ae3c74","#408345","#2c6dad",
   "#643e27","#95701c","#305045","#935688","#335588","#ad3629"];

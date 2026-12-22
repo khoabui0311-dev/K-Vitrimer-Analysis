@@ -131,21 +131,21 @@ def test_calculated_vs_supplied_dtg_and_time():
     # Centered difference across the cubic with half spacing h/80 = 1/40.
     exact = 8*(1.5-2*(2/80)**2)/80
     assert r["peak_row"]==101
-    assert metrics(r)["Maximum loss rate"] == pytest.approx(exact)
+    assert metrics(r)["Maximum loss rate · raw"] == pytest.approx(exact)
     assert r["series"][1]["rows"]==list(range(11,151))
     time = th.analyze(ds,dict(cfg,columns=cfg["columns"]|{"time":"time"},derivative="time"))
     assert time["series"][1]["unit"]=="mg/s"
-    assert metrics(time)["Maximum loss rate"] == pytest.approx(exact/6)
+    assert metrics(time)["Maximum loss rate · raw"] == pytest.approx(exact/6)
     assert metrics(time)["Elapsed time"]==1200
     supplied = dict(cfg,method="supplied",columns=cfg["columns"]|{"dtg":"dtg"},derivative="signed")
     s = th.analyze(ds,supplied)
-    assert metrics(s)["Maximum loss rate"]==.15
+    assert metrics(s)["Maximum loss rate · instrument"]==.15
     assert s["series"][1]["rows"][0]==10 and s["conditions"]["source"]=="supplied"
     for row in ds["rows"]:
         row[3]=-row[3]*10
     ds["columns"][3]["unit"]="mg/min"
     rate = th.analyze(ds,dict(supplied,derivative="loss_positive"))
-    assert metrics(rate)["Maximum loss rate"]==.025
+    assert metrics(rate)["Maximum loss rate · instrument"]==.025
     assert rate["series"][1]["unit"]=="mg/s"
     ds["columns"][3]["unit"]="%/°C"
     with pytest.raises(ValueError,match="basis"):
@@ -161,7 +161,7 @@ def test_tangent_policy_and_cl18_reference():
     cfg = tga("maxdtg",a=[1,12],b=[13,22],tolerance=1e-9,last=23)
     r = th.analyze(ds,cfg)
     assert metrics(r)["Extrapolated onset"] == pytest.approx(75700/213)
-    assert metrics(r)["DTG peak"]==380
+    assert metrics(r)["DTG peak · raw"]==380
     assert next(s for s in r["series"] if s["name"]=="Extrapolated onset")["rows"]==[]
     two = th.analyze(ds,tga("tangent",a=[1,12],b=[14,17],last=23))
     assert metrics(two)["Extrapolated onset"] != pytest.approx(75700/213)
@@ -235,6 +235,6 @@ def test_normalized_plot_keeps_temperatures_and_scales_rates():
         assert pct["series"][0]["unit"] == "%" and pct["series"][0]["y"][0] == 100
         for key, value in metrics(pct).items():
             if key != "Step 1 change":
-                assert value == pytest.approx(plain[key] * (10 if key == "Maximum loss rate" else 1)), key
+                assert value == pytest.approx(plain[key] * (10 if key == "Maximum loss rate · raw" else 1)), key
     with pytest.raises(ValueError, match="100%"):
         th.analyze(ds, tga("dtg", derivative="temperature", tolerance=1e-9, normalize=True))

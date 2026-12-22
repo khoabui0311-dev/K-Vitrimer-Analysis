@@ -7,18 +7,15 @@ from fractions import Fraction
 
 from .vendor import kpa_tga as core
 
-LABELS = {"mass": "Mass & thresholds", "steps": "Mass-loss steps", "dtg": "Calculated DTG",
+LABELS = {"mass": "Mass & thresholds", "steps": "Mass-loss steps", "dtg": "Raw DTG",
           "maxdtg": "DTG tangent", "tangent": "Two-line onset", "supplied": "Supplied DTG"}
 STATUS = {"observed_row": "on row", "at_or_below_at_start": "already at or below the threshold at the start",
           "not_reached": "not reached", "ambiguous": "ambiguous, several crossings or a rebound",
           "masked_bracket": "not verified, the bracket spans excluded rows"}
 COMMON = {"columns", "method", "first", "last", "direction", "gas", "mass", "reference_row", "normalize"}
 EXTRAS = {"mass": {"picked_row", "thresholds", "residue_at_c", "excluded_rows"}, "steps": {"windows", "excluded_rows"},
-          "dtg": {"picked_row", "derivative", "tolerance"}, "maxdtg": {"a", "b", "picked_row", "tolerance"},
+          "dtg": {"picked_row", "derivative", "tolerance", "smoothing", "excluded_rows"}, "maxdtg": {"a", "b", "picked_row", "tolerance"},
           "tangent": {"a", "b"}, "supplied": {"picked_row", "derivative", "tolerance"}}
-
-# A calculated extremum that stands this far above its neighbourhood is flagged, never altered.
-NOISE_SPAN_C, NOISE_RATIO = 2, Fraction(115, 100)
 
 
 def _checked(result):
@@ -146,6 +143,42 @@ def _steps(out, t, y, unit, gas, common, line, metric):
                          "Percentages use the declared mass. pp denotes a difference in percentage points.")
 
 
+def _smoothing(cfg):
+    """The declared smoothing, or None. Smoothing is never applied unless it was requested."""
+    spec = cfg.get("smoothing")
+    if spec is None:
+        if cfg.get("excluded_rows"):
+            raise ValueError("The three-point derivative uses neighbouring rows. Select an interval without excluded rows, "
+                             "or choose local quadratic smoothing, which treats each side separately.")
+        return None
+    if not isinstance(spec, dict) or set(spec) != {"method", "order", "window_c"} or spec["method"] != "local_quadratic":
+        raise ValueError("Smoothing needs the local quadratic method, its order and a window in °C")
+    return spec
+
+
+def _flag(out, result, check, kind, unit):
+    """Say why a peak is fragile. Returns the marker added to its metric names. No value is changed."""
+    named = lambda peaks: ", ".join(f"{float(p['temperature_c']):.4g} °C ({float(p['rate']):.3g} {unit})" for p in peaks)
+    mark = ""
+    if check["noise_sensitive"]:
+        # An instrument column is already processed upstream, so a narrow real peak is as likely as noise.
+        mark = "" if kind == "supplied" else " · noise-sensitive"
+        if kind == "smoothed":
+            out["warnings"].append("Noise-sensitive peak, not a reliable value: " + "; ".join(check["reasons"]) + ".")
+        else:
+            text = (f"its rate is {float(check['peak_rate']):.3g} {unit}, but the median within ±{check['span_c']} °C is "
+                    f"{float(check['median_rate']):.3g}.")
+            out["warnings"].append("Very sharp peak or noise in the supplied column: " + text if kind == "supplied" else
+                                   "Noise likely sets this peak, not a reliable value: " + text +
+                                   " Nothing was smoothed. Compare with local quadratic smoothing or the instrument DTG column.")
+    others = result.get("competing_peaks", check.get("competing_peaks"))
+    if others:
+        out["warnings"].append(f"Other loss peaks are within 15% of this rate: {named(others)}. The choice of the fastest "
+                               "one is fragile. Analyze separate intervals to report each.")
+        mark = mark or " · near-tied"
+    return mark
+
+
 def _derivative(out, t, y, vals, unit, gas, common, line, metric):
     cfg, rows = out["config"], out["rows"]
     method, mode, tol = cfg["method"], cfg.get("derivative"), cfg.get("tolerance")
@@ -155,6 +188,7 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
     common = dict(temperature_unit="C", mass_unit=common["mass_unit"], percent_reference_mg=percent_ref)
     whole = (0, len(t) - 1)
     out["conditions"].update(smoothing="none", tie_relative_tolerance=tol)
+    kind, check = "raw", None
     if method == "supplied":
         if mode not in ("signed", "loss_positive"):
             raise ValueError("Declare whether supplied DTG is signed dm/dx or positive loss")
@@ -165,21 +199,41 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
                                        sign=mode, tie_relative_tolerance=tol)
         out["conditions"].update(smoothing="unknown upstream", source="supplied", sign=mode)
         name = "Supplied DTG · " + ("signed" if mode == "signed" else "loss positive")
+        kind = "supplied"
     elif method == "dtg":
         out["conditions"].update(source="calculated", axis=mode)
-        if mode == "time":
-            if "time" not in vals:
-                raise ValueError("Time-based DTG requires an elapsed time column")
-            result = core.tga_dtg_time(vals["time"], t, y, gas, window_rows=whole, tie_relative_tolerance=tol, **common)
-            name, rate_unit = "Calculated dm/dt", unit + "/s"
-        elif mode == "temperature":
-            result = core.tga_dtg_three_point(t, y, gas, window_rows=whole, tie_relative_tolerance=tol, **common)
-            name, rate_unit = "Calculated dm/dT", unit + "/°C"
-        else:
+        if mode not in ("time", "temperature"):
             raise ValueError("Choose a derivative axis")
+        by_time, spec = mode == "time", _smoothing(cfg)
+        if by_time and "time" not in vals:
+            raise ValueError("Time-based DTG requires an elapsed time column")
+        symbol, rate_unit = ("dm/dt", unit + "/s") if by_time else ("dm/dT", unit + "/°C")
+        options = dict(window_rows=whole, tie_relative_tolerance=tol, **common)
+        if spec:
+            result = core.tga_dtg_local_quadratic(t, y, gas, axis=mode, time_s=vals["time"] if by_time else None, rows=rows,
+                                                  window_c=spec["window_c"], polynomial_order=spec["order"], **options)
+            kind, check = "smoothed", _checked(result)["sensitivity"]
+            text = f"{float(spec['window_c']):g} °C"
+            name = f"Smoothed {symbol} · local quadratic {text}"
+            out["label"] = f"Smoothed DTG · {text} window"
+            out["conditions"]["smoothing"] = core.to_jsonable(result["smoothing"])
+            out["conditions"]["rms_mass_residual"] = {"value": result["rms_mass_residual"], "unit": unit}
+            out["sensitivity"] = {
+                "limits": core.to_jsonable(check["limits"]), "noise_sensitive": check["noise_sensitive"], "reasons": check["reasons"],
+                "windows": [{"window_c": float(w["window_c"]), "status": "peak found", "DTG peak (°C)": float(w["peak_temperature_c"]),
+                             f"Maximum loss rate ({rate_unit})": float(w["maximum_loss_rate"])} if w["valid"] else
+                            {"window_c": float(w["window_c"]), "status": w["reason"]} for w in check["windows"]]}
+            if result.get("repeated_time_rows"):
+                out["conditions"]["repeated_time_rows"] = result["repeated_time_rows"]
+                out["warnings"].append(f"{result['repeated_time_rows']} row(s) repeat the recorded time of the row before. The clock "
+                                       "resolution limits dm/dt. All were used as recorded.")
+        elif by_time:
+            result, name = core.tga_dtg_time(vals["time"], t, y, gas, **options), "Raw dm/dt · three-point"
+        else:
+            result, name = core.tga_dtg_three_point(t, y, gas, **options), "Raw dm/dT · three-point"
     else:
         a, b = _local(cfg.get("a"), rows), _local(cfg.get("b"), rows)
-        name, rate_unit = "Calculated dm/dT", unit + "/°C"
+        name, rate_unit = "Raw dm/dT · three-point", unit + "/°C"
         if method == "tangent":
             result = core.tga_onset_two_window(t, y, gas, baseline_rows=a, loss_rows=b,
                                                onset_bounds=core.DEFAULT_POLICY_FOR_NEW_ANALYSES, **common)
@@ -187,6 +241,11 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
             result = core.tga_onset_at_max_dtg(t, y, gas, baseline_rows=a, dtg_window_rows=b, tie_relative_tolerance=tol,
                                                onset_bounds=core.DEFAULT_MAXDTG_POLICY, **common)
     _checked(result)
+    mark = ""
+    if "derivatives" in result:
+        mark = _flag(out, result, check or core.tga_dtg_neighbourhood_check(t, result["derivatives"], result["peak_row"]),
+                     kind, rate_unit)
+        out["conditions"]["peak_status"] = mark.removeprefix(" · ") or "no flag raised"
     if method in ("tangent", "maxdtg"):
         onset, base = result["onset_temperature_c"], result["baseline_fit"]
 
@@ -201,7 +260,7 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
             fitted("Tangent at DTG peak", result["dtg_at_peak"], result["tangent_intercept"],
                    [onset, result["peak_temperature_c"]])
         line("Extrapolated onset", [onset], [base["slope"] * onset + base["intercept"]], unit, "marker")
-        metric("Extrapolated onset", onset, "°C")
+        metric("Extrapolated onset" + mark, onset, "°C")
     out["construction"] = _construction(result)
     if "derivatives" in result:
         p = result["peak_row"]
@@ -210,20 +269,13 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
         coords = [i for i, _ in result["derivatives"]]
         # Supplied values stay on their recorded sign. Calculated ones are signed derivatives.
         shown = dict(zip(coords, vals["dtg"])) if method == "supplied" else dict(result["derivatives"])
-        line(name, [t[i] for i in coords], [shown[i] for i in coords], rate_unit, source=[rows[i] for i in coords])
+        _signal(line, name, [t[i] for i in coords], [shown[i] for i in coords], rate_unit, [rows[i] for i in coords])
         line("DTG peak", [t[p]], [shown[p]], rate_unit, "marker", [rows[p]])
         line("Mass at peak", [t[p]], [y[p]], unit, "marker", [rows[p]])
         out["peak_row"] = rows[p]
-        if method != "supplied":
-            near = sorted(-shown[i] for i in coords if abs(t[i] - t[p]) <= NOISE_SPAN_C)
-            typical = near[len(near) // 2]
-            if len(near) >= 7 and -shown[p] > NOISE_RATIO * typical:
-                out["warnings"].append(
-                    f"Noise likely sets this peak: its rate is {float(-shown[p]):.3g} {rate_unit}, but the median within "
-                    f"±{NOISE_SPAN_C} °C is {float(typical):.3g}. No smoothing is applied. Prefer the instrument DTG column "
-                    "for closely spaced data.")
-        metric("DTG peak", t[p], "°C")
-        metric("Maximum loss rate", -result.get("dtg_min", result.get("dtg_at_peak")), rate_unit)
+        source = " · instrument" if kind == "supplied" else " · " + kind
+        metric("DTG peak" + source + mark, t[p], "°C")
+        metric("Maximum loss rate" + source + mark, -result.get("dtg_min", result.get("dtg_at_peak")), rate_unit)
         if "time" in vals:
             metric("Elapsed time", vals["time"][p], "s")
     out["definition"] = {
@@ -232,8 +284,11 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
         "tangent": "Intersection of two fitted lines under the conservative CL-21 bounds policy.",
         "maxdtg": "Baseline intersection with the three-point dm/dT tangent at the unique fastest loss. Onset must "
                   "follow the baseline and precede the peak.",
+        "smoothed": "Signed slope of an unweighted local quadratic on the recorded coordinates. The window is the full "
+                    "width in temperature and never crosses excluded rows. Rows without a complete window have no "
+                    "estimate. Unique interior minimum at an observed row. The mass curve stays as recorded.",
         "supplied": "Supplied derivative shown with its recorded sign. Maximum loss rate is reported positive. No "
-                    "derivative was recalculated."}[method]
+                    "derivative was recalculated."}["smoothed" if kind == "smoothed" else method]
 
 
 def analyze_tga(out, vals, line, metric):
@@ -246,7 +301,7 @@ def analyze_tga(out, vals, line, metric):
         raise ValueError("Select one strictly increasing heating pass without holds or reversals")
     held = [r for r, a, b in zip(rows[1:], t, t[1:]) if a >= b]
     if held:
-        remedy = ("Start after them, or list isolated ones under Excluded rows" if method in ("mass", "steps") else
+        remedy = ("Start after them, or list isolated ones under Excluded rows" if method in ("mass", "steps") or cfg.get("smoothing") else
                   "Select an interval without them")
         raise ValueError("Select one strictly increasing heating pass without holds or reversals. Temperature repeats or "
                          f"falls at {len(held)} row(s), first at workbook row {held[0]}. {remedy}.")
@@ -254,8 +309,11 @@ def analyze_tga(out, vals, line, metric):
         raise ValueError("Mass cannot be negative")
     if "time" in vals:
         clock = vals["time"]
-        if clock[0] < 0 or any(a >= b for a, b in zip(clock, clock[1:])):
-            raise ValueError("Elapsed time must be nonnegative and strictly increasing")
+        smoothed = method == "dtg" and cfg.get("smoothing")
+        held = [r for r, a, b in zip(rows[1:], clock, clock[1:]) if (a > b if smoothed else a >= b)]
+        if clock[0] < 0 or held:
+            raise ValueError("Elapsed time must be nonnegative and " + ("must not fall" if smoothed else "strictly increasing") +
+                             (f". It does not advance at {len(held)} row(s), first at workbook row {held[0]}" if held else ""))
     if not isinstance(cfg.get("gas"), str) or not cfg["gas"].strip():
         raise ValueError("Declare one constant atmosphere for this selection")
     gas = [cfg["gas"].strip()] * len(t)

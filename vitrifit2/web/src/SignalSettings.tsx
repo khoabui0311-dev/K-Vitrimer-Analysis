@@ -2,7 +2,7 @@ import {useState} from "react";
 import type {Scan,Selection,Span} from "./ThermalPlot";
 
 export const tgaMethods:Record<string,string>={
-  mass:"Mass, residue & thresholds",steps:"Mass-loss steps",dtg:"Calculated DTG",supplied:"Supplied DTG",
+  mass:"Mass, residue & thresholds",steps:"Mass-loss steps",dtg:"Calculated DTG · raw or smoothed",supplied:"Instrument DTG",
   tangent:"Onset · two lines",maxdtg:"Onset · DTG tangent"
 };
 const parseList=(text:string,label:string,max=Infinity)=>{
@@ -11,6 +11,11 @@ const parseList=(text:string,label:string,max=Infinity)=>{
     throw Error("Enter comma-separated "+label+".");
   return values.map(Number);
 };
+export function parseWindow(text:string){
+  const v=+text;
+  if(!text.trim()||!Number.isFinite(v)||v<=0||v>10)throw Error("Enter a smoothing window above 0 and up to 10 °C.");
+  return v;
+}
 // "12, 40-45" → workbook rows. Returns undefined while the text is incomplete.
 function parseRows(text:string){
   const rows:number[]=[];
@@ -41,17 +46,20 @@ export function useSignalSettings(method:string){
   const [reference,setReference]=useState("");
   const [row,setRow]=useState<number>();
   const [tol,setTol]=useState("1e-9");
+  const [smooth,setSmooth]=useState(false);
+  const [width,setWidth]=useState("1");
   const byTime=method==="dtg"&&derivative==="time";
   const fields=["t","mass",...(method==="supplied"?["dtg"]:[]),...(clock||byTime?["time"]:[])];
   const tied=["dtg","supplied","maxdtg"].includes(method);
   const isRatio=(q?:string)=>["relative mass","mass percentage"].includes(q?.toLowerCase()??"");
   const normalize=(q?:string)=>percentPlot&&!isRatio(q)&&method!=="supplied";
   const needsRef=(q?:string)=>isRatio(q)||steps||method==="mass"||normalize(q);
-  const excluded=method==="mass"||steps?parseRows(skip):[];
+  const masks=method==="mass"||steps||method==="dtg"&&smooth;
+  const excluded=masks?parseRows(skip):[];
   function reset(span:Span){setSpans([span]);select(0);setRow(undefined);setSkip("");}
   function clear(){
     setReference("");setGas("");setClock(false);setSign("");setRow(undefined);select(0);setSpans([]);
-    setResidue("");setSkip("");setPercentPlot(false);
+    setResidue("");setSkip("");setPercentPlot(false);setSmooth(false);setWidth("1");
   }
   function restore(c:Selection){
     setGas(c.gas??"");setTol(String(c.tolerance??1e-9));setRow(c.reference_row);
@@ -60,6 +68,7 @@ export function useSignalSettings(method:string){
     setDerivative(c.method==="dtg"?c.derivative??"temperature":"temperature");
     setThresholds(c.thresholds?.join(", ")??"");setResidue(c.residue_at_c?.join(", ")??"");
     setSkip(c.excluded_rows?.join(", ")??"");setPercentPlot(!!c.normalize);
+    setSmooth(!!c.smoothing);setWidth(String(c.smoothing?.window_c??1));
     select(0);setSpans(c.windows??[[c.first,c.last]]);
   }
   function controls(scan:Scan){
@@ -97,6 +106,13 @@ export function useSignalSettings(method:string){
         onChange={e=>setDerivative(e.target.value)}>
         <option value="temperature">Temperature · dm/dT</option><option value="time">Elapsed time · dm/dt</option>
       </select></label>}
+      {method==="dtg"&&<label className="field">Smoothing<select aria-label="DTG smoothing" value={smooth?"local":""}
+        onChange={e=>setSmooth(!!e.target.value)}>
+        <option value="">None · three-point derivative</option><option value="local">Local quadratic</option>
+      </select></label>}
+      {method==="dtg"&&smooth&&<label className="field">Window · full width (°C)<input type="number" step="any" min="0" max="10"
+        aria-label="Smoothing window" value={width} onChange={e=>setWidth(e.target.value)}/>
+        <small>Suggested 1 °C. The result compares 0.5, 1 and 2 °C. The mass curve is not changed.</small></label>}
       {method==="supplied"&&<label className="field">Supplied sign<select value={sign} aria-label="DTG sign" onChange={e=>setSign(e.target.value)}>
         <option value="">Declare sign…</option><option value="signed">Signed derivative · loss negative</option>
         <option value="loss_positive">Loss positive</option></select></label>}
@@ -105,12 +121,12 @@ export function useSignalSettings(method:string){
           onChange={e=>setPercentPlot(e.target.checked)}/>Plot as % of the reference</label>}
         <label className="th-check"><input type="checkbox" checked={clock||byTime} disabled={byTime}
           onChange={e=>setClock(e.target.checked)}/>Include elapsed time</label>
-        {(method==="mass"||steps)&&<label className="field">Excluded rows<input aria-label="Excluded rows" value={skip}
+        {masks&&<label className="field">Excluded rows<input aria-label="Excluded rows" value={skip}
           onChange={e=>setSkip(e.target.value)} placeholder="e.g. 12, 40–45"/></label>}
         {tied&&<label className="field">Relative tie tolerance<input type="number" step="any" min={0} max={1}
           value={tol} onChange={e=>setTol(e.target.value)}/></label>}
-        <p className="hint">Use a single heating pass under one atmosphere. Calculated DTG uses three points with no smoothing.
-          {(method==="mass"||steps)&&" Excluded rows stay in the workbook and are never interpolated across."}</p>
+        <p className="hint">Use a single heating pass under one atmosphere. Smoothing is off unless you choose it.
+          {masks&&" Excluded rows stay in the workbook and are never interpolated or smoothed across."}</p>
       </details>
     </>;
   }
@@ -137,13 +153,16 @@ export function useSignalSettings(method:string){
     }
     if(!excluded)throw Error("Enter excluded rows as numbers or ranges, for example 12, 40–45.");
     if(excluded.length)c.excluded_rows=excluded;
-    if(method==="dtg")c.derivative=derivative;
+    if(method==="dtg"){
+      c.derivative=derivative;
+      if(smooth)c.smoothing={method:"local_quadratic",order:2,window_c:parseWindow(width)};
+    }
     if(method==="supplied"){
       if(!sign)throw Error("Declare the sign convention of supplied DTG.");
       c.derivative=sign;
     }
   }
-  return {steps,multi:steps,fields,controls,options,configure,restore,clear,reset,excluded,exclude:(rows:number[])=>setSkip(rows.join(", ")),
+  return {steps,masks,multi:steps,fields,controls,options,configure,restore,clear,reset,excluded,exclude:(rows:number[])=>setSkip(rows.join(", ")),
     change:(span:Span)=>setSpans(spans.map((v,i)=>i===index?span:v)),span:spans[index],anchors:spans,
     pickingRef:(q?:string)=>tga&&needsRef(q)&&!isRatio(q)&&reference==="row"&&!row,setRow,
     resetReference:()=>{setReference("");setRow(undefined);}};

@@ -1,6 +1,6 @@
 # Vendored Library thermal tools
 
-Unmodified single-file copies from the KPA Library toolbox at commit `0ac769ba44589820b7a2c87be93c15e2361e9a68`. [pins.json](pins.json) holds the
+Unmodified single-file copies from the KPA Library toolbox at commit `92b4a69283449edbbfc369d28bdcd2123c34b994`. [pins.json](pins.json) holds the
 Git blob of each file and `tests/test_thermal_library.py` checks them.
 
 | File | Library ID | Used by |

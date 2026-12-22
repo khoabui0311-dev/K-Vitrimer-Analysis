@@ -67,12 +67,24 @@ def _value(value, rule, row):
     return number
 
 
-def _cycles(t):
+def _cycle_rule(rule, method):
+    """The adjustable pass heuristics, checked. Defaults: 5 °C minimum span, 1 °C reversal."""
+    if rule is None:
+        return CYCLE_RULE
+    if method != "cycles" or not isinstance(rule, dict) or set(rule) != set(CYCLE_RULE):
+        raise ValueError("Pass rules apply to DSC cycles and need a minimum span and a reversal")
+    reverse, least = rule["reversal_threshold_c"], rule["min_span_c"]
+    if any(type(v) not in (int, float) or not math.isfinite(v) for v in (reverse, least)) or not .01 <= reverse <= least <= 1000:
+        raise ValueError("Use a reversal of at least 0.01 °C and a minimum span not smaller than it")
+    return {"reversal_threshold_c": float(reverse), "min_span_c": float(least)}
+
+
+def _cycles(t, rule=CYCLE_RULE):
     """Named heating and cooling passes in workbook rows, from the finite temperatures in acquisition order."""
     rows = [i for i, v in enumerate(t, 1) if v is not None]
     if len(rows) < 2:
         return []
-    passes = dsc_core.dsc_cycles([t[i-1] for i in rows], **CYCLE_RULE)
+    passes = dsc_core.dsc_cycles([t[i-1] for i in rows], **rule)
     return [{"first": rows[c["row_start"]], "last": rows[c["row_end"]], "direction": c["direction"], "label": c["label"]}
             for c in passes if c["label"]]
 
@@ -113,11 +125,12 @@ def _advance(t, span):
     return {**({"start": start} if start != span["first"] else {}), **({"repeats": repeats} if repeats else {})}
 
 
-def trace(dataset, method, columns, tolerance=None):
+def trace(dataset, method, columns, tolerance=None, cycle_rule=None):
     """Plot gaps explicitly. Invalid selected observations are rejected on Analyze."""
     ds = nd.check_dataset(dataset)
     rules, idx = _mapping(ds, method, columns)
     tolerance = _tolerance(tolerance, method)
+    cycle_rule = _cycle_rule(cycle_rule, method)
     values = {k: [] for k in columns}
     for i, row in enumerate(ds["rows"], 1):
         for k, j in idx.items():
@@ -146,7 +159,7 @@ def trace(dataset, method, columns, tolerance=None):
         if "dtg" in values:
             curves.append({"name": "Supplied DTG", "unit": rules["dtg"]["to"], "y": values["dtg"]})
         return {"t": t, "scans": spans, "curves": curves}
-    cycles = _cycles(t) if method in DSC else []
+    cycles = _cycles(t, cycle_rule) if method in DSC else []
     for scan in spans if cycles else []:
         inside = [c["label"] for c in cycles if c["first"] <= scan["first"] and scan["last"] <= c["last"]]
         if inside:
@@ -192,8 +205,8 @@ def analyze(dataset, config):
         return _tga(ds, config, rules, indices)
     if method == "cycles":
         return _cycle_overlay(ds, config, rules, indices)
-    if {"windows", "excluded_rows"} & set(config):
-        raise ValueError("Several intervals or excluded rows do not apply to this method")
+    if {"windows", "excluded_rows", "cycle_rule", "passes_confirmed", "smoothing"} & set(config):
+        raise ValueError("Several intervals, pass rules, excluded rows or curve smoothing do not apply to this method")
     if (type(first) is not int or type(last) is not int or not 1 <= first <= last <= len(ds["rows"])
             or last-first+1 < ta.MIN_WINDOW_POINTS):
         raise ValueError("Select at least four contiguous workbook observations")
@@ -229,6 +242,8 @@ def analyze(dataset, config):
         raise ValueError("Heat-flow conventions are for DSC only")
     if ("a" in config or "b" in config) and method not in ("step", "onset") or "c" in config and method != "step":
         raise ValueError("Extra line-fit windows do not apply to this method")
+    if "inflection" in config and method != "step":
+        raise ValueError("The inflection tangent applies to a DSC glass transition only")
     if config.get("specific") and method not in DSC:
         raise ValueError("Mass normalization is for DSC heat flow only")
     if "target_c" in config and method != "point":
@@ -284,8 +299,9 @@ def _tga(ds, config, rules, indices):
     if type(first) is not int or type(last) is not int or not 1 <= first < last <= len(ds["rows"]):
         raise ValueError("Select a contiguous interval on the graph")
     skip = config.get("excluded_rows", [])
-    if skip and config["method"] not in ("mass", "steps"):
-        raise ValueError("Derivatives and onsets use neighbouring rows. Select an interval without excluded rows.")
+    if skip and config["method"] not in ("mass", "steps") and not (config["method"] == "dtg" and config.get("smoothing")):
+        raise ValueError("Raw derivatives and onsets use neighbouring rows. Select an interval without excluded rows, "
+                         "or use smoothed DTG, which treats each side separately.")
     if len(set(skip)) != len(skip) or any(type(r) is not int or not first < r < last for r in skip):
         raise ValueError("List distinct excluded rows strictly inside the selected interval. Move its ends directly.")
     rows = [r for r in range(first, last+1) if r not in set(skip)]
@@ -312,7 +328,8 @@ def _tga(ds, config, rules, indices):
 
 def _cycle_overlay(ds, config, rules, indices):
     """Overlay observed passes with their names. No event, baseline or offset is applied."""
-    if set(config) - {"method", "columns", "first", "last", "direction", "windows", "sign", "specific", "mass", "energy"} or config.get("energy"):
+    if set(config) - {"method", "columns", "first", "last", "direction", "windows", "sign", "specific", "mass", "energy", "cycle_rule",
+                      "passes_confirmed"} or config.get("energy"):
         raise ValueError("Unexpected settings for a cycle comparison")
     windows = config.get("windows") or []
     if not 2 <= len(windows) <= 6 or any(len(w) != 2 or any(type(r) is not int for r in w) for w in windows):
@@ -322,8 +339,11 @@ def _cycle_overlay(ds, config, rules, indices):
         raise ValueError("The recorded range must cover the selected passes")
     if config.get("sign") not in (None, *dsc_core.ENDOTHERM):
         raise ValueError("Confirm the endothermic direction")
-    named = {c["label"]: c for c in _cycles(trace(ds, "cycles", config["columns"])["t"])}
-    conditions = {"endotherm": config.get("sign"), "cycle_rule": CYCLE_RULE}
+    if config.get("passes_confirmed") is not True:
+        raise ValueError("Check the proposed passes against the instrument method and confirm them")
+    rule = _cycle_rule(config.get("cycle_rule"), "cycles")
+    named = {c["label"]: c for c in _cycles(trace(ds, "cycles", config["columns"])["t"], rule)}
+    conditions = {"endotherm": config.get("sign"), "cycle_rule": rule, "passes_confirmed_by_user": True}
     if "mass" in config:
         if not config.get("specific"):
             raise ValueError("Use mass only to normalize total heat flow")
@@ -353,9 +373,10 @@ def _cycle_overlay(ds, config, rules, indices):
         out["rows"].extend(rows)
     if len(set(labels)) != len(windows):
         raise ValueError("Select each pass once")
-    out["definition"] = ("Observed passes in acquisition order. Names count passes per direction that span at least 5 °C "
-                         "and reverse by at least 1 °C. No transition is assigned.")
-    out["warnings"].append("Cycle names are proposals from the temperature column. Confirm them against the instrument method.")
+    out["definition"] = ("Observed passes in acquisition order. Names count passes per direction that span at least "
+                         f"{rule['min_span_c']:g} °C and reverse by at least {rule['reversal_threshold_c']:g} °C. No transition "
+                         "is assigned.")
+    out["warnings"].append("Cycle names come from an adjustable rule on the temperature column and were confirmed by the user.")
     out["digest"] = digest(out)
     return out
 
@@ -444,6 +465,27 @@ def _dma(out, t, vals, line, metric, mark):
         out["definition"] = fits["method"] + " · intersection in log10(E′ / Pa) vs temperature."
         out["warnings"].append(fits["caveat"])
 
+def _tangent(out, name, result, fit, unit, line, metric):
+    """Report one identified onset/endset method, or say why it gave no result."""
+    out["construction"][name.replace(" ", "_")] = result
+    if not result["valid"]:
+        out["warnings"].append(f"Onset and endset by {name} not reported. {result['reason']}")
+        return
+    check = result.get("sensitivity", {})
+    mark = ""
+    if check.get("noise_sensitive"):
+        mark = " · noise-sensitive"
+        out["warnings"].append(f"Noise-sensitive {name}, not a reliable value: " + "; ".join(check["reasons"]) + ".")
+    for key in ("onset", "endset"):
+        line(f"Tg {key} · {name}", [result[key+"_temperature_c"]], [result[key+"_value"]], unit, "marker")
+        metric(f"Tg {key} · {name}{mark}", result[key+"_temperature_c"], "°C")
+    if "inflection_temperature_c" in result:
+        metric(f"Inflection{mark}", result["inflection_temperature_c"], "°C")
+    x = np.array([result["onset_temperature_c"], result["endset_temperature_c"]])
+    line(name.capitalize(), x, x*fit["slope_per_c"]+fit["intercept"], unit, "baseline")
+    out["definition"] += " " + result["method"] + " · " + result["definition"] + "."
+
+
 def _dsc(out, t, q, line, metric, mark):
     rows, cfg, method = out["rows"], out["config"], out["method"]
     unit = out["conversions"]["heat"]["to"]
@@ -490,24 +532,29 @@ def _dsc(out, t, q, line, metric, mark):
             out["definition"] += " Apparent ΔCp uses the endotherm-oriented specific power step in acquisition order divided by scan speed."
             if out["metrics"][-1]["value"] <= 0:
                 out["warnings"].append("Non-positive ΔCp. Check heat-flow convention, direction and line windows.")
-        if "c" not in cfg:
+        if "c" not in cfg and "inflection" not in cfg:
             out["warnings"].append("This operational midpoint depends on both baseline windows. No onset or endset is inferred.")
             return
-        w = _windows(cfg, ("transition",), ("c",))["transition"]
-        tangent = dsc_core.dsc_tg_onset_endset(t, q, direction=cfg["direction"], midpoint=mid,
-                                               transition={k: v-rows[0]+1 for k, v in w.items()})
-        out["construction"] = {"midpoint": mid, "onset_endset": tangent}
-        if not tangent["valid"]:
-            out["warnings"].append("Onset and endset not reported. " + tangent["reason"])
-            return
-        for name in ("onset", "endset"):
-            line("Tg "+name, [tangent[name+"_temperature_c"]], [tangent[name+"_value"]], unit, "marker")
-            metric("Tg "+name, tangent[name+"_temperature_c"], "°C")
-        x = np.array([tangent["onset_temperature_c"], tangent["endset_temperature_c"]])
-        line("Transition line", x, x*tangent["transition"]["slope_per_c"]+tangent["transition"]["intercept"], unit, "baseline")
-        out["definition"] += " " + tangent["method"] + " · " + tangent["definition"] + "."
-        out["warnings"].append("Onset and endset use an operational VitriFit definition pending scientific approval. "
-                               "They follow scan order and are not ASTM E1356 or ISO 11357-2 values.")
+        out["construction"] = {"midpoint": mid}
+        common = dict(direction=cfg["direction"], midpoint=mid)
+        if "c" in cfg:
+            w = _windows(cfg, ("transition",), ("c",))["transition"]
+            manual = dsc_core.dsc_tg_onset_endset(t, q, transition={k: v-rows[0]+1 for k, v in w.items()}, **common)
+            _tangent(out, "manual tangent", manual, manual.get("transition"), unit, line, metric)
+        if "inflection" in cfg:
+            spec = cfg["inflection"]
+            if not isinstance(spec, dict) or set(spec) != {"order", "window_c"}:
+                raise ValueError("The inflection tangent needs a polynomial order and a window in °C")
+            steep = dsc_core.dsc_tg_inflection_tangent(t, q, window_c=spec["window_c"], polynomial_order=spec["order"], **common)
+            conditions["inflection_smoothing"] = steep.get("smoothing")
+            _tangent(out, "inflection tangent", steep, steep.get("inflection"), unit, line, metric)
+            if steep["valid"]:
+                check, names = steep["sensitivity"], {"inflection": "Inflection", "onset": "Onset", "endset": "Endset"}
+                out["sensitivity"] = {"limits": check["limits"], "noise_sensitive": check["noise_sensitive"], "reasons": check["reasons"],
+                    "windows": [{"window_c": w["window_c"], "status": "tangent found" if w["valid"] else w["reason"], **(
+                        {f"{n} (°C)": w[k+"_temperature_c"] for k, n in names.items()} if w["valid"] else {})} for w in check["windows"]]}
+        out["warnings"].append("Onset and endset are operational definitions. They follow scan order, depend on both baselines and "
+                               "are not ASTM E1356 or ISO 11357-2 values. The half-step midpoint is the primary Tg.")
         return
 
     if cfg.get("baseline") != "endpoint_chord":

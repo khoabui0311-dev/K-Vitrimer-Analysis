@@ -1,4 +1,4 @@
-r"""TGA-CORE-01 (experimental) - TGA in exact arithmetic: declared mass basis, T5/T10/T50, residue at temperature, dm/dT, dm/dt, supplied DTG, two onset definitions and mass-loss steps.
+r"""TGA-CORE-01 (experimental) - TGA in exact arithmetic: declared mass basis, T5/T10/T50, residue at temperature, raw or optionally smoothed dm/dT and dm/dt, supplied DTG, two onset definitions and mass-loss steps.
 
 EXPERIMENTAL: not independently reviewed; check the output before relying on it.
 
@@ -12,6 +12,8 @@ Entry points:
     tga_residue_at(temperature, mass, gas, *, at_temperature_c, temperature_unit, mass_unit, reference_mass_mg, rows=None)
     tga_dtg_three_point(temperature, mass, gas, *, window_rows, temperature_unit, mass_unit, tie_relative_tolerance, percent_reference_mg=None)
     tga_dtg_time(time_s, temperature, mass, gas, *, window_rows, temperature_unit, mass_unit, tie_relative_tolerance, percent_reference_mg=None)
+    tga_dtg_local_quadratic(temperature, mass, gas, *, axis, window_c, window_rows, temperature_unit, mass_unit, tie_relative_tolerance, time_s=None, rows=None, percent_reference_mg=None, polynomial_order=2, compare_windows_c=(0.5, 1, 2))
+    tga_dtg_neighbourhood_check(temperature_c, derivatives, peak_row)
     tga_dtg_supplied(temperature, dtg, gas, *, window_rows, temperature_unit, dtg_unit, sign, tie_relative_tolerance)
     tga_onset_two_window(temperature, mass, gas, *, baseline_rows, loss_rows, temperature_unit, mass_unit, percent_reference_mg=None, onset_bounds=None)
     tga_onset_at_max_dtg(temperature, mass, gas, *, baseline_rows, dtg_window_rows, temperature_unit, mass_unit, tie_relative_tolerance, onset_bounds, percent_reference_mg=None)
@@ -22,7 +24,7 @@ Returns: Mappings with valid, definition_id and algorithm_version. Numbers are e
 
 Requires: Python standard library only  (Python >= 3.11; CI uses 3.13)
 
-Limits: One strictly increasing heating pass under one declared gas. Temperature C or K, mass mg or percent, all declared. The 100 % reference is always declared, never assumed. dtg_min is signed (loss negative), maximum_loss_rate is positive. No smoothing, extrapolation or interpolation across excluded rows. Omitting onset_bounds in tga_onset_two_window keeps the legacy interval; pass DEFAULT_POLICY_FOR_NEW_ANALYSES for new work. No mechanism, ISO 11358-1 or ASTM E2550 claim.
+Limits: One strictly increasing heating pass under one declared gas. Temperature C or K, mass mg or percent, all declared. The 100 % reference is always declared, never assumed. dtg_min is signed (loss negative), maximum_loss_rate is positive. Only tga_dtg_local_quadratic smooths: order 2, uniform weights, declared window in C, never across excluded rows. Its noise_sensitive flag uses declared heuristics and is not an uncertainty. No extrapolation or interpolation across excluded rows. Omitting onset_bounds in tga_onset_two_window keeps the legacy interval; pass DEFAULT_POLICY_FOR_NEW_ANALYSES for new work. No mechanism, ISO 11358-1 or ASTM E2550 claim.
 
 Validation: Synthetic known-answer cases in tests/test_thermal.py. Development checks only. Independent scientific qualification and authentic instrument data are pending.
 
@@ -42,8 +44,9 @@ License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial 
 Sources:
     components/materials-analysis/thermal/tga_exact.py @ git blob d7fcc7731ebdfb90698e857b293006818d795f6b
     components/materials-analysis/thermal/tga_maxdtg.py @ git blob 0b4d6ac1bf400a8ab3316faa110675e847cd8c82
+    components/materials-analysis/thermal/thermal_local_quadratic.py @ git blob 63ba3b92e8f9af46f94ec22d0f83c3cbd8ae4db3
     components/materials-analysis/thermal/tga_steps.py @ git blob 5256ab4f8c6d75d8582c07b38f162466308e1185
-    components/materials-analysis/thermal/tga_tools.py @ git blob 91a0829b15261c8014d906f3d7951083969d6510
+    components/materials-analysis/thermal/tga_tools.py @ git blob 11e6d06fdc7ab824ac9379abe141077e96b8c1c7
 
 ---- Upstream license (components/materials-analysis/thermal/LICENSE) ----
 Academic and Research License
@@ -659,6 +662,133 @@ def tga_onset_at_max_dtg(
     }
 
 
+# ---- from components/materials-analysis/thermal/thermal_local_quadratic.py
+# Local quadratic least squares on the recorded coordinates, for smoothing and first derivatives.
+#
+# ``local_quadratic_uniform_v1``: at an observed row, an unweighted polynomial of order 2 is fitted to the
+# observations whose temperature lies within half the window on either side. Its value and slope at that row
+# are the smoothed value and derivative. Spacing may be unequal: no resampling and no equal-step assumption.
+#
+# * A window never crosses a gap in the original row numbers.
+# * A row gets no estimate unless its whole window lies inside one run of adjacent rows and holds at least
+#   MIN_SIDE observations on each side. Ends are left out, never extrapolated or fitted one-sided.
+# * Arithmetic is exact, so results do not depend on platform, coordinate origin or unit.
+
+# VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
+
+
+LOCAL_QUADRATIC_ID = "local_quadratic_uniform_v1"
+POLYNOMIAL_ORDER = 2
+MIN_SIDE = 2
+SUGGESTED_WINDOW_C = 1
+COMPARE_WINDOWS_C = (Fraction(1, 2), Fraction(1), Fraction(2))
+MAX_WINDOW_C = 10
+# Declared limits for a noise-sensitive result across the compared windows. Heuristics, not uncertainties.
+MAX_SHIFT_C = 1
+MAX_RATE_RATIO = Fraction(115, 100)
+
+
+def _integers(values):
+    scale = math.lcm(*(v.denominator for v in values))
+    return [v.numerator * (scale // v.denominator) for v in values], scale
+
+
+def local_quadratic(axis, x, y, *, width, rows=None, targets=None):
+    """[(position, value, slope, n_points)] for the target positions that have a complete window.
+
+    ``axis`` is strictly increasing and defines the window. ``x`` is the fit coordinate (the axis itself, or time).
+    It may repeat, as a clock of limited resolution does. Fewer than three distinct values give no estimate.
+    All are Fractions. ``rows`` gives original row numbers. ``targets`` = (first, last) limits where estimates are
+    made. Windows may still use supplied observations outside it.
+    """
+    n = len(axis)
+    if not n or len(x) != n or len(y) != n or rows is not None and len(rows) != n:
+        raise ValueError("Local fit needs equally long observations")
+    if any(b <= a for a, b in zip(axis, axis[1:])):
+        raise ValueError("Local fit needs strictly increasing positions")
+    ids = range(n) if rows is None else rows
+    first, last = (0, n - 1) if targets is None else targets
+    scaled, _ = _integers([*axis, Fraction(width) / 2])
+    p, half = scaled[:-1], scaled[-1]
+    if half <= 0:
+        raise ValueError("The smoothing window must be positive")
+    X, dx = _integers(x)
+    Y, dy = _integers(y)
+    out, start = [], 0
+    while start < n:
+        stop = start
+        while stop + 1 < n and ids[stop + 1] == ids[stop] + 1:
+            stop += 1
+        lo = hi = start
+        for i in range(start, stop + 1):
+            while p[i] - p[lo] > half:
+                lo += 1
+            while hi < stop and p[hi + 1] - p[i] <= half:
+                hi += 1
+            if (not first <= i <= last or p[i] - p[start] < half or p[stop] - p[i] < half
+                    or i - lo < MIN_SIDE or hi - i < MIN_SIDE):
+                continue
+            s1 = s2 = s3 = s4 = t0 = t1 = t2 = 0
+            for u, v in zip(X[lo:hi + 1], Y[lo:hi + 1]):
+                u -= X[i]
+                uu = u * u
+                s1 += u
+                s2 += uu
+                s3 += uu * u
+                s4 += uu * uu
+                t0 += v
+                t1 += u * v
+                t2 += uu * v
+            s0 = hi - lo + 1
+            a, b, c = s2 * s4 - s3 * s3, s1 * s4 - s2 * s3, s1 * s3 - s2 * s2
+            det = s0 * a - s1 * b + s2 * c
+            if not det:
+                continue
+            value = t0 * a - s1 * (t1 * s4 - s3 * t2) + s2 * (t1 * s3 - s2 * t2)
+            slope = s0 * (t1 * s4 - s3 * t2) - t0 * b + s2 * (s1 * t2 - t1 * s2)
+            out.append((i, Fraction(value, det * dy), Fraction(slope * dx, det * dy), s0))
+        start = stop + 1
+    return out
+
+
+def smoothing_window(value, order=POLYNOMIAL_ORDER):
+    """Checked window width in deg C as an exact number."""
+    if type(order) is not int or order != POLYNOMIAL_ORDER:
+        raise ValueError(f"Only polynomial order {POLYNOMIAL_ORDER} is available")
+    if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)) or not math.isfinite(value):
+        raise ValueError("Give the smoothing window in °C as a number")
+    width = value if isinstance(value, Fraction) else Fraction(repr(value))
+    if not 0 < width <= MAX_WINDOW_C:
+        raise ValueError(f"The smoothing window must be above 0 and at most {MAX_WINDOW_C} °C")
+    return width
+
+
+def smoothing_record(width, estimates):
+    """Every parameter needed to repeat the smoothing."""
+    counts = [e[3] for e in estimates]
+    return {"method": LOCAL_QUADRATIC_ID, "polynomial_order": POLYNOMIAL_ORDER, "window_c": width,
+            "window_meaning": "full width in temperature, centred on the row", "weights": "uniform",
+            "ends_and_gaps": "no estimate without a complete window of adjacent rows",
+            "minimum_points_each_side": MIN_SIDE, "points_per_window": (min(counts), max(counts)),
+            "rows_with_estimate": len(counts)}
+
+
+def window_shift(results, keys):
+    """Compare temperatures named by ``keys`` over windows. Returns (largest shift or None, reasons).
+
+    A window too narrow for the row spacing says nothing about noise and is left out.
+    """
+    reasons = [f"no result with a {float(r['window_c']):g} °C window" for r in results
+               if not r["valid"] and not r.get("too_few_rows")]
+    good = [r for r in results if r["valid"]]
+    if len(good) < 2:
+        return None, reasons or ["fewer than two windows could be compared"]
+    shift = max(max(r[k] for r in good) - min(r[k] for r in good) for k in keys)
+    if shift > MAX_SHIFT_C:
+        reasons.append(f"temperature moves by {float(shift):.3g} °C between windows")
+    return shift, reasons
+
+
 # ---- from components/materials-analysis/thermal/tga_steps.py
 # TGA mass-loss steps between observed rows (CL-27).
 #
@@ -835,8 +965,12 @@ def tga_mass_loss_steps(
 #   interpolated in temperature between two adjacent rows.
 # * ``tga_dtg_time_three_point_v1``: signed dm/dt by the same three-point formula as dm/dT.
 # * ``tga_dtg_supplied_extremum_v1``: fastest loss in an instrument DTG column with a declared sign.
+# * ``tga_dtg_local_quadratic_v1``: optional smoothed dm/dT or dm/dt from a local quadratic of declared window.
+#   Always returned with a comparison of the 0.5, 1 and 2 C windows.
+# * ``tga_dtg_neighbourhood_check_v1``: flags an extremum that stands above its neighbours.
 #
-# Nothing is smoothed, extrapolated or rebased on the first row. No chemical mechanism is inferred.
+# Only ``tga_dtg_local_quadratic_v1`` smooths. Nothing is extrapolated or rebased on the first row. No chemical
+# mechanism is inferred.
 
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 
@@ -849,6 +983,9 @@ THRESHOLD_DEFINITION_ID = "tga_loss_threshold_crossing_v1"
 RESIDUE_DEFINITION_ID = "tga_residue_at_temperature_v1"
 DTG_TIME_DEFINITION_ID = "tga_dtg_time_three_point_v1"
 DTG_SUPPLIED_DEFINITION_ID = "tga_dtg_supplied_extremum_v1"
+DTG_LOCAL_DEFINITION_ID = "tga_dtg_local_quadratic_v1"
+NEIGHBOURHOOD_CHECK_ID = "tga_dtg_neighbourhood_check_v1"
+NEIGHBOURHOOD_C, NEIGHBOURHOOD_POINTS = 2, 7
 DTG_SIGNS = ("signed", "loss_positive")
 
 
@@ -1023,3 +1160,128 @@ def tga_dtg_supplied(temperature: Sequence[Any], dtg: Sequence[Any], gas: Sequen
     return _peak_result(DTG_SUPPLIED_DEFINITION_ID, "as supplied", dtg_unit, peak, minimum, derivatives, t, rtol,
                         "unknown upstream", atmosphere, window_rows=(c, d), sign=sign,
                         peak_value_as_supplied=raw[peak])
+
+
+def _competing(t, derivatives, peak):
+    """[(position, rate)] of separate loss maxima whose rate is within MAX_RATE_RATIO of the peak.
+
+    Rows above that level form one maximum unless observed rows between them, over more than NEIGHBOURHOOD_C, stay below.
+    """
+    limit = -dict(derivatives)[peak] / MAX_RATE_RATIO
+    groups, below = [], False
+    for i, v in derivatives:
+        if -v < limit:
+            below = True
+            continue
+        joined, below = not below, False
+        if groups and (joined or t[i] - t[groups[-1][-1][0]] <= NEIGHBOURHOOD_C):
+            groups[-1].append((i, -v))
+        else:
+            groups.append([(i, -v)])
+    return [max(g, key=lambda e: e[1]) for g in groups if all(i != peak for i, _ in g)]
+
+
+def _smoothed_peak(t, x, y, ids, width, rtol):
+    fits = local_quadratic(t, x, y, width=width, rows=ids)
+    if not fits:
+        raise _Refusal("smoothing_window_too_narrow", f"no row has a complete {float(width):g} C window with at least "
+                       "two observations on each side. Widen the window or the interval")
+    derivatives = [(i, slope) for i, _, slope, _ in fits]
+    peak, minimum = unique_loss_minimum(derivatives, rtol)
+    present = {i for i, _ in derivatives}
+    if not all(j in present and ids[j] - ids[peak] == j - peak for j in (peak - 1, peak + 1)):
+        raise _Refusal("minimum_not_interior", f"the fastest loss at row {ids[peak]} lies beside excluded rows or a gap, so it "
+                       "is not bracketed by estimates")
+    return fits, derivatives, peak, minimum
+
+
+def tga_dtg_local_quadratic(temperature: Sequence[Any], mass: Sequence[Any], gas: Sequence[Any], *, axis: str,
+                            window_c: Any, window_rows: tuple[int, int], temperature_unit: str, mass_unit: str,
+                            tie_relative_tolerance: Any, time_s: Sequence[Any] | None = None,
+                            rows: Sequence[int] | None = None, percent_reference_mg: Any = None,
+                            polynomial_order: int = POLYNOMIAL_ORDER,
+                            compare_windows_c: Sequence[Any] = COMPARE_WINDOWS_C) -> dict[str, Any]:
+    """Smoothed signed derivative from a local quadratic, by ``axis`` = temperature or time.
+
+    Recorded time may repeat (limited clock resolution) but not fall. Repeats are used as recorded and counted.
+    ``window_c`` is the full window in deg C for both axes. Only observations inside ``window_rows`` are used and
+    no window crosses a gap in ``rows``. ``sensitivity`` repeats the peak for ``compare_windows_c`` and sets
+    ``noise_sensitive`` when a window with enough rows gives no peak, fewer than two windows can be compared, the peak moves by more than MAX_SHIFT_C or the rates differ by
+    more than MAX_RATE_RATIO. It is a flag, not an uncertainty.
+    """
+    try:
+        try:
+            width = smoothing_window(window_c, polynomial_order)
+            widths = sorted({width, *(smoothing_window(w) for w in compare_windows_c)})
+        except ValueError as exc:
+            raise _Refusal("invalid_smoothing", str(exc)) from None
+        if axis not in ("temperature", "time") or (axis == "time") != (time_s is not None):
+            raise _Refusal("invalid_axis", "choose temperature, or time with elapsed time in seconds")
+        t, _ = _temperatures_c(temperature, temperature_unit)
+        y, _ = _mass(mass, mass_unit, percent_reference_mg)
+        x = t if time_s is None else _series(time_s, "time_s")
+        if not len(t) == len(y) == len(x):
+            raise _Refusal("invalid_input", "time, temperature and mass have different lengths")
+        ids = _rows(rows, len(t))
+        rtol = tie_tolerance(tie_relative_tolerance)
+        c, d = _window(window_rows, len(t), MIN_DTG_WINDOW_POINTS, "DTG window")
+        atmosphere = _single_heating_pass(t, _gases(gas, len(t)), c, d, "DTG window")
+        for j in range(c, d) if axis == "time" else ():
+            if x[j] < 0 or x[j + 1] < x[j]:
+                raise _Refusal("time_not_increasing", "elapsed time must be nonnegative and must not fall",
+                               row=j + 1)
+        part = [v[c:d + 1] for v in (t, x, y, ids)]
+        compared, chosen = [], None
+        for w in widths:
+            try:
+                found = _smoothed_peak(*part, w, rtol)
+            except _Refusal as exc:
+                if w == width:
+                    raise
+                compared.append({"window_c": w, "valid": False, "code": exc.code, "reason": exc.reason,
+                                 "too_few_rows": exc.code == "smoothing_window_too_narrow"})
+                continue
+            if w == width:
+                chosen = found
+            compared.append({"window_c": w, "valid": True, "peak_row": c + found[2],
+                             "peak_temperature_c": t[c + found[2]], "maximum_loss_rate": -found[3]})
+    except _Refusal as exc:
+        return _tools_refused(DTG_LOCAL_DEFINITION_ID, exc)
+    fits, derivatives, peak, minimum = chosen
+    shift, reasons = window_shift(compared, ("peak_temperature_c",))
+    rates = [r["maximum_loss_rate"] for r in compared if r["valid"]]
+    ratio = max(rates) / min(rates)
+    if ratio > MAX_RATE_RATIO:
+        reasons.append(f"maximum loss rate differs by a factor of {float(ratio):.3g} between windows")
+    rms = (sum(float(v - y[c + i]) ** 2 for i, v, _, _ in fits) / len(fits)) ** .5
+    result = _peak_result(DTG_LOCAL_DEFINITION_ID, axis, f"{mass_unit} per {'s' if axis == 'time' else 'C'}", c + peak,
+                          minimum, [(c + i, v) for i, v in derivatives], t, rtol, smoothing_record(width, fits),
+                          atmosphere, window_rows=(c, d), smoothed_mass_at_peak=next(v for i, v, _, _ in fits if i == peak),
+                          rms_mass_residual=rms,
+                          competing_peaks=[{"row": c + i, "temperature_c": t[c + i], "rate": v}
+                                           for i, v in _competing(part[0], derivatives, peak)],
+                          sensitivity={"windows": compared, "peak_shift_c": shift, "rate_ratio": ratio,
+                                       "limits": {"peak_shift_c": MAX_SHIFT_C, "rate_ratio": MAX_RATE_RATIO},
+                                       "noise_sensitive": bool(reasons), "reasons": reasons})
+    if axis == "time":
+        result["peak_time_s"] = x[c + peak]
+        result["repeated_time_rows"] = sum(x[j] == x[j + 1] for j in range(c, d))
+    return result
+
+
+def tga_dtg_neighbourhood_check(temperature_c: Sequence[Any], derivatives: Sequence[tuple[int, Any]],
+                                peak_row: int) -> dict[str, Any]:
+    """Flag a loss peak whose rate exceeds the median rate within 2 C by more than 15 %.
+
+    For derivatives without a known smoothing window. Noise does this, but so can a very sharp real peak.
+    ``competing_peaks`` lists separate maxima whose rate is within the same 15 %. There the choice of peak is fragile.
+    ``derivatives`` = [(position, signed derivative)]. Values are not altered.
+    """
+    rate = -dict(derivatives)[peak_row]
+    near = sorted(-v for i, v in derivatives if abs(temperature_c[i] - temperature_c[peak_row]) <= NEIGHBOURHOOD_C)
+    typical = near[len(near) // 2]
+    return {"check": NEIGHBOURHOOD_CHECK_ID, "span_c": NEIGHBOURHOOD_C, "rate_ratio_limit": MAX_RATE_RATIO,
+            "competing_peaks": [{"row": i, "temperature_c": temperature_c[i], "rate": v}
+                                for i, v in _competing(temperature_c, derivatives, peak_row)],
+            "points": len(near), "median_rate": typical, "peak_rate": rate,
+            "noise_sensitive": len(near) >= NEIGHBOURHOOD_POINTS and rate > MAX_RATE_RATIO * typical}

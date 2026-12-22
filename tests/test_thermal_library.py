@@ -71,7 +71,7 @@ def test_cycles_are_named_and_overlaid_unchanged():
         ("First heating", 1, 441), ("First cooling", 442, 881), ("Second heating", 882, 1321)]
     assert [s["label"] for s in view["scans"]] == [c["label"] for c in view["cycles"]]
     cfg = dict(method="cycles", columns=COLUMNS, first=1, last=1321, direction="cycles", sign="endo-up",
-               windows=[[1, 441], [442, 881], [882, 1321]])
+               windows=[[1, 441], [442, 881], [882, 1321]], passes_confirmed=True)
     r = th.analyze(ds, cfg)
     assert [s["name"] for s in r["series"]] == [c["label"] for c in view["cycles"]]
     assert r["series"][1]["rows"][0] == 442 and r["series"][1]["y"] == [row[1] for row in ds["rows"][441:881]]
@@ -96,15 +96,15 @@ def test_glass_transition_onset_midpoint_endset_and_delta_cp(scan):
     pre, post = (high, low) if scan == 1 else (low, high)
     cfg = config("step", (20, 90), scan, a=pre, b=post, energy=True, mass=MASS, rate=RATE)
     plain = metrics(th.analyze(dataset(), cfg))
-    assert "Tg onset" not in plain
+    assert not any("onset" in k for k in plain)
     r = th.analyze(dataset(), dict(cfg, c=mid))
     got = metrics(r)
     onset, endset = (65, 55) if scan == 1 else (55, 65)
-    assert (got["Tg onset"], got["Tg midpoint"], got["Tg endset"]) == pytest.approx((onset, 60, endset))
+    assert (got["Tg onset · manual tangent"], got["Tg midpoint"], got["Tg endset · manual tangent"]) == pytest.approx((onset, 60, endset))
     assert got["Apparent ΔCp"] == pytest.approx(.3) and got["Tg midpoint"] == plain["Tg midpoint"]
-    assert r["construction"]["onset_endset"]["method"] == "dsc_tg_two_tangent_onset_endset_v1"
+    assert r["construction"]["manual_tangent"]["method"] == "dsc_tg_two_tangent_onset_endset_v1"
     flat = th.analyze(dataset(), dict(cfg, c=span(50.5, 53, scan)))
-    assert "Tg onset" not in metrics(flat) and any("not reported" in w for w in flat["warnings"])
+    assert not any("onset" in k for k in metrics(flat)) and any("not reported" in w for w in flat["warnings"])
 
 
 def test_events_enthalpy_sign_and_single_mass_normalization():
@@ -226,7 +226,7 @@ def test_settling_and_isolated_repeats_are_listed_never_dropped():
                     mass=dict(value=10, unit="mg"), derivative="signed", tolerance=1e-9)
     ds["rows"][15][2] = -.8
     r = th.analyze(ds, supplied)
-    assert metrics(r)["Maximum loss rate"] == .8 and r["conversions"]["dtg"]["from"] == "%/°C"
+    assert metrics(r)["Maximum loss rate · instrument"] == .8 and r["conversions"]["dtg"]["from"] == "%/°C"
 
 
 def test_a_noise_spike_is_flagged_but_not_smoothed():
@@ -235,7 +235,7 @@ def test_a_noise_spike_is_flagged_but_not_smoothed():
         row[0], row[1] = round(row[0], 3), round(100 - .05 * i - (.05 if i > 91 else .02 if i > 90 else 0), 4)
     r = th.analyze(ds, dict(method="dtg", columns=columns, first=1, last=200, direction="heating", gas="N2",
                             mass=dict(value=10, unit="mg"), derivative="temperature", tolerance=0))
-    assert metrics(r)["Maximum loss rate"] == pytest.approx(.75) and any("Noise likely" in w for w in r["warnings"])
+    assert metrics(r)["Maximum loss rate · raw · noise-sensitive"] == pytest.approx(.75) and any("Noise likely" in w for w in r["warnings"])
 
 
 def test_dma_reversal_tolerance_is_explicit_and_recorded():
@@ -256,3 +256,126 @@ def test_dma_reversal_tolerance_is_explicit_and_recorded():
         th.analyze(ds, dict(cfg, reversal_tolerance_c=.05))
     with pytest.raises(ValueError, match="DMA"):
         th.trace(dataset(), "melting", COLUMNS, 1.)
+
+
+def test_cycle_rule_is_adjustable_recorded_and_needs_confirmation():
+    ds = dataset()
+    ds["rows"] = [[t, 1.] for t in [*range(20, 61), *range(59, 52, -1), *range(54, 101)]]     # an 8 °C dip
+    cfg = dict(method="cycles", columns=COLUMNS, first=1, last=95, direction="cycles", windows=[[1, 41], [42, 48], [49, 95]])
+    assert [c["label"] for c in th.trace(ds, "cycles", COLUMNS)["cycles"]] == ["First heating", "First cooling", "Second heating"]
+    for bad in ({}, {"passes_confirmed": False}):
+        with pytest.raises(ValueError, match="confirm"):
+            th.analyze(ds, cfg | bad)
+    r = th.analyze(ds, dict(cfg, passes_confirmed=True))
+    assert r["conditions"]["cycle_rule"] == {"reversal_threshold_c": 1., "min_span_c": 5.} and r["conditions"]["passes_confirmed_by_user"]
+    longer = {"reversal_threshold_c": 1., "min_span_c": 10.}
+    assert [c["label"] for c in th.trace(ds, "cycles", COLUMNS, None, longer)["cycles"]] == ["First heating", "Second heating"]
+    r = th.analyze(ds, dict(cfg, windows=[[1, 41], [49, 95]], passes_confirmed=True, cycle_rule=longer))
+    assert r["conditions"]["cycle_rule"] == longer and "at least 10 °C" in r["definition"]
+    single = {"reversal_threshold_c": 10., "min_span_c": 10.}
+    assert [(c["first"], c["last"]) for c in th.trace(ds, "cycles", COLUMNS, None, single)["cycles"]] == [(1, 95)]
+    for rule in ({"min_span_c": 5.}, {"reversal_threshold_c": 6., "min_span_c": 5.}, {"reversal_threshold_c": 0, "min_span_c": 5.}):
+        with pytest.raises(ValueError):
+            th.trace(ds, "cycles", COLUMNS, None, rule)
+
+
+SMOOTH = dict(method="local_quadratic", order=2, window_c=1.)
+
+
+def sharp_loss():
+    """One 20 % loss at 120 °C, 2 % per °C at its fastest, recorded every 0.1 °C."""
+    from math import exp
+    ds = tga_like([round(100 + i * .1, 3) for i in range(400)])
+    for row in ds["rows"]:
+        row[1] = round(100 - 20 / (1 + exp(-(row[0] - 120) / 2.5)), 5)
+    cfg = dict(method="dtg", columns={"t": "t", "mass": "m"}, first=1, last=400, direction="heating", gas="N2",
+               mass=dict(value=10, unit="mg"), derivative="temperature", tolerance=1e-9)
+    return ds, cfg
+
+
+def test_smoothed_dtg_is_opt_in_recorded_and_named_apart():
+    ds, cfg = sharp_loss()
+    raw, r = th.analyze(ds, cfg), th.analyze(ds, dict(cfg, smoothing=SMOOTH))
+    assert raw["conditions"]["smoothing"] == "none" and "sensitivity" not in raw and "DTG peak · raw" in metrics(raw)
+    assert metrics(r)["DTG peak · smoothed"] == pytest.approx(120, abs=.11)
+    assert metrics(r)["Maximum loss rate · smoothed"] == pytest.approx(2, rel=.01)
+    s = r["conditions"]["smoothing"]
+    assert (s["method"], s["polynomial_order"], s["window_c"], s["weights"]) == ("local_quadratic_uniform_v1", 2, "1", "uniform")
+    assert [w["window_c"] for w in r["sensitivity"]["windows"]] == [.5, 1, 2] and r["conditions"]["peak_status"] == "no flag raised"
+    assert r["series"][0]["y"] == raw["series"][0]["y"] and r["series"][1]["name"].startswith("Smoothed dm/dT")
+    assert r["label"] == "Smoothed DTG · 1 °C window" and r["construction"]["definition_id"] == "tga_dtg_local_quadratic_v1"
+    for bad in (dict(SMOOTH, order=3), dict(SMOOTH, window_c=0), dict(SMOOTH, window_c=.1), {"window_c": 1.}):
+        with pytest.raises(ValueError):
+            th.analyze(ds, dict(cfg, smoothing=bad))
+    with pytest.raises(ValueError):
+        th.analyze(ds, dict(cfg, method="maxdtg", a=[1, 50], b=[100, 300], smoothing=SMOOTH))
+
+
+def test_smoothing_stops_at_excluded_rows():
+    ds, cfg = sharp_loss()
+    r = th.analyze(ds, dict(cfg, smoothing=SMOOTH, excluded_rows=[100, 101]))
+    left, right = [s["rows"] for s in r["series"] if s["name"].startswith("Smoothed")]
+    assert left[-1] == 94 and right[0] == 107                                # half a window, 0.5 °C, on each side
+    ds["rows"][99][1] = ds["rows"][100][1] = None                              # excluded values are not read
+    again = th.analyze(ds, dict(cfg, smoothing=SMOOTH, excluded_rows=[100, 101]))
+    assert again["series"] == r["series"]
+    with pytest.raises(ValueError, match="neighbouring"):
+        th.analyze(ds, dict(cfg, excluded_rows=[100, 101]))
+    with pytest.raises(ValueError, match="beside excluded"):
+        th.analyze(sharp_loss()[0], dict(cfg, smoothing=SMOOTH, excluded_rows=[205]))
+
+
+def test_smoothed_time_derivative_accepts_a_coarse_clock():
+    ds, cfg = sharp_loss()
+    ds["columns"][2].update(quantity="Time", unit="min")
+    for i, row in enumerate(ds["rows"]):
+        row[2] = int(i * .7) / 100                                           # shown to 0.01 min
+    cfg = dict(cfg, columns=cfg["columns"] | {"time": "d"}, derivative="time")
+    with pytest.raises(ValueError, match="does not advance.*first at workbook row 2"):
+        th.analyze(ds, cfg)
+    r = th.analyze(ds, dict(cfg, smoothing=SMOOTH))
+    rate = next(v for k, v in metrics(r).items() if k.startswith("Maximum loss rate · smoothed"))
+    assert rate == pytest.approx(2 * .1 / .42, rel=.1) and r["conditions"]["repeated_time_rows"] > 100
+    ds["rows"][50][2] = 0
+    with pytest.raises(ValueError, match="must not fall"):
+        th.analyze(ds, dict(cfg, smoothing=SMOOTH))
+
+
+def test_inflection_tangent_is_separate_and_keeps_the_midpoint():
+    from math import exp
+    ds = dataset()
+    ds["rows"] = [[round(20 + i * .2, 3), round(1 + .5 / (1 + exp(-(20 + i * .2 - 60.03) / 2)), 8)] for i in range(401)]
+    cfg = dict(method="step", columns=COLUMNS, first=1, last=401, direction="heating", a=[1, 100], b=[301, 401])
+    plain = th.analyze(ds, cfg)
+    both = th.analyze(ds, dict(cfg, c=[195, 208], inflection=dict(order=2, window_c=2.)))
+    m = metrics(both)
+    assert m["Tg midpoint"] == metrics(plain)["Tg midpoint"] and both["construction"]["midpoint"] == plain["construction"]
+    assert m["Tg onset · inflection tangent"] == pytest.approx(56.03, abs=.1) and m["Tg endset · inflection tangent"] == pytest.approx(64.03, abs=.1)
+    assert m["Tg onset · manual tangent"] != m["Tg onset · inflection tangent"]
+    assert both["construction"]["manual_tangent"]["method"] == "dsc_tg_two_tangent_onset_endset_v1"
+    assert both["construction"]["inflection_tangent"]["method"] == "dsc_tg_inflection_tangent_v1"
+    assert both["conditions"]["inflection_smoothing"]["window_c"] == 2 and len(both["sensitivity"]["windows"]) == 3
+    only = th.analyze(ds, dict(cfg, inflection=dict(order=2, window_c=1.)))
+    assert not any("manual" in k for k in metrics(only)) and both["series"][0] == plain["series"][0]
+    with pytest.raises(ValueError, match="inflection"):
+        th.analyze(ds, dict({k: v for k, v in cfg.items() if k not in "ab"}, method="melting", inflection=dict(order=2, window_c=1.), sign="endo-up"))
+
+
+def test_smoothed_revision_and_figure_keep_their_settings(tmp_path, monkeypatch):
+    from vitrifit2.api import app
+    ds, cfg = sharp_loss()
+    client = TestClient(app)
+    r = client.post("/api/v2/numeric/thermal/analyze", json={"dataset": ds, "config": dict(cfg, smoothing=dict(SMOOTH, window_c=1))})
+    assert r.status_code == 200 and r.json()["digest"] == th.analyze(ds, dict(cfg, smoothing=SMOOTH))["digest"], r.text[:300]
+    store = VitriFitStore(tmp_path / "library")
+    sample = store.create_sample(store.create_project("DTG"), "Synthetic")
+    sid = create_specimen(store, sample, "S1")
+    key = nd.save_dataset(store, sample, request_id="thermal-dtg", title="Pan", kind="workbook", dataset=ds)["id"]
+    saved = revisions.save(store, key, sid, dict(cfg, smoothing=SMOOTH), r.json()["digest"])
+    monkeypatch.setattr(th, "analyze", lambda *a: pytest.fail("recalculated"))
+    assert revisions.reopen(store, saved["analysis_id"]) == saved and saved["config"]["smoothing"] == SMOOTH
+    pin = {k: v for k, v in saved.items() if k not in ("series", "rows", "construction")}
+    curve = dict(saved["series"][1], pin=dict(pin, series_index=1), xUnit="°C", yUnit="%/°C")
+    revisions.verify_curve(store, curve, "TGA", {})
+    with pytest.raises(ValueError, match="does not match"):
+        revisions.verify_curve(store, dict(curve, pin=dict(pin, series_index=1, sensitivity={})), "TGA", {})
