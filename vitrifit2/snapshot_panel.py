@@ -201,6 +201,36 @@ def _kinetic_coordinates(kinetic, kind):
         raise ValueError("Missing or invalid frozen kinetic report") from exc
 
 
+def _outside(values, axis):
+    """Mark finite display coordinates beyond the manual limits. The axis itself is unchanged."""
+    if axis["rangeMode"] != "manual":
+        return np.zeros(len(values), dtype=bool)
+    lo, hi = _number(axis["min"]), _number(axis["max"])
+    edge = 1e-9 * max(abs(lo), abs(hi))  # unit conversion can move a boundary point by rounding
+    if axis["scale"] == "log":
+        edge = 0
+        lo, hi = lo * (1 - 1e-9), hi * (1 + 1e-9)
+    return (values < lo - edge) | (values > hi + edge)
+
+
+def _names(items, limit=4):
+    items = list(dict.fromkeys(i[:80] for i in items))
+    more = len(items) - limit
+    return ", ".join(items[:limit]) + (f" and {more} more" if more > 0 else "")
+
+
+def _unsaved(snap, trace):
+    """True when a curve has no saved record that verify_sources could compare with."""
+    pin = trace["pin"]
+    if snap.get("kinetics"):
+        return not snap["kinetics"].get("id")
+    if trace["role"] == "rheology":
+        return not pin.get("rheology_id")
+    if snap["kind"] in THERMAL:
+        return not pin.get("analysis_id")
+    return not (pin.get("run_id") or pin.get("dataset_id"))
+
+
 def prepare_snapshot(snap, index, remaining):
     if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", *THERMAL):
         raise ValueError("Missing plot snapshot")
@@ -223,6 +253,7 @@ def prepare_snapshot(snap, index, remaining):
     else:
         roles = ("raw", "rheology") if snap["kind"] == "workbook" else ("measured", "fit")
     sources, visible, notes = [], [], []
+    clipped, unitless, unsaved = [], [], []
     count = 0
     for trace in traces:
         if not isinstance(trace, dict) or trace.get("axis") not in ("y1", "y2") or trace["axis"] not in axes:
@@ -281,14 +312,33 @@ def prepare_snapshot(snap, index, remaining):
             raise ValueError(f"{trace['label']} has no plottable values on these scales")
         if gaps:
             notes.append(f"{trace['label']} · {gaps} gap(s) on the displayed axes. Source data retained.")
+        shown = np.isfinite(x) & np.isfinite(y)
+        outside = int((shown & (_outside(x, axes["x"]) | _outside(y, axes[trace["axis"]]))).sum())
+        if outside:
+            clipped.append((trace["label"], outside, int(shown.sum())))
+        for side, unit in (("X", trace["xUnit"]), ("Y", trace["yUnit"])):
+            if unit in ("", "unit not set"):
+                unitless.append(f"{trace['label']} ({side})")
+        if _unsaved(snap, trace):
+            unsaved.append(str(trace["pin"].get("title") or trace["label"]))
         visible.append((trace, x, y))
     if not visible:
         raise ValueError("Select at least one visible trace")
+    disclosures = [f"{label[:80]} · {n} of {total} point(s) outside the axis limits, not drawn. Source data retained."
+                   for label, n, total in clipped[:4]]
+    if len(clipped) > 4:
+        disclosures.append(f"{len(clipped)-4} more curve(s) · {sum(n for _, n, _ in clipped[4:])} point(s) "
+                           "outside the axis limits, not drawn. Source data retained.")
+    if unitless:
+        disclosures.append("Unit not set: " + _names(unitless) + ". Set it in the source workbook.")
+    if unsaved:
+        disclosures.append("Source not saved in the Research Library: " + _names(unsaved)
+                           + ". Coordinates cannot be verified.")
     run_ids = {pin["run_id"] for pin in sources if pin.get("run_id")}
     if kinetic:
         run_ids.update(key for key, source in kinetic["inputs"].items() if source.get("revision_id"))
     provenance = {"panel":chr(97+index), "kind":"snapshot", "plot":snap["kind"], "sources":sources,
-                  "run_ids":sorted(run_ids), "session_ids":[], "limitations":notes,
+                  "run_ids":sorted(run_ids), "session_ids":[], "limitations":notes, "disclosures":disclosures,
                   "comparison_id":kinetic.get("id") if kinetic else None,
                   "snapshot_sha256":hashlib.sha256(nd.canonical(snap).encode()).hexdigest()}
     if thermal:
