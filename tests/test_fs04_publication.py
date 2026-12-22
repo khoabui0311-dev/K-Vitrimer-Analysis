@@ -222,10 +222,23 @@ def test_unverified_journal_rules_are_never_reported_as_met(panels):
             size = journal["suggest"][column]
             assert journal[column][0] <= size <= journal[column][1] + 1e-9
             found = checks(fig(panels[:1], pub_w=size / 10, pub_journal=journal["id"], pub_journal_column=column))
+            assert found["width"]["status"] == ("PASS" if journal["verified"] else "UNKNOWN")
             if not journal["verified"]:
                 assert found["journal rules"]["status"] == "UNKNOWN" and found["width"]["status"] == "UNKNOWN"
                 assert found["raster resolution"]["status"] != "PASS"
     assert checks(fig(panels[:1], pub_w=30, pub_journal="rsc", pub_journal_column="double"))["width"]["status"] == "FAIL"
+
+
+def test_journal_limits_of_text_and_resolution(panels):
+    nature = dict(pub_w=8.9, pub_journal="nature", pub_journal_column="single")
+    assert checks(fig(panels[:1], **nature))["text size"]["status"] == "FAIL"  # 9 pt labels, 7 pt at most
+    seven = {k: 7 for k in ("pub_rel_lbl_sz", "pub_rel_num_sz", "pub_rellegfont")}
+    found = checks(fig(panels[1:2], pub_panel_sz=8, **seven, **nature))
+    assert found["text size"]["status"] == "PASS", found
+    assert found["font"]["status"] == "WARN" and found["raster resolution"]["status"] == "WARN"
+    elsevier = checks(fig(panels[2:3], pub_w=9, pub_journal="elsevier", pub_journal_column="single", **seven))
+    assert elsevier["text size"]["status"] == "FAIL" and "4.9 pt" in elsevier["text size"]["detail"]  # subscript of 7 pt, 6 pt needed
+    assert checks(fig(panels[:1], pub_w=11, pub_journal="elsevier", pub_journal_column="double"))["width"]["status"] == "FAIL"
 
 
 def test_preflight_finds_small_text_missing_units_clipping_and_overlap(panels):

@@ -43,7 +43,7 @@ class Mechanical:
             boxes = self.s.locator(".drawer-section .checklist").first.locator("label")
             for i, name in enumerate(boxes.all_inner_texts()):
                 box = boxes.nth(i).locator("input")
-                if box.is_checked() != (name.strip() in only):
+                if box.is_checked() != (only == "all" or name.strip() in only):
                     with self.p.expect_response(lambda r: r.url.endswith("/figure/preview")):
                         box.click()
                     self.p.wait_for_timeout(150)  # the panel is rebuilt after the preview arrives
@@ -301,7 +301,13 @@ def layout(u, fixture):
     settle(u)
     assert abs(u.size()[0] - 177.8) < 1e-6
     found = {c["rule"]: c["status"] for c in u.checks}
+    assert found["width"] == found["journal rules"] == "PASS" and found["height"] == "UNKNOWN", found  # caption length unknown
+    size.select_option("rsc|double")
+    settle(u)
+    found = {c["rule"]: c["status"] for c in u.checks}
     assert found["width"] == found["journal rules"] == "UNKNOWN", found
+    size.select_option("macromolecules|double")
+    settle(u)
     u.f("Size unit").select_option("pt")
     assert abs(float(u.f("Width (pt)").input_value()) - 504) < .01
     u.f("Height (pt)").fill("240")
@@ -384,7 +390,7 @@ def publication(u, fixture):
         m.figure(kind, template, **extra)
         m.send(choice)
     m.back()
-    m.figure("DMA", "F4")
+    m.figure("DMA", "F4", only="all")
     m.send("Add as panels (d) to (e)")
     u.p.locator(".fs-tabs button").nth(4).click()
     u.b("Remove panel").click()  # F4 sends two plots. The figure keeps Tα
@@ -409,7 +415,7 @@ def publication(u, fixture):
     u.p.mouse.click(*at(u, .4, .5, 0))
     u.f("X").fill("105")
     u.f("Annotation text").fill("<i>T</i>_{α}")
-    u.f("Annotation alignment").select_option("center")
+    u.f("Annotation alignment").select_option("right")
     settle(u)
     u.b("+ Arrow").click()
     drag(u, at(u, .56, .76, 1), at(u, .36, .89, 1))

@@ -7,7 +7,7 @@ from matplotlib import ticker
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
 
-from vitrifit_dma.vendor.kpa_journal_preflight import CHECKED, PROFILES
+from vitrifit_dma.vendor.kpa_journal_preflight import PROFILES
 
 from .figure_text import FALLBACK, FAMILIES, check_glyphs, has_markup, write
 
@@ -17,32 +17,42 @@ READABLE = 5.   # pt, a general reading limit used when no journal is chosen
 LETTERS = {"(a)": "({})", "a": "{}", "a)": "{})", "(A)": "({})", "A": "{}"}
 
 
-def _acs(key, name):
-    p = PROFILES[key]
-    single, double = p["columns"]["single"], p["columns"]["double"]
-    return {"id": key, "name": name, "single": [single[0], single[1]], "double": list(double),
+READ = "2026-12-22"  # day the publisher pages marked verified were read
+ACS = "https://researcher-resources.acs.org/publish/author_guidelines?coden="
+NATURE = "https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/"
+
+
+def _acs(key, name, coden):
+    """Numbers of Library PUB-PREFLIGHT-01, compared with the guidelines of each journal on the day above."""
+    columns = PROFILES[key]["columns"]
+    return {"id": key, "name": name, "single": list(columns["single"]), "double": list(columns["double"]),
             "suggest": {"single": 82.55, "double": 177.8}, "min_text": 4.5, "min_line": .5,
             "max_height": 660 * PT, "height_includes_caption": True, "dpi": {"color": 300, "line": 1200},
-            "url": p["url"], "verified": False,
-            "basis": f"Limits from Library PUB-PREFLIGHT-01 (noted there {CHECKED}). Not read again for this version."}
+            "fonts": ["Arial", "Helvetica"], "url": ACS + coden, "verified": True,
+            "basis": f"Author guidelines read {READ}: up to 240 pt, or 300 to 504 pt wide; 660 pt high with caption; "
+                     "text from 4.5 pt; lines from 0.5 pt; 300 dpi colour, 1200 dpi line art."}
 
 
 # Limits enter this table with the page they come from. "verified" is set only after reading that page itself.
 JOURNALS = [
-    _acs("macromolecules", "ACS Macromolecules"), _acs("acs-ami", "ACS Applied Materials & Interfaces"),
-    _acs("acs-macro-letters", "ACS Macro Letters"),
+    _acs("macromolecules", "ACS Macromolecules", "mamobx"),
+    _acs("acs-ami", "ACS Applied Materials & Interfaces", "aamick"),
+    _acs("acs-macro-letters", "ACS Macro Letters", "amlccd"),
+    {"id": "elsevier", "name": "Elsevier journals", "single": [30, 90], "double": [140, 190], "suggest": {"single": 90, "double": 190},
+     "min_text": 7, "min_script": 6, "min_line": None, "max_height": None, "height_includes_caption": False,
+     "dpi": {"color": 300, "line": 1000},
+     "url": "https://www.elsevier.com/about/policies-and-standards/author/artwork-and-media-instructions/artwork-sizing",
+     "verified": True, "basis": f"Artwork sizing page read {READ}: 90 mm single, 140 mm 1.5 column, 190 mm full width; text 7 pt and "
+     "scripts 6 pt as a rule of thumb; 300 dpi halftone, 500 combination, 1000 line art. A journal can set its own rules."},
+    {"id": "nature", "name": "Nature", "single": [88.9, 89], "double": [182.9, 183], "suggest": {"single": 89, "double": 183},
+     "min_text": 5, "max_text": 7, "min_line": None, "max_height": 170, "height_includes_caption": False,
+     "dpi": {"color": 300, "line": 450}, "fonts": ["Arial", "Helvetica"], "url": NATURE, "verified": True,
+     "basis": f"Figure guide read {READ}: 89 or 183 mm wide, 170 mm high at most, text 5 to 7 pt, panel letters 8 pt bold a, b, c. "
+     "It prefers PDF or EPS with editable text and Symbol for Greek letters, which is not checked here."},
     {"id": "rsc", "name": "RSC journals", "single": [0, 83], "double": [83, 171], "suggest": {"single": 83, "double": 171},
      "min_text": None, "min_line": None, "max_height": 233, "height_includes_caption": False, "dpi": {"color": 600, "line": 600},
      "url": "https://www.rsc.org/journals-books-databases/author-and-reviewer-hub/authors-information/prepare-and-format/figures-graphics-images",
-     "verified": False, "basis": "Limits from a search excerpt of the publisher page. The page itself was not read."},
-    {"id": "elsevier", "name": "Elsevier journals", "single": [30, 90], "double": [90, 190], "suggest": {"single": 90, "double": 190},
-     "min_text": None, "min_line": None, "max_height": None, "height_includes_caption": False, "dpi": {"color": 300, "line": 1000},
-     "url": "https://www.elsevier.com/about/policies-and-standards/author/artwork-and-media-instructions/artwork-sizing",
-     "verified": False, "basis": "Limits from a search excerpt of the publisher page. The page itself was not read."},
-    {"id": "nature", "name": "Nature", "single": [0, 89], "double": [120, 183], "suggest": {"single": 89, "double": 183},
-     "min_text": 5, "min_line": .25, "max_height": 170, "height_includes_caption": False, "dpi": {"color": 300, "line": 300},
-     "url": "https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications",
-     "verified": False, "basis": "Limits from a search excerpt of the publisher page. The page itself was not read."},
+     "verified": False, "basis": "Limits from a search excerpt. The publisher page refuses automated reading, so they are not confirmed."},
 ]
 BY_ID = {j["id"]: j for j in JOURNALS}
 NUMBERS = {"pub_panel_sz": (4, 30), "pub_axis_lw": (.25, 3), "pub_margin_mm": (0, 25), "pub_gap_x_mm": (0, 40),
@@ -183,21 +193,28 @@ def preflight(fig, design, width_mm, height_mm, notes):
             add("height", "FAIL" if tall else "PASS" if journal["verified"] and not journal["height_includes_caption"] else "UNKNOWN",
                 f"{height_mm:.2f} mm of {journal['max_height']:.1f} mm" + (", caption included in the limit" if journal["height_includes_caption"] else ""))
         dpi, need = style.get("pub_dpi", 300), journal["dpi"]
-        add("raster resolution", "FAIL" if dpi < need["color"] else "PASS" if journal["verified"] and dpi >= need["line"] else "UNKNOWN",
-            f"{dpi} DPI chosen for PNG and TIFF. Listed: {need['color']} colour, {need['line']} line art")
-        if not journal["verified"]:
-            add("journal rules", "UNKNOWN", journal["basis"] + " Compare with the current author guidelines.")
+        add("raster resolution", "FAIL" if dpi < need["color"] else "UNKNOWN" if not journal["verified"] else "PASS" if dpi >= need["line"] else "WARN",
+            f"{dpi} DPI chosen for PNG and TIFF. Listed: {need['color']} colour, {need['line']} line art. SVG and PDF do not depend on it")
+        add("journal rules", "PASS" if journal["verified"] else "UNKNOWN", journal["basis"] + " Compare with the current author guidelines.")
+        if journal.get("fonts") and style["pub_relfont_family"] not in journal["fonts"]:
+            add("font", "WARN", f"{style['pub_relfont_family']}. The guidelines name {' or '.join(journal['fonts'])}")
     else:
         add("journal rules", "UNKNOWN", "No journal chosen. General reading limits are used")
 
     # Reading size
-    smallest = min(((t.get_fontsize() * (SUBSCRIPT if t.get_parse_math() and "$" in t.get_text() and
-                                         any(c in t.get_text() for c in "_^") else 1), t) for t in _texts(fig)),
-                   key=lambda p: p[0], default=None)
-    if smallest:
-        limit = (journal or {}).get("min_text") or READABLE
-        add("text size", "PASS" if smallest[0] >= limit - 1e-6 else "FAIL",
-            f"Smallest text {smallest[0]:.1f} pt, sub- and superscripts included. Limit used: {limit:g} pt")
+    limit, letters = (journal or {}).get("min_text") or READABLE, {ax._left_title for ax in fig.axes}
+    sizes = []  # (size, limit) of all text, sub- and superscripts on their own
+    for t in _texts(fig):
+        sizes.append((t.get_fontsize(), limit))
+        if t.get_parse_math() and "$" in t.get_text() and any(c in t.get_text() for c in "_^"):
+            sizes.append((t.get_fontsize() * SUBSCRIPT, (journal or {}).get("min_script") or limit))
+    if sizes:
+        size, needed = min(sizes, key=lambda p: p[0] - p[1])
+        largest = max((t.get_fontsize() for t in _texts(fig) if t not in letters), default=0)
+        most = (journal or {}).get("max_text")
+        add("text size", "FAIL" if size < needed - 1e-6 or most and largest > most + 1e-6 else "PASS",
+            f"Smallest text {size:.1f} pt, sub- and superscripts included. Limit used: {needed:g} pt" + (
+                f". Largest text {largest:.1f} pt, limit {most:g} pt" if most else ""))
     lines = [l.get_linewidth() for l in fig.findobj(Line2D) if l.get_visible() and l.get_linestyle() not in ("None", "", " ")
              and len(l.get_xdata()) and (l.axes is None or l.axes.get_visible())]
     if lines:
