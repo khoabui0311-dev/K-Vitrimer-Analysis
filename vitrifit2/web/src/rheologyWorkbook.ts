@@ -1,5 +1,6 @@
 /** Workbook form and raw trace only. All calculations, including the plateau
  * candidate and condition matching, are performed by the same server tools. */
+import {checkFrequencyHeader} from "./frequencyHeader.ts";
 import {cellNumber, type WbDataset, type ContractDataset} from "./workbookModel.ts";
 import type {RheologyConfig} from "./rheologyTypes";
 import type {RheologyView} from "./RheologyPlot";
@@ -63,22 +64,6 @@ export function selection(p:Draft, n:number) {
   return {first_row:first,last_row:last,excluded_rows:excluded,plateau_start_row:start,plateau_end_row:end};
 }
 
-// Same rules as shear_header on the server. An explicit header can only veto.
-const RAD_S=/^rad(?:ians?)?(?:\/s(?:ec)?|s(?:ec)?\^?[-−⁻][1¹])$/i;
-// Every SI prefix, case-sensitive. NFKC has already merged both micro signs into μ.
-const OTHER_FREQUENCY=/^(?:(?:da|[QRYZEPTGMkhdcmuμnpfazyrq])(?:Hz|rad(?:\/s(?:ec)?|s(?:ec)?\^?[-−⁻][1¹]))|(?:deg|°)(?:\/s|s[-−⁻][1¹])|rev\/s|r\/s|[Rr][Pp][MmSs]|Hz\/s|(?:1|rad|rev|r|cycles)\/min|min\^?[-−⁻][1¹])$/;
-const DECLARED=/(?:[[(]\s*([^)\]]+?)\s*[)\]]|_([^\s_]+)|(?:^|[\s/,;:])([^\s_/,;:()[\]]*Hz))\s*$/;
-function checkFrequency(name:string, unit:string) {
-  const text=name.normalize("NFKC").trim();
-  const match=text==="fHz"?null:DECLARED.exec(text); // a bare fHz reads as f in Hz
-  const declared=(match?.[1]??match?.[2]??match?.[3]??"").replace(/[\s·⋅.*]/g,"");
-  if (OTHER_FREQUENCY.test(declared)) throw Error("Unsupported source unit in "+name+". Convert the column to Hz or rad/s first.");
-  if (unit==="rad/s" && declared==="Hz") throw Error("The header of "+name+" declares Hz. Choose the unit the file was exported in.");
-  const angular=RAD_S.test(declared) ||
-    (declared!=="Hz" || !!match?.[3]) && /angular[\s_-]*freq|(?:^|[^a-z])omega(?:[^a-z]|$)|[ωΩ]/i.test(name);
-  if (unit==="Hz" && angular) throw Error(name+" is an angular frequency. Choose rad/s or correct the column name.");
-}
-
 // A name can veto a conflicting declaration but cannot supply a missing one.
 function checkHeader(name:string, unit:string, signal:Signal) {
   const title=name.replace(/[′’]/g,"'").replace(/[″”"]/g,"''");
@@ -88,7 +73,7 @@ function checkHeader(name:string, unit:string, signal:Signal) {
   if ((signal===signals.storage && (prime==="''" || /\bloss\b/i.test(title))) ||
       (signal===signals.loss && (prime==="'" || /\bstorage\b/i.test(title))))
     throw Error("Check the G′ and G″ assignments against the column labels.");
-  if (signal===signals.frequency) checkFrequency(name,unit);
+  if (signal===signals.frequency) return checkFrequencyHeader(name,unit);
   const declared=/(?:[[(]\s*|_)(mPa|Pa|kPa|MPa|GPa|kHz|Hz|rad_s|rad\/s|%|fraction|pct|1)\s*[)\]]?$/.exec(name)?.[1];
   const canonical=(u:string)=>u==="1"?"fraction":u==="pct"?"%":u==="rad_s"?"rad/s":u;
   if (declared && canonical(declared)!==canonical(unit))

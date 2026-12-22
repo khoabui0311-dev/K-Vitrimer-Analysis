@@ -113,7 +113,21 @@
   "Angular frequency (Hz)",
   "f (s)",
   "f (ms)",
-  "f (k​Hz)"
+  "f (k​Hz)",
+  "f (fkilohertz)",
+  "fmrad/s",
+  "xrad/s",
+  "freqrpm",
+  "f (kc/s)",
+  "Frequency (Pa)",
+  "Frequency (mm)",
+  "f_N",
+  "Frequency (bar)",
+  "f_1/Hz",
+  "f_10 Hz",
+  "f (M·Hz)",
+  "f (f·Hz)",
+  "Column 1 Hz"
  ],
  "refused_for_hz": [
   "omega (rad s-1)",
@@ -218,6 +232,7 @@
   "Frequency log sweep",
   "Frequency (radial)",
   "Frequency min",
-  "Frequency (Schertz)"
+  "Frequency (Schertz)",
+  "Frequency (brad)"
  ]
 }
