@@ -20,6 +20,7 @@ from can_relax.core.tts import TTSEngine
 from can_relax.vendor.kpa_rel_tts import overlap as _overlap, _supported_interpolation
 from can_relax.io.analysis_report import PARAMETERS, plain
 from can_relax.version import VERSION
+from .timing import retained_indices
 from .spectrum_solver import SOLVER_ID, solve_spectrum
 
 MAX_CURVES = 40
@@ -32,7 +33,10 @@ def _source(store, run_id):
     run = store.get_analysis_context(run_id)
     rev = store.get_curve_revision(run["curve_id"], run["revision_id"])
     mask = np.asarray(rev["mask"], dtype=bool)
-    indices = np.flatnonzero(mask)
+    # Original identities. Positions in a compressed workbook import hide exclusions.
+    indices = np.asarray(retained_indices(rev), dtype=int)
+    if np.any(np.diff(indices) <= 0):
+        raise ValueError(f"Run {run_id}: original row identities are not increasing")
     t = np.asarray(rev["time_s"], dtype=float)[mask]
     g = np.asarray(rev["modulus_mpa"], dtype=float)[mask]
     if (not MIN_POINTS <= len(t) <= MAX_POINTS or not np.all(np.isfinite(t))
@@ -43,7 +47,7 @@ def _source(store, run_id):
     meta = {key: run[key] for key in ("curve_id", "revision_id", "sample_id",
             "sample_name", "project_name", "temperature_c", "source_curve_id",
             "original_filename", "model", "tau_definition")}
-    meta.update(run_id=run_id, retained_points=len(t), reference_time_s=t[0],
+    meta.update(run_id=run_id, row_identity=store.row_identity(run["curve_id"]), retained_points=len(t), reference_time_s=t[0],
                 reference_modulus_mpa=g[0], fit_flags=run["results"].get("flags", []))
     return run, meta, t, g, indices
 
@@ -203,19 +207,25 @@ def build_spectrum(store, run_id, modes=50, alpha=0.1, subtract_tail=False):
                                   "Uses measured absolute modulus and original elapsed time, independent of the saved fit parameters."]})
 
 
+def row_lineage(report):
+    """Row-index basis per source. Sessions saved before it was recorded are never given one."""
+    return {s["run_id"]: s.get("row_identity", "not_recorded") for s in report["sources"]}
+
+
 def advanced_csv(session, section):
     report = session["report"]
+    lineage = row_lineage(report)
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
     if session["kind"] == "tts" and section == "points":
         unit = "MPa" if report["settings"]["normalization"] == "absolute" else "G/Gref"
         writer.writerow(["run_id", "curve_id", "revision_id", "temperature_c", "a_T",
-                         "raw_row_index", "time_s", "shifted_time_s", "modulus_"+unit])
+                         "raw_row_index", "time_s", "shifted_time_s", "modulus_"+unit, "row_identity"])
         sources = {s["run_id"]: s for s in report["sources"]}
         for c in report["curves"]:
             s = sources[c["run_id"]]
             for row in zip(c["retained_row_indices"], c["time_s"], c["shifted_time_s"], c["modulus"]):
-                writer.writerow([c["run_id"], s["curve_id"], s["revision_id"], c["temperature_c"], c["shift_factor"], *row])
+                writer.writerow([c["run_id"], s["curve_id"], s["revision_id"], c["temperature_c"], c["shift_factor"], *row, lineage[c["run_id"]]])
     elif session["kind"] == "tts" and section == "overlap":
         keys = ["run_a", "run_b", "overlap_decades", "grid_points", "supported_fraction", "rmse", "relative_rmse"]
         writer.writerow(keys)
@@ -236,8 +246,9 @@ def advanced_csv(session, section):
         writer.writerow(["estimated_plateau_mpa", report["estimated_plateau_mpa"]])
         writer.writerow(["interpretation", "Applied offset is not proof of equilibrium modulus or finite viscosity"])
     elif session["kind"] == "spectrum" and section == "points":
-        writer.writerow(["raw_row_index", "time_s", "observed_mpa", "reconstructed_mpa", "residual_mpa"])
-        writer.writerows(zip(report["retained_row_indices"], report["time_s"], report["observed_mpa"], report["reconstructed_mpa"], report["residual_mpa"]))
+        writer.writerow(["raw_row_index", "time_s", "observed_mpa", "reconstructed_mpa", "residual_mpa", "row_identity"])
+        basis = lineage[report["sources"][0]["run_id"]]
+        writer.writerows((*row, basis) for row in zip(report["retained_row_indices"], report["time_s"], report["observed_mpa"], report["reconstructed_mpa"], report["residual_mpa"]))
     else:
         raise ValueError("Unsupported CSV section")
     return buf.getvalue()

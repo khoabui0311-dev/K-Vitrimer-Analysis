@@ -15,7 +15,10 @@ from can_relax.io.analysis_report import PARAMETERS, plain
 from can_relax.version import VERSION
 
 EVIDENCE_VERSION = "v2-fit-evidence-1"
-ENGINE_POLICY = "retained-mask-conditional-multistart-prony-v1"
+ENGINE_POLICY = "retained-mask-conditional-multistart-reference-noise-v2"
+# Saved v1 fits keep their numbers and stay readable. Their Dual_KWW search used
+# one start and their covariance omitted noise in the reference point.
+SUPPORTED_POLICIES = (ENGINE_POLICY, "retained-mask-conditional-multistart-prony-v1")
 
 
 def engine_identity():
@@ -36,10 +39,11 @@ def fit_evidence(model, analyzed, fit):
     return plain({
         "schema": EVIDENCE_VERSION, "engine": engine_identity(),
         "optimizer": fit.get("optimization"),
-        "optimizer_method": ("deterministic multi-start bounded least squares" if model == PRONY
+        "optimizer_method": ("deterministic multi-start bounded least squares" if fit.get("optimization")
                              else "bounded least squares (single start)"),
         "residual_diagnostics": fit.get("residual_diagnostics"),
         "residuals_normalized": fit["residuals"],
+        "uncertainty": fit.get("uncertainty"), "mode_resolution": fit.get("mode_resolution"),
         "covariance": covariance, "covariance_parameter_names": full_names,
         "local_standard_errors": local_se,
         "plateau_mode": fit["plateau_mode"],
@@ -61,7 +65,7 @@ def review_saved_fit(store, run_id):
     evidence = result.get("reliability")
     if not evidence or evidence.get("schema") != EVIDENCE_VERSION:
         raise ValueError("Historical run lacks optimizer provenance; create an explicit new fit")
-    if evidence["engine"]["policy"] != ENGINE_POLICY:
+    if evidence["engine"]["policy"] not in SUPPORTED_POLICIES:
         raise ValueError("This saved fit uses a different analysis policy; create an explicit new fit")
     revision = store.get_curve_revision(run["curve_id"], run["revision_id"])
     mask = np.asarray(revision["mask"], dtype=bool)

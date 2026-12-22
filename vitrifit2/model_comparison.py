@@ -11,7 +11,7 @@ import numpy as np
 
 from can_relax.core.models import PRONY, conditional_relaxation
 from can_relax.io.analysis_report import PARAMETERS
-from .fit_reliability import EVIDENCE_VERSION, ENGINE_POLICY
+from .fit_reliability import EVIDENCE_VERSION, SUPPORTED_POLICIES
 from .persistence import VitriFitStore
 
 MAX_MODELS = 12
@@ -56,7 +56,7 @@ def _verify_fit(record, revision):
     _require(isinstance(evidence, dict) and evidence.get("schema") == EVIDENCE_VERSION,
              "Saved fit lacks versioned optimizer evidence")
     engine = evidence.get("engine")
-    _require(isinstance(engine, dict) and engine.get("policy") == ENGINE_POLICY
+    _require(isinstance(engine, dict) and engine.get("policy") in SUPPORTED_POLICIES
              and cfg.get("engine_identity") == engine,
              "Saved fit engine identity is unsupported or inconsistent")
     _require(result.get("revision_id") == revision["revision_id"]

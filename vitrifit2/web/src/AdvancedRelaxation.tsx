@@ -11,7 +11,7 @@ type Summary = {id:string; name:string; kind:"tts"|"spectrum"; created_at:string
 type Source = {run_id:string; curve_id:string; revision_id:string; temperature_c:number;
   sample_name:string; project_name:string; original_filename:string; source_curve_id:string;
   retained_points:number; reference_modulus_mpa:number; reference_time_s:number;
-  fit_flags:string[]; tau_s?:number; model:string; tau_definition:string};
+  fit_flags:string[]; row_identity?:string; tau_s?:number; model:string; tau_definition:string};
 type TTSCurve = {run_id:string; temperature_c:number; shift_factor:number; log10_shift_factor:number;
   time_s:number[]; shifted_time_s:number[]; modulus:number[]; retained_row_indices:number[]};
 type Pair = {run_a:string; run_b:string; overlap_decades:number; grid_points:number;
@@ -28,6 +28,17 @@ type Spectrum = Base & {schema:"v2-spectrum-1"; settings:{alpha:number;modes:num
   time_s:number[]; observed_mpa:number[]; reconstructed_mpa:number[]; residual_mpa:number[];
   retained_row_indices:number[]; estimated_plateau_mpa:number; relative_rmse:number;
   total_modal_weight_mpa:number; weighted_geometric_tau_s:number|null};
+// Sessions saved before row identities were recorded stay unchanged and are labelled.
+const ROWS:Record<string,string>={
+  workbook_row:"Row indices are zero-based workbook rows. Excluded rows count as gaps.",
+  imported_curve_position:"Row indices are zero-based positions in the imported curve. File line numbers were not recorded.",
+  unverified_position:"Original rows were not recorded. Indices are positions among stored rows, so earlier exclusions cannot be detected as gaps.",
+  not_recorded:"This historical session did not record row identities. Exclusions made in a workbook may be missing as gaps, so overlap can be overstated. Save a new analysis to check.",
+};
+function RowIdentity({sources}:{sources:Source[]}) {
+  return <>{[...new Set(sources.map(s=>s.row_identity??"not_recorded"))].map(k=>
+    <p key={k} className={k==="workbook_row"||k==="imported_curve_position"?"hint":"warning"}>{ROWS[k]??k}</p>)}</>;
+}
 type Session = Summary & {stale_run_ids:string[];report:TTS|Spectrum};
 
 const colors=["#285bb1","#c05b32","#16816c","#8453a3","#c18b20","#397f9d","#9a475d"];
@@ -200,6 +211,7 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
         {session.report.schema==="v2-tts-1"?<TTSResult key={session.id} r={session.report}/>:<SpectrumResult key={session.id} r={session.report}/>}
         <details><summary>Source revision and fit warnings</summary>
           {session.report.sources.map(s=><p key={s.run_id} className="hint" style={{overflowWrap:"anywhere"}}>{s.temperature_c} °C · {s.original_filename} · {s.source_curve_id} · {s.retained_points} retained points<br/>Run {s.run_id} · revision {s.revision_id}<br/>Fit warnings: {s.fit_flags.join("; ")||"None recorded"}</p>)}</details>
+        <RowIdentity sources={session.report.sources}/>
         <ul className="hint">{session.report.limitations.map(v=><li key={v}>{v}</li>)}</ul>
         <div className="controls"><button className="subtle" onClick={download}>Download full JSON</button>
           <a href={"/api/advanced-relaxation/"+session.id+"/csv?section=points"} download>Measured points CSV</a>

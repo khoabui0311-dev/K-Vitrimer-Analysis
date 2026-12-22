@@ -17,9 +17,9 @@ Returns: Selected fit gives (definition, tau_s, raw_1e, analysis). Analysis incl
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Require matching finite vectors, >=8 ordered times (s), positive modulus (MPa), °C above absolute zero. Choose fast/slow for dual modes. Dual_KWW only supports Zero. Automatic trim requires unique timestamps or a host group_duplicate_times override. Default raw 1/e assumes contiguous rows. Supply crossing= with REL-CROSS-01 and original indices for masked selections.
+Limits: Require matching finite vectors, >=8 ordered times (s), positive modulus (MPa), °C above absolute zero. Choose fast/slow for dual modes. Dual_KWW only supports Zero. Two-mode fits coded modes_unresolved are not usable as two relaxation times. Standard errors include reference-point noise but assume independent equal-variance errors, and are too small if noise grows with modulus. Automatic trim requires unique timestamps or a host group_duplicate_times override. Default raw 1/e assumes contiguous rows. Supply crossing= with REL-CROSS-01 and original indices for masked selections.
 
-Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Independent scientific review deferred.
+Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Corrections to the Dual_KWW search, mode checks, uncertainty and crossing inputs await independent scientific review.
 
 Example:
     import numpy as np
@@ -32,14 +32,15 @@ Example:
 License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial academic and research use only. Source: khoabui0311-dev/K-Vitrimer-Analysis@7db03ece91e1172284259defcbaa5ffbc7af36f7 (see components/materials-analysis/relaxation/SOURCE.json).
 
 Sources:
-    components/materials-analysis/relaxation/rel_ids.py @ git blob 74a782b7a4fd36658816449a4d39d6a7918f8393
+    components/materials-analysis/relaxation/rel_ids.py @ git blob 688024b42e5a62be05866f3d07a85adc8ab01c73
     components/materials-analysis/relaxation/rel_decay.py @ git blob e14587e2f5b41d4839fca31441102dfbdd00ce3a
     components/materials-analysis/relaxation/rel_models.py @ git blob 52292727bc667a29cab32acbdccc760c04f04795
     components/materials-analysis/relaxation/rel_processing.py @ git blob ef203bf1351cdc2c5858ea9673235ce4cedc0cfb
     components/materials-analysis/relaxation/rel_quality.py @ git blob db681e9a659d67c48531ec71e255f44688299df8
-    components/materials-analysis/relaxation/rel_optimization.py @ git blob 39dffcda6ae07e758f7a8372c6fc38265cf5afbb
-    components/materials-analysis/relaxation/rel_analyzer.py @ git blob dc211d01d79bc6299d52f2e67bda5e59293afd12
-    components/materials-analysis/relaxation/rel_observations.py @ git blob d2aa2a9e1eb7df56685abe40670e45794e133d66
+    components/materials-analysis/relaxation/rel_optimization.py @ git blob 53aa22d7fd3017c1ce8dc9d6b215411a0b757610
+    components/materials-analysis/relaxation/rel_uncertainty.py @ git blob c2125c5080a7e210cc04deae17d5f369a7ad53e8
+    components/materials-analysis/relaxation/rel_analyzer.py @ git blob 2c92b76ddbe9a70b18c3ed1b6e83d084651f45dc
+    components/materials-analysis/relaxation/rel_observations.py @ git blob 607e2c0a126b3377545f9ebf65cfe2291cc1d801
     components/materials-analysis/relaxation/rel_fit.py @ git blob a9c5da6f98ef25000348407bd58ad0396302fe71
 
 ---- Upstream license (components/materials-analysis/relaxation/LICENSE) ----
@@ -86,6 +87,7 @@ import numpy as np
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 PRONY = 'Two-Maxwell (Prony)'
 TAU_INDICES = {'Maxwell': (0,), 'Single_KWW': (0,), 'Dual_KWW': (1, 3), PRONY: (1, 2)}
+MODES_UNRESOLVED = "modes_unresolved"
 
 
 # ---- from components/materials-analysis/relaxation/rel_decay.py
@@ -436,7 +438,7 @@ class AutoEngine:
 
 
 # ---- from components/materials-analysis/relaxation/rel_optimization.py
-# Deterministic multi-start least squares for independent two-Maxwell fits.
+# Deterministic multi-start least squares for two-component fits.
 
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 
@@ -457,34 +459,48 @@ def prony_starts(t, guess, bounds):
     return starts
 
 
-def fit_prony_multistart(prediction, t, g, guess, bounds, *, _solver=curve_fit):
+def dual_kww_starts(t, g, guess, bounds):
+    """Historical guess, then twelve seeds scaled by the observed 1/e level.
+
+    Row positions depend on sampling: a linear grid puts both historical seeds
+    in the tail. The level is only a seed and never a reported relaxation time.
+    """
+    lo, hi = np.asarray(bounds[0]), np.asarray(bounds[1])
+    level = max(t[t > 0][0], t[np.argmin(np.abs(g - np.exp(-1)))])
+    starts = [np.asarray(guess, dtype=float)]
+    for fraction in (.3, .7):
+        for fast, slow in ((.02, 1.5), (.1, 2.), (.3, 5.)):
+            for beta in (.6, .9):
+                seed = np.array([fraction, level*fast, beta, level*slow, beta])
+                starts.append(np.clip(seed, lo + 1e-10, hi - 1e-10))
+    return starts
+
+
+def _fit_multistart(prediction, t, g, starts, bounds, ordered_params, tau_indices, label, solver):
     """Choose minimum RSS; near-best spread is a heuristic, never a confidence interval."""
     candidates, trials = [], []
-    starts = prony_starts(t, guess, bounds)
     for index, seed in enumerate(starts):
         trial = {'start': index + 1, 'initial_parameters': seed.tolist()}
         try:
-            params, covariance = _solver(prediction, t, g, p0=seed, bounds=bounds,
-                                           maxfev=15000, x_scale='jac')
+            params, covariance = solver(prediction, t, g, p0=seed, bounds=bounds,
+                                        maxfev=15000, x_scale='jac')
             residual = g - prediction(t, *params)
             rss = float(residual @ residual)
             if not np.isfinite(rss) or not np.all(np.isfinite(params)):
                 raise ValueError('Nonfinite fit parameters or residuals')
-            ordered = params.copy()
-            if ordered[1] > ordered[2]:
-                ordered[:3] = [1 - ordered[0], ordered[2], ordered[1]]
+            ordered = ordered_params(params)
             trial.update(success=True, rss=rss, parameters=ordered.tolist())
             candidates.append((rss, index + 1, params, covariance, ordered))
         except (RuntimeError, ValueError, FloatingPointError) as exc:
             trial.update(success=False, error=str(exc))
         trials.append(trial)
     if not candidates:
-        raise RuntimeError(f'All {len(starts)} two-Maxwell starting guesses failed.')
+        raise RuntimeError(f'All {len(starts)} {label} starting guesses failed.')
     best = min(candidates, key=lambda candidate: candidate[0])
     tolerance = max(best[0] * .001, 1e-12)
     near = [candidate for candidate in candidates if candidate[0] <= best[0] + tolerance]
-    times = np.array([candidate[4][1:3] for candidate in near])
-    spread = (times.max(axis=0) - times.min(axis=0)) / best[4][1:3] * 100
+    times = np.array([candidate[4][list(tau_indices)] for candidate in near])
+    spread = (times.max(axis=0) - times.min(axis=0)) / best[4][list(tau_indices)] * 100
     diagnostics = {
         'method': 'deterministic multi-start bounded least squares',
         'attempted_starts': len(starts), 'converged_starts': len(candidates),
@@ -498,6 +514,52 @@ def fit_prony_multistart(prediction, t, g, guess, bounds, *, _solver=curve_fit):
     return best[2], best[3], diagnostics
 
 
+def _ordered_prony(params):
+    ordered = params.copy()
+    if ordered[1] > ordered[2]:
+        ordered[:3] = [1 - ordered[0], ordered[2], ordered[1]]
+    return ordered
+
+
+def _ordered_dual(params):
+    A, tau1, beta1, tau2, beta2 = params
+    return params.copy() if tau1 <= tau2 else np.array([1-A, tau2, beta2, tau1, beta1])
+
+
+def fit_prony_multistart(prediction, t, g, guess, bounds, *, _solver=curve_fit):
+    return _fit_multistart(prediction, t, g, prony_starts(t, guess, bounds), bounds,
+                           _ordered_prony, (1, 2), 'two-Maxwell', _solver)
+
+
+def fit_dual_kww_multistart(prediction, t, g, guess, bounds, *, _solver=curve_fit):
+    return _fit_multistart(prediction, t, g, dual_kww_starts(t, g, guess, bounds), bounds,
+                           _ordered_dual, (1, 3), 'dual-KWW', _solver)
+
+
+def single_kww_supported(prediction, t, g, guesses, bounds, rss, parameters, *, _solver=curve_fit):
+    """True if one KWW with a free reference offset has a BIC at least as low.
+
+    The offset lets noise in the reference be explained without a second mode.
+    This screens the second mode on these data. It is not proof of one process.
+    """
+    best = np.inf
+    offset_bounds = (list(bounds[0]) + [0.], list(bounds[1]) + [2.])
+    for guess in guesses:
+        try:
+            params, _ = _solver(lambda x, tau, beta, offset: offset*prediction(np.r_[t[0], x], tau, beta)[1:],
+                                t[1:], g[1:], p0=[*np.clip(guess, *bounds), 1.], bounds=offset_bounds,
+                                maxfev=15000, x_scale='jac')
+            residual = g[1:] - params[2]*prediction(t, *params[:2])[1:]
+            best = min(best, float(residual @ residual))
+        except (RuntimeError, ValueError, FloatingPointError):
+            continue
+    if not np.isfinite(best):
+        return None
+    n = len(t) - 1
+    bic = lambda error, count: n*np.log(max(error, 1e-15)/n) + count*np.log(n)
+    return bool(bic(best, 3) <= bic(rss, parameters))
+
+
 def residual_diagnostics(residuals):
     """Descriptive adjacent-observation correlation; no significance test is implied."""
     residuals = np.asarray(residuals, dtype=float)
@@ -508,6 +570,73 @@ def residual_diagnostics(residuals):
         correlation = float(np.corrcoef(left, right)[0, 1])
     return {'rmse_normalized': rmse, 'lag1_correlation': correlation,
             'structured_residuals': correlation is not None and abs(correlation) >= .5}
+
+
+# ---- from components/materials-analysis/relaxation/rel_uncertainty.py
+# Local covariance for curves normalized by one noisy retained reference.
+#
+# Every fitted ordinate is g(t)/g(reference), so noise in the reference shifts
+# all of them together. The usual (JᵀJ)⁻¹ RSS/(n-p) ignores that shared error.
+
+# VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
+
+UNCERTAINTY_METHOD = "reference_noise_sandwich_v1"
+UNCERTAINTY_ASSUMPTIONS = (
+    "First-order covariance including noise in the retained reference point. Assumes independent, "
+    "equal-variance modulus errors that also apply to the reference, and the fitted model. "
+    "Too small if noise grows with modulus. Not calibrated for correlated errors, model mismatch or "
+    "parameters at a fit bound. Pending independent method approval.")
+
+
+def _jacobian(prediction, t, params, bounds):
+    lower, upper = np.asarray(bounds[0], dtype=float), np.asarray(bounds[1], dtype=float)
+    columns = []
+    for i, value in enumerate(params):
+        step = 1e-5 * max(abs(value), 1e-3 if upper[i] <= 1 else abs(value))
+        low, high = np.array(params, dtype=float), np.array(params, dtype=float)
+        low[i], high[i] = max(lower[i], value-step), min(upper[i], value+step)
+        columns.append((prediction(t, *high) - prediction(t, *low)) / (high[i]-low[i]))
+    return np.column_stack(columns)
+
+
+def reference_covariance(prediction, t, g, params, bounds, sensitivity):
+    """Return covariance, plus the effect of relative reference noise on parameters.
+
+    With y_i = f_i + e_i - s_i e_0, least squares gives
+    Cov = σ² [(JᵀJ)⁻¹ + b bᵀ], b = (JᵀJ)⁻¹Jᵀs. σ² comes from residuals
+    orthogonal to J and s, so it is independent of e_0. The reference row has
+    no residual. sensitivity is s: -∂y/∂(relative reference error).
+    Rank-deficient directions give infinite entries, never a finite error.
+    """
+    params = np.asarray(params, dtype=float)
+    p = len(params)
+    lower, upper = np.asarray(bounds[0], dtype=float), np.asarray(bounds[1], dtype=float)
+    info = {"method": UNCERTAINTY_METHOD, "assumptions": UNCERTAINTY_ASSUMPTIONS,
+            "status": "available", "noise_sd_normalized": None,
+            "parameters_at_bounds": np.flatnonzero((params-lower <= 1e-6*np.maximum(1e-3, abs(lower)))
+                                                    | (upper-params <= 1e-6*upper)).tolist()}
+    unavailable = np.full((p, p), np.inf)
+    J = _jacobian(prediction, t, params, bounds)[1:]
+    s = np.asarray(sensitivity, dtype=float)[1:]
+    residual = (g - prediction(t, *params))[1:]
+    scale = np.linalg.norm(J, axis=0)
+    if len(s) <= p+1 or not np.all(np.isfinite(J)) or np.any(scale == 0):
+        return unavailable, np.full(p, np.nan), info | {"status": "not_determined"}
+    U, singular, Vt = np.linalg.svd(J/scale, full_matrices=False)
+    if singular[-1] <= 1e-7*singular[0]:
+        return unavailable, np.full(p, np.nan), info | {"status": "not_determined"}
+    root = Vt.T/singular/scale[:, None]
+    projected = U.T @ s
+    effect = root @ projected
+    shared = s - U @ projected
+    remainder = residual - U @ (U.T @ residual)
+    dof = len(s) - p
+    if np.linalg.norm(shared) > 1e-7*np.linalg.norm(s):
+        remainder = remainder - shared*float(shared @ remainder)/float(shared @ shared)
+        dof -= 1
+    variance = float(remainder @ remainder) / dof
+    info["noise_sd_normalized"] = float(np.sqrt(variance))
+    return variance*(root @ root.T + np.outer(effect, effect)), effect, info
 
 
 # ---- from components/materials-analysis/relaxation/rel_analyzer.py
@@ -525,6 +654,7 @@ class CurveAnalyzer:
     processor_type = DataProcessor
     _curve_fit = staticmethod(curve_fit)
     _prony_fit = staticmethod(fit_prony_multistart)
+    _dual_kww_fit = staticmethod(fit_dual_kww_multistart)
 
     def __init__(self) -> None:
         self.processor = self.processor_type()
@@ -655,10 +785,18 @@ class CurveAnalyzer:
                     bounds = (list(bounds[0]) + [0.0], list(bounds[1]) + [1.0 - 1e-9])
                 optimization = None
                 if name == PRONY:
-                    popt, covariance, optimization = self._prony_fit(prediction, t, g, guess, bounds)
+                    popt, _, optimization = self._prony_fit(prediction, t, g, guess, bounds)
+                elif name == 'Dual_KWW':
+                    popt, _, optimization = self._dual_kww_fit(prediction, t, g, guess, bounds)
                 else:
-                    popt, covariance = self._curve_fit(prediction, t, g, p0=guess,
+                    popt, _ = self._curve_fit(prediction, t, g, p0=guess,
                         bounds=bounds, maxfev=15000, x_scale='jac')
+                # The solver covariance omits the shared reference error. Replace it
+                # before any mode permutation. A fixed plateau in MPa does not scale.
+                q = float(popt[-1]) if plateau_mode == 'Fit' else (fixed_plateau/G0 if plateau_mode == 'Fixed' else 0.0)
+                pred = prediction(t, *popt)
+                covariance, reference_effect, uncertainty = reference_covariance(
+                    prediction, t, g, popt, bounds, (pred-q)/(1-q) if plateau_mode == 'Fixed' else pred)
                 if name == PRONY and popt[1] > popt[2]:
                     # Keep any plateau parameter last. Permute/sign-flip covariance
                     # directly (a matrix product with infinite entries can create NaNs).
@@ -679,13 +817,14 @@ class CurveAnalyzer:
                 if not np.all(np.isfinite(popt)) or not np.all(np.isfinite(pred)):
                     raise ValueError('Nonfinite fit parameters or predictions')
                 r2, aicc, bic = self._calculate_metrics(g, pred, n_params)
-                q = float(popt[-1]) if plateau_mode == 'Fit' else (fixed_plateau/G0 if plateau_mode == 'Fixed' else 0.0)
                 flags = []
                 flag_codes = []
+                unresolved = []
                 residual_check = residual_diagnostics(g-pred)
                 if residual_check['structured_residuals']:
                     flags.append('Residuals show adjacent-point correlation (|r| ≥ 0.5); review systematic model mismatch or correlated measurement error.')
                 if optimization and max(optimization['near_best_tau_spread_percent']) > 25:
+                    unresolved.append('near_best_time_spread')
                     flags.append('Near-equivalent starting guesses give relaxation times differing by more than 25%; modes may be unresolved.')
                 tau_indices = TAU_INDICES[name]
                 taus = [popt[i] for i in tau_indices]
@@ -695,8 +834,24 @@ class CurveAnalyzer:
                 errors = np.sqrt(np.maximum(np.diag(covariance), 0))
                 if any(not np.isfinite(errors[i]) or errors[i] > .5*popt[i] for i in tau_indices):
                     flags.append('Tau has large local fit uncertainty.')
+                    if len(taus) > 1:
+                        unresolved.append('large_time_uncertainty')
                 if name == 'Dual_KWW' and min(popt[0], 1-popt[0]) < .05:
+                    unresolved.append('small_amplitude')
                     flags.append('Dual-KWW component below 5% amplitude; its time may be unresolved.')
+                if name == 'Dual_KWW':
+                    if taus[1] / taus[0] < 1.2:
+                        unresolved.append('similar_times')
+                        flags.append('Dual-KWW modes may be unresolved: similar relaxation times.')
+                    single = self.models['Single_KWW']
+                    supported = single_kww_supported(
+                        lambda x, *p: conditional_relaxation('Single_KWW', x, p, t[0]), t, g,
+                        [single.get_initial_guess(t, g), popt[1:3], popt[3:5]], single.get_bounds(),
+                        float(np.sum((g-pred)**2)), n_params, _solver=self._curve_fit)
+                    if supported is not False:
+                        unresolved.append('single_mode_sufficient' if supported else 'single_mode_check_failed')
+                        flags.append('Dual-KWW modes may be unresolved: a single KWW with a reference offset describes these data equally well (BIC).'
+                                     if supported else 'Dual-KWW modes may be unresolved: comparison with a single KWW failed.')
                 if name == PRONY:
                     fraction, fast, slow = popt[:3]
                     # Scale the relaxing modulus back to loading, not to G(t_ref).
@@ -706,8 +861,16 @@ class CurveAnalyzer:
                     if not np.all(np.isfinite(moduli)):
                         flags.append('Loading-time Prony moduli exceed the numerical extrapolation range.')
                     if min(fraction, 1-fraction) < .05 or slow / fast < 1.2:
+                        unresolved.append('small_amplitude_or_similar_times')
                         flags.append('Two Maxwell modes may be unresolved: small amplitude or similar relaxation times.')
+                if unresolved:
+                    flag_codes.append(MODES_UNRESOLVED)
                 if plateau_mode == 'Fit':
+                    # G_inf = q G(ref) shares the reference error with q.
+                    plateau_variance = covariance[-1, -1]
+                    if np.isfinite(plateau_variance):
+                        noise = uncertainty['noise_sd_normalized']**2
+                        plateau_variance += noise*q*(q - 2*reference_effect[-1])
                     if not np.isfinite(errors[-1]) or errors[-1] > .05:
                         flags.append('Plateau is poorly constrained by local fit uncertainty.')
                     if pred[-1] - q > .05*(1-q):
@@ -716,9 +879,12 @@ class CurveAnalyzer:
                     'aic': aicc, 'bic': bic, 'curve': pred, 'covariance': covariance[:base_count, :base_count],
                     'full_covariance': covariance, 'n_params': n_params, 'residuals': g-pred,
                     'plateau_mode': plateau_mode, 'G_inf': q*G0,
-                    'G_inf_std': float(errors[-1]*G0) if plateau_mode == 'Fit' else None,
+                    'G_inf_std': float(np.sqrt(max(plateau_variance, 0))*G0) if plateau_mode == 'Fit' else None,
                     'flags': flags, 'flag_codes': flag_codes,
-                    'optimization': optimization, 'residual_diagnostics': residual_check}
+                    'optimization': optimization, 'residual_diagnostics': residual_check,
+                    'uncertainty': uncertainty,
+                    'mode_resolution': None if len(taus) == 1 else {
+                        'status': 'unresolved' if unresolved else 'no_screening_flag', 'reasons': unresolved}}
                 if name == PRONY:
                     result['Fits'][name]['mode_moduli_MPa'] = np.where(np.isfinite(moduli), moduli, np.nan)
             except (RuntimeError, ValueError, FloatingPointError) as exc:
@@ -770,7 +936,7 @@ def relaxation_crossing(t, g):
     invalid = {'status': 'invalid', 'tau': np.nan, 'crossing_time': np.nan}
     if (t.ndim != 1 or g.shape != t.shape or len(t) < 2
             or not np.all(np.isfinite(t)) or not np.all(np.isfinite(g))
-            or np.any(np.diff(t) <= 0) or g[0] <= 0):
+            or np.any(t < 0) or np.any(np.diff(t) <= 0) or np.any(g <= 0)):
         return invalid
     target = g[0] / np.e
     crossings = np.flatnonzero((g[:-1] > target) & (g[1:] <= target))

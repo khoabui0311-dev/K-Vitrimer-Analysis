@@ -209,7 +209,7 @@ def _render_arrhenius_plot(results, PLOTLY_STYLE):
                 fig_comp.add_trace(go.Scatter(x=r['inv_T'], y=r['ln_tau'], mode='markers', name=name, marker=dict(size=8, color=color)))
                 x_range = np.linspace(r['inv_T'].min() * 0.9, r['inv_T'].max() * 1.1, 50)
                 fig_comp.add_trace(go.Scatter(x=x_range, y=(r['slope']/1000.0)*x_range + r['intercept'], mode='lines', line=dict(color=color, dash='dash'), showlegend=False))
-            fig_comp.update_layout(title="Arrhenius Comparison", xaxis_title="1000/T", yaxis_title="ln(τ)", height=500, template="plotly_white")
+            fig_comp.update_layout(title="Arrhenius Comparison", xaxis_title="1000/T", yaxis_title="ln(τ / s)", height=500, template="plotly_white")
             fig_comp.update_layout(showlegend=show_comp_legend)
             if comp_custom_lims:
                 fig_comp.update_xaxes(range=[xmin, xmax])
@@ -230,7 +230,7 @@ def _render_arrhenius_plot(results, PLOTLY_STYLE):
                 ax_mpl.plot(x_range, (r['slope']/1000.0)*x_range + r['intercept'], '--', color=color, linewidth=comp_lw, zorder=2)
             
             ax_mpl.set_xlabel("1000/T (K⁻¹)", fontdict={'family': comp_font_family, 'size': comp_lbl_sz})
-            ax_mpl.set_ylabel("ln(τ)", fontdict={'family': comp_font_family, 'size': comp_lbl_sz})
+            ax_mpl.set_ylabel("ln(τ / s)", fontdict={'family': comp_font_family, 'size': comp_lbl_sz})
             ax_mpl.tick_params(axis='both', labelsize=comp_tick_size)
             if show_comp_legend: ax_mpl.legend(loc=comp_leg_pos, fontsize=comp_leg_fontsize, frameon=comp_leg_box)
             

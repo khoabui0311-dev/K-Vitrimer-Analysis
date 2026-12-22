@@ -15,9 +15,9 @@ Returns: retained gives (indices, t, g). Observed gives status, reason, bracket 
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Use retained() on time_s, modulus_mpa and mask lists. Supply raw_indices for compressed rows. Caller verifies model parameters, intrinsic tau and plateau G_inf/G_ref against the same revision. No extrapolation.
+Limits: Use retained() on time_s, modulus_mpa and mask lists. Supply raw_indices for compressed rows. Invalid observations give status invalid_observations. Caller verifies model parameters, intrinsic tau and plateau G_inf/G_ref against the same revision. No extrapolation.
 
-Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Independent scientific review deferred.
+Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Corrections to the Dual_KWW search, mode checks, uncertainty and crossing inputs await independent scientific review.
 
 Example:
     from kpa_rel_crossings import retained, observed_crossing
@@ -29,9 +29,9 @@ Example:
 License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial academic and research use only. Source: khoabui0311-dev/K-Vitrimer-Analysis@7db03ece91e1172284259defcbaa5ffbc7af36f7 (see components/materials-analysis/relaxation/SOURCE.json).
 
 Sources:
-    components/materials-analysis/relaxation/rel_ids.py @ git blob 74a782b7a4fd36658816449a4d39d6a7918f8393
+    components/materials-analysis/relaxation/rel_ids.py @ git blob 688024b42e5a62be05866f3d07a85adc8ab01c73
     components/materials-analysis/relaxation/rel_decay.py @ git blob e14587e2f5b41d4839fca31441102dfbdd00ce3a
-    components/materials-analysis/relaxation/rel_crossings.py @ git blob 4c395d79ce8bff51eb85874131eafc4fe1055d95
+    components/materials-analysis/relaxation/rel_crossings.py @ git blob 7ceb6a89e96b1cad0a6a25000ba54f060e6f3e79
 
 ---- Upstream license (components/materials-analysis/relaxation/LICENSE) ----
 Academic and Research License
@@ -73,6 +73,7 @@ import numpy as np
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 PRONY = 'Two-Maxwell (Prony)'
 TAU_INDICES = {'Maxwell': (0,), 'Single_KWW': (0,), 'Dual_KWW': (1, 3), PRONY: (1, 2)}
+MODES_UNRESOLVED = "modes_unresolved"
 
 
 # ---- from components/materials-analysis/relaxation/rel_decay.py
@@ -168,10 +169,32 @@ def validate_indices(indices, count):
         raise ValueError("Expected matching, strictly increasing original row indices")
 
 
+def _observations(t, g=None):
+    """Why a standalone series has no defined interval, or None."""
+    try:
+        times = np.asarray(t, dtype=float)
+        moduli = times if g is None else np.asarray(g, dtype=float)
+    except (TypeError, ValueError, OverflowError):
+        return "Time and modulus must be numeric"
+    if times.ndim != 1 or moduli.shape != times.shape:
+        return "Time and modulus must be matching vectors"
+    if not np.all(np.isfinite(times)) or np.any(times < 0):
+        return "Time must be finite and nonnegative"
+    if np.any(np.diff(times) <= 0):
+        return "Time must be strictly increasing without repeated values"
+    if g is not None and (not np.all(np.isfinite(moduli)) or np.any(moduli <= 0)):
+        return "Modulus must be finite and positive"
+    return None
+
+
 def observed_crossing(indices, t, g, fraction):
     validate_indices(indices, len(t))
     if len(g) != len(t):
         raise ValueError("Time and modulus must be matching vectors")
+    # Withhold rather than drop or reorder rows, as for the other statuses.
+    invalid = _observations(t, g)
+    if invalid:
+        return _blank("invalid_observations", invalid)
     target = g[0]*fraction
     if not math.isfinite(target) or not 0 < target < g[0]:
         return _blank("invalid_observations", "Threshold outside numeric range")
@@ -204,6 +227,10 @@ def model_crossing(model, params, t, fraction, indices, plateau, intrinsic):
     t and indices are the retained times and original indices. plateau is
     G_inf / G_ref. Return the diagnostic, selected intrinsic tau and plateau.
     """
+    validate_indices(indices, len(t))
+    invalid = _observations(t)
+    if invalid:
+        return _blank("invalid_observations", invalid), intrinsic, plateau
     ref_t = t[0]
     if plateau >= fraction:
         return _blank("plateau_at_or_above_threshold", "Verified model has no finite threshold crossing"),intrinsic,plateau

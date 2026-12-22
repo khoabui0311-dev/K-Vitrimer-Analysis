@@ -27,6 +27,7 @@ from can_relax.core.simulator import MaterialSimulator
 from can_relax.core.kinetics import KineticsEngine, predict_van_t_hoff, predict_coupled
 from can_relax.core.tts import TTSEngine
 from can_relax.core.analyzer import CurveAnalyzer
+from can_relax.core.kinetic_inputs import MODES_UNRESOLVED
 from can_relax.core.models import PRONY, TAU_INDICES
 from can_relax.version import APP_NAME, VERSION, RELEASE_CHANNEL
 from can_relax.core.spectrum import SpectrumAnalyzer
@@ -516,7 +517,7 @@ with tab_analysis:
                 residual_plot.add_hline(y=0, line_dash='dash')
                 residual_plot.update_layout(xaxis_title='Time (s)', yaxis_title='Observed − fitted (normalized)', xaxis_type=t_type)
                 st.plotly_chart(residual_plot, width='stretch')
-                st.caption('Flags and local standard errors are screening aids, not proof of parameter identifiability. Normalization can correlate measurement errors.')
+                st.caption('Flags and local standard errors are screening aids, not proof of parameter identifiability. Standard errors include noise in the reference point, assuming independent errors of equal variance. They are too small if noise grows with modulus.')
 
         # 2. KINETICS
         with t2:
@@ -527,8 +528,10 @@ with tab_analysis:
             st.session_state.kinetics_df = pd.DataFrame()
             st.session_state.kinetics_snapshot = None
             kinetics_context = analysis_identity(selection_id.encode(), {'component': kinetic_component})
+            unresolved = [r['Curve_ID'] for r in active_results if kinetics_mode == 'Fit Parameter'
+                          and MODES_UNRESOLVED in r['Fits'][fit_model]['flag_codes']]
             if st.session_state.get('kinetics_exclusion_context') != kinetics_context:
-                st.session_state['kinetics_exclusions'] = st.session_state.pop('restore_kinetics_exclusions', [])
+                st.session_state['kinetics_exclusions'] = st.session_state.pop('restore_kinetics_exclusions', unresolved)
                 st.session_state['kinetics_exclusion_context'] = kinetics_context
             for r in active_results:
                 t_val = np.nan
@@ -553,6 +556,8 @@ with tab_analysis:
                 col_edit, col_chart = st.columns([1, 2])
                 with col_edit:
                     st.markdown("##### Outlier Rejection")
+                    if unresolved:
+                        st.warning('Unresolved two-mode fits start excluded: ' + ', '.join(unresolved))
                     st.caption("Review flagged curves and uncheck rows to exclude them. Out-of-window tau values are not automatically rejected.")
                     edited_df = st.data_editor(df_k, column_config={"Include": st.column_config.CheckboxColumn("Fit?", default=True)}, hide_index=True, height=280, width='stretch', disabled=[c for c in df_k.columns if c != "Include"], key=f"kinetics_editor_{kinetics_context}_{st.session_state.get('source_epoch', 0)}")
                     st.session_state.kinetics_df = edited_df

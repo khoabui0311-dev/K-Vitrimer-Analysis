@@ -324,6 +324,18 @@ class VitriFitStore:
             raise ValueError("Invalid source row identities")
         return {"raw_indices": [r - 1 for r in rows]}
 
+    def row_identity(self, curve_id: str) -> str:
+        """State what a zero-based row index of this curve refers to; never infer a lost mapping."""
+        with self._db() as db:
+            curve = self._require(db, "curves", curve_id)
+            if not curve["source_curve_id"].startswith("numeric:"):
+                return "imported_curve_position"
+            experiment = self._require(db, "experiments", curve["experiment_id"])
+            metadata = json.loads(experiment["metadata_json"])
+            # Without source_rows these curves store every dataset row, so position is the row.
+            return ("workbook_row" if metadata.get("origin") == "vitrifit-numeric-dataset-v1"
+                    else "unverified_position")
+
     def get_curve(self, curve_id: str) -> dict:
         with self._db() as db:
             curve = self._require(db, "curves", curve_id)

@@ -24,6 +24,14 @@ COLUMNS = (
 )
 
 
+def _warnings(eligibility):
+    """Every warning per fit; one fit can carry several."""
+    reasons = {}
+    for item in eligibility["warnings"]:
+        reasons.setdefault(item["run_id"], []).append(item["reason"])
+    return {run_id: "; ".join(values) for run_id, values in reasons.items()}
+
+
 def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
     """Return rows in saved run order, retaining stale analysis provenance.
 
@@ -41,7 +49,7 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
         eligibility = frozen["eligibility"]
         included = set(eligibility["included_run_ids"])
         excluded = {item["run_id"]: item["reason"] for item in eligibility["excluded"]}
-        warnings = {item["run_id"]: item["reason"] for item in eligibility["warnings"]}
+        warnings = _warnings(eligibility)
         if policy:
             for sample in frozen["samples"]:
                 means = {m["temperature_c"]: m for m in sample["temperature_means"]}
@@ -65,7 +73,7 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
         else:
             included = set(eligibility["included_run_ids"])
             excluded = {item["run_id"]: item["reason"] for item in eligibility["excluded"]}
-            warnings = {item["run_id"]: item["reason"] for item in eligibility["warnings"]}
+            warnings = _warnings(eligibility)
             invalid_detail = "Selection only. No regression was saved."
     rows = []
     for run_id in comparison["run_ids"]:

@@ -16,9 +16,9 @@ Returns: Eligibility groups plus audit. Fits give Params, Plot and R2 or None. O
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Supply matching finite vectors, °C > -273.15, positive seconds and verified selections. Invalid policy inputs raise ValueError. Core KineticsEngine returns None. Ea in kJ/mol, VFT T0 in K. Exact equal-temperature log means by default for Arrhenius. Optional ols accepts ANA-OLS-01 fit_xy. VFT requires four distinct temperatures. No uncertainty propagation from fitted tau.
+Limits: Supply matching finite vectors, °C > -273.15, positive seconds and verified selections. Invalid policy inputs raise ValueError. Core KineticsEngine returns None. Ea in kJ/mol, VFT T0 in K. Exact equal-temperature log means by default for Arrhenius. Optional ols accepts ANA-OLS-01 fit_xy. VFT requires four distinct temperatures. Fits coded modes_unresolved are excluded. No uncertainty propagation from fitted tau.
 
-Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Independent scientific review deferred.
+Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Corrections to the Dual_KWW search, mode checks, uncertainty and crossing inputs await independent scientific review.
 
 Example:
     from kpa_rel_kinetics import fit_arrhenius
@@ -31,8 +31,8 @@ License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial 
 Sources:
     components/materials-analysis/relaxation/rel_kinetics.py @ git blob acd2b026b4d976488926997859e496745def2648
     components/materials-analysis/relaxation/rel_policy.py @ git blob 4450ee922d0901729a80d5a47ab6c16187c3b8f0
-    components/materials-analysis/relaxation/rel_ids.py @ git blob 74a782b7a4fd36658816449a4d39d6a7918f8393
-    components/materials-analysis/relaxation/rel_inputs.py @ git blob 78d5a6e4a013fbcce37597802d3b64c7ee443522
+    components/materials-analysis/relaxation/rel_ids.py @ git blob 688024b42e5a62be05866f3d07a85adc8ab01c73
+    components/materials-analysis/relaxation/rel_inputs.py @ git blob 21264cdb6714214ab94630fde11b227278a966dd
     components/materials-analysis/relaxation/rel_windows.py @ git blob a995c52ff10c9afec5808c05631c63905ef16644
 
 ---- Upstream license (components/materials-analysis/relaxation/LICENSE) ----
@@ -310,6 +310,7 @@ def r2_diagnostics(fit, temps, taus, policy):
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 PRONY = 'Two-Maxwell (Prony)'
 TAU_INDICES = {'Maxwell': (0,), 'Single_KWW': (0,), 'Dual_KWW': (1, 3), PRONY: (1, 2)}
+MODES_UNRESOLVED = "modes_unresolved"
 
 
 # ---- from components/materials-analysis/relaxation/rel_inputs.py
@@ -323,6 +324,7 @@ TAU_INDICES = {'Maxwell': (0,), 'Single_KWW': (0,), 'Dual_KWW': (1, 3), PRONY: (
 
 
 TAU_OUTSIDE_WINDOW = "tau_outside_window"
+LEGACY_MODES_UNVERIFIED = "legacy_mode_resolution_unverified"
 LEGACY_OUTSIDE_WINDOW = "Tau outside measurement window; review before kinetics."
 
 
@@ -332,6 +334,14 @@ def require_unique_curves(runs):
         raise ValueError("Select only one analysis run per measured curve")
 
 
+def unverified_modes(run, result):
+    """Fits saved before mode screening cannot be assumed resolved or unresolved."""
+    if result.get("mode_resolution") is not None:
+        return False
+    return (run.get("model") == "Dual_KWW"
+            or any("modes may be unresolved" in f for f in result.get("flags") or [] if isinstance(f, str)))
+
+
 def _result(run):
     return run["analysis"]["results"] if "analysis" in run else run["results"]
 
@@ -339,7 +349,8 @@ def _result(run):
 def kinetic_inputs(runs, observable="tau", windows=None):
     """Return grouped (run, value) pairs and a JSON-safe eligibility record.
 
-    Retain the existing conservative any-component tau flag. Reference modulus
+    Retain the existing conservative any-component tau flag. Times from fits coded
+    as unresolved modes are excluded; older two-mode fits are warned. Reference modulus
     is a distinct observable; never exclude it merely because tau is unresolved.
     Invalid physical metadata is rejected, not silently discarded.
     """
@@ -403,6 +414,11 @@ def kinetic_inputs(runs, observable="tau", windows=None):
             if outside:
                 excluded.append({**identity, "reason": TAU_OUTSIDE_WINDOW})
                 continue
+            if codes is not None and MODES_UNRESOLVED in codes:
+                excluded.append({**identity, "reason": MODES_UNRESOLVED})
+                continue
+            if unverified_modes(run, result):
+                warnings.append({**identity, "reason": LEGACY_MODES_UNVERIFIED})
             value = result.get("tau_s")
         else:
             value = result.get("reference_modulus_mpa")

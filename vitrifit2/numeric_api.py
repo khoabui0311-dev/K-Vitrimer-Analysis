@@ -286,6 +286,7 @@ class QuickTime(BaseModel):
     r2: StrictFloat
     flags: list[StrictStr]
     flag_codes: list[StrictStr]
+    mode_resolution: dict | None = None
 
 
 class SeriesSelection(BaseModel):

@@ -1,6 +1,6 @@
 # Stress relaxation Library candidate
 
-[Library draft #51](https://github.com/khoabui0311-dev/Library/pull/51) at `f4effedec1d71e84665ef4c02a08c94b84351358` supplies the five experimental REL tools. [pins.json](pins.json) records the exact generated Git blobs and the identical existing shared files from [the DMA vendor directory](../../vitrifit_dma/vendor/README.md). Each file comes from `toolbox/` with the same basename. Keep the header and Academic and Research License. Regenerate upstream and copy verbatim when updating. No qualification or release is implied.
+The review corrections stacked on [Library draft #51](https://github.com/khoabui0311-dev/Library/pull/51), at `2ce9dc2187d226f3e2b45d0ed81c73499029b01c`, supply the five experimental REL tools. [pins.json](pins.json) records the exact generated Git blobs and the identical existing shared files from [the DMA vendor directory](../../vitrifit_dma/vendor/README.md). Each file comes from `toolbox/` with the same basename. Keep the header and Academic and Research License. Regenerate upstream and copy verbatim when updating. No qualification or release is implied.
 
 Tool | Consumer and boundary
 ---|---
@@ -23,3 +23,12 @@ Interactive kinetic saves use the server's preview with matching inputs. The 16 
 Historical selections without numerical reports remain readable. Choose Compare and save a result before exporting a regression or forecasting. Historical kinetic figures without a report require a new explicit figure save for publication. Existing projects are never rewritten.
 
 Targeted contracts cover vendor identity, original-row masks, Quick and project persistence, frozen Arrhenius and VFT publication, and display-only time units. Full parity, browser workflows, independent review and Windows packaging await final qualification.
+
+## Corrections after the independent review
+
+- Dual KWW uses 13 deterministic starts. New fits record the policy `retained-mask-conditional-multistart-reference-noise-v2`. Fits saved under the earlier policy keep their numbers and stay readable.
+- Fits coded `modes_unresolved` are excluded from kinetics, TTS and material links. Dual KWW fits saved before this check stay in kinetics with the warning `legacy_mode_resolution_unverified`. New TTS sessions and material links refuse them until they are fitted again.
+- Standard errors include noise in the reference point, assuming independent errors of equal variance. They are too small if noise grows with modulus. Historical errors are kept and labelled as unreliable.
+- TTS, spectrum and comparison point exports use original rows and state what an index means in `row_identity`. Sessions saved earlier are unchanged and read `not_recorded`.
+
+These corrections await independent review.

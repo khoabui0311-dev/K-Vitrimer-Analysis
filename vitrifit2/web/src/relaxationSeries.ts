@@ -7,6 +7,17 @@ export const multi = (model: string) => model === "Dual_KWW" || model === PRONY;
 export const modelLabel = (model: string) => model.replace("_", " ");
 export const fmt = (n?: number | null, digits = 5) => n == null || !Number.isFinite(n) ? "—" : String(+n.toPrecision(digits));
 export const MEANS = "equal_temperature_mean_ln_tau_v1";
+export type Uncertainty = {method: string; assumptions: string; status: string;
+  noise_sd_normalized: number | null; parameters_at_bounds: number[]};
+/** Historical fits keep their recorded errors, but those omitted the reference point. */
+export const uncertaintyNote = (u?: Uncertainty | null) => u
+  ? (u.status === "available" ? "" : "Standard errors are unavailable: these data do not determine all parameters. ")
+    + u.assumptions + (u.parameters_at_bounds.length ? " At least one parameter is at a fit bound." : "")
+  : "Historical standard errors omit noise in the reference point and are likely too small. Do not use them as uncertainties. Fit again for a corrected estimate.";
+export const REASONS: Record<string, string> = {
+  modes_unresolved: "Unresolved two-mode fit; excluded",
+  legacy_mode_resolution_unverified: "Saved before mode checks; fit again to verify the two modes",
+};
 export const LEGACY = "legacy_all_observations_v0";
 export type Method = {model: string; component: string; plateau_mode: string; fixed: string};
 export type Prep = {time: string; modulus: string; temp: string; unit: string; first: string; last: string;
@@ -23,12 +34,13 @@ export type Fit = {
   grid: {rows: number[]; absolute_mpa: number[]; status: string};
   results: {tau_s: number; beta?: number; r2: number; aicc: number; bic: number; parameters: number[];
     flags: string[]; warnings: string[]; flag_codes: string[];
+    mode_resolution?: {status: string; reasons: string[]} | null;
     raw_1e: {status: string; tau_s: number | null; crossing_s: number | null};
     reference_modulus_mpa: number; reference_time_s: number; retained_points: number;
     fit_time_s: number[]; fit_normalized_prediction: number[];
     reliability: {covariance_parameter_names: string[]; local_standard_errors: (number|null)[];
       plateau_mpa: number; plateau_local_se_mpa: number | null; mode_moduli_mpa: number[] | null;
-      optimizer_method: string; optimizer?: {attempted_starts: number; converged_starts: number; near_best_tau_spread_percent: number[]};
+      uncertainty?: Uncertainty | null; optimizer_method: string; optimizer?: {attempted_starts: number; converged_starts: number; near_best_tau_spread_percent: number[]};
       residual_diagnostics: {rmse_normalized: number; lag1_correlation: number|null}; limitations: string}};
 };
 
