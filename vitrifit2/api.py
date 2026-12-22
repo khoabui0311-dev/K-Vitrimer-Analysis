@@ -57,6 +57,7 @@ from .ftir_workspace import router as ftir_router
 from .tga_workspace import router as tga_router
 from .tv_workspace import router as tv_router
 from .numeric_api import router as numeric_router
+from .numeric_rheology import router as rheology_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
 MAX_UPLOAD = 50 * 1024 * 1024
@@ -1221,6 +1222,7 @@ app.include_router(ftir_router)
 app.include_router(tga_router)
 app.include_router(tv_router)
 app.include_router(numeric_router)
+app.include_router(rheology_router)
 
 # Full-profile only: the parent alpha allowlist refuses every mechanical-studio path.
 from vitrifit_dma.asgi import create_studio

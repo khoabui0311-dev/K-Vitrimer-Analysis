@@ -6,14 +6,16 @@ Comparison requires explicitly compatible measurement conditions and units.
 from __future__ import annotations
 
 import json
+import math
 from uuid import uuid4
 
 from .persistence import _json, _now
 from .rheology_workflow import (
-    MODULUS_UNITS, STRAIN_UNITS, _ensure_analysis_schema, _parse_columns, get_rheology_analysis,
+    MODULUS_UNITS, STRAIN_UNITS, _amplitude_result, _ensure_analysis_schema, _parse_columns,
+    get_rheology_analysis,
 )
 from .sample_profile import get_measurement_file
-from .lvr_screening import assess_oscillatory_lvr
+from .rheology_vendor import ENGINE
 from .lvr_compatibility import assess_lvr_compatibility
 
 
@@ -57,18 +59,12 @@ def reanalyze_rheology_file(store, analysis_id, *, plateau_points=None,
     if config["modulus_unit"] not in MODULUS_UNITS:
         raise ValueError("Unsupported modulus unit")
     # Records made before CX-69 had no strain-unit choice: their strain was imported as percent.
-    strain_scale = STRAIN_UNITS[config.get("strain_unit") or "%"]
-    scale = MODULUS_UNITS[config["modulus_unit"]]
-    strain = [v * strain_scale for v in data["strain_percent"]]
-    results = assess_oscillatory_lvr(
-        strain, [v * scale for v in data["storage_modulus"]],
-        plateau_points=config["plateau_points"],
-        departure_fraction=config["departure_fraction"],
-        max_plateau_cv=config["max_plateau_cv"])
-    results["observations"] = {
-        "strain_percent": strain,
-        "storage_modulus_pa": [v * scale for v in data["storage_modulus"]],
-        "source_rows": lines}
+    if "strain_unit" not in config:
+        config.update(strain_unit="%", strain_unit_source="legacy_percent_contract")
+    if config["strain_unit"] not in STRAIN_UNITS:
+        raise ValueError("Unsupported strain unit")
+    config.update(engine=ENGINE, parent_analysis_id=analysis_id)
+    results = _amplitude_result(data, lines, config)
     key = uuid4().hex
     with store._db() as db:
         db.execute(
@@ -144,14 +140,21 @@ def compare_rheology_analyses(store, analysis_ids, *, required_condition_keys):
             "warning": "Condition equality is exact metadata equality, not evidence of equivalent specimen history, LVR or uncertainty."}
 
 
+def _unverified(reason):
+    return {"status": "not_directly_verified", "reason": reason,
+            "step_strain_verified": False, "supporting_oscillatory_evidence": False,
+            "scope": "single_frequency_point_only", "whole_frequency_sweep_verified": False}
+
+
 def check_frequency_sweep_lvr(store, frequency_analysis_id, lvr_analysis_id,
-                              *, temperature_tolerance_c=0.5,
-                              frequency_relative_tolerance=0.01):
+                              *, temperature_tolerance_c=0,
+                              frequency_relative_tolerance=1e-12):
     """Evaluate LVR evidence for a *single-frequency* oscillatory measurement.
 
     A frequency sweep spans frequencies. An LVR sweep at one frequency cannot
     validate the entire sweep; caller must provide frequency_hz for a specific
-    frequency point in the measurement conditions.
+    frequency point in the measurement conditions. Tolerances cannot extend
+    coverage to untested conditions, even when supplied by a legacy caller.
     """
     frequency = _analysis_context(store, frequency_analysis_id)
     lvr = _analysis_context(store, lvr_analysis_id)
@@ -162,11 +165,37 @@ def check_frequency_sweep_lvr(store, frequency_analysis_id, lvr_analysis_id,
                   "geometry_id", "material_state_id")
     required_l = ("temperature_c", "frequency_hz", "geometry_id",
                   "material_state_id")
-    if any(k not in fcond for k in required_f) or any(k not in lcond for k in required_l):
-        return {"status": "not_directly_verified",
-                "reason": "Missing required measurement metadata",
-                "step_strain_verified": False,
-                "supporting_oscillatory_evidence": False}
+    if any(fcond.get(k) is None for k in required_f) or any(lcond.get(k) is None for k in required_l):
+        return _unverified("Missing required measurement metadata")
+    for context in (frequency, lvr):
+        conditions = context["conditions"]
+        # Older records identified oscillatory sweeps by method alone. An
+        # explicit, conflicting mode or specimen must never be overridden.
+        if (any(conditions[k] != "oscillatory_shear" for k in
+                ("mode", "experiment_mode", "lvr_mode") if k in conditions)
+                or conditions.get("deformation_mode", "shear") not in ("shear", "oscillatory_shear")):
+            return _unverified("Both measurements must be oscillatory shear")
+        if conditions.get("specimen_id", context["specimen_id"]) != context["specimen_id"]:
+            return _unverified("Recorded specimen differs from the linked specimen")
+    if not same_condition(fcond["temperature_c"], lcond["temperature_c"]):
+        return _unverified("Temperature not directly matched; no interpolation allowed")
+
+    # A declared target may be a crossover or fall between measured points.
+    # Check the measured array, including older records stored only in rad/s.
+    sweep = frequency["analysis"]["results"]
+    measured = sweep.get("frequency_hz")
+    if measured is None:
+        measured = [w / math.tau for w in sweep["angular_frequency_rad_s"]]
+    target = fcond["frequency_hz"]
+    if type(target) not in (int, float) or not math.isfinite(target) or target <= 0:
+        return _unverified("Invalid frequency in measurement conditions")
+    matches = [i for i, hz in enumerate(measured) if math.isclose(target, hz, rel_tol=1e-12)]
+    if len(matches) != 1:
+        return _unverified("The specified frequency must match a single measured point")
+    index = matches[0]
+    if (type(lcond["frequency_hz"]) not in (int, float) or
+            not math.isclose(lcond["frequency_hz"], measured[index], rel_tol=1e-12)):
+        return _unverified("Oscillatory frequency not directly matched")
     evidence = assess_lvr_compatibility(
         lvr["analysis"]["results"],
         applied_strain_percent=fcond["strain_percent"],
@@ -184,6 +213,9 @@ def check_frequency_sweep_lvr(store, frequency_analysis_id, lvr_analysis_id,
         temperature_tolerance_c=temperature_tolerance_c,
         frequency_relative_tolerance=frequency_relative_tolerance)
     evidence["scope"] = "single_frequency_point_only"
+    evidence["frequency_hz"] = measured[index]
+    if "source_rows" in sweep:
+        evidence["source_row"] = sweep["source_rows"][index]
     evidence["whole_frequency_sweep_verified"] = False
     evidence["warning"] = (
         "Only the explicitly specified frequency_hz is screened; an LVR "

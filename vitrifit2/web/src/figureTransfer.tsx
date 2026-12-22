@@ -1,7 +1,7 @@
 import {createContext, useContext} from "react";
 import type {Data,PlotData} from "plotly.js";
 import type {PlotController} from "./AxisProperties";
-import {axisDefaults, unitChoices, type AxisChoice, type PlotDataset} from "./axisControls";
+import {axisDefaults, overlayUnits, unitChoices, type AxisChoice, type PlotDataset} from "./axisControls";
 import type {WbDataset} from "./workbookModel";
 import type {Fit} from "./relaxationSeries";
 import type {Regression} from "./RelaxationResults";
@@ -32,7 +32,7 @@ export function canOverlay(target:Snapshot, next:Snapshot) {
     if(next.traces.some(t=>convention(t)!==convention(target.traces[0])))return false;
   }
   return next.traces.every(t=>t.xQuantity && t.yQuantity &&
-    unitChoices(t.xUnit).includes(target.axes.x.unit) && unitChoices(t.yUnit).includes(target.axes[t.axis]?.unit??"") &&
+    overlayUnits(t.xUnit,t.role).includes(target.axes.x.unit) && unitChoices(t.yUnit).includes(target.axes[t.axis]?.unit??"") &&
     target.traces.some(v=>t.axis===v.axis && v.xQuantity.toLowerCase()===t.xQuantity.toLowerCase() &&
       v.yQuantity.toLowerCase()===t.yQuantity.toLowerCase()));
 }

@@ -12,8 +12,9 @@ import math
 from uuid import uuid4
 
 from .frequency_sweep import analyze_frequency_sweep
-from .header_units import check_declared
-from .lvr_screening import assess_oscillatory_lvr
+from .rheology_columns import reject_underflow, shear_header
+from .rheology_vendor import ENGINE
+from .rheology_vendor.kpa_rheology import analyze_amplitude_sweep
 from .sample_profile import (
     attach_measurement_file, ensure_sample_profile_schema, get_measurement_file,
 )
@@ -30,28 +31,37 @@ def _parse_columns(raw_bytes, columns, *, with_lines=False):
         text = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ValueError("CSV must be UTF-8 encoded") from exc
-    reader = csv.DictReader(StringIO(text), strict=True)
-    if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):
+    reader = csv.reader(StringIO(text, newline=""), strict=True)
+    try:
+        headers = next(reader, None)
+    except csv.Error as exc:
+        raise ValueError("Malformed CSV header") from exc
+    if not headers or len(set(headers)) != len(headers):
         raise ValueError("Missing or duplicate CSV headers")
     if any(not isinstance(c, str) for c in columns.values()):
         raise ValueError("Mapped CSV columns must be strings")
     if len(set(columns.values())) != len(columns):
         raise ValueError("Duplicate mapped CSV columns")
-    if any(c not in reader.fieldnames for c in columns.values()):
+    if any(c not in headers for c in columns.values()):
         raise ValueError("Mapped CSV columns missing")
     rows, lines = [], []
     try:
+        # A quoted field may span several physical lines. Record the start of
+        # each CSV record and count blank lines without treating them as data.
+        start = reader.line_num + 1
         for row in reader:
-            rows.append(row)
-            lines.append(reader.line_num)       # physical CSV line (header = line 1)
+            if len(row) > len(headers):
+                raise ValueError("CSV row contains more fields than the header")
+            if row:
+                rows.append(dict(zip(headers, row)))
+                lines.append(start)
+            start = reader.line_num + 1
     except csv.Error as exc:
         raise ValueError("Malformed CSV rows") from exc
-    if any(None in row for row in rows):
-        raise ValueError("CSV row contains more fields than the header")
     if not rows:
         raise ValueError("CSV contains no observations")
     try:
-        data = {name: [float(row[column]) for row in rows]
+        data = {name: [reject_underflow(row[column], float(row[column])) for row in rows]
                 for name, column in columns.items()}
     except (TypeError, ValueError, KeyError) as exc:
         raise ValueError("Non-numeric or missing mapped CSV values") from exc
@@ -82,6 +92,7 @@ def _ensure_analysis_schema(store):
 FREQUENCY_UNITS = ("Hz", "rad/s")
 MODULUS_UNITS = {"Pa": 1.0, "kPa": 1e3, "MPa": 1e6}
 STRAIN_UNITS = {"%": 1.0, "fraction": 100.0}       # stored as strain_percent
+CSV_ROWS = "csv_file_line_1based_header_is_line_1"
 
 
 def resolve_units(method, columns, *, frequency_unit, modulus_unit, strain_unit):
@@ -98,7 +109,7 @@ def resolve_units(method, columns, *, frequency_unit, modulus_unit, strain_unit)
     declared = {}
     for key in ("storage_modulus", "loss_modulus"):
         if key in columns:
-            declared[columns[key]] = check_declared(columns[key], modulus_unit, "modulus")
+            declared[columns[key]] = shear_header(columns[key], modulus_unit, key)
     units = {"modulus_unit": modulus_unit, "frequency_unit": None, "strain_unit": None,
              "strain_unit_source": None}
     if method == "frequency_sweep":
@@ -106,23 +117,63 @@ def resolve_units(method, columns, *, frequency_unit, modulus_unit, strain_unit)
             raise ValueError("Choose the frequency unit (Hz or rad/s); it is never assumed.")
         if frequency_unit not in FREQUENCY_UNITS:
             raise ValueError("frequency_unit must be Hz or rad/s")
-        declared[columns["frequency"]] = check_declared(columns["frequency"], frequency_unit, "frequency")
+        declared[columns["frequency"]] = shear_header(columns["frequency"], frequency_unit, "frequency")
         units["frequency_unit"] = frequency_unit
     else:
         header = columns["strain_percent"]
         if strain_unit in (None, ""):
-            found = check_declared(header, "%", "strain")
+            found = shear_header(header, "%", "strain")
             if found != "%":
                 raise ValueError(f"Choose the strain unit (% or fraction) for column '{header}'; it is never assumed.")
             strain_unit, source = "%", "declared_header"
         else:
             if strain_unit not in STRAIN_UNITS:
                 raise ValueError("strain_unit must be % or fraction")
-            check_declared(header, strain_unit, "strain")
+            shear_header(header, strain_unit, "strain")
             source = "chosen"
-        declared[header] = check_declared(header, strain_unit, "strain")
+        declared[header] = shear_header(header, strain_unit, "strain")
         units.update(strain_unit=strain_unit, strain_unit_source=source)
     return units, declared
+
+
+def _observations(lines):
+    """Number the data records. Blank lines and multi-line cells are not missing observations."""
+    return range(1, len(lines)+1)
+
+
+def _with_file_lines(result, lines):
+    """Report each record by its physical CSV line."""
+    def at(rows):
+        return [lines[row-1] for row in rows]
+
+    for key in ("source_rows", "plateau_source_rows"):
+        if key in result:
+            result[key] = at(result[key])
+    result["masked_brackets"] = [at(pair) for pair in result["masked_brackets"]]
+    for crossing in result.get("crossovers", ()):
+        crossing["source_rows"] = at(crossing["source_rows"])
+    result["source_rows_convention"] = CSV_ROWS
+    return result
+
+
+def _amplitude_result(data, lines, config):
+    """Run the same pinned candidate on first import and explicit reanalysis."""
+    result = analyze_amplitude_sweep(
+        data["strain_percent"], data["storage_modulus"], data.get("loss_modulus"),
+        amplitude_unit=config["strain_unit"], modulus_unit=config["modulus_unit"],
+        source_rows=_observations(lines), plateau_points=config["plateau_points"],
+        departure_fraction=config["departure_fraction"], max_plateau_cv=config["max_plateau_cv"])
+    _with_file_lines(result, lines)
+    # Plot observations in acquisition order, preserving the legacy schema.
+    # The tool's canonical arrays and plateau evidence retain their own row map.
+    index = {row: i for i, row in enumerate(result["source_rows"])}
+    observations = {"source_rows": lines}
+    for key in ("x", "storage_modulus_pa", "loss_modulus_pa"):
+        if key in result:
+            target = "strain_percent" if key == "x" else key
+            observations[target] = [result[key][index[line]] for line in lines]
+    result["observations"] = observations
+    return result
 
 
 def analyze_rheology_csv(store, measurement_id, filename, raw_bytes, *,
@@ -134,11 +185,10 @@ def analyze_rheology_csv(store, measurement_id, filename, raw_bytes, *,
     Method must match the existing measurement; units must be explicit.
     """
     _ensure_analysis_schema(store)
-    required = ({"frequency", "storage_modulus", "loss_modulus"}
-                if method == "frequency_sweep"
-                else {"strain_percent", "storage_modulus"}
-                if method == "amplitude_sweep" else None)
-    if required is None or not isinstance(columns, dict) or set(columns) != required:
+    if not isinstance(columns, dict) or not (
+        (method == "frequency_sweep" and set(columns) == {"frequency", "storage_modulus", "loss_modulus"})
+        or (method == "amplitude_sweep" and set(columns) - {"loss_modulus"} == {"strain_percent", "storage_modulus"})
+    ):
         raise ValueError("Unsupported rheology method or incomplete column mapping")
     with store._db() as db:
         measurement = store._require(db, "v2_measurements", measurement_id)
@@ -147,39 +197,26 @@ def analyze_rheology_csv(store, measurement_id, filename, raw_bytes, *,
     units, declared = resolve_units(method, columns, frequency_unit=frequency_unit,
                                     modulus_unit=modulus_unit, strain_unit=strain_unit)
     data, lines = _parse_columns(raw_bytes, columns, with_lines=True)
-    if method == "frequency_sweep":
-        result = analyze_frequency_sweep(
-            data["frequency"], data["storage_modulus"], data["loss_modulus"],
-            frequency_unit=units["frequency_unit"], modulus_unit=modulus_unit)
-        # Stored arrays are in ascending frequency; map each point to its physical CSV line (P2-4).
-        order = sorted(range(len(lines)), key=lambda i: data["frequency"][i])
-        result["source_rows"] = [lines[i] for i in order]
-        result["source_rows_convention"] = "csv_file_line_1based_header_is_line_1"
-    else:
-        scale = MODULUS_UNITS[modulus_unit]
-        strain = [v * STRAIN_UNITS[units["strain_unit"]] for v in data["strain_percent"]]
-        result = assess_oscillatory_lvr(
-            strain, [v * scale for v in data["storage_modulus"]],
-            plateau_points=plateau_points,
-            departure_fraction=departure_fraction,
-            max_plateau_cv=max_plateau_cv)
-        # Preserve original observation order in analysis results for inspectable
-        # browser plots. Raw bytes remain the authoritative immutable source.
-        result["observations"] = {
-            "strain_percent": strain,
-            "storage_modulus_pa": [v * scale for v in data["storage_modulus"]],
-            "source_rows": lines}
-    config = {"columns": columns, **units,
+    config = {"columns": columns, **units, "engine": ENGINE,
               "declared_header_units": declared, "plateau_points": plateau_points,
               "departure_fraction": departure_fraction,
               "max_plateau_cv": max_plateau_cv}
+    if method == "frequency_sweep":
+        result = analyze_frequency_sweep(
+            data["frequency"], data["storage_modulus"], data["loss_modulus"],
+            frequency_unit=units["frequency_unit"], modulus_unit=modulus_unit,
+            source_rows=_observations(lines))
+        _with_file_lines(result, lines)
+    else:
+        result = _amplitude_result(data, lines, config)
+    config_json, results_json = _json(config), _json(result)
     file_id = attach_measurement_file(store, measurement_id, filename, raw_bytes,
                                       {"adapter": "explicit_csv", "method": method})
     analysis_id = uuid4().hex
     with store._db() as db:
         db.execute("INSERT INTO v2_measurement_analyses VALUES (?,?,?,?,?,?,?,?)",
                    (analysis_id, measurement_id, file_id, method,
-                    "rheology_csv_v2", _json(config), _json(result), _now()))
+                    "rheology_csv_v2", config_json, results_json, _now()))
     return analysis_id
 
 

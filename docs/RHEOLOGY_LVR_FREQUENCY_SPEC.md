@@ -1,7 +1,41 @@
 # Rheology extensions: amplitude sweeps, LVR and frequency sweeps
 
-Status: **scientific/product specification, not implemented**.
-Integrate under Sample Profile -> Rheology. Preserve raw instrument files.
+**RHEO-01 development build.** Open **Workbook → Rheology** from Quick Analysis
+or from a selected sample in Research Workspace. Sample Profile → Rheology
+still opens existing CSV analyses and their original instrument files. Scientific
+qualification is pending.
+
+### Using the workbook
+
+1. Import a table, then map the shear amplitude or frequency and both shear
+   moduli. Declare the original units. Use one specimen, temperature and
+   geometry per sweep. Keep any instrument channels in the source workbook.
+2. Drag to select a row interval and click a point to mask or restore its
+   original workbook row. For amplitude screening, choose a reference with
+   at least three points and leave higher test amplitudes. An empty selection
+   uses the lowest five amplitudes. The optional G′ slope is an unweighted
+   descriptive fit and leaves the median reference unchanged.
+3. Save a revision to the sample, or pin a temporary result for comparison.
+   Open another sweep to overlay matching axes. Check a frequency sweep
+   against a pinned or saved strain sweep at individual measured frequencies.
+   Missing conditions and stress-only evidence cannot verify applied strain.
+4. Choose display units and axis scales, then send the curves to Figure Studio.
+   Saved revisions retain original workbook rows, masks, canonical values,
+   thresholds and engine identity. Figure Studio saves the displayed settings
+   separately and checks project curves against their source revisions.
+
+[Library pins](../vitrifit2/rheology_vendor/pins.json) identify the exact
+single-file copies. The workbook uses the shared WB-IMPORT-01 snapshot contract,
+KPA-NUMERIC-01 cell parsing, optional ANA-OLS-01 reference slope, GI-GEOMETRY-01
+and GI-PICK-01 interaction, PUB-FIGURE-01 sizing and PUB-PREFLIGHT-01 advisory.
+RHEO-01 owns both sweep calculations and condition matching. Changes to vendor
+code belong upstream, followed by regeneration, exact copying and a pin update.
+
+### Scope of the specification
+
+The broader requirements below include future work. RHEO-01 uses manual
+condition declarations and quality flags. It adds no instrument-specific
+metadata parser, shift model or time-domain transform.
 
 ## Amplitude/strain sweep (LVR)
 

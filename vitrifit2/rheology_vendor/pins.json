@@ -1,0 +1,58 @@
+{
+  "RHEO-01": {
+    "tool_id": "RHEO-01",
+    "commit": "a5b4db0a338156bafa6c85ed9dcebd4bd36d5332",
+    "file": "toolbox/kpa_rheology.py",
+    "blob": "933edd5f440c6d2a0b611cb8f54f5271b176196b",
+    "local": "vitrifit2/rheology_vendor/kpa_rheology.py"
+  },
+  "KPA-NUMERIC-01": {
+    "tool_id": "KPA-NUMERIC-01",
+    "commit": "a5b4db0a338156bafa6c85ed9dcebd4bd36d5332",
+    "file": "toolbox/kpa_numeric.py",
+    "blob": "a9e25341f23ecbb1991756f5b647cee25f59ee2c",
+    "local": "vitrifit2/rheology_vendor/kpa_numeric.py"
+  },
+  "WB-IMPORT-01": {
+    "tool_id": "WB-IMPORT-01",
+    "commit": "a5b4db0a338156bafa6c85ed9dcebd4bd36d5332",
+    "file": "toolbox/kpa_table_import.py",
+    "blob": "bd1133df35617879735e4b2f613acd77a45a6334",
+    "local": "vitrifit_dma/vendor/kpa_table_import.py"
+  },
+  "ANA-OLS-01": {
+    "tool_id": "ANA-OLS-01",
+    "commit": "a5b4db0a338156bafa6c85ed9dcebd4bd36d5332",
+    "file": "toolbox/kpa_ols.py",
+    "blob": "e04e9b09832ea5d0fd8df89ded0d658e9d91c0dd",
+    "local": "vitrifit_dma/vendor/kpa_ols.py"
+  },
+  "GI-GEOMETRY-01": {
+    "tool_id": "GI-GEOMETRY-01",
+    "commit": "a5b4db0a338156bafa6c85ed9dcebd4bd36d5332",
+    "file": "toolbox/kpa_plot_geometry.mjs",
+    "blob": "a3b53276fc1daf7841f2872746ef43b15a8311cb",
+    "local": "vitrifit_dma/static/vendor/kpa_plot_geometry.mjs"
+  },
+  "GI-PICK-01": {
+    "tool_id": "GI-PICK-01",
+    "commit": "a5b4db0a338156bafa6c85ed9dcebd4bd36d5332",
+    "file": "toolbox/kpa_curve_picking.mjs",
+    "blob": "2babbfdeb0d1dc873f4c4c232f2b4220b284e1f5",
+    "local": "vitrifit_dma/static/vendor/kpa_curve_picking.mjs"
+  },
+  "PUB-FIGURE-01": {
+    "tool_id": "PUB-FIGURE-01",
+    "commit": "a5b4db0a338156bafa6c85ed9dcebd4bd36d5332",
+    "file": "toolbox/kpa_pub_figure.py",
+    "blob": "9dacea98a835335154c527a348798394b4a5f4e5",
+    "local": "vitrifit_dma/vendor/kpa_pub_figure.py"
+  },
+  "PUB-PREFLIGHT-01": {
+    "tool_id": "PUB-PREFLIGHT-01",
+    "commit": "a5b4db0a338156bafa6c85ed9dcebd4bd36d5332",
+    "file": "toolbox/kpa_journal_preflight.py",
+    "blob": "1abc93652cb7e770dfd8c497f6dcb9503a5671be",
+    "local": "vitrifit_dma/vendor/kpa_journal_preflight.py"
+  }
+}
