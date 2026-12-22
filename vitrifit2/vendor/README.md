@@ -10,3 +10,4 @@ Git blob of each file and `tests/test_thermal_library.py` checks them.
 
 Do not edit these files. Fix the component in the Library, regenerate the toolbox file, copy it here and update
 the pins. Mechanical Studio keeps its own copies under `vitrifit_dma/vendor/`.
+DSC-CORE-01 comes from commit `ebd3c51bbd19463369be06b394139b0f1aabe34b`.

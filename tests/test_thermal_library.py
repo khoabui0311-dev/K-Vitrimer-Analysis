@@ -151,6 +151,30 @@ def test_revisions_keep_passes_separate_and_reopen_without_recalculation(tmp_pat
     assert revisions.reopen(store, first["analysis_id"]) == first
 
 
+@pytest.mark.parametrize("cfg", [
+    config("melting", (165, 195), baseline="endpoint_chord", energy=True, rate=RATE, mass=dict(value=1e-160, unit="mg")),
+    config("step", (20, 90), a=span(20, 50), b=span(70, 90), energy=True, rate=RATE, mass=dict(value=1e-160, unit="mg")),
+    config("melting", (165, 195), baseline="endpoint_chord", specific=True, mass=dict(value=1e-160, unit="mg"))])
+def test_nonfinite_dsc_results_are_refused_and_never_saved(tmp_path, monkeypatch, cfg):
+    from vitrifit2.api import app
+    monkeypatch.setenv("VITRIFIT2_DATA_DIR", str(tmp_path / "library"))
+    client = TestClient(app)
+    store = VitriFitStore(tmp_path / "library")
+    sample = store.create_sample(store.create_project("Range"), "Synthetic")
+    sid = create_specimen(store, sample, "S1")
+    # Finite observations whose normalized result exceeds the float range.
+    ds = dataset(factor=1e150)
+    key = nd.save_dataset(store, sample, request_id="nonfinite-dsc", title="Range", kind="workbook", dataset=ds)["id"]
+    with pytest.raises(ValueError, match="must be finite"):
+        th.analyze(ds, cfg)
+    assert client.post("/api/v2/numeric/thermal/analyze", json={"dataset": ds, "config": cfg}).status_code == 422
+    r = client.post(f"/api/v2/numeric/datasets/{key}/thermal", json={"specimen_id": sid, "digest": "0" * 64, "config": cfg})
+    assert r.status_code == 422 and "finite" in r.text, r.text[:300]
+    assert revisions.history(store, sample) == []
+    # The same selection at an ordinary magnitude is accepted.
+    assert th.analyze(dataset(), dict(cfg, mass=MASS))["metrics"]
+
+
 def test_routes_accept_tga_and_dsc_selections():
     from vitrifit2.api import app
     client = TestClient(app)
