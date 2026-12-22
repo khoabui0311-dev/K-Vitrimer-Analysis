@@ -372,7 +372,7 @@ def curve_error(root, axes, trace):
 
 def publication(u, fixture):
     """One figure from start to finish: DMA ramp, tensile curves, strength and Tα, 177.8 mm wide."""
-    from PIL import Image, ImageChops
+    from PIL import Image, ImageChops, ImageFilter
     watch(u)
     m = Mechanical(u)
     m.open()
@@ -386,9 +386,9 @@ def publication(u, fixture):
     m.back()
     m.figure("DMA", "F4")
     m.send("Add as panels (d) to (e)")
-    u.b("Remove panel").click()  # F4 sends two plots. The figure keeps the first
-    for i in range(4):
-        u.p.locator(".fs-tabs button").nth(i).click()
+    u.p.locator(".fs-tabs button").nth(4).click()
+    u.b("Remove panel").click()  # F4 sends two plots. The figure keeps Tα
+    u.p.locator(".fs-tabs button").first.click()
     settle(u)
     source = u.design()["design"]
     assert [p["snapshot"]["kind"] for p in source["panels"]] == ["Mechanical", "Mechanical", "Statistics", "Statistics"]
@@ -409,14 +409,15 @@ def publication(u, fixture):
     u.p.mouse.click(*at(u, .4, .5, 0))
     u.f("X").fill("105")
     u.f("Annotation text").fill("<i>T</i>_{α}")
+    u.f("Annotation alignment").select_option("center")
     settle(u)
     u.b("+ Arrow").click()
-    drag(u, at(u, .75, .55, 1), at(u, .45, .8, 1))
+    drag(u, at(u, .56, .76, 1), at(u, .36, .89, 1))
     u.f("Annotation text").fill("Blend B")
     settle(u)
     u.b("+ Text").click()
-    u.p.mouse.click(*at(u, .72, .94, 2))
-    u.f("Annotation text").fill("<i>n</i> = 3")
+    u.p.mouse.click(*at(u, .04, .94, 2))
+    u.f("Annotation text").fill("<i>n</i> = 3 per group")
     u.f("Annotation coordinates").select_option("axes")
     settle(u)
     u.p.mouse.move(5, 5)
@@ -468,9 +469,14 @@ def publication(u, fixture):
         page = pymupdf.open(paths["pdf"])[0]
         shot = page.get_pixmap(dpi=300)
         pdf = Image.frombytes("RGB", (shot.width, shot.height), shot.samples).resize(png.size)
-        gray = ImageChops.difference(png, pdf).convert("L").resize([v // 8 for v in png.size])
-        report["pdf_against_png"] = {"largest_mean_difference_of_8px_blocks": max(gray.getdata())}
-        assert max(gray.getdata()) < 90, report
+        # Text is hinted differently in a raster, so labels may move by a few pixels. Nothing may be missing or added.
+        alone = {}
+        for name, a, b in (("png", png, pdf), ("pdf", pdf, png)):
+            ink = a.convert("L").point(lambda v: 255 * (v < 110))
+            near = b.convert("L").filter(ImageFilter.MinFilter(9)).point(lambda v: 255 * (v >= 190))
+            alone[f"ink only in {name}"] = ImageChops.multiply(ink, near).histogram()[255]
+        report["pdf_against_png_within_4_px"] = alone
+        assert max(alone.values()) < 20, report
         assert "Temperature" in page.get_text()
     except ImportError:
         print("PyMuPDF is not installed: the PDF is checked by size only", flush=True)
