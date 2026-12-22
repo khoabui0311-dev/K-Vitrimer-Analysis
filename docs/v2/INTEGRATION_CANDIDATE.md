@@ -1,34 +1,85 @@
-# VitriFit 2 — isolated integration candidate (INT-01)
+# VitriFit 2.0 integration candidate
 
-Owner decision: issue #22 comment 7261268477 (2026-11-29); work ledger #6 comment 7261271671.
-Draft only. No main merge, release, workflow changes, migration of existing records, or approval to begin implementation of M1 before the combined acceptance gate.
+**Interim.** The Stress Relaxation corrections R1–R7 are not included yet, so this is not the final candidate. Exact commit
+and tree IDs of each checkpoint are recorded in issue #39.
 
-## Immutable input pins and merge
+## Contents
 
-| Input | Exact commit | Tree |
-|---|---|---|
-| Shared #12 | 7eedd7e20225b11a0131b360feeae5bb0327808e | 69066fae16cca58a585ac1cedcadb8258a6dd28e |
-| Codex #25 (includes #24 chain) | 159f18b386c8d333f5d182ed4b503532524bb43a | 2965a808053279ef522430c169094308fd908e7c |
-| Claude #14 | 7db445fd5bce5e1cdcd96e12d3a920a156c68919 | fc8566b3ac7820190e9d5e1842b42c106eb87baf |
+Merge only the four tips. Each one already contains the pull requests it is stacked on.
 
-Remote merge commit: `b04b7ba3781efa70e1741f2169cf5ab0fe16a2c4` (local tested merge commit `aaa9b52087982368beba2574b6b46ca097097345`, identical tree) (parents #25 then #14).
-Merge tree: `a84482d56207aac77427055bdf70f2b5cfa862fa`, exactly matches independent git merge-tree calculation. Merge base is shared #12. Git ort merge completed with no conflicts or manual edits. The subsequent manifest-only commit does not modify application or test sources. Existing source branches are unchanged.
+| Order | Library | Contains | VitriFit | Contains | Module |
+|---|---|---|---|---|---|
+| 1 | #51 `f4effed` | – | #35 `e9d4281` | – | Stress Relaxation (**uncorrected**) |
+| 2 | #55 `ebd3c51` | #52 `92b4a69` | #42 `062c663` | #36 `e5460a7` | TGA and DSC, with the #40 correction |
+| 3 | #56 `510f9a8` | #54 `7986da5` | #43 `9193893` | #37 `deaee6b`, #36 | FTIR, with the #41 correction |
+| 4 | #57 `a5b4db0` | #53 `826179b` | #44 `3c8ff8d` | #38 `46a2ca5` | Rheology, with corrections D1–D8 |
 
-Claude's M0/CL-03/CL-04 design-only branches intentionally remain independent proposals; not part of this runtime candidate.
+Bases: Library `main` `499e6c1`, VitriFit `develop` `7db03ec`. Merge Library first, because VitriFit pins Library commits.
 
-## Local verification of the merge tree
+## Qualification matrix
 
-- PASS: 5/5 existing workbook chronological-order tests (`PYTHONPATH=. python tests/test_v2_actuation_stability_order.py`).
-- PASS: 19/19 Node tests (`node --test tests/stabilityOrderEvidence.test.mjs src/thermalBinding.test.mjs`, run in web directory).
-- PASS: TypeScript/Vite production build using existing cached dependencies, not a clean install. Existing large bundle warning (~5.1 MB minified). No dependency or workflow changes.
-- PASS: Python bytecode compilation of vitrifit2.
-- PASS: both actual thermal API test functions in tests/test_v2_thermal_workspace_api.py invoked using isolated temporary workspaces and an environment setter (pytest itself unavailable): DMA heating/cooling, raw-byte retrieval, verification and legacy separation; DSC midpoint numerical result, persistence and invalid-window refusal.
-- PASS: git diff --check merge relative to #25; zero merge conflicts.
-- Not run: full pytest matrix locally (pytest, xlwt and streamlit absent); clean npm install; real-browser smoke (Chromium launcher exists but binary missing); full backup/restore, publication parity, Windows candidate, independent real-data acceptance. No private research data used. These remain gates, not inferred from green predecessor checks.
+"Smoke" means the focused checks below on the assembled interim candidate. It is not an independent approval.
 
-## Acceptance and next decisions
+| Module | Pins | Smoke | Independent review | Blocks the final candidate |
+|---|---|---|---|---|
+| Stress Relaxation | match | pass, on uncorrected code | **Changes required** (R1–R7) | Yes: corrections, then a new review |
+| TGA | match | pass | Numeric probes 11/11, on the earlier head | No open finding |
+| DSC | match | pass | #40 found; **correction not retested independently** | Yes |
+| FTIR | match | pass | #41 found; **correction not retested independently** | Yes |
+| Rheology | match | pass | D1–D8 found; **corrections not accepted independently** | Yes |
+| DMA | n/a | pass | Nothing recorded for this candidate | See Figure Studio |
+| Tensile | n/a | pass: opens, demo results and figure | Nothing recorded for this candidate | See Figure Studio |
+| Figure Studio | n/a | pass: six saved source types | **Audit active, no result published** | Yes |
+| Windows 3.11 and 3.13 | n/a | **not run** | Passed on #37 and #43 only | Yes |
 
-1. Record GitHub Project checks (four OS/Python jobs), clean browser build, and Windows reference candidate on exact combined head; never attribute a predecessor run to the combined head. Respect the owner's existing free quota and do not rerun merely for activity.
-2. Claude independently reviews exact combined commit/tree, ancestry, thermal vs legacy adapters, immutable source IDs, data/figure provenance and previous scientific regressions. Run bounded checks where feasible; report any unverified work. Codex fixes verified issues only on a separately claimed branch or this exclusive branch, with renewed review.
-3. Verify combined runtime browser flows, backup/restore, legacy parity and relevant numerical golden fixtures before accepting integration. Document unresolved scientific conventions. No production use or stable release based solely on CI.
-4. Only when integration passes and the independent M1 contract review is resolved may M1 implementation begin. Codex owns registry/read projection and Claude owns thermal binding; TGA/FTIR follow shared contract and scientific choices. XRD/NMR, migrations, main and release remain distinct gates.
+Open Relaxation findings: R1 and R2 (high), R3 and R4 (medium), R5 (low to medium), R6 and R7 (low).
+R1, R3, R4 and R5 change the Library. R2, R6 and R7 change VitriFit.
+
+## Focused checks
+
+From the repository root, with the requirements and `playwright` installed. All data are synthetic.
+
+```sh
+# 1. Module tests, including the pin checks
+python -m pytest -q tests/test_relaxation_library.py tests/test_sr01_relaxation.py tests/test_v2_advanced_relaxation.py
+python -m pytest -q tests/test_thermal_library.py tests/test_th01_thermal.py tests/test_th02_workbook.py tests/test_ftir_workbook.py
+python -m pytest -q tests/test_v2_rheology_*.py tests/test_rheology_legacy_kpa.py tests/test_v2_lvr_*.py
+python -m pytest -q tests/test_mechanical_studio_integration.py tests/test_tensile.py tests/test_v2_tensile_*.py tests/test_dma_{app,import,engine}.py
+python -m pytest -q tests/test_wb01_workbook.py tests/test_fs01_figures.py tests/test_v2_figure_{composer,templates}.py tests/test_cl54_backup_restore.py tests/test_v2_backup_verify*.py
+
+# 2. Interface: types, build and Node tests
+(cd vitrifit2/web && npm ci && npx tsc --noEmit && npm run build && npm run test:ftir)
+node --test
+
+# 3. One library shared by all modules: save, reopen, Figure Studio, export, backup and restore
+PYTHONPATH=.:tests python validation/integration_candidate.py check "$DIR"
+
+# 4. Browser, one at a time. Needs the build and port 5173.
+python validation/integration_entry_browser.py "$DIR"
+python validation/sr01_workbook_browser.py
+python validation/th03_thermal_browser.py
+python validation/ftir01_browser.py
+python -m validation.mechanical_studio_browser
+```
+
+To prove that records from the separate branches still open, run this in a checkout of each tip before step 3, with the
+same `$DIR`. Modules: `relaxation` on #35, `thermal` on #42, `ftir` on #43, `rheology` on #44.
+
+```sh
+PYTHONPATH=.:tests python <candidate>/validation/integration_candidate.py write <module> "$DIR"
+```
+
+In the Library candidate:
+
+```sh
+python tools/build_toolbox.py --check
+python -m pytest -q tests/test_toolbox.py tests/test_build_toolbox_clash.py tests/test_relaxation.py tests/test_thermal.py tests/test_ftir.py tests/test_rheology.py
+```
+
+## Completing the candidate
+
+1. Merge the corrected Library and VitriFit Relaxation heads into the integration branches. Earlier merges stay as they are.
+2. Check that `can_relax/vendor/pins.json` names the corrected Library commit, then run the focused checks.
+3. Records saved with the uncorrected Relaxation code must still open. Repeat the `write relaxation` step from `e9d4281`.
+4. Merge any Figure Studio correction and repeat step 3 of the checks.
+5. Push without `[skip ci]`. The full Ubuntu and Windows suites then run once, on the final candidate.
