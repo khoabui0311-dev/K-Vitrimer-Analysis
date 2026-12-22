@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {autoSize,isAutoSize,overlayTraces} from "../src/figureDraft.ts";
+import {autoSize,grownSize,overlayTraces,transferTraces} from "../src/figureDraft.ts";
 
 const curve=(title,label,color,extra={})=>({label,color,role:"signal",axis:"y1",x:[1,2],y:[3,4],rows:[1,2],visible:true,
   inLegend:true,width:1.55,size:3,marker:"none",dash:"solid",xUnit:"°C",yUnit:"1",pin:{title,digest:title+"-d"},...extra});
 const film=title=>({kind:"DMA",axes:{},traces:[curve(title,"tan δ","#126a77"),
   curve(title,"Tα · tan δ peak","#b2374b",{role:"marker",marker:"diamond",dash:"none"})]});
-const data=({label,color,...rest})=>rest;
+const data=({label,auto_label,color,...rest})=>rest;
 const key=t=>t.label+t.color;
 
 test("two films with the same quantity get distinct labels and colours, and unchanged data",()=>{
@@ -47,9 +47,40 @@ test("a label that already names its source is not prefixed again",()=>{
   const ir=title=>({kind:"FTIR",axes:{},traces:[curve(title,title,"#126a77")]});
   assert.deepEqual(overlayTraces(ir("IR-1"),ir("IR-2")).map(t=>t.label),["IR-1","IR-2"]);
 });
-test("automatic size is recognised only when unchanged",()=>{
-  assert.ok(isAutoSize({...autoSize(4),pub_dpi:300},4));
-  assert.deepEqual([autoSize(1),autoSize(3)].map(s=>[s.pub_w,s.pub_h]),[[14,9],[17,18]]);
-  assert.ok(!isAutoSize({...autoSize(4),pub_h:14},4));
-  assert.ok(!isAutoSize({...autoSize(1),pub_preset:"ACS/RSC Double-Column (170 x 140 mm)"},1));
+const relax=(id,title,c,{sha,both}={})=>({kind:"relaxation",axes:{},traces:["measured","fit"].map(role=>
+  curve(title,(both?title+" · ":"")+c+" °C"+(role==="fit"?" fit":""),"#126a77",{role,inLegend:role!=="fit",
+    pin:{title,workbook_id:id,dataset_sha256:sha,mapping:{temperature_c:c}}}))});
+const listed=traces=>traces.filter(t=>t.inLegend).map(t=>t.label);
+test("numeric names that occur inside a temperature still name their curve",()=>{
+  for(const [a,b] of [["2","1"],["1","2"],["12","20"]]) {
+    const out=overlayTraces(relax("wbk-a"+a,a,120),relax("wbk-b"+b,b,120));
+    assert.deepEqual(listed(out),[a+" · 120 °C",b+" · 120 °C"]);
+    assert.deepEqual(out.map(t=>t.pin.title),[a,a,b,b]);
+  }
+});
+test("equal names from different datasets carry a stable dataset ID in either order",()=>{
+  const a=relax("sheet-aaaaaa","Film",120,{both:true}),b=relax("sheet-bbbbbb","Film",120,{both:true,sha:"c0ffee99"});
+  const sent=transferTraces({...a,traces:[...a.traces,...b.traces]});
+  assert.deepEqual(sent.map(t=>t.label),["Film [aaaaaa] · 120 °C","Film [aaaaaa] · 120 °C fit","Film [c0ffee] · 120 °C","Film [c0ffee] · 120 °C fit"]);
+  assert.deepEqual(listed(overlayTraces(b,a)),["Film [c0ffee] · 120 °C","Film [aaaaaa] · 120 °C"]);
+  // Names that become shared later are qualified later; a third overlay does not repeat the ID.
+  const first={...a,traces:transferTraces(relax("sheet-aaaaaa","Film",120))};
+  assert.deepEqual(listed(first.traces),["120 °C"]);
+  const two={...a,traces:overlayTraces(first,b)},three=overlayTraces(two,relax("sheet-cccccc","Film",120));
+  assert.deepEqual(listed(three),["Film [aaaaaa] · 120 °C","Film [c0ffee] · 120 °C","Film [cccccc] · 120 °C"]);
+  two.traces[0]={...two.traces[0],label:"Control",color:"#cc0000"};
+  assert.deepEqual(overlayTraces(two,relax("sheet-cccccc","Film",120))[0],two.traces[0]);
+});
+test("two results of one dataset are numbered, and unique labels stay as sent",()=>{
+  const a=relax("sheet-aaaaaa","Film",120);
+  assert.deepEqual(listed(overlayTraces(a,a)),["Film · 120 °C","Film · 120 °C (curve 2)"]);
+  const series={...a,traces:[...a.traces,...relax("sheet-bbbbbb","Film",140).traces]};
+  assert.deepEqual(transferTraces(series).map(t=>t.label),series.traces.map(t=>t.label));
+  assert.deepEqual(transferTraces(series).map(({auto_label,...t})=>t),series.traces);
+});
+test("only a recorded automatic size grows",()=>{
+  assert.deepEqual([1,3].map(n=>[autoSize(n).pub_w,autoSize(n).pub_h]),[[14,9],[17,18]]);
+  assert.deepEqual(grownSize({...autoSize(2)},3),autoSize(3));
+  for(const mode of ["chosen",undefined])
+    assert.deepEqual(grownSize({pub_preset:"Custom",pub_w:17,pub_h:9,pub_size_mode:mode},3),{});
 });

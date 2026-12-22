@@ -13,6 +13,7 @@ export type Trace = CurveStyle & {
   x:(number|null)[]; y:(number|null)[]; rows:number[]; label:string; axis:"y1"|"y2"; visible:boolean;
   xUnit:string; yUnit:string; xQuantity:string; yQuantity:string; inLegend:boolean;
   role:string; pin:Record<string,unknown>;
+  auto_label?:string; // Default label written by the composer. A different label was typed by a person.
   offset?:number; // Drawing only. The coordinates stay those of the saved result.
 };
 export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"; axes:{x:Axis; y1:Axis; y2?:Axis};
