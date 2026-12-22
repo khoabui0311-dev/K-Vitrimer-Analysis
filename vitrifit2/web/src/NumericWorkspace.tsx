@@ -1,4 +1,5 @@
 import WorkbookThermal from "./WorkbookThermal";
+import type {Technique as WorkbookTechnique} from "./ThermalPlot";
 import {SendToStudio,workbookTransfer} from "./figureTransfer";
 import {useEffect, useMemo, useRef, useState} from "react";
 import AxisProperties, {usePlotProperties} from "./AxisProperties";
@@ -10,8 +11,8 @@ import WorkbookRelaxation from "./WorkbookRelaxation";
 import NumericRelaxationFit from "./NumericRelaxationFit";
 import WorkbookGrid from "./WorkbookGrid";
 import WorkbookImport, {type ImportSource} from "./WorkbookImport";
-import {type ContractDataset, type WbDataset, type Workbook, checkDataset, columnLabel, contractDataset, datasetFromGrid,
-  datasetFromSaved, emptyDataset, manualTable, plotDatasets, setRole} from "./workbookModel";
+import {type ContractDataset, type WbDataset, type Workbook, checkDataset, columnLabel, contractDataset, type HeaderLayout, appendSheets, datasetFromGrid,
+  datasetFromSaved, emptyDataset, hasTable, manualTable, plotDatasets, setRole} from "./workbookModel";
 
 /** WB-01: the Workbook Workspace. ONE implementation for both entrances (it grew out of the CHP-ASSEMBLY-01
  * numeric workspace and keeps its server contract, save/reopen routes, plot and relaxation fit panel).
@@ -57,8 +58,9 @@ function originalFile(file: File) {
 }
 const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) || d.columns.some(c => c.name.trim() || c.unit.trim() || c.quantity.trim());
 
-export default function NumericWorkspace({context, alpha = false}: {context: NumericContext; alpha?: boolean}) {
-  const [thermal,setThermal]=useState<"DMA"|"DSC"|null>(null);
+export default function NumericWorkspace({context, alpha = false,revision,consumed}: {context: NumericContext; alpha?: boolean;
+  revision?:{id:string;technique:WorkbookTechnique};consumed?:()=>void}) {
+  const [thermal,setThermal]=useState<WorkbookTechnique|null>(revision?.technique??null);
   const [relaxation, setRelaxation] = useState(false);
   const [seriesBusy, setSeriesBusy] = useState(false);
   const key = storageKey(context);
@@ -135,14 +137,36 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
   }
 
   // ---------------------------------------------------------------- import
+  type SheetRead = {sheets: string[]; sheet: string | null; cells: string[][]; notes: string[]; sha256: string};
+  function readSheet(file: File, sheet?: string | null) {
+    const form = new FormData(); form.append("file", file); if (sheet) form.append("sheet", sheet);
+    return api<SheetRead>("/v2/numeric/workbook/read", "POST", form);
+  }
   function openFile(file: File, sheet?: string, replace?: string) {
     return run(async isCurrent => {
-      const form = new FormData(); form.append("file", file); if (sheet) form.append("sheet", sheet);
-      const r = await api<{sheets: string[]; sheet: string | null; cells: string[][]; notes: string[]; sha256: string}>("/v2/numeric/workbook/read", "POST", form);
+      let r = await readSheet(file, sheet);
+      // Instrument files often start with a details sheet. Open the first sheet that holds a table.
+      if (!sheet && !hasTable(r.cells)) for (const name of r.sheets.slice(1, 6)) {
+        const next = await readSheet(file, name);
+        if (hasTable(next.cells)) { r = {...next, notes: [...next.notes, `Opened “${name}”. Earlier sheets hold no data table.`]}; break; }
+      }
       if (!isCurrent()) return;
       if (!r.cells.length && r.sheets.length < 2) throw new Error("The file contains no cells.");
       setImporting({grid: r.cells, title: file.name.replace(/\.[^.]+$/, "") + (r.sheets.length > 1 && r.sheet ? ` · ${r.sheet}` : ""),
         source: file.name + (r.sheet ? ` · ${r.sheet}` : ""), file, sha256: r.sha256, sheets: r.sheets, sheet: r.sheet, notes: r.notes, replace});
+    });
+  }
+  function appendLater(from: ImportSource, layout: HeaderLayout, title: string) {
+    if (!from.file || !from.sheet) return;
+    const file = from.file, sheet = from.sheet;
+    return run(async isCurrent => {
+      const parts = [{sheet, grid: from.grid}];
+      for (const name of from.sheets.slice(from.sheets.indexOf(sheet) + 1)) parts.push({sheet: name, grid: (await readSheet(file, name)).cells});
+      const all = appendSheets(parts, layout);
+      if (!isCurrent()) return;
+      if (all.count < 2) throw new Error("No later sheet has the same column names and units.");
+      if (all.label.length > 255) throw new Error("Too many sheets to append. Import them separately.");
+      setImporting({...from, grid: all.grid, layout, title, appended: all.label});
     });
   }
   const pasteIntoEmpty = (d: WbDataset, grid: string[][]) =>
@@ -240,7 +264,7 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
       {!thermal && !relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>}
       {!alpha && !thermal && !relaxation && <button className="primary" disabled={busy || !!importing}
         onClick={() => {setRelaxation(true); setNotice(""); setError("");}}>Stress relaxation</button>}
-      {!alpha&&!thermal&&!relaxation&&(["DMA","DSC"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
+      {!alpha&&!thermal&&!relaxation&&(["DMA","DSC","TGA"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
         onClick={()=>{setThermal(tool);setNotice("");setError("");}}>{tool}</button>)}
       <input ref={fileInput} type="file" hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f); }}/>
@@ -272,6 +296,7 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
 
     </fieldset>
     {!alpha && <WorkbookThermal technique={thermal} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
+      initialId={revision?.id} consumed={consumed}
       setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
       chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setThermal(null);}}/>}
     {!alpha && <WorkbookRelaxation visible={relaxation} datasets={wb.datasets} active={wb.active}
@@ -280,10 +305,11 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
     {!thermal && !relaxation && <>
     {importing && <WorkbookImport source={importing} busy={busy} onCancel={() => { guard.invalidate(); setBusy(false); setImporting(null); setError(""); }}
       onSheet={sheet => importing.file && openFile(importing.file, sheet, importing.replace)}
+      onAppend={(layout, title) => appendLater(importing, layout, title)}
       onCreate={(grid, layout, title) => run(async current => {
         const d = datasetFromGrid(grid, layout, title, importing.source);
         if (importing.file && importing.sha256) {
-          d.file = {name: importing.file.name, sheet: importing.sheet, sha256: importing.sha256};
+          d.file = {name: importing.file.name, sheet: importing.appended ?? importing.sheet, sha256: importing.sha256};
           d.sourceBase64 = await originalFile(importing.file);
         }
         if (current()) { add(d, importing.replace); setImporting(null); }

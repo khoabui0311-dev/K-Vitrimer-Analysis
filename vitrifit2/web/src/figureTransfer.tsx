@@ -14,7 +14,7 @@ export type Trace = CurveStyle & {
   xUnit:string; yUnit:string; xQuantity:string; yQuantity:string; inLegend:boolean;
   role:string; pin:Record<string,unknown>;
 };
-export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"; axes:{x:Axis; y1:Axis; y2?:Axis};
+export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"; axes:{x:Axis; y1:Axis; y2?:Axis};
   traces:Trace[]; kinetics?:Omit<Regression,"csv">};
 export type Transfer = {plot:Snapshot; name:string};
 export const SendPlot = createContext<((t:Transfer)=>void)|null>(null);
@@ -23,10 +23,10 @@ export const SendPlot = createContext<((t:Transfer)=>void)|null>(null);
 // declared match on both axes before offering the existing panel as a target.
 export function canOverlay(target:Snapshot, next:Snapshot) {
   if(target.kind!==next.kind || target.kinetics || target.traces.length+next.traces.length>80)return false;
-  if(target.kind==="DMA"||target.kind==="DSC"){
+  if(["DMA","DSC","TGA"].includes(target.kind)){
     const convention=(t:Trace)=>{
-      const cfg=t.pin.config as {direction?:string;sign?:string}|undefined;
-      return [t.pin.method,cfg?.direction,cfg?.sign].join("|");
+      const cfg=t.pin.config as {direction?:string;sign?:string;derivative?:string}|undefined;
+      return [t.pin.method,cfg?.direction,cfg?.sign,cfg?.derivative].join("|");
     };
     if(next.traces.some(t=>convention(t)!==convention(target.traces[0])))return false;
   }

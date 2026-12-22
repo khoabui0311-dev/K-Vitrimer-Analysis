@@ -16,6 +16,7 @@ MARKERS = {"circle": "o", "square": "s", "diamond": "D", "triangle": "^", "cross
 DISPLAY_GROUPS = [nd._UNITS[q][1] for q in ("time", "relaxation modulus", "dimensionless")] + [
     {"W": 1, "mW": .001}, {"W/g": 1, "mW/mg": 1}, {"cm-1": 1, "cm⁻¹": 1},
     {"1": 1, "dimensionless": 1},
+    {"mg": 1, "g": 1000, "µg": .001}, {"mg/s": 1, "mg/min": 1/60}, {"%/s": 1, "%/min": 1/60},
 ]
 
 
@@ -116,7 +117,7 @@ def verify_sources(store, design):
                     checked_fit(key, source)
         for trace in snap["traces"]:
             pin = trace["pin"]
-            if snap["kind"] in ("DMA", "DSC"):
+            if snap["kind"] in ("DMA", "DSC", "TGA"):
                 from .thermal_revisions import verify_curve
                 verify_curve(store, trace, snap["kind"], thermal)
                 continue
@@ -191,7 +192,7 @@ def _kinetic_coordinates(kinetic, kind):
 
 
 def prepare_snapshot(snap, index, remaining):
-    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", "DMA", "DSC"):
+    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", "DMA", "DSC", "TGA"):
         raise ValueError("Missing plot snapshot")
     axes, traces = snap.get("axes"), snap.get("traces")
     if not isinstance(axes, dict) or set(axes) not in ({"x","y1"}, {"x","y1","y2"}):
@@ -200,7 +201,7 @@ def prepare_snapshot(snap, index, remaining):
         _check_axis(axis)
     if not isinstance(traces, list) or not 1 <= len(traces) <= 80:
         raise ValueError("Choose 1–80 traces")
-    thermal = snap["kind"] in ("DMA", "DSC")
+    thermal = snap["kind"] in ("DMA", "DSC", "TGA")
     kinetic = snap.get("kinetics")
     if snap["kind"] in ("Arrhenius", "VFT"):
         expected = _kinetic_coordinates(kinetic, snap["kind"])

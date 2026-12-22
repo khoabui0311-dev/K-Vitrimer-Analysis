@@ -317,18 +317,35 @@ def workbook_series(sample_id: str, store: VitriFitStore = Depends(store_depende
     return numeric_kinetics.list_saved(store, sample_id)
 
 # TH-01. The workbook payload and dataset read path are shared with relaxation.
+class LocalQuadratic(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    order: int
+    window_c: float
+
+
+class Smoothing(LocalQuadratic):
+    method: Literal["local_quadratic"]
+
+
 class ThermalMapping(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     method: str
     columns: dict[str, str]
+    reversal_tolerance_c: float | None = None
+    cycle_rule: dict[str, float] | None = None
 
 
 class ThermalSelection(ThermalMapping):
     first: int
     last: int
-    direction: Literal["heating", "cooling"]
+    direction: Literal["heating", "cooling", "cycles"]
     a: list[int] | None = None
     b: list[int] | None = None
+    c: list[int] | None = None
+    windows: list[list[int]] | None = Field(default=None, min_length=2, max_length=6)
+    specific: bool | None = None
+    inflection: LocalQuadratic | None = None
+    passes_confirmed: bool | None = None
     target_c: float | None = None
     picked_row: int | None = None
     rate: dict | None = None
@@ -339,9 +356,30 @@ class ThermalSelection(ThermalMapping):
     baseline: str | None = None
 
 
+class TgaSelection(ThermalMapping):
+    method: Literal["mass", "steps", "dtg", "tangent", "maxdtg", "supplied"]
+    first: int
+    last: int
+    direction: Literal["heating"]
+    gas: str = Field(min_length=1, max_length=80)
+    reference_row: int | None = None
+    mass: dict | None = None
+    normalize: bool | None = None
+    picked_row: int | None = None
+    thresholds: list[float] | None = Field(default=None, min_length=1, max_length=10)
+    residue_at_c: list[float] | None = Field(default=None, min_length=1, max_length=10)
+    excluded_rows: list[int] | None = Field(default=None, min_length=1, max_length=5000)
+    windows: list[list[int]] | None = Field(default=None, min_length=1, max_length=50)
+    a: list[int] | None = None
+    b: list[int] | None = None
+    derivative: Literal["temperature", "time", "signed", "loss_positive"] | None = None
+    tolerance: float | None = None
+    smoothing: Smoothing | None = None
+
+
 class ThermalSave(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    config: ThermalSelection
+    config: TgaSelection | ThermalSelection
     digest: str
     specimen_id: str
 
@@ -349,11 +387,11 @@ class ThermalSave(BaseModel):
 @router.post("/thermal/trace")
 def thermal_trace(dataset: dict, config: ThermalMapping):
     from .numeric_thermal import trace
-    return trace(dataset, config.method, config.columns)
+    return trace(dataset, config.method, config.columns, config.reversal_tolerance_c, config.cycle_rule)
 
 
 @router.post("/thermal/analyze")
-def thermal_preview(dataset: dict, config: ThermalSelection):
+def thermal_preview(dataset: dict, config: TgaSelection | ThermalSelection):
     from .numeric_thermal import analyze
     return analyze(dataset, config.model_dump(exclude_none=True))
 

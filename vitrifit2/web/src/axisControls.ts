@@ -7,7 +7,7 @@ export type PlotDataset={id:string;label:string;variables:PlotVariable[];sourceR
 export type AxisChoice=AxisSettings&{variables:string[];unit:string};
 export type PlotSettings={x:AxisChoice;y1:AxisChoice;y2:AxisChoice};
 export const axisDefaults=():AxisSettings=>({scale:"linear",rangeMode:"auto",min:"",max:"",tickSpacing:"",reverse:false});
-const groups:Record<string,Record<string,number>>={modulus:DMA_UNITS,power:{W:1,mW:.001},specificPower:{"W/g":1,"mW/mg":1},
+const groups:Record<string,Record<string,number>>={modulus:DMA_UNITS,power:{W:1,mW:.001},mass:{mg:1,g:1000,"µg":.001},massRate:{"mg/s":1,"mg/min":1/60},percentRate:{"%/s":1,"%/min":1/60},specificPower:{"W/g":1,"mW/mg":1},
   temperature:{"°C":1},time:{s:1,min:60,h:3600},dimensionless:{"1":1,dimensionless:1},row:{row:1},
   wavenumber:{"cm-1":1,"cm⁻¹":1},wavelength:{"µm":1},absorbance:{AU:1},transmittance_percent:{"%":1},transmittance_fraction:{fraction:1}};
 export function unitChoices(unit:string){return Object.values(groups).find(g=>unit in g)?Object.keys(Object.values(groups).find(g=>unit in g)!):[unit];}

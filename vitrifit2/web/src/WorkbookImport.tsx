@@ -4,16 +4,16 @@ import {type HeaderLayout, cellState, columnLetter, hasUnitsInNames, parseClipbo
 /** WB-01: one confirmation step between pasted or opened cells and a workbook dataset. The researcher sees which
  * rows become names, units and data; every choice is prefilled from the layout only and can be changed. */
 export type ImportSource = {grid: string[][]; title: string; source: string; file?: File; sha256?: string; sheets: string[]; sheet: string | null;
-  notes: string[]; replace?: string};
+  notes: string[]; replace?: string; appended?: string; layout?: HeaderLayout};
 
 const rowOptions = (n: number) => Array.from({length: Math.min(n, 10)}, (_, i) => i);
 
-export default function WorkbookImport({source, busy, onCancel, onSheet, onCreate}: {source: ImportSource; busy: boolean; onCancel: () => void;
-  onSheet: (sheet: string) => void; onCreate: (grid: string[][], layout: HeaderLayout, title: string) => void}) {
+export default function WorkbookImport({source, busy, onCancel, onSheet, onAppend, onCreate}: {source: ImportSource; busy: boolean; onCancel: () => void;
+  onSheet: (sheet: string) => void; onAppend: (layout: HeaderLayout, title: string) => void; onCreate: (grid: string[][], layout: HeaderLayout, title: string) => void}) {
   const [grid, setGrid] = useState(source.grid);
-  const [layout, setLayout] = useState<HeaderLayout>(() => suggestLayout(source.grid));
+  const [layout, setLayout] = useState<HeaderLayout>(() => source.layout ?? suggestLayout(source.grid));
   const [title, setTitle] = useState(source.title);
-  useEffect(() => { setGrid(source.grid); setLayout(suggestLayout(source.grid)); setTitle(source.title); }, [source]);
+  useEffect(() => { setGrid(source.grid); setLayout(source.layout ?? suggestLayout(source.grid)); setTitle(source.title); }, [source]);
   const take = (text: string) => { const g = parseClipboard(text); setGrid(g); setLayout(suggestLayout(g)); };
   const width = grid.reduce((w, row) => Math.max(w, row.length), 0);
   const dataRows = Math.max(0, grid.length - layout.dataRow);
@@ -56,6 +56,9 @@ export default function WorkbookImport({source, busy, onCancel, onSheet, onCreat
         <tbody>{grid.slice(0, 8).map((r, i) => <tr key={i} className={"wb-role-" + roleOf(i).toLowerCase()}><th>{i + 1} · {roleOf(i)}</th>
           {r.map((c, j) => <td key={j}>{i === layout.namesRow && layout.splitUnits && splitNameUnit(c) ? <>{splitNameUnit(c)!.name} <small>[{splitNameUnit(c)!.unit}]</small></> : c}</td>)}</tr>)}
           {grid.length > 8 && <tr><td colSpan={width + 1} className="hint">… {grid.length - 8} more rows</td></tr>}</tbody></table></div>
+      {source.sheets.length > 1 && !source.appended && !conflict && !!dataRows && <p className="hint"><button className="link-button" disabled={busy}
+        onClick={() => onAppend(layout, title)}>Append later sheets with the same columns</button> Use this to keep heating and cooling ramps of one run together.</p>}
+      {source.appended && <p className="hint">Rows from each sheet: {source.appended}</p>}
       {conflict ? <p className="warning" role="alert">{conflict}</p> :
         <p className="hint">{dataRows} data rows × {width} columns. {bad > 0 && `${bad} nonnumeric cells will appear as gaps. `}
           Set {layout.unitsRow === null && !layout.splitUnits ? "units and " : ""}physical quantities in the table.</p>}

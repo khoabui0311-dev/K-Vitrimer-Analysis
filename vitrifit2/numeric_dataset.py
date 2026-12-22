@@ -301,13 +301,26 @@ _UNITS = {
     "mass-normalized heat flow": ("W/g", {"W/g": 1., "mW/mg": 1., "mW/g": .001, "W/kg": .001}),
     "scan rate": ("K/s", {"K/min": 1/60, "°C/min": 1/60, "K/s": 1., "°C/s": 1.}),
     "sample mass": ("mg", {"mg": 1., "g": 1000., "µg": .001}),
+    "mass": ("mg", {"mg": 1., "g": 1000., "µg": .001}),
+    "relative mass": ("%", {"%": 1., "1": 100., "fraction": 100.}),
+    "mass percentage": ("%", {"%": 1.}),
 }
-_KNOWN_UNITS = {u for _, units in _UNITS.values() for u in units}
+# TH-02. A supplied derivative keeps its own mass basis and axis. K and °C are equal as differences.
+_DTG_UNITS = {
+    f"{num}/{den}": (f"{basis}/{axis}", scale/div)
+    for num, basis, scale in (("mg", "mg", 1.), ("g", "mg", 1000.), ("%", "%", 1.))
+    for den, axis, div in (("°C", "°C", 1.), ("K", "°C", 1.), ("s", "s", 1.), ("min", "s", 60.))
+}
+_KNOWN_UNITS = {u for _, units in _UNITS.values() for u in units} | set(_DTG_UNITS)
 
 
 def conversion(quantity, unit):
     """Source value × factor + offset, in the engine's unit. Unit symbols are case-sensitive."""
     spec = _UNITS.get(quantity.casefold())
+    if isinstance(unit, str) and (not spec or unit not in spec[1]):
+        unit = re.sub(r"\s*/\s*", "/", unit)  # Instrument exports write "% / °C".
+    if quantity.casefold() == "dtg" and unit in _DTG_UNITS:
+        spec = (_DTG_UNITS[unit][0], {unit: _DTG_UNITS[unit][1]})
     if not spec or unit not in spec[1]:
         raise ValueError(f"{quantity} is incompatible with unit '{unit or 'not set'}'. Correct the unit in the workbook.")
     return {"quantity": quantity, "from": unit, "to": spec[0], "factor": spec[1][unit],

@@ -353,7 +353,7 @@ def test_refusal_never_reports_a_number_and_result_is_json_safe():
 
 
 def test_module_has_no_app_or_numpy_dependency():
-    src = (Path(__file__).resolve().parents[1] / "vitrifit2" / "tga_onset_core.py").read_text()
+    src = (Path(__file__).resolve().parents[1] / "vitrifit2" / "vendor" / "kpa_tga.py").read_text(encoding="utf-8")
     imports = [ln.split()[1] for ln in src.splitlines() if ln.startswith(("import ", "from "))]
     assert set(imports) <= {"__future__", "math", "re", "decimal", "fractions", "numbers", "typing"}, imports
 

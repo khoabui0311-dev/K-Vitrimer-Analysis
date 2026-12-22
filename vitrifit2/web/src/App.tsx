@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import type { Data, Layout, PlotRelayoutEvent } from "plotly.js";
 import SampleProfile from "./SampleProfile";
+import type {Technique as WorkbookTechnique} from "./ThermalPlot";
 import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
 import NewMeasurement from "./NewMeasurement";
@@ -123,6 +124,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   const shownResearch=alpha?researchTools.filter(t=>alphaResearch.includes(t.tab)):researchTools;
   const shownModes=alpha?modes.filter(m=>m!=="Figure Studio"):modes;
   const [tab, setTab] = useState<Tab>("Quick Analysis");
+  const [revision,setRevision]=useState<{id:string;technique:WorkbookTechnique}>();
   const [explorerOpen,setExplorerOpen]=useState(()=>typeof window==="undefined"||window.innerWidth>=1100);
   const mode=modeOf(tab);
   const [incoming,setIncoming]=useState<Transfer|null>(null);
@@ -713,7 +715,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>:<div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
-            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. Send workbook plots and relaxation results directly to Figure Studio. DMA & Tensile opens the dedicated studio without a saved sample. For project-linked records, use Research Workspace. LCE also needs a specimen with a DMA / other measurement.</p>
+            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. DMA, DSC and TGA temperature scans open from the same toolbar. Send workbook plots and results directly to Figure Studio. DMA & Tensile opens the dedicated studio without a saved sample. For project-linked records, use Research Workspace. LCE also needs a specimen with a DMA / other measurement.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>}
         </section>}
@@ -723,7 +725,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         <SendPlot.Provider value={alpha?null:sendPlot}>
         <div hidden={studioOpen}>
         {workbookTab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null}/>}
-        {workbookTab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
+        {workbookTab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId} revision={revision}
+          consumed={()=>setRevision(undefined)} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
           :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open its workbook.</p></section>)}
         </div>
         </SendPlot.Provider>
@@ -743,7 +746,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           </div>
           {experimentId&&<RelaxationSpecimenLink experimentId={experimentId} curveId={curveId}/>}
         </section>}
-        {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId} open={profileTarget}/>}
+        {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId} open={profileTarget}
+          openRevision={(id,technique)=>{setRevision({id,technique});openTab("Sample Numeric Data");}}/>}
         {tab==="New Measurement"&&<NewMeasurement sample={sampleId?{id:sampleId,name:samples.find(s=>s.id===sampleId)?.name??"Sample"}:null}
           context={researchContext?.material?`${researchContext.material} › ${researchContext.batch}`:researchContext?.unassigned?"Unassigned (legacy sample)":""}
           samples={samples} onOpenMeasurement={openMeasurement} onOpenTool={openTab}

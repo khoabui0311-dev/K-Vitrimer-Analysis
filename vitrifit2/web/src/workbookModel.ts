@@ -24,9 +24,11 @@ export const TEMPLATE_MAGIC = "#vitrifit-numeric-template";
 export const QUANTITY_SUGGESTIONS = ["Time", "Temperature", "Relaxation modulus", "Normalized modulus", "Storage modulus",
   "Shear modulus", "Tensile modulus", "Dimensionless",
   "Loss modulus", "Loss factor (tan δ)", "Complex viscosity", "Angular frequency", "Frequency", "Stress", "Strain",
-  "Force", "Displacement", "Length", "Mass", "Mass loss", "Heat flow", "Mass-normalized heat flow", "Wavenumber", "Absorbance", "Transmittance"];
+  "Force", "Displacement", "Length", "Mass", "Mass loss", "Heat flow", "Mass-normalized heat flow", "Wavenumber", "Absorbance", "Transmittance",
+  "Relative mass", "Mass percentage", "DTG"];
 export const UNIT_SUGGESTIONS = ["s", "min", "h", "°C", "K", "Pa", "kPa", "MPa", "GPa", "Pa·s", "1", "%", "Hz", "rad/s",
-  "N", "mm", "µm", "mg", "g", "mW", "W", "W/g", "mW/mg", "mW/g", "W/kg", "cm⁻¹", "AU"];
+  "N", "mm", "µm", "mg", "g", "mW", "W", "W/g", "mW/mg", "mW/g", "W/kg", "cm⁻¹", "AU",
+  "µg", "mg/°C", "%/°C", "mg/s", "%/s", "mg/min", "%/min", "fraction"];
 
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 let counter = 0;
@@ -83,6 +85,9 @@ export function suggestLayout(grid: string[][]): HeaderLayout {
   while (lead < grid.length && lead < 6 && isTextRow(grid[lead])) lead++;
   if (lead === 0) return {namesRow: null, unitsRow: null, dataRow: 0, splitUnits: false};
   if (lead === 1) return {namesRow: 0, unitsRow: null, dataRow: 1, splitUnits: false};
+  // Instrument sheets put a single title cell above the names and units.
+  const filled = (r: string[]) => r.filter(c => c.trim()).length;
+  if (lead === 3 && filled(grid[0]) === 1 && filled(grid[1]) > 1) return {namesRow: 1, unitsRow: 2, dataRow: 3, splitUnits: false};
   return {namesRow: 0, unitsRow: 1, dataRow: lead, splitUnits: false};   // e.g. Origin: long name, units, comments
 }
 const UNIT_IN_NAME = /^(.*?)\s*[([]\s*([^()[\]]+?)\s*[)\]]\s*$/;
@@ -93,6 +98,17 @@ export function splitNameUnit(header: string): {name: string; unit: string} | nu
 }
 export const hasUnitsInNames = (grid: string[][], layout: HeaderLayout) =>
   layout.namesRow !== null && (grid[layout.namesRow] ?? []).some(h => splitNameUnit(h) !== null);
+
+/** At least two numeric cells in one row, so not an instrument details sheet. */
+export const hasTable = (grid: string[][]) => grid.some(r => r.filter(c => cellState(c) === "number").length > 1);
+/** Appends data rows of sheets whose names and units are identical. Each sheet keeps its own row range in the label. */
+export function appendSheets(parts: {sheet: string; grid: string[][]}[], layout: HeaderLayout) {
+  const head = (g: string[][]) => JSON.stringify([layout.namesRow, layout.unitsRow].map(i => i === null ? null : (g[i] ?? []).map(c => c.trim())));
+  const used = parts.filter((p, i) => i === 0 || (hasTable(p.grid) && head(p.grid) === head(parts[0].grid)));
+  let at = 0;
+  const label = used.map(p => { const n = p.grid.length - layout.dataRow; const text = `${p.sheet} [${at + 1}–${at + n}]`; at += n; return text; }).join(" + ");
+  return {count: used.length, label, grid: used.flatMap((p, i) => i ? p.grid.slice(layout.dataRow) : p.grid)};
+}
 
 export function datasetFromGrid(grid: string[][], layout: HeaderLayout, title: string, source: string): WbDataset {
   const width = grid.reduce((w, row) => Math.max(w, row.length), 2);

@@ -9,6 +9,7 @@ private data. The oracle module is not imported: values are restated here.
 from __future__ import annotations
 
 import ast
+import inspect
 import pathlib
 from fractions import Fraction as F
 
@@ -312,16 +313,18 @@ def test_exact_arithmetic_uses_decimal_text():
 
 
 def test_module_imports_only_stdlib_and_cl14_core():
-    tree = ast.parse(pathlib.Path(mod.__file__).read_text(encoding="utf-8"))
+    engine = inspect.getsourcefile(mod.tga_onset_at_max_dtg)
+    tree = ast.parse(pathlib.Path(engine).read_text(encoding="utf-8"))
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names.update(a.name.split(".")[0] for a in node.names)
         elif isinstance(node, ast.ImportFrom):
             names.add((node.module or "").split(".")[0])
-    assert names <= {"__future__", "fractions", "typing", "vitrifit2"}, names
-    src = pathlib.Path(mod.__file__).read_text(encoding="utf-8")
-    assert "import tga_onset_core" in src
+    assert names <= {"__future__", "decimal", "fractions", "math", "numbers", "re", "typing"}, names
+    # One engine file holds both onset methods and the shared derivative.
+    assert engine == inspect.getsourcefile(tga_onset_two_window)
+    src = inspect.getsource(mod.tga_onset_at_max_dtg)
     assert "smooth" not in src.split('"""', 2)[2].replace('"smoothing": "none"', "")
 
 
