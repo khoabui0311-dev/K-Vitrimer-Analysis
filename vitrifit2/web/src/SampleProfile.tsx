@@ -35,6 +35,7 @@ const columnFields: Record<string, {key:string; label:string; example:string}[]>
   amplitude_sweep: [
     {key:"strain_percent",label:"Strain amplitude",example:"strain"},
     {key:"storage_modulus",label:"Storage modulus G′",example:"Gp"},
+    {key:"loss_modulus",label:"Loss modulus G″ (optional)",example:""},
   ],
   frequency_sweep: [
     {key:"frequency",label:"Frequency",example:"freq"},
@@ -159,6 +160,7 @@ export default function SampleProfile({sampleId,open}:{sampleId:string;open?:{sp
       const mapping = Object.fromEntries(fields.map(field=>[
         field.key,(columns[field.key]??field.example).trim(),
       ]));
+      if (selected?.method==="amplitude_sweep" && !mapping.loss_modulus) delete mapping.loss_modulus;
       const headers = Object.values(mapping);
       if (headers.some(header=>!header) || new Set(headers).size!==headers.length) {
         throw new Error("Enter a different CSV column header for each measurement quantity.");

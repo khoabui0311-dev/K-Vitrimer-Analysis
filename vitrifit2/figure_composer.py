@@ -453,6 +453,11 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
             "text.usetex":False,"axes.unicode_minus":False}):
         fig=Figure(figsize=(width/2.54,height/2.54),facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
+        rheology = frozen and any(t["role"] == "rheology" for panel in design["panels"]
+                                  for t in panel["snapshot"]["traces"])
+        if rheology:
+            from vitrifit_dma.vendor import kpa_pub_figure
+            fig.set_size_inches(*kpa_pub_figure.size_inches(width * 10, height * 10))
         axes=fig.subplots(rows,columns,squeeze=False).ravel()
         for i,(panel,src,ax) in enumerate(zip(design["panels"],panels,axes)):
             ps={**style,"pub_relleg":panel["legend"],"pub_kinleg":False,
@@ -491,7 +496,11 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
         for ax in axes[len(panels):]:
             ax.set_visible(False)
-        fig.canvas.draw()
+        if rheology:
+            from .rheology_snapshot import publication_advisory
+            advisory = publication_advisory(fig, width)
+        else:
+            fig.canvas.draw()
         # Reject collapsed or clipped layout instead of exporting unreadable art.
         renderer=fig.canvas.get_renderer()
         for ax,panel in zip(axes[:len(panels)],design["panels"]):
@@ -524,4 +533,6 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
                     "panels":provenance,"run_ids":sorted({r for p in provenance for r in p["run_ids"]}),
                     "session_ids":sorted({s for p in provenance for s in p["session_ids"]}),
                     "measurement_analysis_ids":sorted({a for p in provenance for a in p.get("measurement_analysis_ids",[])})})
+    if rheology:
+        manifest["publication_preflight"] = advisory
     return content,MIME_TYPES[fmt],design,manifest

@@ -8,6 +8,7 @@ import {api, apiBlob, errorMessage} from "./api";
 import {createRequestGuard} from "./requestGuard";
 import WorkbookRelaxation from "./WorkbookRelaxation";
 import NumericRelaxationFit from "./NumericRelaxationFit";
+import WorkbookRheology from "./WorkbookRheology";
 import WorkbookGrid from "./WorkbookGrid";
 import WorkbookImport, {type ImportSource} from "./WorkbookImport";
 import {type ContractDataset, type WbDataset, type Workbook, checkDataset, columnLabel, contractDataset, datasetFromGrid,
@@ -60,6 +61,7 @@ const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) ||
 export default function NumericWorkspace({context, alpha = false}: {context: NumericContext; alpha?: boolean}) {
   const [thermal,setThermal]=useState<"DMA"|"DSC"|null>(null);
   const [relaxation, setRelaxation] = useState(false);
+  const [rheology, setRheology] = useState(false);
   const [seriesBusy, setSeriesBusy] = useState(false);
   const key = storageKey(context);
   const [wb, setWb] = useState<Workbook>(() => loadWorkbook(key));
@@ -233,6 +235,8 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
   return <section className="card numeric-workspace workbook" aria-label="Workbook" data-context={context ? "research" : "quick"}>
     <fieldset className="sr-toolbar" disabled={seriesBusy}>
     <div className="wb-toolbar" role="toolbar" aria-label="Workbook actions">
+      {rheology && <button className="subtle" onClick={()=>setRheology(false)}>← Back to workbook</button>}
+      {!rheology && <>
       {relaxation && <button className="subtle" onClick={() => setRelaxation(false)}>← Back to workbook</button>}
       {thermal && <button className="subtle" onClick={() => setThermal(null)}>← Back to workbook</button>}
       {!thermal && !relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>}
@@ -242,6 +246,9 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
         onClick={() => {setRelaxation(true); setNotice(""); setError("");}}>Stress relaxation</button>}
       {!alpha&&!thermal&&!relaxation&&(["DMA","DSC"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
         onClick={()=>{setThermal(tool);setNotice("");setError("");}}>{tool}</button>)}
+      {!alpha && !thermal && !relaxation && <button className="subtle" disabled={busy || !!importing}
+        onClick={()=>{setRheology(true);setNotice("");setError("");}}>Rheology</button>}
+      </>}
       <input ref={fileInput} type="file" hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f); }}/>
       <button className={"subtle" + (showLibrary ? " active" : "")} aria-expanded={showLibrary} onClick={() => setShowLibrary(v => !v)}>Library</button>
@@ -258,7 +265,7 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
           <option value="">Choose project</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <label className="field">Sample<select aria-label="Library sample" value={targetSample} disabled={busy || !projectId} onChange={e => setTargetSample(e.target.value)}>
           <option value="">Choose sample</option>{samples.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-        {(relaxation||thermal) ? <>
+        {(relaxation||thermal||rheology) ? <>
           <button className="subtle" disabled={busy} onClick={()=>createDestination("project")}>New project</button>
           <button className="subtle" disabled={busy||!projectId} onClick={()=>createDestination("sample")}>New sample</button>
         </> : <p className="hint">Saving needs a project and a sample. Create them in Research Workspace → Data Explorer.</p>}
@@ -277,7 +284,10 @@ export default function NumericWorkspace({context, alpha = false}: {context: Num
     {!alpha && <WorkbookRelaxation visible={relaxation} datasets={wb.datasets} active={wb.active}
       sampleId={sampleId} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets} setBusy={setSeriesBusy}
       chooseLibrary={() => setShowLibrary(true)} edit={key => {setWb(w => ({...w, active:key})); setRelaxation(false);}}/>}
-    {!thermal && !relaxation && <>
+    {!alpha && <WorkbookRheology visible={rheology} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
+      setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
+      chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setRheology(false);}}/>}
+    {!thermal && !relaxation && !rheology && <>
     {importing && <WorkbookImport source={importing} busy={busy} onCancel={() => { guard.invalidate(); setBusy(false); setImporting(null); setError(""); }}
       onSheet={sheet => importing.file && openFile(importing.file, sheet, importing.replace)}
       onCreate={(grid, layout, title) => run(async current => {

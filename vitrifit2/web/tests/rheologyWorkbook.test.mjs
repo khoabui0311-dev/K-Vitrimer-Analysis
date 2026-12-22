@@ -1,0 +1,77 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {config,draft,modeOf,selection,trace} from "../src/rheologyWorkbook.ts";
+import {contractDataset,datasetFromGrid,datasetFromSaved} from "../src/workbookModel.ts";
+
+function sweep(axis="Strain",unit="%") {
+  const d=datasetFromGrid([
+    [axis,"G′","G″"], [unit,"kPa","kPa"],
+    ["1","2","3"], ["2","2","3"], ["3","2","3"], ["4","2","3"], ["5","bad","3"], ["6","1","0"]
+  ],{namesRow:0,unitsRow:1,dataRow:2,splitUnits:false},"A","Test grid");
+  d.columns.forEach((c,i)=>c.quantity=[axis,"Storage modulus","Loss modulus"][i]);
+  return d;
+}
+function mapped(d,mode,p=draft(d,mode)) {
+  return trace(contractDataset(d,undefined,"workbook"),mode,p.x,p.storage,p.loss);
+}
+
+test("a saved selection preserves original source rows, explicit units and conditions",()=>{
+  const d=sweep("Strain","1");
+  const before=structuredClone(d);
+  const p={...draft(d,"strain"), first:"2",last:"6",start:"2",end:"4",excluded:"5",cv:"0.02",departure:"0.08",
+    trend:true,temperature:"0",frequency:"1.25",specimen:"S",geometry:"cone",state:"A",flags:["Drift"]};
+  const v=mapped(d,"strain",p);
+  assert.deepEqual(v.rows,[1,2,3,4,5,6]);
+  assert.deepEqual(v.gp,[2,2,2,2,null,1]);
+  assert.equal(v.gpp[5],0);
+  const c=config(p,v);
+  assert.equal(c.x_unit,"fraction");
+  assert.deepEqual(c.excluded_rows,[5]);
+  assert.equal(c.plateau_start_row,2);
+  assert.equal(c.plateau_end_row,4);
+  assert.equal(c.departure_fraction,.08);
+  assert.equal(c.max_plateau_cv,.02);
+  assert.equal(c.reference_trend,true);
+  assert.deepEqual(c.conditions,{temperature_c:0,frequency_hz:1.25,strain_percent:null,
+    specimen_id:"S",geometry_id:"cone",material_state_id:"A"});
+  const reopened=datasetFromSaved({id:"dataset",sample_id:"sample",title:d.title,dataset:contractDataset(d,undefined,"workbook")});
+  const restored=draft(reopened,modeOf(c),c);
+  assert.deepEqual(config(restored,mapped(reopened,"strain",restored)),c);
+  assert.deepEqual(d,before);
+});
+
+test("frequency and stress use different explicit axes and only relevant conditions",()=>{
+  const d=sweep("Angular frequency","rad/s");
+  const p={...draft(d,"frequency"),strain:"0.25",frequency:"1",excluded:"5"};
+  const c=config(p,mapped(d,"frequency",p));
+  assert.equal(c.x_unit,"rad/s");
+  assert.equal(c.modulus_unit,"kPa");
+  assert.equal(c.conditions.frequency_hz,null);
+  assert.equal(c.conditions.temperature_c,null);
+  assert.equal(c.conditions.strain_percent,.25);
+  assert.equal(c.plateau_start_row,null);
+  assert.equal(modeOf(c),"frequency");
+  const stress=sweep("Stress","MPa");
+  assert.equal(modeOf(config(draft(stress,"stress"),mapped(stress,"stress"))),"stress");
+});
+
+test("row masks, reference boundaries and nonfinite fields cannot be silently ignored",()=>{
+  const d=sweep(),p=draft(d,"strain");
+  for (const invalid of [{first:"0"},{first:"2",last:"1"},{last:"7"},{excluded:"2,2"},{excluded:"2.5"},
+    {start:"2"},{start:"4",end:"3"},{first:"2",start:"1",end:"4"},{first:"2",excluded:"1"}]) {
+    assert.throws(()=>selection({...p,...invalid},d.cells.length));
+  }
+  assert.throws(()=>config({...p,frequency:"1e400"},mapped(d,"strain")),/finite/);
+});
+
+test("missing units, conflicting headers and incompatible workbook roles are rejected",()=>{
+  for(const [index,patch] of [[0,{unit:""}],[0,{name:"Tensile strain"}],[0,{name:"ε (%)"}],
+    [1,{unit:"Pa"}],[1,{name:"E′"}],[1,{name:"G″"}],[1,{name:"G' (MPa)"}],[2,{name:"G′"}],
+    [2,{quantity:"Storage modulus"}]]) {
+    const d=sweep();
+    Object.assign(d.columns[index],patch);
+    assert.throws(()=>mapped(d,"strain"));
+  }
+  const d=sweep(),p=draft(d,"strain");
+  assert.throws(()=>mapped(d,"strain",{...p,loss:p.storage}),/distinct/);
+});

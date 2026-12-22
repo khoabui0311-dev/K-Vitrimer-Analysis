@@ -14,6 +14,7 @@ DASHES = {"solid": "-", "dash": "--", "dot": ":", "dashdot": "-.", "none": "None
 MARKERS = {"circle": "o", "square": "s", "diamond": "D", "triangle": "^", "cross": "x", "none": "None"}
 # Display conversions only. Keep arbitrary workbook units exact, as in axisControls.
 DISPLAY_GROUPS = [nd._UNITS[q][1] for q in ("time", "relaxation modulus", "dimensionless")] + [
+    {"Hz": math.tau, "rad/s": 1}, {"Pa·s": 1, "mPa·s": .001, "kPa·s": 1e3}, {"%": .01, "fraction": 1},
     {"W": 1, "mW": .001}, {"W/g": 1, "mW/mg": 1}, {"cm-1": 1, "cm⁻¹": 1},
     {"1": 1, "dimensionless": 1},
 ]
@@ -87,7 +88,7 @@ def verify_sources(store, design):
     """Check library claims at the save boundary. Reopening uses the stored vectors alone."""
     from .numeric_relaxation import get_fit
 
-    fits, datasets, thermal = {}, {}, {}
+    fits, datasets, thermal, rheology = {}, {}, {}, {}
 
     def checked_fit(key, pin):
         if key not in fits:
@@ -119,6 +120,10 @@ def verify_sources(store, design):
             if snap["kind"] in ("DMA", "DSC"):
                 from .thermal_revisions import verify_curve
                 verify_curve(store, trace, snap["kind"], thermal)
+                continue
+            if trace["role"] == "rheology":
+                from .rheology_snapshot import verify_curve
+                verify_curve(store, trace, rheology)
                 continue
             if pin.get("run_id"):
                 f = checked_fit(pin["run_id"], pin)
@@ -210,7 +215,7 @@ def prepare_snapshot(snap, index, remaining):
     elif thermal:
         roles = ("signal","baseline","marker","reference")
     else:
-        roles = ("raw",) if snap["kind"] == "workbook" else ("measured", "fit")
+        roles = ("raw", "rheology") if snap["kind"] == "workbook" else ("measured", "fit")
     sources, visible, notes = [], [], []
     count = 0
     for trace in traces:
@@ -225,7 +230,9 @@ def prepare_snapshot(snap, index, remaining):
                 or not .1 <= _number(trace.get("width")) <= 8
                 or not 1 <= _number(trace.get("size")) <= 20 or not isinstance(trace.get("pin"), dict)):
             raise ValueError("Invalid curve styling or source reference")
-        for key in ("run_id", "dataset_id", "revision_id", "comparison_id", "analysis_id"):
+        if (trace["role"] == "rheology") != ("rheology_id" in trace["pin"]):
+            raise ValueError("Rheology curves require a matching source pin")
+        for key in ("run_id", "dataset_id", "revision_id", "comparison_id", "analysis_id", "rheology_id"):
             if trace["pin"].get(key) is not None:
                 _text(trace["pin"][key])
         if trace["pin"].get("run_id") and snap["kind"] != "relaxation":
