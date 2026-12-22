@@ -97,7 +97,7 @@ export default function KineticPrediction({comparisonId}:{comparisonId:string}){
   const tvAllowed=catalog?.tau_definition==="fit:Maxwell:characteristic";
   return <div className="matrix-result">
     <h3>Relaxation time prediction &amp; Maxwell-equivalent Tv</h3>
-    <p className="hint">Uses the saved comparison, not unsaved changes above. This recalculates its selected fit IDs and regression settings, without refitting stress-relaxation data.</p>
+    <p className="hint">Uses the saved regression. Older comparisons without a report use the saved selection and regression settings. Original relaxation fits stay unchanged.</p>
     {catalog&&<p><strong>{catalog.comparison_name}</strong> · {catalog.kinetic_model} · {catalog.tau_definition}</p>}
     <fieldset className="matrix-fieldset" disabled={busy}>
       <legend>Forecast inputs</legend>

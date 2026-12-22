@@ -1,3 +1,4 @@
+import {useTimeAxis} from "./useTimeAxis";
 import {useEffect, useState} from "react";
 import Plot from "react-plotly.js";
 import FitModelComparison from "./FitModelComparison";
@@ -24,6 +25,7 @@ export default function FitReliability({runs, selected, onSelect}:{
 }) {
   const run=runs.find(r=>r.id===selected);
   const evidence=run?.results?.reliability;
+  const clock=useTimeAxis();
   const [reviews,setReviews]=useState<any[]>([]);
   const [reviewId,setReviewId]=useState("");
   const [busy,setBusy]=useState(false);
@@ -74,8 +76,9 @@ export default function FitReliability({runs, selected, onSelect}:{
       {evidence.residual_diagnostics?.structured_residuals&&<p className="warning">Adjacent residual correlation suggests structured errors; inspect systematic mismatch or correlated measurements.</p>}
       {(run.results.flags||[]).map((f:string,i:number)=><p className="warning" key={i}>{f}</p>)}
       <h3>Residuals vs instrument time</h3>
-      <Plot data={[{x:run.results.fit_time_s,y:evidence.residuals_normalized,mode:"markers",type:"scatter",name:"Observed − fitted",marker:{size:5,color:"#2563eb"}}]}
-        layout={{autosize:true,height:320,margin:{l:80,r:24,t:15,b:65},xaxis:{title:{text:"Elapsed time (s)"},type:run.results.fit_time_s?.some((x:number)=>x<=0)?"linear":"log"},yaxis:{title:{text:"Normalized residual"},zeroline:true,zerolinewidth:2}}}
+      {clock.selector}
+      <Plot data={[{x:clock.values(run.results.fit_time_s),y:evidence.residuals_normalized,mode:"markers",type:"scatter",name:"Observed − fitted",marker:{size:5,color:"#2563eb"}}]}
+        layout={{autosize:true,height:320,margin:{l:80,r:24,t:15,b:65},xaxis:{title:{text:clock.label("Elapsed time")},type:run.results.fit_time_s?.some((x:number)=>x<=0)?"linear":"log"},yaxis:{title:{text:"Normalized residual"},zeroline:true,zerolinewidth:2}}}
         config={{responsive:true,displaylogo:false}} useResizeHandler style={{width:"100%"}}/>
       <h3>Parameters and local uncertainty</h3>
       <p className="hint">Local standard errors are conditional on the model and residual assumptions. Null values are unavailable, not zero.</p>

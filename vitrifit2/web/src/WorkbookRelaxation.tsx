@@ -125,7 +125,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
           next[row.d.key]={rev:row.rev,prep:row.prep,request:row.body.mapping,token:newKey("fit"),fit};
         } catch(e) {throw new Error(row.d.title+" · "+errorMessage(e)+" No batch results were replaced.");}
       }
-      setEntries(old=>({...old,...next})); setFocus(inputs[0].d.key); setStep(1); setNormalized(true);
+      setEntries(old=>({...old,...next})); setFocus(inputs[0].d.key); setStep(1);
     });
   }
   async function persist() {
@@ -184,7 +184,8 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
         plateau_mode:f.mapping.plateau_mode,temperature_c:f.mapping.temperature_c,tau_s:f.results.tau_s,
         flags:f.results.flags,flag_codes:f.results.flag_codes,r2:f.results.r2}));
       const data=await api<Regression>(ROOT+"/relaxation/kinetics","POST",
-        {kinetic_model:model,arrhenius_policy:policy,run_ids:ids,previews,name:save?(name.trim()||model+" series"):undefined});
+        {kinetic_model:model,arrhenius_policy:policy,run_ids:ids,previews,capture:!save,preview_id:save?shown?.report.preview_id:undefined,
+         name:save?(name.trim()||model+" series"):undefined});
       setResult({key:ids?selectionKey(ids):key,data});
       if(save) setNotice("Saved “"+data.name+"” with "+data.run_ids.length+" fit revisions in the library.");
     });

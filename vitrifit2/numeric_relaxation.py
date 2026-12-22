@@ -21,6 +21,7 @@ import math
 
 import numpy as np
 
+from vitrifit_dma.vendor.kpa_table_import import snapshot
 from . import numeric_dataset as nd
 from can_relax.core.models import PRONY
 from .comparison import _absolute_fit
@@ -32,6 +33,30 @@ MODELS = ("Single_KWW", "Maxwell")
 WORKBOOK_MODELS = (*MODELS, "Dual_KWW", PRONY)
 TIME_UNIT, MODULUS_UNIT = "s", "MPa"
 MAPPING_KEYS = {"time", "modulus", "temperature_c", "start_s", "end_s", "model", "plateau_mode"}
+
+
+def _workbook_pairs(dataset, first, last, excluded, time, modulus, ti, gi):
+    """Project two explicitly declared columns into WB-IMPORT-01 in source order.
+
+    This transient view has no effect on stored bytes, cell text or request
+    hashes. Text and blanks have no numeric value. convert_value still rejects
+    a missing selected time or an in-window missing modulus at its original row.
+    """
+    rows = dataset["rows"][first-1:last]
+    def column(rule, index):
+        return dict(id=rule["id"], label=rule["name"], quantity=rule["quantity"], unit=rule["from"],
+                    values=[r[index] if type(r[index]) in (int, float) else None for r in rows])
+
+    # The workbook accepts Unicode keys. KPA snapshot IDs are ASCII only.
+    identity = dataset.get("workbook", {}).get("id", "numeric-v1")
+    book = snapshot(hashlib.sha256(identity.encode()).hexdigest(), 0,
+                    [str(i) for i in range(first, last+1)],
+                    [column(time, ti), column(modulus, gi)], [str(i) for i in excluded])
+    masked = set(book["excluded"])
+    t, g = book["columns"]
+    for row_id, x, y in zip(book["row_ids"], t["values"], g["values"]):
+        if row_id not in masked:
+            yield int(row_id), x, y
 
 
 def check_mapping(mapping, dataset):
@@ -107,19 +132,16 @@ def check_mapping(mapping, dataset):
         # row IDs and the entire immutable dataset. A missing time cannot be classified as outside.
         selected, times, moduli = [], [], []
         source_start, source_end = start / time["factor"], end / time["factor"]
-        for i in range(first, last + 1):
-            if i in excluded:
-                continue  # explicit exclusions can also identify missing or duplicate timestamps
-            row = rows[i - 1]
-            seconds = nd.convert_value(row[ti], time, f"Row {i}, time")
+        for i, x, y in _workbook_pairs(dataset, first, last, excluded, time, modulus, ti, gi):
+            seconds = nd.convert_value(x, time, f"Row {i}, time")
             # Exact bounds in source units remain inclusive despite a round-trip such as
             # (31 / 60) * 60 == 31.000000000000004. Never widen the interval by a tolerance.
-            if seconds < start and row[ti] == source_start:
+            if seconds < start and x == source_start:
                 seconds = float(start)
-            if seconds > end and row[ti] == source_end:
+            if seconds > end and x == source_end:
                 seconds = float(end)
             if start <= seconds <= end:
-                mpa = nd.convert_value(row[gi], modulus, f"Row {i}, relaxation modulus")
+                mpa = nd.convert_value(y, modulus, f"Row {i}, relaxation modulus")
                 selected.append(i)
                 times.append(seconds)
                 moduli.append(mpa)
@@ -141,7 +163,8 @@ def _fit(dataset, mapping):
     clean, t, g, mask = check_mapping(mapping, dataset)
     definition, result, config = fit_selected(t[mask], g[mask], clean["temperature_c"], clean["model"],
                                               clean["plateau_mode"], clean.get("fixed_plateau_mpa", 0.0),
-                                              clean.get("component", "characteristic"))
+                                              clean.get("component", "characteristic"),
+                                              raw_indices=[i-1 for i in _selection(clean, mask)["rows"]])
     return clean, t, g, mask, definition, result, config
 
 

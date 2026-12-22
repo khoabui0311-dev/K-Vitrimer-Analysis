@@ -289,6 +289,8 @@ class QuickTime(BaseModel):
 
 
 class SeriesSelection(BaseModel):
+    capture: bool = False
+    preview_id: StrictStr | None = None
     model_config = ConfigDict(extra="forbid")
     kinetic_model: Literal["Arrhenius", "VFT"]
     arrhenius_policy: StrictStr = "equal_temperature_mean_ln_tau_v1"

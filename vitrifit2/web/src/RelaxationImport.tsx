@@ -1,3 +1,4 @@
+import {useTimeAxis} from "./useTimeAxis";
 import { useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import { api, errorMessage } from "./api";
@@ -7,7 +8,7 @@ type PreviewCurve = { source_curve_id: string; temperature_c: number; points: nu
   nonpositive_modulus_points: number; duplicate_time_steps: number;
   decreasing_time_steps: number; warnings: string[];
   preview_time_s: number[]; preview_modulus_mpa: number[]; };
-type ImportPreview = { filename: string; file_sha256: string; file_bytes: number;
+type ImportPreview = { declared_time_unit?: string; filename: string; file_sha256: string; file_bytes: number;
   curve_count: number; curves: PreviewCurve[]; temperatures_c: number[];
   replicates_per_temperature: Record<string, number>;
   canonical_units: Record<string, string>; warnings: string[];
@@ -19,6 +20,7 @@ type Entry = {
   id: string;
   file: File;
   sampleId: string;
+  timeUnit?: string;
   preview?: ImportPreview;
   acknowledged?: boolean;
   error?: string;
@@ -31,6 +33,7 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
   defaultSampleId: string;
   onSaved: () => void;
 }) {
+  const clock=useTimeAxis();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [activeId, setActiveId] = useState("");
   const [previewCurveIndex, setPreviewCurveIndex] = useState(0);
@@ -59,8 +62,9 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
         try {
           const form = new FormData();
           form.append("file", entry.file);
+          if(entry.timeUnit) form.append("declared_time_unit",entry.timeUnit);
           const preview = await api<ImportPreview>("/import-preview", "POST", form);
-          if (preview.filename!==entry.file.name || preview.file_bytes!==entry.file.size) {
+          if (preview.filename!==entry.file.name || preview.file_bytes!==entry.file.size || preview.declared_time_unit!==entry.timeUnit) {
             throw new Error("Preview source does not match the selected file");
           }
           update(entry.id,{preview,error:undefined});
@@ -85,6 +89,7 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
           form.append("request_id",entry.id);
           form.append("metadata",JSON.stringify({
             preview_sha256:entry.preview!.file_sha256,
+            declared_time_unit:entry.preview!.declared_time_unit,
             preview_curve_count:entry.preview!.curve_count,
             review_warnings_acknowledged:Boolean(entry.acknowledged),
           }));
@@ -122,7 +127,7 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
         onClick={saveFiles}>Save ready files{readyCount ? " ("+readyCount+")" : ""}</button>
     </div>
     {entries.length>0&&<table className="results">
-      <thead><tr><th>File</th><th>Destination sample</th><th>Status</th><th>Queue</th></tr></thead>
+      <thead><tr><th>File</th><th>Destination sample</th><th>Source time unit</th><th>Status</th><th>Queue</th></tr></thead>
       <tbody>{entries.map(entry=><tr key={entry.id} className={entry.id===activeId?"selected-row":""}>
         <td><button className="subtle" aria-pressed={entry.id===activeId} onClick={()=>{
           setActiveId(entry.id); setPreviewCurveIndex(0);
@@ -132,6 +137,14 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
           onChange={event=>update(entry.id,{sampleId:event.target.value})}>
           <option value="">Choose sample</option>
           {samples.map(sample=><option key={sample.id} value={sample.id}>{sample.name}</option>)}
+        </select></td>
+        <td><select aria-label={"Source time unit for "+entry.file.name} value={entry.timeUnit??""}
+          disabled={busy||entry.attempted} onChange={event=>{
+            update(entry.id,{timeUnit:event.target.value||undefined,preview:undefined,acknowledged:false,error:undefined});
+            if(entry.id===activeId) setPreviewCurveIndex(0);
+          }}>
+          <option value="">Read from file</option><option value="s">Seconds (s)</option>
+          <option value="min">Minutes (min)</option><option value="h">Hours (h)</option>
         </select></td>
         <td>{entry.error?<span role="alert">{entry.error}</span>:entry.saved?"Saved":
           ready(entry)?"Ready":entry.preview?.needs_review&&!entry.acknowledged?"Review warnings":
@@ -144,7 +157,7 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
           <div className="import-preview">
             <div className="card-head"><h3>Import review — {importPreview.filename}</h3>
               <span className="tag">{importPreview.curve_count} curves detected</span></div>
-            <p className="hint">Canonical units: seconds (s), MPa, °C. Original uploaded bytes are retained unchanged; the preview does not save anything.</p>
+            <p className="hint">{importPreview.declared_time_unit && <>Declared time unit: {importPreview.declared_time_unit}. </>}Canonical units: seconds (s), MPa, °C. Original uploaded bytes are retained unchanged; the preview does not save anything.</p>
             <div className="preview-meta">
               <span><strong>Temperatures:</strong> {importPreview.temperatures_c.map(t=>t+" °C").join(", ")}</span>
               <span><strong>Replicates:</strong> {Object.keys(importPreview.replicates_per_temperature).length?
@@ -162,13 +175,14 @@ export default function RelaxationImport({samples, defaultSampleId, onSaved}: {
               </tr>)}</tbody></table></div>
             {importPreview.curves[previewCurveIndex]&&<div className="preview-curve">
               <h3>Curve preview: {importPreview.curves[previewCurveIndex].temperature_c} °C</h3>
+              {clock.selector}
               <Plot data={[{
-                x:importPreview.curves[previewCurveIndex].preview_time_s,
+                x:clock.values(importPreview.curves[previewCurveIndex].preview_time_s),
                 y:importPreview.curves[previewCurveIndex].preview_modulus_mpa,
                 type:"scatter", mode:"lines+markers", name:"Original observations",
                 line:{color:"#2563eb",width:2},marker:{size:4},
               }]} layout={{height:320, autosize:true,
-                xaxis:{title:{text:"Instrument time (s)"}}, yaxis:{title:{text:"Modulus (MPa)"}}}}
+                xaxis:{title:{text:clock.label("Instrument time")}}, yaxis:{title:{text:"Modulus (MPa)"}}}}
                 config={{responsive:true,displaylogo:false}} style={{width:"100%"}} useResizeHandler/>
               <p className="hint">The chart is decimated for inspection (up to 120 points). Import preserves every original parsed point.</p>
             </div>}

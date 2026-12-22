@@ -25,7 +25,7 @@ export function FitDetail({title,fit,csv}:{title:string;fit:Fit;csv:()=>void}) {
       </tbody>
     </table>
     {ev.mode_moduli_mpa && <p>Loading moduli (MPa) · {ev.mode_moduli_mpa.map(x=>fmt(x)).join(" / ")}</p>}
-    <p>Observed 1/e · {r.raw_1e.status==="observed"?fmt(r.raw_1e.tau_s)+" s from reference, crossing at "+fmt(r.raw_1e.crossing_s)+" s":r.raw_1e.status}</p>
+    <p>Observed 1/e · {r.raw_1e.status==="observed"?fmt(r.raw_1e.tau_s)+" s from reference, crossing at "+fmt(r.raw_1e.crossing_s)+" s":r.raw_1e.status==="masked_bracket"?"Unavailable · excluded rows span the threshold":r.raw_1e.status}</p>
     <p>G(ref) {fmt(r.reference_modulus_mpa)} MPa at {fmt(r.reference_time_s)} s · RMSE {fmt(diag.rmse_normalized,3)} normalized</p>
     {multi(m.model) && <p className="hint">Fractions refer to the relaxing amplitude at loading. Fit quality alone cannot establish identifiable modes.</p>}
     <details><summary>Diagnostics and provenance</summary>
@@ -55,7 +55,7 @@ type Reason = {run_id:string;temperature_c:number;reason:string};
 export type Regression = {
   id:string; name:string; run_ids:string[]; csv:string;
   inputs:Record<string,{workbook_id:string;revision_id:string;dataset_id?:string;dataset_sha256?:string}>;
-  report:{kinetic_model:string; arrhenius_policy:string|null; samples:Sample[]; warning?:string;
+  report:{preview_id?:string; kinetic_model:string; arrhenius_policy:string|null; samples:Sample[]; warning?:string;
     eligibility:{excluded:Reason[];warnings:Reason[];included_run_ids:string[]}};
 };
 export function KineticResult({data}:{data:Regression}) {

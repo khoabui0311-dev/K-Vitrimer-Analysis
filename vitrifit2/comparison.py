@@ -6,6 +6,10 @@ reuse the existing KineticsEngine and permit a separate window per sample.
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
+from copy import deepcopy
+from threading import Lock
+from uuid import uuid4
 
 from scipy.stats import t as student_t
 
@@ -14,6 +18,29 @@ from can_relax.core.kinetic_inputs import kinetic_inputs, require_unique_curves,
 from .persistence import VitriFitStore
 from .arrhenius_policy import (MEAN_POLICY, LEGACY_POLICY, LIMITATIONS,
                                fit_arrhenius, r2_diagnostics, temperature_means, validate_policy)
+
+
+# Only interactive, unsaved previews live here. A missing preview requires an
+# explicit recalculation. Saved comparisons are always read from the database.
+_previews = OrderedDict()
+_preview_lock = Lock()
+
+
+def _preview_key(records, model, policy, windows):
+    # A Quick workbook becomes a saved run on commit. Bind numerical inputs
+    # to the workbook ID across that transition, then rebuild row provenance.
+    rows = [(r.get("workbook_id", r["id"]), r["temperature_c"], r["tau_definition"],
+             r.get("plateau_mode"), r["results"].get("tau_s"), r["results"].get("flag_codes"))
+            for r in records]
+    return rows, model, policy, windows or {}
+
+
+def _preview_samples(key, preview_id):
+    with _preview_lock:
+        saved = _previews.get(preview_id)
+    if saved is None or saved[0] != key:
+        raise ValueError("Kinetic preview expired or inputs changed. Calculate again before saving.")
+    return saved[1]
 
 
 def _finite(value):
@@ -116,11 +143,46 @@ def _absolute_fit(record, retained):
     return absolute, "available", indices
 
 
+def curve_series(store, record):
+    """Read pinned measurements and verified dimensional predictions without refitting."""
+    curve = store.get_curve_revision(record["curve_id"], record["revision_id"])
+    included = []
+    excluded = []
+    for time, modulus, keep in zip(curve["time_s"], curve["modulus_mpa"], curve["mask"]):
+        (included if keep else excluded).append((time, modulus))
+    if not included:
+        return None
+    ref = included[0][1]
+    if ref <= 0:
+        raise ValueError("Curve normalization requires a positive reference modulus")
+    result = record["results"]
+    absolute_fit, absolute_fit_status, fit_indices = _absolute_fit(record, included)
+    return {
+        "time_s": [time for time, _ in included],
+        "modulus_mpa": [modulus for _, modulus in included],
+        "normalized_modulus": [modulus / ref for _, modulus in included],
+        "excluded_time_s": [time for time, _ in excluded],
+        # Absolute observations are the original pinned values, not
+        # rescaled normalized points or newly recalculated fits.
+        "excluded_modulus_mpa": [_finite(modulus) for _, modulus in excluded],
+        "excluded_normalized_modulus": [_finite(modulus / ref) for _, modulus in excluded],
+        "observed_reference_time_s": included[0][0],
+        "observed_reference_modulus_mpa": ref,
+        "fit_absolute_prediction_mpa": absolute_fit,
+        "fit_absolute_status": absolute_fit_status,
+        "fit_retained_indices": fit_indices,
+        "fit_sampled_points": len(fit_indices),
+        "retained_points": len(included),
+        "fit_time_s": result.get("fit_time_s", []),
+        "fit_normalized_prediction": result.get("fit_normalized_prediction", []),
+    }
+
+
 def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                  temperature_c: float | None = None,
                  kinetic_model: str = "Arrhenius",
                  windows: dict[str, list[float]] | None = None,
-                 arrhenius_policy: str = MEAN_POLICY) -> dict:
+                 arrhenius_policy: str = MEAN_POLICY, *, capture=False, preview_id=None) -> dict:
     if not run_ids or len(set(run_ids)) < 2:
         raise ValueError("Select at least two different analysis runs")
     if mode not in ("curves", "fixed_temperature", "kinetics"):
@@ -130,11 +192,12 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
     if missing:
         raise KeyError(f"Unknown analysis run: {missing[0]}")
     records = [catalog[r] for r in run_ids]
-    return compare_records(records, mode, temperature_c, kinetic_model, windows, arrhenius_policy, store)
+    return compare_records(records, mode, temperature_c, kinetic_model, windows, arrhenius_policy, store,
+                           capture=capture, preview_id=preview_id)
 
 
 def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius", windows=None,
-                    arrhenius_policy=MEAN_POLICY, store=None):
+                    arrhenius_policy=MEAN_POLICY, store=None, *, historical_figure=False, capture=False, preview_id=None):
     """Same eligibility, grouping and solvers for saved runs and unsaved workbook kinetics."""
     if len(records) < 2:
         raise ValueError("Select at least two different analysis runs")
@@ -143,7 +206,7 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
     definitions = {r["tau_definition"] for r in records}
     if len(definitions) != 1:
         raise ValueError("Comparisons require a consistent relaxation-time definition")
-    if any(not r["is_current"] for r in records):
+    if not historical_figure and any(not r["is_current"] for r in records):
         raise ValueError("A selected fit is stale after trimming; re-fit or explicitly restore its revision")
 
     if mode == "kinetics":
@@ -185,37 +248,9 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
     if mode == "curves":
         overlays = []
         for row, record in zip(rows, records):
-            curve = store.get_curve_revision(row["curve_id"], record["revision_id"])
-            included = []
-            excluded = []
-            for time, modulus, keep in zip(curve["time_s"], curve["modulus_mpa"], curve["mask"]):
-                (included if keep else excluded).append((time, modulus))
-            if not included:
-                continue
-            ref = included[0][1]
-            if ref <= 0:
-                raise ValueError("Curve normalization requires a positive reference modulus")
-            result = record["results"]
-            absolute_fit, absolute_fit_status, fit_indices = _absolute_fit(record, included)
-            overlays.append({
-                **row, "time_s": [time for time, _ in included],
-                "modulus_mpa": [modulus for _, modulus in included],
-                "normalized_modulus": [modulus / ref for _, modulus in included],
-                "excluded_time_s": [time for time, _ in excluded],
-                # Absolute observations are the original pinned values, not
-                # rescaled normalized points or newly recalculated fits.
-                "excluded_modulus_mpa": [_finite(modulus) for _, modulus in excluded],
-                "excluded_normalized_modulus": [_finite(modulus / ref) for _, modulus in excluded],
-                "observed_reference_time_s": included[0][0],
-                "observed_reference_modulus_mpa": ref,
-                "fit_absolute_prediction_mpa": absolute_fit,
-                "fit_absolute_status": absolute_fit_status,
-                "fit_retained_indices": fit_indices,
-                "fit_sampled_points": len(fit_indices),
-                "retained_points": len(included),
-                "fit_time_s": result.get("fit_time_s", []),
-                "fit_normalized_prediction": result.get("fit_normalized_prediction", []),
-            })
+            series = curve_series(store, record)
+            if series is not None:
+                overlays.append({**row, **series})
         return {"mode": mode, "curves": overlays,
                 "tau_definition": rows[0]["tau_definition"]}
 
@@ -228,10 +263,22 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
                for sample, pairs in groups.items()}
     excluded_unresolved = [item["run_id"] for item in eligibility["excluded"]
                            if item["reason"] == TAU_OUTSIDE_WINDOW]
+    key = _preview_key(records, kinetic_model, arrhenius_policy, windows)
+    frozen = _preview_samples(key, preview_id) if preview_id is not None else None
     samples = []
     for sample_id, group in grouped.items():
         ts = [r["temperature_c"] for r in group]
         taus = [r["tau_s"] for r in group]
+        if frozen is not None:
+            # Inputs and eligibility are checked again against the persisted runs.
+            # Only labels and identities can change when saving a Quick workbook.
+            prior = frozen[len(samples)] if len(samples) < len(frozen) else None
+            if (not prior or [(o["temperature_c"], o["tau_s"]) for o in prior["observations"]]
+                    != list(zip(ts, taus))):
+                raise ValueError("Eligible observations changed. Calculate again before saving.")
+            samples.append({**prior, "sample_id": sample_id, "sample": group[0]["sample"],
+                            "project": group[0]["project"], "observations": group})
+            continue
         engine = KineticsEngine()
         fit = fit_arrhenius(ts, taus, arrhenius_policy) if kinetic_model == "Arrhenius" else engine.fit_vft(ts, taus)
         entry = {"sample_id": sample_id, "sample": group[0]["sample"],
@@ -308,7 +355,9 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
         if kinetic_model == "Arrhenius" and arrhenius_policy == LEGACY_POLICY:
             entry["warning"] = " ".join(filter(None, [entry.get("warning"), "Historical regression; confidence interval is provisional."]))
         samples.append(entry)
-    return {"mode": mode, "kinetic_model": kinetic_model, "samples": samples,
+    if frozen is not None and len(frozen) != len(samples):
+        raise ValueError("Eligible sample groups changed. Calculate again before saving.")
+    report = {"mode": mode, "kinetic_model": kinetic_model, "samples": samples,
             "tau_definition": records[0]["tau_definition"],
             "windows_c": windows or {},
             "excluded_unresolved_run_ids": excluded_unresolved,
@@ -317,3 +366,11 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
             "warning": no_eligible_message(eligibility) if not samples else None,
             "exclusion_policy": "Exclude fitted tau outside measured time window from kinetics",
             "fit_input": "measured fitted relaxation times; independent windows per sample"}
+    if capture:
+        token = uuid4().hex
+        with _preview_lock:
+            _previews[token] = deepcopy((key, samples))
+            if len(_previews) > 16:
+                _previews.popitem(last=False)
+        report["preview_id"] = token
+    return report

@@ -40,12 +40,12 @@ export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenC
     setChosen(valid.length ? valid : curves.flatMap(c => { const r = latestCurrent(runs, c.id); return r ? [r.id] : []; }));
     setResult(null); setSaved(null); setError("");
   }, [curveKey, preset.join("|")]);
-  const key = model + ":" + [...chosen].sort().join("|");
+  const key = model + ":" + chosen.join("|");
   const current = result && resultKey === key;
 
   async function calculate() {
     setWorking(true); setError(""); setSaved(null);
-    try { setResult(await api("/compare", "POST", { run_ids: chosen, mode: "kinetics", temperature_c: 0, kinetic_model: model, windows: {}, arrhenius_policy: POLICY })); setResultKey(key); }
+    try { setResult(await api("/compare", "POST", { run_ids: chosen, mode: "kinetics", capture: true, temperature_c: 0, kinetic_model: model, windows: {}, arrhenius_policy: POLICY })); setResultKey(key); }
     catch (e) { setResult(null); setError(errorMessage(e)); } finally { setWorking(false); }
   }
   async function save() {
@@ -53,7 +53,7 @@ export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenC
     if (!name?.trim()) return;
     setWorking(true); setError("");
     try {
-      const s = await api<{ id: string }>("/comparisons", "POST", { name, run_ids: chosen, mode: "kinetics",
+      const s = await api<{ id: string }>("/comparisons", "POST", { name, run_ids: chosen, mode: "kinetics", pin_kinetics: true, preview_id: result.preview_id,
         settings: { temperature_c: 0, kinetic_model: model, windows: {}, arrhenius_policy: POLICY } });
       setSaved({ id: s.id, name });
     } catch (e) { setError(errorMessage(e)); } finally { setWorking(false); }

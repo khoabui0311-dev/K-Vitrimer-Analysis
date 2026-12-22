@@ -1,3 +1,4 @@
+import {useTimeAxis} from "./useTimeAxis";
 import {useEffect, useState} from "react";
 import Plot from "react-plotly.js";
 import type {Data} from "plotly.js";
@@ -43,10 +44,11 @@ function plot(data:Data[],x:string,y:string,log=true) {
 }
 
 function TTSResult({r}:{r:TTS}) {
+  const clock=useTimeAxis();
   const [shifted,setShifted]=useState(true);
   const points = r.curves.map((c,i)=>{
     const src=r.sources.find(s=>s.run_id===c.run_id)!;
-    return {x:shifted?c.shifted_time_s:c.time_s,y:c.modulus,type:"scattergl",mode:"markers",
+    return {x:clock.values(shifted?c.shifted_time_s:c.time_s),y:c.modulus,type:"scattergl",mode:"markers",
       name:c.temperature_c+" °C · "+src.source_curve_id+" · "+c.run_id.slice(0,6),
       marker:{color:colors[i%colors.length],size:4}} as Data;
   });
@@ -60,7 +62,8 @@ function TTSResult({r}:{r:TTS}) {
     <div className="controls"><button className={shifted?"primary":"subtle"} onClick={()=>setShifted(true)}>Shifted master curve candidate</button>
       <button className={!shifted?"primary":"subtle"} onClick={()=>setShifted(false)}>Unshifted observations</button></div>
     {zero&&<p className="hint">Linear time axis preserves measured zero-time observations.</p>}
-    {plot(points,shifted?"Reduced time t / aT (s)":"Elapsed time (s)",y,!zero)}
+    {clock.selector}
+    {plot(points,clock.label(shifted?"Reduced time t / aT":"Elapsed time"),y,!zero)}
     <h3>Temperature shift factors</h3>
     {plot([{x:r.curves.map(c=>c.temperature_c),y:r.curves.map(c=>c.log10_shift_factor),
       type:"scatter",mode:"markers",name:"Individual shifts",marker:{size:9,color:"#285bb1"},
@@ -77,6 +80,7 @@ function TTSResult({r}:{r:TTS}) {
   </>;
 }
 function SpectrumResult({r}:{r:Spectrum}) {
+  const clock=useTimeAxis();
   return <>
     <div className="stats"><div><strong>{pct(r.relative_rmse)}</strong><small>RMSE / first observed modulus</small></div>
       <div><strong>{fmt(r.weighted_geometric_tau_s)} s</strong><small>Modal-weighted geometric τ</small></div>
@@ -90,16 +94,17 @@ function SpectrumResult({r}:{r:Spectrum}) {
     <p className="warning">A zero applied offset does not establish complete relaxation or finite zero-shear viscosity. Do not infer Tv from this spectrum.</p>
     {r.solver_diagnostics?<p className="hint">Solver: augmented nonnegative least squares · relative numerical optimality violation {fmt(r.solver_diagnostics.relative_kkt_violation)} (limit {fmt(r.solver_diagnostics.kkt_tolerance)}). This checks optimization, not physical model validity.</p>:<p className="hint">Historical saved spectrum (legacy solver; numerical optimality diagnostics were not recorded). Reopen without recalculating, or save a new analysis to compare.</p>}
     <h3>Discrete relaxation spectrum</h3>
-    {plot([{x:r.tau_s,y:r.modal_weights_mpa,type:"bar",name:"Modal weights",
-      marker:{color:r.within_observed_time_window.map(v=>v?"#285bb1":"#c5cdd9")}}],"Relaxation time τ (s)","Modal weight (MPa)")}
+    {clock.selector}
+    {plot([{x:clock.values(r.tau_s),y:r.modal_weights_mpa,type:"bar",name:"Modal weights",
+      marker:{color:r.within_observed_time_window.map(v=>v?"#285bb1":"#c5cdd9")}}],clock.label("Relaxation time τ"),"Modal weight (MPa)")}
     <p className="hint">Grey bins are outside the measured positive-time window. These are discrete weights, not a continuous spectral density.</p>
     <h3>Measured modulus and reconstructed response</h3>
-    {plot([{x:r.time_s,y:r.observed_mpa,type:"scattergl",mode:"markers",name:"Retained measured",marker:{size:4,color:"#285bb1"}},
-      {x:r.time_s,y:r.reconstructed_mpa,type:"scattergl",mode:"markers",name:"Reconstructed",marker:{size:4,color:"#c05b32"}}],
-      "Elapsed time (s)","Modulus (MPa)",!r.time_s.includes(0))}
+    {plot([{x:clock.values(r.time_s),y:r.observed_mpa,type:"scattergl",mode:"markers",name:"Retained measured",marker:{size:4,color:"#285bb1"}},
+      {x:clock.values(r.time_s),y:r.reconstructed_mpa,type:"scattergl",mode:"markers",name:"Reconstructed",marker:{size:4,color:"#c05b32"}}],
+      clock.label("Elapsed time"),"Modulus (MPa)",!r.time_s.includes(0))}
     <h3>Reconstruction residuals</h3>
-    {plot([{x:r.time_s,y:r.residual_mpa,type:"scattergl",mode:"markers",name:"Observed − reconstructed",marker:{size:4,color:"#285bb1"}}],
-      "Elapsed time (s)","Residual (MPa)",!r.time_s.includes(0))}
+    {plot([{x:clock.values(r.time_s),y:r.residual_mpa,type:"scattergl",mode:"markers",name:"Observed − reconstructed",marker:{size:4,color:"#285bb1"}}],
+      clock.label("Elapsed time"),"Residual (MPa)",!r.time_s.includes(0))}
   </>;
 }
 

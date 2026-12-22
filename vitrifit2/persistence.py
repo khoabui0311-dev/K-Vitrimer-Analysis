@@ -276,6 +276,9 @@ class VitriFitStore:
                         sample_id, filename, digest
                     ):
                         raise ValueError("Import request already used for a different file or sample")
+                    if (json.loads(previous["metadata_json"]).get("declared_time_unit")
+                            != (metadata or {}).get("declared_time_unit")):
+                        raise ValueError("Import request already used with a different time unit")
                     curve_ids = [row["id"] for row in db.execute(
                         "SELECT id FROM curves WHERE experiment_id=? ORDER BY created_at, id",
                         (previous["id"],),
@@ -306,6 +309,21 @@ class VitriFitStore:
             raise IOError("Original file integrity check failed")
         return content
 
+    def _original_rows(self, db, curve):
+        """Recover row positions from the immutable mapping, including older workbooks."""
+        if not curve["source_curve_id"].startswith("numeric:"):
+            return {}
+        experiment = self._require(db, "experiments", curve["experiment_id"])
+        metadata = json.loads(experiment["metadata_json"])
+        if metadata.get("origin") != "vitrifit-numeric-dataset-v1":
+            return {}
+        rows = metadata["mapping"].get("source_rows")
+        if rows is None:
+            return {}  # full curve with a separate processing mask
+        if any(type(r) is not int or r < 1 for r in rows):
+            raise ValueError("Invalid source row identities")
+        return {"raw_indices": [r - 1 for r in rows]}
+
     def get_curve(self, curve_id: str) -> dict:
         with self._db() as db:
             curve = self._require(db, "curves", curve_id)
@@ -315,7 +333,7 @@ class VitriFitStore:
             mask = json.loads(revision["mask_json"])
             return {"curve_id": curve_id, "experiment_id": curve["experiment_id"],
                     "source_curve_id": curve["source_curve_id"],
-                    "temperature_c": curve["temperature_c"], **raw,
+                    "temperature_c": curve["temperature_c"], **raw, **self._original_rows(db, curve),
                     "mask": mask, "active_revision_id": revision["id"],
                     "can_undo": revision["parent_revision_id"] is not None,
                     "can_redo": bool(json.loads(state["redo_json"]))}
@@ -344,6 +362,7 @@ class VitriFitStore:
                 "time_s": raw["time_s"],
                 "modulus_mpa": raw["modulus_mpa"],
                 "mask": mask,
+                **self._original_rows(db, curve),
                 "operation": json.loads(revision["operation_json"]),
             }
 
@@ -504,13 +523,25 @@ class VitriFitStore:
                         settings: dict | None = None) -> str:
         if mode not in ("curves", "kinetics", "fixed_temperature") or len(set(run_ids)) < 2:
             raise ValueError("Select a comparison mode and at least two distinct analysis runs")
+        if mode == "kinetics":
+            settings = policy_settings(settings)
+            if "project_report" not in settings and "workbook_report" not in settings:
+                # The original selection API also stores non-regressable runs for
+                # observed crossings. Keep those usable and record why there is no line.
+                from .comparison import compare_runs
+                try:
+                    settings["project_report"] = compare_runs(
+                        self, run_ids, "kinetics", kinetic_model=settings.get("kinetic_model", "Arrhenius"),
+                        windows=settings.get("windows"), arrhenius_policy=settings.get("arrhenius_policy"))
+                except ValueError as exc:
+                    settings["selection_only_reason"] = str(exc)
         key = _id()
         with self._db() as db:
             for run_id in run_ids:
                 self._require(db, "analysis_runs", run_id)
             db.execute("INSERT INTO comparison_sessions VALUES (?,?,?,?,?,?)",
                        (key, name, mode, _json(run_ids),
-                        _json(policy_settings(settings) if mode == "kinetics" else settings or {}), _now()))
+                        _json(settings or {}), _now()))
         return key
 
     def get_comparison(self, comparison_id: str) -> dict:
@@ -541,6 +572,12 @@ class VitriFitStore:
                     composition: dict, overrides: dict | None = None) -> str:
         if not name.strip() or not run_ids:
             raise ValueError("Figure name and referenced analyses are required")
+        if composition.get("plot_type") == "kinetics":
+            from .kinetic_provenance import publication_report
+            from .publication_export import _get_pinned_runs
+            composition = policy_settings(composition)
+            composition["kinetic_report"] = publication_report(self, _get_pinned_runs(self, run_ids), composition)
+            composition.pop("source_figure_id", None)
         key = _id()
         with self._db() as db:
             for run_id in run_ids:

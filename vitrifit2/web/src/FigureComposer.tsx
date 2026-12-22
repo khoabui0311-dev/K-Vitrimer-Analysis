@@ -2,7 +2,18 @@ import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotPrope
 import {canOverlay,type Snapshot,type Transfer} from "./figureTransfer";
 import {exportFileName,sendToDownloads,type ExportFormat} from "./figureExport";
 import {useEffect,useState} from "react";
-import {api,apiBlob,errorMessage} from "./api";
+import {api,apiBlob,compositionPreview,errorMessage} from "./api";
+
+type Advisory = {column:string; checks:{rule:string;status:string;detail:string}[]};
+
+function PreviewChecks({report}:{report:Advisory|null}) {
+  if(!report) return null;
+  return <details className="hint">
+    <summary>Artwork checks · ACS AMI {report.column} column (experimental)</summary>
+    <p>Illustrative manuscript profile based on width (single up to 85 mm). Review the exported file and your journal’s current instructions.</p>
+    <ul>{report.checks.map(c=><li key={c.rule}><strong>{c.status}</strong> · {c.rule.replaceAll("_"," ")} · {c.detail}</li>)}</ul>
+  </details>;
+}
 
 type Run = {id:string;curve_id:string;sample_id:string;sample_name:string;project_name:string;temperature_c:number;
   model:string;tau_definition:string;original_filename:string;source_curve_id:string;is_current:boolean};
@@ -13,7 +24,8 @@ type MaterialSource={analysis_id:string;measurement_id:string;technique:"DMA"|"D
   workspace_analysis_id?:string;label?:string|null;sheet?:string|null;window?:{row_start:number;row_end:number;direction:string}};
 type Kind = "snapshot"|"relaxation"|"kinetics"|"tts"|"shift_factors"|"spectrum"|"reconstruction"|
   "dma_storage"|"dma_loss"|"dma_tan_delta"|"dsc_heat_flow"|"tensile_engineering"|"tensile_true";
-type Panel = {kind:Kind;snapshot?:Snapshot;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
+type Regression = {id:string;name:string;mode:string};
+type Panel = {kind:Kind;comparison_id?:string;source_figure_id?:string;source_panel?:number;kinetic_report?:unknown;time_unit?:string;snapshot?:Snapshot;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
   modulus:"observed"|"absolute";legend:boolean;legend_position:string;kinetic_model:"Arrhenius"|"VFT";arrhenius_policy:string;
   windows:Record<string,number[]>};
 type Design = {columns:number;panels:Panel[];style:Record<string,unknown>};
@@ -32,7 +44,7 @@ const isFit=(kind:Kind)=>kind==="relaxation"||kind==="kinetics";
 const isMaterial=(kind:Kind)=>kind.startsWith("dma_")||kind.startsWith("dsc_")||kind.startsWith("tensile_");
 const materialTechnique=(kind:Kind)=>kind.startsWith("dma_")?"DMA":kind.startsWith("dsc_")?"DSC":"Tensile";
 const sourceIds=(p:Panel)=>p.snapshot?[p.snapshot.kind]:isFit(p.kind)?p.run_ids:isMaterial(p.kind)?p.measurement_analysis_ids||[]:p.session_ids;
-const fresh=(kind:Kind="relaxation"):Panel=>({kind,run_ids:[],session_ids:[],measurement_analysis_ids:[],material_yscale:"auto",xscale:"auto",modulus:"observed",
+const fresh=(kind:Kind="relaxation"):Panel=>({kind,comparison_id:undefined,source_figure_id:undefined,source_panel:undefined,time_unit:"s",run_ids:[],session_ids:[],measurement_analysis_ids:[],material_yscale:"auto",xscale:"auto",modulus:"observed",
   legend:true,legend_position:"best",kinetic_model:"Arrhenius",arrhenius_policy:"equal_temperature_mean_ln_tau_v1",windows:{}});
 const initial:Design={columns:2,panels:[fresh(),fresh("kinetics")],style:{
   pub_preset:double,pub_w:17,pub_h:14,pub_relfont_family:"DejaVu Sans",
@@ -46,7 +58,8 @@ function rasterTooLarge(style:Record<string,unknown>,fmt:string,dpi:number) {
 }
 const label=(r:Run)=>r.project_name+" / "+r.sample_name+" · "+r.temperature_c+" °C · "+r.source_curve_id+" · "+r.model+" · "+r.id.slice(0,6)+(r.is_current?"":" (historical)");
 
-function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remove}:{panel:Panel;index:number;count:number;
+function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remove,regressions,bind}:{panel:Panel;
+  regressions:Regression[];bind:(id:string)=>void;index:number;count:number;
   runs:Run[];sessions:Source[];materials:MaterialSource[];update:(p:Partial<Panel>)=>void;move:(offset:number)=>void;remove:()=>void}) {
   const [filter,setFilter]=useState("");
   const kind=panel.kind,fit=isFit(kind),material=isMaterial(kind),sessionKind=kind==="tts"||kind==="shift_factors"?"tts":"spectrum";
@@ -58,6 +71,7 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
     const ids=sourceIds(panel);
     update({[key]:checked?[...ids,id]:ids.filter(v=>v!==id)});
   }
+  const bound=kind==="kinetics" && Boolean(panel.comparison_id||panel.source_figure_id);
   const selected=sourceIds(panel);
   const selectedSamples=Array.from(new Map(runs.filter(r=>panel.run_ids.includes(r.id)).map(r=>[r.sample_id,r])).values());
   return <div className="composer-panel">
@@ -72,15 +86,27 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
         <option value="">All samples</option>{sampleOptions.map(r=><option value={r.sample_id} key={r.sample_id}>{r.project_name} · {r.sample_name}</option>)}</select></label>}
       {["relaxation","tts","reconstruction"].includes(kind)&&<label className="field">Time scale<select value={panel.xscale} onChange={e=>update({xscale:e.target.value as Panel["xscale"]})}>
         <option value="auto">Auto (preserve zero)</option><option value="log">Log</option><option value="linear">Linear</option></select></label>}
+      {["relaxation","tts","spectrum","reconstruction"].includes(kind)&&<label className="field">Display time
+        <select value={panel.time_unit??"s"} onChange={e=>update({time_unit:e.target.value})}>
+          <option value="s">Seconds (s)</option><option value="min">Minutes (min)</option><option value="h">Hours (h)</option>
+        </select></label>}
       {kind==="relaxation"&&<label className="field">Modulus<select value={panel.modulus} onChange={e=>update({modulus:e.target.value as Panel["modulus"]})}>
         <option value="observed">G / first retained G</option><option value="absolute">Absolute (MPa)</option></select></label>}
       {material&&<label className="field">Y scale<select value={panel.material_yscale||"auto"} onChange={e=>update({material_yscale:e.target.value})}>
         <option value="auto">Auto (preserve zero)</option><option value="linear">Linear</option><option value="log">Log (positive values only)</option></select></label>}
-      {kind==="kinetics"&&<label className="field">Kinetic fit<select value={panel.kinetic_model} onChange={e=>update({kinetic_model:e.target.value as Panel["kinetic_model"]})}><option>Arrhenius</option><option>VFT</option></select></label>}
+      {kind==="kinetics"&&<label className="field">Regression source
+        <select value={panel.comparison_id??(panel.source_figure_id?"figure":"")} onChange={e=>bind(e.target.value)}>
+          <option value="">Calculate from selected revisions</option>
+          {panel.source_figure_id&&<option value="figure">Saved panel regression</option>}
+          {regressions.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+        </select></label>}
+      {kind==="kinetics"&&<label className="field">Kinetic fit<select disabled={bound} value={panel.kinetic_model} onChange={e=>update({kinetic_model:e.target.value as Panel["kinetic_model"]})}><option>Arrhenius</option><option>VFT</option></select></label>}
       <label className="figure-check"><input type="checkbox" checked={panel.legend} onChange={e=>update({legend:e.target.checked})}/>Legend</label>
       {panel.legend&&<label className="field">Legend position<select value={panel.legend_position||"best"} onChange={e=>update({legend_position:e.target.value})}>
         {["best","upper left","upper right","lower left","lower right","below"].map(v=><option key={v}>{v}</option>)}</select></label>}
     </div>
+    {bound&&<p className="hint">Pinned regression and observations. Choose a new calculation to change the selection.</p>}
+    <fieldset disabled={bound} style={{padding:0,border:0,minWidth:0}}>
     <p className="hint">{selected.length} selected. {fit?"Select saved fit revisions. Filter does not discard hidden selections.":material?"Choose one saved analysis per measurement in each panel. Guided windows preserve their selected rows and scan direction; use separate panels for additional windows from the same measurement. Filtering keeps selections.":"Choose saved Advanced Relaxation sessions. Incompatible overlays will be rejected; use separate panels instead."}</p>
     <div className="composer-source">
       {fit?shown.map(r=><label className="profile-analysis-row" key={r.id}><input type="checkbox" checked={selected.includes(r.id)}
@@ -115,6 +141,7 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
             <input aria-label={r.sample_name+" maximum temperature"} type="number" value={current[1]} onChange={e=>update({windows:{...panel.windows,[r.sample_id]:[current[0],Number(e.target.value)]}})}/>
           </>}</div>;})}
     </>}
+    </fieldset>
   </div>;
 }
 
@@ -122,6 +149,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   runs:Run[];presets:Preset[];incoming:Transfer|null;received:()=>void;back?:()=>void;visible:boolean}) {
   const [design,setDesign]=useState<Design>(initial);
   const [name,setName]=useState("");
+  const [regressions,setRegressions]=useState<Regression[]>([]);
   const [sessions,setSessions]=useState<Source[]>([]);
   const [materials,setMaterials]=useState<MaterialSource[]>([]);
   const [projects,setProjects]=useState<Project[]>([]);
@@ -129,7 +157,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const [templateId,setTemplateId]=useState("");
   const [templateName,setTemplateName]=useState("");
   const [saved,setSaved]=useState<Saved|null>(null);
-  const [preview,setPreview]=useState<{key:string;url:string}|null>(null);
+  const [preview,setPreview]=useState<{key:string;url:string;advisory:Advisory|null}|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [fmt,setFmt]=useState("tiff");
@@ -144,6 +172,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
         .catch(e=>{if(live)setError(errorMessage(e));});
       return ()=>{live=false;};
     }
+    api<Regression[]>("/comparisons").then(items=>{if(live)setRegressions(items.filter(r=>r.mode==="kinetics"));})
+      .catch(e=>{if(live)setError(errorMessage(e));});
     Promise.all([api<Source[]>("/advanced-relaxation"),api<Project[]>("/figure-compositions"),
         api<MaterialSource[]>("/figure-compositions/material-sources"),api<Project[]>("/figure-templates")])
     .then(([sessions,projects,materials,templates])=>{if(live){setSessions(sessions);setProjects(projects);setMaterials(materials);setTemplates(templates);}})
@@ -155,18 +185,35 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   function move(index:number,offset:number){setDesign(d=>{const panels=[...d.panels];[panels[index],panels[index+offset]]=[panels[index+offset],panels[index]];return {...d,panels};});}
   const ready=design.panels.every(p=>sourceIds(p).length>0);
   async function action(task:()=>Promise<void>){setBusy(true);setError("");try{await task();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
+  function bind(index:number,id:string) {
+    if(!id){update(index,{comparison_id:undefined,source_figure_id:undefined,source_panel:undefined});return;}
+    void action(async()=>{
+      const session=await api<{run_ids:string[];settings:any}>("/comparisons/"+id);
+      const report=session.settings.project_report??session.settings.workbook_report;
+      if(!report)throw Error("This historical selection has no saved regression. Calculate and save one in Compare first.");
+      update(index,{comparison_id:id,source_figure_id:undefined,source_panel:undefined,
+        run_ids:session.run_ids,kinetic_model:report.kinetic_model,windows:report.windows_c,
+        arrhenius_policy:report.arrhenius_policy??"equal_temperature_mean_ln_tau_v1"});
+    });
+  }
+  function editorDesign(result:Saved):Design {
+    return {...result.design,panels:result.design.panels.map((panel,i)=>{
+      const {kinetic_report,...settings}=panel;
+      return kinetic_report && !settings.comparison_id ? {...settings,source_figure_id:result.id,source_panel:i} : settings;
+    })};
+  }
   async function render(){await action(async()=>{
-    setPreview(null);const blob=await apiBlob("/figure-compositions/preview","POST",design);
-    setPreview({key:fingerprint,url:URL.createObjectURL(blob)});
+    setPreview(null);const {blob,advisory}=await compositionPreview(design);
+    setPreview({key:fingerprint,url:URL.createObjectURL(blob),advisory});
   });}
   async function save(){await action(async()=>{
     const result=await api<Saved>("/figure-compositions","POST",{...design,name});
     setSaved(result);setProjects(old=>[result,...old]);setName(result.name);
-    if(result.design.panels[0].snapshot)setDesign(result.design);
+    setDesign(editorDesign(result));
   });}
   async function reopen(id:string){
     if(!id){setSaved(null);return;}
-    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);setDesign(result.design);
+    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);setDesign(editorDesign(result));
       setName(result.name);setPreview(null);setActivePanel(0);setPending(null);setFeedback("");
       if(result.design.panels[0].snapshot)setFmt("svg");});
   }
@@ -244,8 +291,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     setPreviewError("");
     const timer=setTimeout(async()=>{
       try{
-        const blob=await apiBlob("/figure-compositions/preview","POST",design,controller.signal);
-        if(!controller.signal.aborted) setPreview({key:fingerprint,url:URL.createObjectURL(blob)});
+        const {blob,advisory}=await compositionPreview(design,controller.signal);
+        if(!controller.signal.aborted) setPreview({key:fingerprint,url:URL.createObjectURL(blob),advisory});
       }catch(e){if(!controller.signal.aborted)setPreviewError(errorMessage(e));}
     },320);
     return ()=>{clearTimeout(timer);controller.abort();};
@@ -327,6 +374,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
               {previewError?<p className="warning" role="alert">{previewError}</p>:preview?
                 <img style={{opacity:valid?1:.35}} alt="Publication rendering" src={preview.url}/>:<span>Preparing the print layout…</span>}
             </div>
+            {valid && <PreviewChecks report={preview.advisory}/>}
             {design.panels.map((p,i)=>{
               const {missing,log}=gaps(p.snapshot!);
               return (missing+log)>0?<p className="fs-gap" key={i}>{letter(i)} {log} nonpositive point(s) hidden on log axes · {missing} missing point(s). Original rows remain in JSON.</p>:null;
@@ -411,7 +459,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
           {design.panels.map((p,i)=><div key={i}><strong>({String.fromCharCode(97+i)})</strong><span>{kinds[p.kind]}</span><small>{sourceIds(p).length} sources</small></div>)}
         </div>
         {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions} materials={materials}
-          update={v=>update(i,v)} move={offset=>move(i,offset)} remove={()=>remove(i)}/>)}
+          regressions={regressions} bind={id=>bind(i,id)} update={v=>update(i,v)} move={offset=>move(i,offset)} remove={()=>remove(i)}/>)}
         <div className="controls"><button className="subtle" disabled={design.panels.length>=6}
           onClick={()=>setDesign(d=>({...d,panels:[...d.panels,fresh()]}))}>+ Add panel</button>
           <button className="primary" disabled={!ready} onClick={render}>Preview composition</button>
@@ -420,7 +468,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       {busy&&<p className="loading">Rendering / loading…</p>}
       {error&&<p className="warning" role="alert">{error}</p>}
       {preview&&<div className="saved-figure-preview"><h3>Current draft (RGB)</h3>
-        {preview.key===fingerprint?<img src={preview.url} alt="Rendered multi-panel figure preview"/>:<p className="hint">Draft changed. Render a new preview.</p>}</div>}
+        {preview.key===fingerprint?<><img src={preview.url} alt="Rendered multi-panel figure preview"/>
+          <PreviewChecks report={preview.advisory}/></>:<p className="hint">Draft changed. Render a new preview.</p>}</div>}
     </section>
     {saved&&<section className="card"><div className="card-head"><h2>Saved publication project</h2><span className="tag">{saved.name}</span></div>
       <p className="hint">Exports below use the frozen saved design, not unsaved draft changes.</p>

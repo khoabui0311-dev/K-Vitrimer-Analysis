@@ -157,3 +157,32 @@ def test_refuse_different_save_input_and_cross_sample_pooling(tmp_path):
     fb = save(store, store.create_sample(project, "B"), table("Arrhenius-140C"), mapping(140))
     with pytest.raises(ValueError, match="single sample"):
         nk.kinetics(store, run_ids=[fa["run_id"], fb["run_id"]], kinetic_model="Arrhenius")
+
+
+def test_quick_series_preserves_preview_line_on_persist_and_publish(tmp_path, monkeypatch):
+    from vitrifit2 import comparison, figure_composer
+    store = VitriFitStore(tmp_path)
+    sample = store.create_sample(store.create_project("Polymer"), "A")
+    points, ids = [], []
+    for c in (120, 140, 160):
+        ds = table(f"Arrhenius-{c}C")
+        fit = nr.preview(ds, mapping(c))
+        points.append(dict(workbook_id=fit["workbook_id"], title="Quick", model="Single_KWW",
+                           component="characteristic", plateau_mode="Zero", temperature_c=c,
+                           **{k:fit["results"][k] for k in ("tau_s","flags","flag_codes","r2")}))
+        ids.append(save(store, sample, ds, mapping(c))["run_id"])
+    preview = nk.kinetics(None, kinetic_model="Arrhenius", previews=points, capture=True)
+    line = preview["report"]["samples"][0]["fitted_curve"]
+
+    def forbid(*args, **kwargs):
+        raise AssertionError("Saving or publishing a preview must preserve the original regression")
+
+    monkeypatch.setattr(comparison, "fit_arrhenius", forbid)
+    saved = nk.kinetics(store, run_ids=ids, kinetic_model="Arrhenius", name="Confirmed",
+                        preview_id=preview["report"]["preview_id"])
+    assert saved["report"]["samples"][0]["fitted_curve"] == line
+    assert saved["report"]["eligibility"]["included_run_ids"] == ids
+    assert "preview_id" not in saved["report"]
+    panel = dict(kind="kinetics", comparison_id=saved["id"], run_ids=ids)
+    _, _, design, _ = figure_composer.render_composition(store, dict(columns=1, panels=[panel]), "svg")
+    assert design["panels"][0]["kinetic_report"] == saved["report"]
