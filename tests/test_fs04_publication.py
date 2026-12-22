@@ -2,6 +2,7 @@
 import copy
 import io
 import re
+import warnings
 from xml.etree import ElementTree
 
 import pytest
@@ -166,8 +167,21 @@ def test_missing_glyphs_stop_a_scientific_figure_and_replaced_ones_are_reported(
     del old["style"]["pub_text_mode"]
     assert any("empty box" in d for d in render(old)[2]["panels"][0]["disclosures"])
     p["snapshot"]["axes"]["x"]["title"] = "ᵃ"  # in DejaVu Sans only
-    if "ᵃ" in figure_text.check_glyphs(["ᵃ"], "STIXGeneral", True)[0]:
-        assert any("another font" in d for d in render(fig([p], pub_relfont_family="STIXGeneral"))[2]["panels"][0]["disclosures"])
+    assert figure_text.check_glyphs(["ᵃ"], "STIXGeneral", True) == (["ᵃ"], [])
+    p["snapshot"]["traces"][0]["label"] = "ᵃ curve"
+    p.update(legend=True, annotations=[note("text", x=20, y=5, text="ᵃ note")])
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="Glyph")
+        manifest = render(fig([p], pub_relfont_family="STIXGeneral"), "png")[2]
+    assert any("another font" in d for d in manifest["panels"][0]["disclosures"])
+
+
+def test_group_names_use_the_second_font_too(panels):
+    p = panels[2]
+    p["snapshot"]["traces"][0]["label"] = "Film ᵃ"
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="Glyph")
+        render(fig([p], pub_relfont_family="STIXGeneral"), "png")
 
 
 def test_offered_fonts_are_installed_and_bundled_ones_always_exist():

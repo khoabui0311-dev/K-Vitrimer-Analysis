@@ -91,6 +91,9 @@ def finish(ax, twin, style):
     scientific = style.get("pub_text_mode") == "scientific"
     for each in filter(None, (ax, twin)):
         if scientific:
+            # Shared axis styling names one family only. Without the second one a missing character prints as a box.
+            for text in each.findobj(Text):
+                text.set_fontfamily([style["pub_relfont_family"], FALLBACK])
             for axis in (each.xaxis, each.yaxis):
                 write(axis.label, axis.label.get_text(), True)
                 if isinstance(axis.get_major_formatter(), ticker.FormatStrFormatter):

@@ -656,7 +656,7 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-composer summary {font-size:12px;cursor:pointer;color:#166865;font-weight:600}
 .fs-axis-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding-top:8px}
 .fs-axis-fields .field {min-width:0;font-size:12px}
-.fs-source,.fs-type {font-size:12px;border-top:1px solid #d4e2e4;margin-top:14px;padding-top:10px;overflow-wrap:anywhere}
+.fs-source,.fs-type,.fs-spacing {font-size:12px;border-top:1px solid #d4e2e4;margin-top:14px;padding-top:10px;overflow-wrap:anywhere}
 @container(max-width:850px) {.fs-layout {grid-template-columns:1fr}.fs-grow {flex-basis:130px}}
 
 /* TH-01 uses the workbook and relaxation controls. */

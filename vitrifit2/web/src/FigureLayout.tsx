@@ -22,7 +22,7 @@ export function Preflight({checks,journal}:{checks:Check[];journal?:Journal}) {
 export function LayoutFields({style,set}:{style:Style;set:(v:Style)=>void}) {
   const field=(key:string,label:string,suffix:string,min:number,max:number)=><NumberField label={label} suffix={suffix} min={min} max={max} optional
     value={style[key] as number|undefined} change={v=>set({[key]:v})}/>;
-  return <details className="fs-type"><summary>Spacing, panel letters and axis lines</summary>
+  return <details className="fs-spacing"><summary>Spacing, panel letters and axis lines</summary>
     <div className="fs-row fs-coordinates">{field("pub_margin_mm","Page margin","mm",0,25)}{field("pub_gap_x_mm","Gap between columns","mm",0,40)}{field("pub_gap_y_mm","Gap between rows","mm",0,40)}
       {field("pub_axis_lw","Axis line","pt",.25,3)}</div>
     <div className="fs-row"><label className="field">Panel letters<select aria-label="Panel letters" value={String(style.pub_panel_label??"(a)")} onChange={e=>set({pub_panel_label:e.target.value})}>
