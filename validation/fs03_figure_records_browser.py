@@ -353,6 +353,8 @@ def caption(u, fixture):
     notes = studio.get_by_label("Caption notes")
     notes.wait_for()
     text = notes.inner_text()
+    paper = studio.locator(".figure-paper")
+    assert paper.evaluate("e=>e.scrollHeight<=e.clientHeight+1"), "the preview is cut off"
     assert "± 1 sample standard deviation" in text and text.count("n = 3") == 2, text
     with u.p.expect_download() as d:
         notes.get_by_role("button", name="Download caption notes").click()

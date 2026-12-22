@@ -910,7 +910,7 @@ function renderFigure(main) {
   const layout = el('div', {class: 'figure-layout'}); main.append(layout);
   const stage = el('div', {class: 'figure-stage'});
   layout.append(stage);
-  const paper = el('div', {class: 'figure-paper'});
+  const paper = el('div', {class: 'figure-paper', style: 'flex:none'});
   const zoom = el('select', {'aria-label': 'Preview zoom'}); [[1, '100 %'], [1.5, '150 %'], [2, '200 %']].forEach(([v, l]) => zoom.append(el('option', {value: v, text: l, selected: S.fig.zoom === v})));
   zoom.onchange = () => { S.fig.zoom = Number(zoom.value); render(); };
   stage.append(el('div', {class: 'display-toolbar', style: 'border:1px solid var(--line);border-radius:8px'}, [el('span', {class: 'action-label', text: 'PREVIEW'}), el('span', {class: 'inline-label', text: 'Zoom (100 % ≈ physical size)'}), zoom, el('div', {class: 'spacer'}), el('span', {class: 'subtle', text: S.fig.font ? 'Font used: ' + S.fig.font : ''})]));
