@@ -1,0 +1,129 @@
+[
+ [
+  "tab order reaches the preview image",
+  -1
+ ],
+ [
+  "click/double-click/right-click/drag/wheel on the figure: edits sent",
+  0
+ ],
+ [
+  "design unchanged by those gestures",
+  true
+ ],
+ [
+  "seconds from colour change to new preview",
+  [
+   0.55,
+   0.57,
+   0.53
+  ]
+ ],
+ [
+  "Ctrl+Z restores previous colour",
+  false
+ ],
+ [
+  "Undo control present",
+  0
+ ],
+ [
+  "Auto→Manual: preview replaced by",
+  "Enter a finite axis or curve setting"
+ ],
+ [
+  "Log with minimum 0",
+  "Choose increasing limits and positive bounds on a log axis"
+ ],
+ [
+  "legend positions",
+  [
+   "best",
+   "upper left",
+   "upper right",
+   "lower left",
+   "lower right",
+   "below"
+  ]
+ ],
+ [
+  "annotation / text / arrow controls",
+  0
+ ],
+ [
+  "fonts offered",
+  [
+   "DejaVu Sans",
+   "DejaVu Serif",
+   "DejaVu Sans Mono"
+  ]
+ ],
+ [
+  "sub/superscript markup in titles",
+  [
+   "$E'$ (10^3 MPa), T_g (MPa)"
+  ]
+ ],
+ [
+  "1366×768, page top: vertical extents (px)",
+  {
+   "preview": [
+    426,
+    918
+   ],
+   "inspector": [
+    372,
+    1315
+   ],
+   "export": [
+    926,
+    982
+   ]
+  }
+ ],
+ [
+  "% of preview visible while editing right-axis ticks",
+  42
+ ],
+ [
+  "saved entries after saving the same figure twice",
+  [
+   "My edited draft · 12/22/2026, 2:31:20 PM",
+   "My edited draft · 12/22/2026, 2:31:19 PM"
+  ]
+ ],
+ [
+  "rename/delete/overwrite saved figure controls",
+  0
+ ],
+ [
+  "Reopen over unsaved edits: confirmation shown",
+  []
+ ],
+ [
+  "unsaved colour after reopen",
+  "#123456"
+ ],
+ [
+  "Start new figure over unsaved edits: confirmation shown",
+  []
+ ],
+ [
+  "colour after start new",
+  "#176b73"
+ ],
+ [
+  "Reload with unsaved draft: prompts",
+  [
+   ""
+  ]
+ ],
+ [
+  "composer draft after reload",
+  0
+ ],
+ [
+  "page errors",
+  []
+ ]
+]

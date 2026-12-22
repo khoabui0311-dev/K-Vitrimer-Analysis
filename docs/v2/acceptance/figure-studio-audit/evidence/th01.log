@@ -1,0 +1,17 @@
+INFO:     Started server process [1687]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+tan [85.0, 0.635]
+tan [95.0, 0.635]
+DMA 396.850394pt 255.11811pt
+point [12.0149895989, 135.0]
+plateau [12.0042946162, 12.02661789945161, 1.5202358433766157]
+step [80.0, 1.0, 0.6000000000000001]
+melting [100.0, 1.5, 180.0]
+DSC 481.889764pt 255.11811pt
+Saved and reopened thermal results and both figures without reanalysis.
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1687]

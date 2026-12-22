@@ -1,0 +1,218 @@
+[
+ {
+  "format": "SVG",
+  "property": "size mm",
+  "declared": "170 × 140",
+  "measured": "170.000 × 140.000",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "SVG",
+  "property": "live text / embedded raster",
+  "declared": "text kept, 0 images",
+  "measured": "70 text, 0 images",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "SVG",
+  "property": "font",
+  "declared": "embedded or generic fallback",
+  "measured": "[\"'DejaVu Sans'\"]",
+  "verdict": "NOTE",
+  "note": "font named, not embedded: appearance depends on the reader's machine"
+ },
+ {
+  "format": "SVG",
+  "property": "stroke widths pt",
+  "declared": "≥ 0.5; 1.6 set on panel (c)",
+  "measured": "[0.5, 0.8, 1.2, 1.55, 1.6]",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "SVG",
+  "property": "panel alignment (mm spread)",
+  "declared": "< 0.05",
+  "measured": "col 0.000, row 0.000, width 0.000",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "PDF",
+  "property": "size mm",
+  "declared": "170 × 140",
+  "measured": "170.000 × 140.000",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "PDF",
+  "property": "fonts embedded, no Type 3",
+  "declared": "TrueType, embedded",
+  "measured": "[('Type0', 'EHDSJJ+DejaVuSans-Bold', 'ttf'), ('Type0', 'CKKVAD+DejaVuSans', 'ttf'), ('Type0', 'ZRMRPL+DejaVuSans', 'ttf')]",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "PDF",
+  "property": "vector content",
+  "declared": "0 images",
+  "measured": "0 images, 1734 drawings",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "PDF",
+  "property": "text sizes pt",
+  "declared": "labels 9, ticks 8, legend 7",
+  "measured": "[5.6, 7.0, 8.0, 9.0]",
+  "verdict": "PASS",
+  "note": "smaller = exponents of log ticks"
+ },
+ {
+  "format": "PDF",
+  "property": "text outside page",
+  "declared": "none",
+  "measured": "none",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "PDF",
+  "property": "overlapping text",
+  "declared": "none",
+  "measured": "none",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "PNG",
+  "property": "pixels @300",
+  "declared": "(2008, 1654)",
+  "measured": "(2008, 1654)",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "PNG",
+  "property": "DPI tag / mode / compression",
+  "declared": "300",
+  "measured": "((300.0, 300.0), 'RGBA', None)",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "TIFF",
+  "property": "pixels @300",
+  "declared": "(2008, 1654)",
+  "measured": "(2008, 1654)",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "TIFF",
+  "property": "DPI tag / mode / compression",
+  "declared": "300",
+  "measured": "((300.0, 300.0), 'RGB', 'tiff_lzw')",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "TIFF",
+  "property": "170×140 mm at 600 dpi",
+  "declared": "(4016, 3307)",
+  "measured": "((4016, 3307), 600.0)",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "TIFF",
+  "property": "170×140 mm at 1200 dpi",
+  "declared": "refused",
+  "measured": "Export exceeds 40 megapixels. Reduce figure dimensions or DPI.",
+  "verdict": "PASS",
+  "note": "UI disables export and explains"
+ },
+ {
+  "format": "TIFF",
+  "property": "85×75 mm at 1200 dpi",
+  "declared": "(4016, 3543)",
+  "measured": "(4016, 3543)",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "PDF vs PNG",
+  "property": "image correlation",
+  "declared": "> 0.97",
+  "measured": "0.9894",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "Preview vs PNG",
+  "property": "panel frame position (mm)",
+  "declared": "< 0.4 (≈1.5 preview px)",
+  "measured": "0.185",
+  "verdict": "PASS",
+  "note": "preview is 736×606 px (110 dpi), so it looks soft when enlarged"
+ },
+ {
+  "format": "Path A",
+  "property": "Arial requested, not installed here",
+  "declared": "refuse or disclose",
+  "measured": "refused: Font unavailable on this system. Choose an installed font.",
+  "verdict": "PASS",
+  "note": "UI list offers DejaVu only"
+ },
+ {
+  "format": "Path B",
+  "property": "Arial requested, not installed here",
+  "declared": "refuse or disclose",
+  "measured": "embedded ['UPBQTP+DejaVuSans-Bold', 'DBYUOC+DejaVuSans-Oblique', 'HEWEVV+DejaVuSans', 'GXDUII+DejaVuSans']; no message",
+  "verdict": "FAIL",
+  "note": "silent substitution"
+ },
+ {
+  "format": "Path B",
+  "property": "CMYK PDF content",
+  "declared": "raster (documented)",
+  "measured": "1 image, text chars 0",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "Preset",
+  "property": "single-column preset vs Macromolecules width",
+  "declared": "≤ 240 pt",
+  "measured": "240.9 pt (85 mm)",
+  "verdict": "FAIL",
+  "note": "limit is 84.67 mm"
+ },
+ {
+  "format": "Preset",
+  "property": "double-column preset vs Macromolecules width",
+  "declared": "300-504 pt",
+  "measured": "481.9 pt (170 mm)",
+  "verdict": "PASS",
+  "note": ""
+ },
+ {
+  "format": "Composer",
+  "property": "saved tensile analysis beside transferred plots",
+  "declared": "one figure",
+  "measured": "refused: Keep frozen plots separate from panels calculated on demand",
+  "verdict": "FAIL",
+  "note": ""
+ },
+ {
+  "format": "Path A",
+  "property": "4 pt text and 0.1 pt lines",
+  "declared": "warning below journal minimum",
+  "measured": "accepted, no warning",
+  "verdict": "FAIL",
+  "note": "preflight exists only in DMA & Tensile Studio"
+ }
+]
