@@ -198,3 +198,36 @@ def test_shear_mapping_rejects_mislabeled_storage(env, header):
     data = sweep(specimen)
     data["dataset"]["columns"][1]["name"] = header
     post(client, "/preview", data, 422)
+
+
+@pytest.mark.parametrize("name,quantity,unit,status", [
+    ("x", "Angular frequency", "Hz", 422), ("omega (rad s-1)", "Frequency", "Hz", 422),
+    ("Frequency (mHz)", "Frequency", "Hz", 422), ("x", "Angular frequency", "rad/s", 200),
+    ("omega (rad s-1)", "Angular frequency", "rad/s", 200), ("x", "Frequency", "rad/s", 200),
+])
+def test_contradictory_frequency_declarations(env, name, quantity, unit, status):
+    client, _, _, specimen = env
+    data = sweep(specimen)
+    data["dataset"]["columns"][0].update(name=name, quantity=quantity, unit=unit)
+    data["config"]["x_unit"] = unit
+    post(client, "/preview", data, status)
+
+
+def test_underflowing_text_is_refused(env):
+    client, _, _, specimen = env
+    data = sweep(specimen)
+    data["dataset"]["rows"][1][2] = "1e-400"
+    post(client, "/preview", data, 422)
+    data["dataset"]["rows"][1][2] = "0.0"
+    assert post(client, "/preview", data)["results"]["loss_modulus_pa"][1] == 0
+
+
+@pytest.mark.parametrize("unit,strain", [("%", [1, 2, 3, 29, 50]), ("fraction", [.01, .02, .03, .29, .5])])
+def test_strain_unit_does_not_change_the_evidence(env, unit, strain):
+    client, _, _, specimen = env
+    f, a = sweep(specimen), sweep(specimen, frequency=False)
+    f["config"]["conditions"]["strain_percent"] = 29
+    a["dataset"]["rows"] = [[x, g, .1] for x, g in zip(strain, [1, 1, 1, 1, .5])]
+    a["dataset"]["columns"][0]["unit"] = a["config"]["x_unit"] = unit
+    rows = post(client, "/compatibility", dict(frequency=f, amplitude=a))["rows"]
+    assert [r["status"] for r in rows] == ["verified_oscillatory_lvr"] + ["not_directly_verified"]*3

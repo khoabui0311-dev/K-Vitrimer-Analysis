@@ -10,6 +10,8 @@ _SIGNALS = {
     "complex_viscosity_pa_s": ("Complex viscosity magnitude", "Pa·s"),
 }
 _X = {"rad/s": "Frequency", "%": "Strain amplitude", "Pa": "Stress amplitude"}
+_CANONICAL_X = {"Hz": "rad/s", "rad/s": "rad/s", "%": "%", "fraction": "%", "Pa": "Pa", "kPa": "Pa", "MPa": "Pa"}
+QUICK_NOTE = "Quick Analysis curve. Not checked against a saved revision."
 _SOURCE = ("dataset_id", "dataset_sha256", "source_sha256", "workbook_id", "sample_id",
            "sample_name", "title", "digest", "config", "engine", "selection_sha256")
 
@@ -30,6 +32,12 @@ def _coordinates(result, signal):
     return rows, xs, ys
 
 
+def _check_labels(trace, signal, x_unit):
+    if ((trace["xQuantity"], trace["xUnit"]) != (_X.get(x_unit), x_unit)
+            or (trace["yQuantity"], trace["yUnit"]) != _SIGNALS[signal]):
+        raise ValueError("Figure coordinates differ from the saved rheology result")
+
+
 def verify_curve(store, trace, cache):
     """Saving a sourced plot checks its actual revision, including hidden curves."""
     pin = trace["pin"]
@@ -39,9 +47,13 @@ def verify_curve(store, trace, cache):
             or not isinstance(signal, str) or signal not in _SIGNALS):
         raise ValueError("Invalid rheology plot source")
     if key is None:
-        # A Quick Analysis snapshot has no project claims to verify.
-        if pin["dataset_id"] is not None or pin["sample_id"] is not None:
+        # A Quick Analysis snapshot has no stored result to compare. It must not
+        # claim a project source, and its signal keeps the canonical units.
+        if pin["dataset_id"] is not None or pin["sample_id"] is not None or pin["sample_name"]:
             raise ValueError("Missing rheology revision for a project source")
+        config = pin["config"]
+        unit = config.get("x_unit") if isinstance(config, dict) else None
+        _check_labels(trace, signal, _CANONICAL_X.get(unit) if isinstance(unit, str) else None)
         return
     if not isinstance(key, str) or not key or not pin["dataset_id"]:
         raise ValueError("Missing rheology revision or dataset")
@@ -53,9 +65,8 @@ def verify_curve(store, trace, cache):
     if (key != saved["id"] or any(pin[k] != saved[k] for k in _SOURCE)
             or signal not in result):
         raise ValueError("Figure does not match the saved rheology revision")
-    if ((trace["xQuantity"], trace["xUnit"]) != (_X[result["x_unit"]], result["x_unit"])
-            or (trace["yQuantity"], trace["yUnit"]) != _SIGNALS[signal]
-            or (trace["rows"], trace["x"], trace["y"]) != _coordinates(result, signal)):
+    _check_labels(trace, signal, result["x_unit"])
+    if (trace["rows"], trace["x"], trace["y"]) != _coordinates(result, signal):
         raise ValueError("Figure coordinates differ from the saved rheology result")
 
 

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from vitrifit_dma.vendor.kpa_ols import fit_xy
 from vitrifit_dma.vendor.kpa_table_import import snapshot
 from . import numeric_dataset as nd
-from .rheology_columns import shear_header
+from .rheology_columns import reject_underflow, shear_header
 from .numeric_api import store_dependency
 from .persistence import _id, _now
 from .rheology_vendor import ENGINE
@@ -130,6 +130,8 @@ def _mapped_sheet(ds, c):
         if (col.get("quantity", "").casefold() not in quantities
                 or ("fraction" if col["unit"] == "1" else col["unit"]) != unit):
             raise ValueError(f"Check workbook quantity and source unit for {key}")
+        if col["quantity"].casefold() == "angular frequency" and unit == "Hz":
+            raise ValueError("Angular frequency is measured in rad/s. Use the quantity Frequency for data in Hz.")
         name = col["name"].strip()
         role = {c.storage: "storage_modulus", c.loss: "loss_modulus", c.x: "axis"}[key]
         shear_header(name, unit, role)
@@ -138,7 +140,7 @@ def _mapped_sheet(ds, c):
             value = ds["rows"][row-1][index]
             if isinstance(value, str):
                 try:
-                    value = parse_number(value, decimal=".")
+                    value = reject_underflow(value, parse_number(value, decimal="."))
                 except ValueError:
                     if row not in masked:
                         raise ValueError(f"Invalid value in {key}, workbook row {row}") from None

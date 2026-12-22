@@ -12,7 +12,7 @@ import math
 from uuid import uuid4
 
 from .frequency_sweep import analyze_frequency_sweep
-from .rheology_columns import shear_header
+from .rheology_columns import reject_underflow, shear_header
 from .rheology_vendor import ENGINE
 from .rheology_vendor.kpa_rheology import analyze_amplitude_sweep
 from .sample_profile import (
@@ -61,7 +61,7 @@ def _parse_columns(raw_bytes, columns, *, with_lines=False):
     if not rows:
         raise ValueError("CSV contains no observations")
     try:
-        data = {name: [float(row[column]) for row in rows]
+        data = {name: [reject_underflow(row[column], float(row[column])) for row in rows]
                 for name, column in columns.items()}
     except (TypeError, ValueError, KeyError) as exc:
         raise ValueError("Non-numeric or missing mapped CSV values") from exc
@@ -136,13 +136,34 @@ def resolve_units(method, columns, *, frequency_unit, modulus_unit, strain_unit)
     return units, declared
 
 
+def _observations(lines):
+    """Number the data records. Blank lines and multi-line cells are not missing observations."""
+    return range(1, len(lines)+1)
+
+
+def _with_file_lines(result, lines):
+    """Report each record by its physical CSV line."""
+    def at(rows):
+        return [lines[row-1] for row in rows]
+
+    for key in ("source_rows", "plateau_source_rows"):
+        if key in result:
+            result[key] = at(result[key])
+    result["masked_brackets"] = [at(pair) for pair in result["masked_brackets"]]
+    for crossing in result.get("crossovers", ()):
+        crossing["source_rows"] = at(crossing["source_rows"])
+    result["source_rows_convention"] = CSV_ROWS
+    return result
+
+
 def _amplitude_result(data, lines, config):
     """Run the same pinned candidate on first import and explicit reanalysis."""
     result = analyze_amplitude_sweep(
         data["strain_percent"], data["storage_modulus"], data.get("loss_modulus"),
         amplitude_unit=config["strain_unit"], modulus_unit=config["modulus_unit"],
-        source_rows=lines, plateau_points=config["plateau_points"],
+        source_rows=_observations(lines), plateau_points=config["plateau_points"],
         departure_fraction=config["departure_fraction"], max_plateau_cv=config["max_plateau_cv"])
+    _with_file_lines(result, lines)
     # Plot observations in acquisition order, preserving the legacy schema.
     # The tool's canonical arrays and plateau evidence retain their own row map.
     index = {row: i for i, row in enumerate(result["source_rows"])}
@@ -152,7 +173,6 @@ def _amplitude_result(data, lines, config):
             target = "strain_percent" if key == "x" else key
             observations[target] = [result[key][index[line]] for line in lines]
     result["observations"] = observations
-    result["source_rows_convention"] = CSV_ROWS
     return result
 
 
@@ -185,8 +205,8 @@ def analyze_rheology_csv(store, measurement_id, filename, raw_bytes, *,
         result = analyze_frequency_sweep(
             data["frequency"], data["storage_modulus"], data["loss_modulus"],
             frequency_unit=units["frequency_unit"], modulus_unit=modulus_unit,
-            source_rows=lines)
-        result["source_rows_convention"] = CSV_ROWS
+            source_rows=_observations(lines))
+        _with_file_lines(result, lines)
     else:
         result = _amplitude_result(data, lines, config)
     config_json, results_json = _json(config), _json(result)

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {overlayUnits} from "../src/axisControls.ts";
 import {defaults,rheologyTransfer,shown} from "../src/rheologyFigure.ts";
 import {draggedRows,pickedRow} from "../src/rheologyPick.ts";
 
@@ -60,4 +61,18 @@ test("overlay labels identify samples and temperatures and incompatible abscissa
   assert.throws(()=>rheologyTransfer([run,second],defaults("Hz","Pa")),/same method/);
   assert.deepEqual(shown([.1,1,null],"%",{unit:"fraction",scale:"linear"}),[.001,.01,null]);
   assert.throws(()=>shown([1],"Hz",{unit:"Pa",scale:"linear"}),/Incompatible/);
+});
+
+test("a strain sweep can overlay a panel shown as fraction or %, other % data cannot",()=>{
+  const strain=structuredClone(run);
+  strain.config.method="amplitude_sweep";
+  strain.results.x_unit="%";
+  for(const unit of ["%","fraction"]) {
+    const {axes,traces:[t]}=rheologyTransfer([strain],defaults(unit,"Pa")).plot;
+    assert.equal(axes.x.unit,unit);
+    assert.ok(overlayUnits(t.xUnit,t.role).includes(axes.x.unit));
+  }
+  assert.deepEqual(overlayUnits("%","raw"),["%"]);
+  assert.deepEqual(overlayUnits("rad/s","rheology"),["Hz","rad/s"]);
+  assert.ok(!overlayUnits("Pa","rheology").includes("%"));
 });

@@ -75,3 +75,17 @@ test("missing units, conflicting headers and incompatible workbook roles are rej
   const d=sweep(),p=draft(d,"strain");
   assert.throws(()=>mapped(d,"strain",{...p,loss:p.storage}),/distinct/);
 });
+
+test("contradictory frequency declarations are refused",()=>{
+  const attempt=(name,quantity,unit)=>{
+    const d=sweep("Frequency",unit);
+    Object.assign(d.columns[0],{name,quantity});
+    return ()=>mapped(d,"frequency");
+  };
+  for(const [name,quantity,unit] of [["x","Angular frequency","Hz"],["omega (rad s-1)","Frequency","Hz"],
+    ["ω [rad·s⁻¹]","Frequency","Hz"],["Angular frequency","Frequency","Hz"],["Frequency (mHz)","Frequency","Hz"],
+    ["f_mHz","Frequency","Hz"],["Frequency (deg/s)","Frequency","rad/s"]]) assert.throws(attempt(name,quantity,unit),undefined,name);
+  for(const [name,quantity,unit] of [["f","Frequency","Hz"],["Frequency (Hz)","Frequency","Hz"],["Frequency (1/s)","Frequency","Hz"],
+    ["Frequency","Frequency","rad/s"],["omega (rad s-1)","Angular frequency","rad/s"],["omega_rad_s","Frequency","rad/s"]])
+    assert.doesNotThrow(attempt(name,quantity,unit),undefined,name);
+});

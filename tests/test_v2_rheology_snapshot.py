@@ -126,3 +126,33 @@ def test_saved_rheology_plot_reopens_without_running_sweep(tmp_path, monkeypatch
     svg, _, _, _ = render_composition(None, restored["design"], "svg")
     assert b"Frequency (Hz)" in svg and b"kPa" in svg
     assert rheo.get_run(store, revision["id"]) == revision
+
+
+def _quick():
+    run, snap = _fixture()
+    trace = snap["traces"][0]
+    trace["pin"].update(rheology_id=None, dataset_id=None, sample_id=None, sample_name="",
+                        config={**run["config"], "x_unit": "Hz"})
+    return snap, trace
+
+
+def test_quick_curve_is_labelled_as_unverified():
+    snap, trace = _quick()
+    verify_curve(None, trace, {})
+    _, provenance, _ = prepare_snapshot(snap, 0, 100000)
+    assert any("Not checked against a saved revision" in note for note in provenance["limitations"])
+    run, saved = _fixture()
+    assert not any("Not checked" in note for note in prepare_snapshot(saved, 0, 100000)[1]["limitations"])
+
+
+@pytest.mark.parametrize("pin,change", [
+    ({"sample_name": "A"}, {}), ({"sample_id": "sample"}, {}), ({"dataset_id": "dataset"}, {}),
+    ({}, {"yUnit": "kPa"}), ({}, {"yQuantity": "Loss modulus"}), ({}, {"xUnit": "Hz"}),
+    ({"config": {"x_unit": "%"}}, {}), ({"config": None}, {}), ({"config": {"x_unit": []}}, {}),
+])
+def test_quick_curve_cannot_claim_a_project_source_or_relabel_units(pin, change):
+    _, trace = _quick()
+    trace["pin"].update(pin)
+    trace.update(change)
+    with pytest.raises(ValueError):
+        verify_curve(None, trace, {})
