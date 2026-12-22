@@ -5,6 +5,7 @@
 """
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -241,7 +242,127 @@ def records(u, fixture):
     print("Saved fits verified; an altered coordinate is marked in the preview and the record", flush=True)
 
 
-PARTS = {"labels": (labels, 5173), "records": (records, 8000)}
+def frames(path):
+    """Axes frames of an exported SVG in mm."""
+    out = []
+    for g in ElementTree.parse(path).iter("{http://www.w3.org/2000/svg}g"):
+        if g.get("id", "").startswith("axes_"):
+            patch = next(x for x in g if x.get("id", "").startswith("patch_"))
+            numbers = [float(v) * 25.4 / 72 for v in re.findall(r"-?[\d.]+", patch[0].get("d"))]
+            out.append([min(numbers[::2]), min(numbers[1::2]), max(numbers[::2]), max(numbers[1::2])])
+    return out
+
+
+def sizes(u, fixture):
+    def size_input(name, value):
+        u.f(name + " (mm)").fill(str(value))
+        u.ready()
+
+    def add_panel(letter):
+        u.back()
+        u.send(f"Add as panel ({letter})")
+        u.b(f"({letter}) workbook").wait_for()
+        u.ready()
+
+    def fresh():
+        u.back()
+        u.send("Start new figure")
+        if u.ask().count():
+            u.ask().get_by_role("button", name="Discard changes").click()
+        u.p.wait_for_function("()=>document.querySelectorAll('.fs-tabs button').length===1")
+        u.ready()
+
+    def reopened(record):
+        u.reopen(record)
+        u.p.locator(".fs-status").filter(has_text=record["id"][:8]).wait_for()
+        u.ready()
+        assert u.draft() == (record["name"], record["design"])
+
+    path, columns = film("Film", 9)
+    u.p.goto(u.base)
+    u.b("Workbook").click()
+    u.sheet(path, ["Temperature", "Storage modulus"])
+    u.send()
+    u.ready()
+    add_panel("b")
+    assert u.size() == [170, 90]  # the automatic size of two panels
+    size_input("Height", 120)
+    size_input("Height", 90)
+    chosen = u.save()
+    fresh()
+    reopened(chosen)
+    add_panel("c")
+    assert u.size() == [170, 90], u.size()
+    for fmt in ("svg", "pdf", "png", "tiff"):
+        file = u.export("chosen-170x90", fmt)
+        assert all(abs(a - b) < .06 for a, b in zip(fs02.physical(file), (170, 90))), (fmt, fs02.physical(file))
+        if fmt == "svg":
+            boxes = frames(file)
+            assert len(boxes) == 3 and all(0 <= b[0] < b[2] <= 170 and 0 <= b[1] < b[3] <= 90 for b in boxes)
+    u.shot("after-4-size")
+    three = u.save()
+    u.b("Remove panel").click()
+    u.ready()
+    assert u.size() == [170, 90]
+    u.reopen(three)
+    u.ask().get_by_role("button", name="Discard changes").click()
+    u.b("(c) workbook").wait_for()
+    u.ready()
+    assert u.draft() == ("Film", three["design"]) and u.size() == [170, 90]
+    data = [[p["snapshot"]["traces"][0][k] for k in "xy"] for p in three["design"]["panels"]]
+    assert data == [columns] * 3 and three["design"]["panels"][:2] == chosen["design"]["panels"]
+    print("Chosen 170 × 90 mm kept through save, reopen, add and remove; four formats measured", flush=True)
+
+    # Without a choice the size still follows the panels, also after reopening.
+    fresh()
+    auto = u.save()
+    fresh()
+    reopened(auto)
+    add_panel("b")
+    assert u.size() == [170, 90]
+    # A figure saved before the choice was recorded: its size may have been chosen, so it stays.
+    old = json.loads(json.dumps(auto["design"]))
+    del old["style"]["pub_size_mode"]
+    status, _, body = post(u, "", {**old, "name": "Older figure"})
+    older = json.loads(body)
+    assert status == 201 and "pub_size_mode" not in older["design"]["style"]
+    u.p.goto("about:blank")
+    u.p.goto(u.base)
+    u.b("Workbook").click()
+    u.send()
+    u.ready()
+    reopened(older)
+    add_panel("b")
+    assert u.size() == [140, 90]
+    print("Automatic size still grows; an older figure without a recorded choice keeps its size", flush=True)
+
+
+def caption(u, fixture):
+    u.p.goto(u.base)
+    u.b("DMA & Tensile").first.click()
+    studio = u.p.frame_locator('iframe[title="DMA and Tensile Studio"]')
+    studio.get_by_role("button", name="Load synthetic demo").click()
+    studio.locator("#topTag").wait_for()
+    studio.get_by_role("tab", name="Tensile", exact=True).click()
+    studio.get_by_text("Film A (n=3)", exact=False).wait_for()
+    studio.get_by_label("Calculate mean ± SD").check()
+    studio.get_by_role("tab", name="Figure", exact=True).click()
+    studio.get_by_alt_text("Figure preview").wait_for()
+    assert studio.get_by_label("Caption notes").count() == 0  # stress–strain curves show no statistics
+    studio.locator("select:has(option[value='T4'])").select_option("T4")
+    notes = studio.get_by_label("Caption notes")
+    notes.wait_for()
+    text = notes.inner_text()
+    assert "± 1 sample standard deviation" in text and text.count("n = 3") == 2, text
+    with u.p.expect_download() as d:
+        notes.get_by_role("button", name="Download caption notes").click()
+    lines = Path(d.value.path()).read_text("utf-8-sig").splitlines()
+    assert all(line in text for line in lines if line) and len(lines) >= 3
+    u.p.screenshot(path=fs02.OUT / "after-5-caption.png")
+    print("Bar chart: n and SD stated beside the preview and in the download, not on the artwork", flush=True)
+
+
+PARTS = {"labels": (labels, 5173), "records": (records, 8000), "sizes": (sizes, 5173), "caption": (caption, 8000)}
 for part, (work, port) in PARTS.items():
     setattr(fs02, part, work)
     fs02.PORTS[part] = port
@@ -250,5 +371,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         fs02.run(sys.argv[1])
     else:
-        jobs = [subprocess.Popen([sys.executable, __file__, part]) for part in PARTS]
-        sys.exit(max(job.wait() for job in jobs))
+        for pair in (("labels", "records"), ("sizes", "caption")):  # two ports, so two at a time
+            jobs = [subprocess.Popen([sys.executable, __file__, part]) for part in pair]
+            if any([job.wait() for job in jobs]):
+                sys.exit(1)

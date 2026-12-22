@@ -12,7 +12,7 @@ const TEMP_QUANTITIES = new Set(['tan_delta_peak_temperature', 'loss_modulus_pea
 const S = {state: null, tab: 'dma', sel: null, traces: {}, method: 'talpha', pending: null, onsetGlassy: null,
   zoom: null, mode: 'inspect', tempUnit: '°C', logE: true, showLoss: false, showCandidates: true,
   drawer: false, resultTab: 'parameters', results: 'open', explorer: true, page: 0, hover: null,
-  fig: {preview: null, checks: [], busy: false, timer: null, error: null, zoom: 1.5, font: null},
+  fig: {preview: null, checks: [], busy: false, timer: null, error: null, zoom: 1.5, font: null, notes: []},
   // tensile
   kind: 'dma', tsel: null, ttraces: {}, tmethod: 'modulus', tpending: null, tbreak: null, tzoom: null, tmode: 'inspect',
   strainUnit: '%'};
@@ -918,6 +918,9 @@ function renderFigure(main) {
   else paper.append(el('p', {class: 'subtle', text: S.fig.error || 'Rendering preview…'}));
   paper.append(el('p', {class: 'subtle', text: `${templates[f.template]} · ${fmt(f.width_mm, 5)} × ${fmt(f.height_mm, 4)} mm · ${S.fig.font || f.font_family} ${f.font_pt} pt · preview at screen resolution; exports are rendered by the same engine at ${f.dpi} dpi.`}));
   stage.append(paper);
+  if (S.fig.preview && S.fig.notes.length) stage.append(el('section', {'aria-label': 'Caption notes', style: 'padding:10px 14px'}, [
+    el('h3', {text: 'For the caption (not printed on the artwork)'}), ...S.fig.notes.map(text => el('p', {class: 'subtle', text})),
+    btn('Download caption notes', () => guard(() => download('figure/export', {format: f, samples: chosen, kind: 'caption', figure_kind: S.kind}), n => 'Saved ' + n), 'outline')]));
   const panel = el('aside', {class: 'figure-panel', 'aria-label': 'Figure settings'});
   layout.append(panel);
   const body = el('div', {class: 'drawer-body'}); panel.append(el('div', {class: 'drawer-head'}, [el('span', {text: 'Figure'})]), body);
@@ -992,11 +995,11 @@ function updateFigure(f, samples, delay = 250) {
     S.fig.busy = true;
     try {
       const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: S.kind});
-      S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used;
+      S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used; S.fig.notes = r.caption_notes || [];
       K().figure_format = r.format; K().figure_samples = samples;
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
       status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
-    } catch (e) { S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; status(e.message, true); }
+    } catch (e) { S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
     S.fig.busy = false;
     if (S.tab === 'figure') render();
   }, delay);
