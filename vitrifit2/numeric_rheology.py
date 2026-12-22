@@ -257,6 +257,15 @@ def history(sample_id: str | None = None, store=Depends(store_dependency)):
             {where} ORDER BY r.created_at DESC,r.rowid DESC""", (sample_id,) if sample_id else ())]
 
 
+def _header_problem(store, report):
+    """Recheck a saved revision's own workbook with today's header rules. Nothing is rewritten."""
+    try:
+        _mapped_sheet(nd.get_dataset(store, report["dataset_id"])["dataset"], Config(**report["config"]))
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 @router.post("/compatibility")
 def compatibility(req: Comparison, store=Depends(store_dependency)):
     def resolve(ref, method):
@@ -267,5 +276,14 @@ def compatibility(req: Comparison, store=Depends(store_dependency)):
 
     f = resolve(req.frequency, "frequency_sweep")
     a = resolve(req.amplitude, "amplitude_sweep")
-    return screen_frequency_points(f["results"], a["results"], frequency_conditions=f["config"]["conditions"],
-                                   amplitude_conditions=a["config"]["conditions"])
+    result = screen_frequency_points(f["results"], a["results"], frequency_conditions=f["config"]["conditions"],
+                                     amplitude_conditions=a["config"]["conditions"])
+    for label, ref, report in (("frequency sweep", req.frequency, f), ("amplitude sweep", req.amplitude, a)):
+        # An unsaved sweep has just passed the same rules in preview.
+        problem = _header_problem(store, report) if isinstance(ref, Revision) else None
+        if problem:
+            for row in result["rows"]:
+                row.update(status="not_directly_verified",
+                           reason=f"The saved {label} cannot support verification: {problem}")
+            break
+    return result

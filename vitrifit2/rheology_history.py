@@ -12,7 +12,7 @@ from uuid import uuid4
 from .persistence import _json, _now
 from .rheology_workflow import (
     MODULUS_UNITS, STRAIN_UNITS, _amplitude_result, _ensure_analysis_schema, _parse_columns,
-    get_rheology_analysis,
+    get_rheology_analysis, resolve_units,
 )
 from .sample_profile import get_measurement_file
 from .rheology_vendor import ENGINE
@@ -146,6 +146,29 @@ def _unverified(reason):
             "scope": "single_frequency_point_only", "whole_frequency_sweep_verified": False}
 
 
+def _header_problem(store, analysis):
+    """Recheck the original file and the recorded units with today's header rules. Nothing is rewritten.
+
+    A record saved under older rules stays readable, but cannot support a new verification on
+    contradictory or missing evidence.
+    """
+    config, method = analysis["config"], analysis["method"]
+    columns = config.get("columns")
+    required = {"storage_modulus", "frequency" if method == "frequency_sweep" else "strain_percent"}
+    if not isinstance(columns, dict) or not required <= set(columns):
+        return "the original column names are not recorded."
+    # Percent was assumed, not chosen, in records from before the strain-unit choice.
+    assumed = config.get("strain_unit_source") == "legacy_percent_contract"
+    try:
+        _parse_columns(get_measurement_file(store, analysis["file_id"]), columns)
+        resolve_units(method, columns, frequency_unit=config.get("frequency_unit"),
+                      modulus_unit=config.get("modulus_unit"),
+                      strain_unit=None if assumed else config.get("strain_unit"))
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 def check_frequency_sweep_lvr(store, frequency_analysis_id, lvr_analysis_id,
                               *, temperature_tolerance_c=0,
                               frequency_relative_tolerance=1e-12):
@@ -160,6 +183,10 @@ def check_frequency_sweep_lvr(store, frequency_analysis_id, lvr_analysis_id,
     lvr = _analysis_context(store, lvr_analysis_id)
     if frequency["method"] != "frequency_sweep" or lvr["method"] != "amplitude_sweep":
         raise ValueError("Require frequency-sweep and amplitude-sweep analyses")
+    for label, context in (("frequency sweep", frequency), ("amplitude sweep", lvr)):
+        problem = _header_problem(store, context["analysis"])
+        if problem:
+            return _unverified(f"The saved {label} cannot support verification: {problem}")
     fcond, lcond = frequency["conditions"], lvr["conditions"]
     required_f = ("temperature_c", "frequency_hz", "strain_percent",
                   "geometry_id", "material_state_id")
