@@ -14,7 +14,8 @@ from uuid import uuid4
 from scipy.stats import t as student_t
 
 from can_relax.core.kinetics import KineticsEngine
-from can_relax.core.kinetic_inputs import kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW, no_eligible_message
+from can_relax.core.kinetic_inputs import (kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW,
+                                           MODES_UNRESOLVED, no_eligible_message)
 from .persistence import VitriFitStore
 from .arrhenius_policy import (MEAN_POLICY, LEGACY_POLICY, LIMITATIONS,
                                fit_arrhenius, r2_diagnostics, temperature_means, validate_policy)
@@ -55,7 +56,7 @@ def _absolute_fit(record, retained):
     subset are supported. Never interpolate, reorder, guess a normalization or
     attach a model value to an excluded/unsampled raw row.
     """
-    from .fit_reliability import EVIDENCE_VERSION, ENGINE_POLICY
+    from .fit_reliability import EVIDENCE_VERSION, SUPPORTED_POLICIES
 
     def refused(reason):
         return [], reason, []
@@ -103,7 +104,7 @@ def _absolute_fit(record, retained):
         if not isinstance(evidence, dict) or evidence.get("schema") != EVIDENCE_VERSION:
             return refused("missing_sampling_pin")
         engine, prep = evidence.get("engine"), evidence.get("preprocessing")
-        if (not isinstance(engine, dict) or engine.get("policy") != ENGINE_POLICY
+        if (not isinstance(engine, dict) or engine.get("policy") not in SUPPORTED_POLICIES
                 or not isinstance(prep, dict)):
             return refused("missing_sampling_pin")
         if (len(t) < 8 or prep.get("selection") != "explicit_revision_mask"
@@ -262,7 +263,7 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
     grouped = {sample: [rows_by_id[run["id"]] for run, _ in pairs]
                for sample, pairs in groups.items()}
     excluded_unresolved = [item["run_id"] for item in eligibility["excluded"]
-                           if item["reason"] == TAU_OUTSIDE_WINDOW]
+                           if item["reason"] in (TAU_OUTSIDE_WINDOW, MODES_UNRESOLVED)]
     key = _preview_key(records, kinetic_model, arrhenius_policy, windows)
     frozen = _preview_samples(key, preview_id) if preview_id is not None else None
     samples = []
@@ -364,7 +365,7 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
             "eligibility": eligibility,
             "arrhenius_policy": arrhenius_policy if kinetic_model == "Arrhenius" else None,
             "warning": no_eligible_message(eligibility) if not samples else None,
-            "exclusion_policy": "Exclude fitted tau outside measured time window from kinetics",
+            "exclusion_policy": "Exclude fitted tau outside measured time window and times from unresolved two-mode fits from kinetics",
             "fit_input": "measured fitted relaxation times; independent windows per sample"}
     if capture:
         token = uuid4().hex

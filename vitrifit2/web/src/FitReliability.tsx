@@ -3,6 +3,7 @@ import {useEffect, useState} from "react";
 import Plot from "react-plotly.js";
 import FitModelComparison from "./FitModelComparison";
 import {api, errorMessage} from "./api";
+import {modelLabel, uncertaintyNote} from "./relaxationSeries";
 
 type FitRun = {
   id:string; curve_id:string; project_name:string; sample_name:string;
@@ -81,7 +82,7 @@ export default function FitReliability({runs, selected, onSelect}:{
         layout={{autosize:true,height:320,margin:{l:80,r:24,t:15,b:65},xaxis:{title:{text:clock.label("Elapsed time")},type:run.results.fit_time_s?.some((x:number)=>x<=0)?"linear":"log"},yaxis:{title:{text:"Normalized residual"},zeroline:true,zerolinewidth:2}}}
         config={{responsive:true,displaylogo:false}} useResizeHandler style={{width:"100%"}}/>
       <h3>Parameters and local uncertainty</h3>
-      <p className="hint">Local standard errors are conditional on the model and residual assumptions. Null values are unavailable, not zero.</p>
+      <p className={evidence.uncertainty?"hint":"warning"}>{uncertaintyNote(evidence.uncertainty)} Blank values are unavailable, not zero.</p>
       <div style={{overflowX:"auto"}}><table className="results"><thead><tr><th>Parameter</th><th>Primary fit</th><th>Local SE</th></tr></thead>
         <tbody>{(evidence.covariance_parameter_names||[]).map((name:string,i:number)=><tr key={name}>
           <td>{name}</td><td>{number(i<run.results.parameters.length?run.results.parameters[i]:evidence.plateau_mpa/run.results.reference_modulus_mpa)}</td>
@@ -91,11 +92,12 @@ export default function FitReliability({runs, selected, onSelect}:{
       <details><summary>Full covariance matrix</summary><div style={{overflowX:"auto"}}><table className="results"><thead><tr><th>Parameter</th>{evidence.covariance_parameter_names?.map((name:string)=><th key={name}>{name}</th>)}</tr></thead>
         <tbody>{evidence.covariance?.map((row:any[],i:number)=><tr key={i}><td>{evidence.covariance_parameter_names[i]}</td>{row.map((v,j)=><td key={j}>{number(v)}</td>)}</tr>)}</tbody></table></div></details>
       {evidence.optimizer&&<>
-        <h3>Two-Maxwell optimizer alternatives</h3>
+        <h3>{modelLabel(run.model)} optimizer alternatives</h3>
         <p>Best start: #{evidence.optimizer.best_start}; near-best starts: {evidence.optimizer.near_best_starts}. Fast / slow time spread: {evidence.optimizer.near_best_tau_spread_percent?.map((v:any)=>number(v)+"%").join(" / ")}.</p>
         <details><summary>Inspect all starting guesses</summary><div style={{overflowX:"auto"}}><table className="results"><thead><tr><th>Start</th><th>Status</th><th>Initial parameters</th><th>RSS</th><th>Optimized parameters</th></tr></thead><tbody>
           {evidence.optimizer.trials?.map((t:any)=><tr key={t.start}><td>{t.start}{t.start===evidence.optimizer.best_start?" (best)":""}</td><td>{t.success?"Converged":t.error||"Failed"}</td><td>{t.initial_parameters?.map((v:any)=>number(v)).join(", ")}</td><td>{number(t.rss)}</td><td>{t.parameters?.map((v:any)=>number(v)).join(", ")||"—"}</td></tr>)}
         </tbody></table></div></details>
+        {run.model==="Two-Maxwell (Prony)"&&<>
         <h3>Controlled time-window sensitivity</h3>
         <p className="hint">Compare the pinned primary fit with all retained observations and the first 80% and 60% of its time span. Reference modulus, loading origin, exclusions and plateau policy remain fixed. The check does not change the analysis or kinetics.</p>
         <div className="controls"><button className="primary" disabled={busy||loadedRun!==selected} onClick={check}>{busy?"Running sensitivity checks…":"Run sensitivity checks"}</button>
@@ -108,6 +110,7 @@ export default function FitReliability({runs, selected, onSelect}:{
           <tbody>{review.rows.map((r:any)=><tr key={r.Scenario}><td>{r.Scenario}</td><td>{r.Points}</td><td>{number(r["Tau fast (s)"])}</td><td>{number(r["Tau slow (s)"])}</td>
             <td>{r["Fast change (%)"]!=null?number(r["Fast change (%)"])+"%":"—"}</td><td>{r["Slow change (%)"]!=null?number(r["Slow change (%)"])+"%":"—"}</td>
             <td className={r["Above 20% review threshold"]?"warning":""}>{r.Status==="Fitted"?(r["Above 20% review threshold"]?"Above 20% review threshold":"Inspect results"):r["Review notes"]}</td></tr>)}</tbody></table></div></>}
+        </>}
       </>}
       <p className="hint">{evidence.limitations}</p>
       <button className="subtle" onClick={()=>downloadJson({run,review:review||null},"vitrifit-fit-reliability-"+run.id+".json")}>Download evidence JSON</button>

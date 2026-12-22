@@ -1,5 +1,5 @@
 import {SendToStudio,kineticTransfer} from "./figureTransfer";
-import {fmt, MEANS, modelLabel, multi, type Fit} from "./relaxationSeries";
+import {fmt, MEANS, modelLabel, multi, REASONS, uncertaintyNote, type Fit} from "./relaxationSeries";
 import {kineticTraces} from "./RelaxationKinetics";
 import {KineticPlot} from "./RelaxationCharts";
 
@@ -24,6 +24,7 @@ export function FitDetail({title,fit,csv}:{title:string;fit:Fit;csv:()=>void}) {
         <tr><td>G∞ (MPa)</td><td>{fmt(ev.plateau_mpa)}</td><td>{fmt(ev.plateau_local_se_mpa,3)}</td></tr>
       </tbody>
     </table>
+    <p className={ev.uncertainty?"hint":"sr-warn"}>{uncertaintyNote(ev.uncertainty)}</p>
     {ev.mode_moduli_mpa && <p>Loading moduli (MPa) · {ev.mode_moduli_mpa.map(x=>fmt(x)).join(" / ")}</p>}
     <p>Observed 1/e · {r.raw_1e.status==="observed"?fmt(r.raw_1e.tau_s)+" s from reference, crossing at "+fmt(r.raw_1e.crossing_s)+" s":r.raw_1e.status==="masked_bracket"?"Unavailable · excluded rows span the threshold":r.raw_1e.status}</p>
     <p>G(ref) {fmt(r.reference_modulus_mpa)} MPa at {fmt(r.reference_time_s)} s · RMSE {fmt(diag.rmse_normalized,3)} normalized</p>
@@ -71,7 +72,7 @@ export function KineticResult({data}:{data:Regression}) {
   return <section aria-label="Kinetic result">
     {r.warning && <p className="warning">{r.warning}</p>}
     {[...r.eligibility.excluded,...r.eligibility.warnings].map(x=><p className="sr-warn" key={x.run_id+x.reason}>
-      {x.temperature_c} °C · {r.eligibility.included_run_ids.includes(x.run_id)?"Check":"Excluded"} · {x.reason.replaceAll("_"," ")}</p>)}
+      {x.temperature_c} °C · {r.eligibility.included_run_ids.includes(x.run_id)?"Check":"Excluded"} · {REASONS[x.reason]??x.reason.replaceAll("_"," ")}</p>)}
     {s && <div className="sr-pair">
       <div><KineticPlot traces={traces} title={model+" regression"}/>
         {s.fit_available && <SendToStudio capture={()=>kineticTransfer(data,traces)}/>}</div>

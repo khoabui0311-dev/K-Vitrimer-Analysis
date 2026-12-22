@@ -22,7 +22,7 @@ from vitrifit2.persistence import VitriFitStore
 def test_vendor_inventory_and_legacy_imports():
     root = Path(__file__).resolve().parents[1]
     pins = json.loads((root / "can_relax/vendor/pins.json").read_text())
-    assert pins["commit"] == "f4effedec1d71e84665ef4c02a08c94b84351358"
+    assert pins["commit"] == "2ce9dc2187d226f3e2b45d0ed81c73499029b01c"
     assert len(pins["tools"]) == 11
     for tool, record in pins["tools"].items():
         data = (root / record["path"]).read_bytes().replace(b"\r\n", b"\n")

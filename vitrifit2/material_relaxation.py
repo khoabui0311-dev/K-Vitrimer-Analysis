@@ -9,7 +9,7 @@ import math
 import numpy as np
 from scipy.stats import t as student_t
 
-from can_relax.core.kinetic_inputs import kinetic_inputs
+from can_relax.core.kinetic_inputs import MODES_UNRESOLVED, kinetic_inputs
 from can_relax.core.models import TAU_INDICES
 from .timing import one_over_e, retained_indices
 from .arrhenius_policy import MEAN_POLICY, LIMITATIONS, fit_arrhenius, r2_diagnostics, temperature_means
@@ -80,7 +80,7 @@ def load_relaxation_source(store, run_id):
         raise ValueError("Saved relaxation provenance is invalid")
     conditions = {k: v for k, v in metadata.items() if k not in AUDIT_KEYS}
     evidence = result.get("reliability")
-    evidence_summary = ({k: evidence.get(k) for k in ("schema", "engine", "plateau_mode", "plateau_mpa", "local_standard_errors", "covariance_parameter_names", "limitations")} if isinstance(evidence, dict) else None)
+    evidence_summary = ({k: evidence.get(k) for k in ("schema", "engine", "plateau_mode", "plateau_mpa", "local_standard_errors", "uncertainty", "mode_resolution", "covariance_parameter_names", "limitations")} if isinstance(evidence, dict) else None)
     # Hash the actual frozen analysis and full revision, excluding the mutable
     # current-revision indicator. The original file digest alone is not enough.
     run_digest = _digest({k: v for k, v in run.items() if k != "is_current"})
@@ -132,7 +132,13 @@ def _policy_reason(source, run, time, modulus):
         _, meta = kinetic_inputs([{**run, "sample_id": source["sample_id"],
                                    "temperature_c": source["temperature_c"]}])
         if meta["excluded"]:
-            return meta["excluded"][0]["reason"]
+            reason = meta["excluded"][0]["reason"]
+            return "unresolved_multimode_fit" if reason == MODES_UNRESOLVED else reason
+        # An explicit flag on an older fit says more than its missing mode check.
+        if len(TAU_INDICES[model]) > 1 and any(
+                phrase in flag for flag in (r.get("flags") or []) for phrase in (
+                    "modes may be unresolved", "component below 5% amplitude")):
+            return "unresolved_multimode_fit"
         if meta["warnings"]:
             return meta["warnings"][0]["reason"]
         fit_t = np.asarray(r["fit_time_s"], dtype=float)
@@ -156,12 +162,7 @@ def _policy_reason(source, run, time, modulus):
             return "inconsistent_selected_tau"
         if any(t < time[0] or t > time[-1] for t in taus):
             return "tau_outside_window"
-        # The shared flag policy covers the time window; these independently
-        # explicit diagnostics exclude clearly unresolved multi-mode estimates.
-        if len(taus) > 1 and (taus[0] >= taus[-1] or any(
-                phrase in flag for flag in (r.get("flags") or []) for phrase in (
-                    "modes may be unresolved", "component below 5% amplitude",
-                    "Two Maxwell modes may be unresolved"))):
+        if len(taus) > 1 and taus[0] >= taus[-1]:
             return "unresolved_multimode_fit"
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         return "unverified_fit_provenance"

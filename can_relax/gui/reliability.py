@@ -5,7 +5,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from can_relax.core.models import PRONY
+from can_relax.core.models import PRONY, TAU_INDICES
 from can_relax.core.reliability import METHOD, check_prony_stability, diagnostic_row
 from can_relax.io.analysis_report import plain
 
@@ -51,16 +51,17 @@ def render_reliability(results, model, identity):
             a, b = st.columns(2)
             a.metric('Converged starts', f"{optimization['converged_starts']} / {optimization['attempted_starts']}")
             b.metric('Near-best solutions', optimization['near_best_starts'])
+            fast, slow = TAU_INDICES[model]
             trials = [trial for trial in optimization['trials'] if trial['success']]
-            scatter = go.Figure(go.Scatter(x=[trial['parameters'][1] for trial in trials],
-                y=[trial['parameters'][2] for trial in trials], mode='markers',
+            scatter = go.Figure(go.Scatter(x=[trial['parameters'][fast] for trial in trials],
+                y=[trial['parameters'][slow] for trial in trials], mode='markers',
                 text=[f"Start {trial['start']} · RSS {trial['rss']:.6g}" for trial in trials],
                 hovertemplate='%{text}<br>Fast: %{x:.6g} s<br>Slow: %{y:.6g} s<extra></extra>',
                 marker=dict(size=9, color=[trial['rss'] for trial in trials], colorscale='Teal')))
             scatter.update_layout(height=220, margin=dict(l=15, r=15, t=15, b=15),
                 xaxis=dict(type='log', title='Fast time (s)'), yaxis=dict(type='log', title='Slow time (s)'))
             # Do not magnify negligible optimizer differences into an apparent wide spread.
-            for axis, index in [('xaxis', 1), ('yaxis', 2)]:
+            for axis, index in [('xaxis', fast), ('yaxis', slow)]:
                 values = np.log10([trial['parameters'][index] for trial in trials])
                 padding = max(.05, float(np.ptp(values)) * .1)
                 scatter.update_layout(**{axis: {'range': [float(values.min()-padding), float(values.max()+padding)]}})
@@ -69,7 +70,7 @@ def render_reliability(results, model, identity):
             with st.expander('Inspect every starting guess'):
                 st.dataframe(pd.DataFrame(plain(optimization['trials'])), hide_index=True, width='stretch')
         else:
-            st.info('Multiple starting guesses and window sensitivity are currently available for the two-Maxwell model. Residual review is available for every model.')
+            st.info('Multiple starting guesses are available for two-mode models and window sensitivity for the two-Maxwell model. Residual review is available for every model.')
     if model != PRONY:
         return
     st.markdown('**How much do the fast and slow times change?**')

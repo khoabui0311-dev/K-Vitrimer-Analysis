@@ -19,6 +19,7 @@ import numpy as np
 from .kinetic_provenance import publication_report, saved_report
 from can_relax.core.kinetic_inputs import kinetic_inputs, no_eligible_message
 from .timing import one_over_e, retained_indices
+from can_relax.io.figure_style import time_value_label
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from .thermodynamic_figures import draw_eyring, draw_van_t_hoff
 from .arrhenius_policy import MEAN_POLICY
@@ -265,8 +266,8 @@ def _relaxation(ax, runs: list[dict], style: dict) -> None:
                               linestyles="--", linewidths=.8, alpha=.5)
                 if tau_label:
                     ax.text(cross*1.15, reference*(1.02 if not norm else 1)+(.02 if norm else 0),
-                            r"$\tau^* = %.1f\ \mathrm{%s}$" %
-                            (crossing["elapsed_interval_s"]/factor, label_unit), fontsize=7, color=color)
+                            r"$\tau^* = %s\ \mathrm{%s}$" %
+                            (time_value_label(crossing["elapsed_interval_s"]/factor), label_unit), fontsize=7, color=color)
     if tau_mark and norm:
         ax.axhline(1/math.e, color="gray", linestyle="--", linewidth=1)
     ax.set_xscale("log" if xscale == "Log" else "linear")
@@ -368,7 +369,7 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
                 linewidth=_validated_number(style, "pub_kin_lw", 1.5, .5, 6),
                 label=f"{name} fit: {description}", zorder=2)
     ax.set_xlabel(r"$1000/T\ (\mathrm{K}^{-1})$")
-    ax.set_ylabel(r"$\ln(\tau)$")
+    ax.set_ylabel(r"$\ln(\tau\,/\,\mathrm{s})$")
     if not _limits(ax, style, "pub_kin_"):
         ax.autoscale(enable=True, axis="both", tight=False)
     _legend(ax, style, "pub_kin")

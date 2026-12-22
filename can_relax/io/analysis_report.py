@@ -20,6 +20,10 @@ PARAMETERS = {
 }
 
 
+LEGACY_UNCERTAINTY = ('Historical standard errors omit noise in the reference point and are likely too small. '
+                      'Do not use them as uncertainties. Fit again for a corrected estimate.')
+
+
 def plain(value):
     """Convert numerical output to strict JSON; unavailable values remain explicit nulls."""
     if isinstance(value, np.ndarray):
@@ -52,6 +56,7 @@ def make_snapshot(results, metadata, source_bytes, source_name, kinetics=None, m
             'parameters': dict(zip(PARAMETERS[model], fit['popt'])),
             'local_standard_errors': dict(zip(PARAMETERS[model], errors)),
             'mode_moduli_MPa': fit.get('mode_moduli_MPa'),
+            'uncertainty': fit.get('uncertainty'), 'mode_resolution': fit.get('mode_resolution'),
             'optimization': fit.get('optimization'),
             'residual_diagnostics': fit.get('residual_diagnostics'),
             'plateau_MPa': fit['G_inf'], 'plateau_local_SE_MPa': fit['G_inf_std'],
@@ -158,6 +163,8 @@ def render_report(snapshot, title='Relaxation analysis', notes=''):
         parts.append(_table([{'Reference modulus (MPa)': curve['reference_modulus_MPa'],
                              'Reference time (s)': curve['reference_time_s'], 'Plateau (MPa)': curve['plateau_MPa'],
                              'Plateau local SE (MPa)': curve['plateau_local_SE_MPa']}]))
+        uncertainty = curve.get('uncertainty')
+        parts.append(f'<p>{_escape(uncertainty["assumptions"] if uncertainty else LEGACY_UNCERTAINTY)}</p>')
         if curve['mode_moduli_MPa'] is not None:
             parts.append(_table([{'Loading-time G fast (MPa)': curve['mode_moduli_MPa'][0],
                                  'Loading-time G slow (MPa)': curve['mode_moduli_MPa'][1]}]))

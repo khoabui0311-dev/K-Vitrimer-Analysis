@@ -12,6 +12,7 @@ import math
 
 from .comparison import _absolute_fit
 from .persistence import VitriFitStore
+from .timing import validate_indices
 
 MAX_EXPORT_ROWS = 100_000
 POINT_COLUMNS = (
@@ -22,6 +23,7 @@ POINT_COLUMNS = (
     "original_row_index", "included", "time_s", "observed_modulus_mpa",
     "normalized_modulus", "reference_time_s", "reference_modulus_mpa",
     "fit_normalized_prediction", "fit_absolute_prediction_mpa", "fit_absolute_status",
+    "row_identity",
 )
 
 
@@ -93,19 +95,21 @@ def comparison_points_csv(store: VitriFitStore, comparison_id: str) -> str:
             record["original_filename"], digests[exp], record["temperature_c"],
             record["model"], record["tau_definition"], record["revision_id"], record["is_current"],
         ))
-        prepared.append((meta, times, moduli, mask, normalized, t0, g0, fits, status))
+        rows = curve.get("raw_indices", range(len(times)))
+        validate_indices(rows, len(times))
+        prepared.append((meta, rows, store.row_identity(record["curve_id"]), times, moduli, mask, normalized, t0, g0, fits, status))
     if not prepared:
         raise ValueError("Saved comparison has no curves")
     buffer = StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\r\n")
     writer.writerow(POINT_COLUMNS)
-    for meta, times, moduli, mask, normalized, t0, g0, fits, status in prepared:
+    for meta, rows, identity, times, moduli, mask, normalized, t0, g0, fits, status in prepared:
         retained_index = 0
-        for idx, (t, g, keep, norm) in enumerate(zip(times, moduli, mask, normalized)):
+        for idx, t, g, keep, norm in zip(rows, times, moduli, mask, normalized):
             # Excluded rows may even share a timestamp with a retained row.
             # Map by the verified retained row ordinal, not time alone.
             prediction = fits.get(retained_index, ("", "")) if keep else ("", "")
             if keep:
                 retained_index += 1
-            writer.writerow((*meta, idx, keep, t, g, norm, t0, g0, *prediction, status))
+            writer.writerow((*meta, idx, keep, t, g, norm, t0, g0, *prediction, status, identity))
     return buffer.getvalue()

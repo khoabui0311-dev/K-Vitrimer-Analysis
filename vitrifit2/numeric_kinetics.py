@@ -20,7 +20,7 @@ def _saved_records(store, run_ids):
         records.append({**r, "workbook_id": fit["workbook_id"], "dataset_id": fit["dataset_id"],
                         "dataset_sha256": fit["dataset_sha256"], "source_sha256": fit["source_sha256"],
                         "plateau_mode": fit["mapping"]["plateau_mode"],
-                        "results": {k: r["results"].get(k) for k in ("tau_s", "flags", "flag_codes", "r2")}})
+                        "results": {k: r["results"].get(k) for k in ("tau_s", "flags", "flag_codes", "mode_resolution", "r2")}})
     return records
 
 
@@ -34,7 +34,7 @@ def _quick_record(point):
             "sample_id": "quick", "sample_name": "Quick series", "project_name": "Quick Analysis",
             "source_curve_id": key, "original_filename": point["title"], "temperature_c": point["temperature_c"],
             "model": model, "plateau_mode": point["plateau_mode"], "tau_definition": f"fit:{model}:{component}",
-            "results": {k: point[k] for k in ("tau_s", "flags", "flag_codes", "r2")}}
+            "results": {k: point.get(k) for k in ("tau_s", "flags", "flag_codes", "mode_resolution", "r2")}}
 
 
 def kinetics(store, *, kinetic_model, arrhenius_policy=MEAN_POLICY, run_ids=(), previews=(), name=None,

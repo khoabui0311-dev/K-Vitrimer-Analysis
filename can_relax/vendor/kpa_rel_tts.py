@@ -32,7 +32,7 @@ Example:
 License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial academic and research use only. Source: khoabui0311-dev/K-Vitrimer-Analysis@7db03ece91e1172284259defcbaa5ffbc7af36f7 (see components/materials-analysis/relaxation/SOURCE.json).
 
 Sources:
-    components/materials-analysis/relaxation/rel_ids.py @ git blob 74a782b7a4fd36658816449a4d39d6a7918f8393
+    components/materials-analysis/relaxation/rel_ids.py @ git blob 688024b42e5a62be05866f3d07a85adc8ab01c73
     components/materials-analysis/relaxation/rel_decay.py @ git blob e14587e2f5b41d4839fca31441102dfbdd00ce3a
     components/materials-analysis/relaxation/rel_tts.py @ git blob 6f4e445db32ba8333bd50a61612e0468449f82de
 
@@ -75,6 +75,7 @@ import numpy as np
 # VitriFit © 2025 Vo Khoa Bui. Academic and Research License. See LICENSE and SOURCE.json.
 PRONY = 'Two-Maxwell (Prony)'
 TAU_INDICES = {'Maxwell': (0,), 'Single_KWW': (0,), 'Dual_KWW': (1, 3), PRONY: (1, 2)}
+MODES_UNRESOLVED = "modes_unresolved"
 
 
 # ---- from components/materials-analysis/relaxation/rel_decay.py
