@@ -17,13 +17,14 @@ import matplotlib.ticker as ticker
 import numpy as np
 
 from .kinetic_provenance import publication_report, saved_report
-from can_relax.core.kinetic_inputs import kinetic_inputs, no_eligible_message
+from can_relax.core.kinetic_inputs import kinetic_inputs, no_eligible_message, unqualified_reason
 from .timing import one_over_e, retained_indices
 from can_relax.io.figure_style import time_value_label
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from .thermodynamic_figures import draw_eyring, draw_van_t_hoff
 from .arrhenius_policy import MEAN_POLICY
 from .persistence import VitriFitStore
+from .qualification import figure_choice, label_axes, unqualified_runs
 
 # Same sequence as can_relax.gui.app.PLOTLY_STYLE["colorway"].
 V1_PALETTE = ("#6366f1", "#f43f5e", "#10b981", "#f59e0b", "#3b82f6", "#8b5cf6")
@@ -181,7 +182,8 @@ def figure_eligibility(store: VitriFitStore, run_ids: list[str],
         if report is not None:
             return report["eligibility"]
     observable = "reference_modulus" if kind == "van_t_hoff" else "tau"
-    _, eligibility = kinetic_inputs(runs, observable, composition.get("windows"))
+    _, eligibility = kinetic_inputs(runs, observable, composition.get("windows"),
+                                    figure_choice(composition, runs) if observable == "tau" else ())
     return eligibility
 
 
@@ -333,6 +335,8 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
     eligibility = report["eligibility"]
     if not report["samples"]:
         raise ValueError(no_eligible_message(eligibility))
+    if unqualified_runs(report):
+        label_axes(ax)
     names = {r["sample_id"]: r["sample_name"] for r in runs}
     for i, sample in enumerate(report["samples"]):
         if sample["n_distinct_temperatures"] < 2:
@@ -426,6 +430,8 @@ def _fixed_temperature(ax, runs: list[dict], style: dict, temp: float | None) ->
     for name in names:
         counts[name] += 1
         labels.append(f"{name} (rep {counts[name]})" if totals[name] > 1 else name)
+    if any(unqualified_reason(r) for r in matched):
+        label_axes(ax)
     factor, unit = _display_time(style)
     ax.bar(xx, np.asarray(taus)/factor, color=[V1_PALETTE[i%len(V1_PALETTE)] for i in range(len(matched))])
     ax.set_xticks(xx, labels=labels)
@@ -442,7 +448,7 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
                               windows: dict[str, list[float]] | None = None,
                               temperature_c: float | None = None,
                               arrhenius_policy: str = MEAN_POLICY, comparison_id=None,
-                              kinetic_report=None) -> tuple[bytes, str]:
+                              kinetic_report=None, exploratory=()) -> tuple[bytes, str]:
     """Render saved analyses at exact pinned revisions; return bytes and MIME type.
 
     Uses the current v1 format serializer, RGB/CMYK restrictions, 40 MP pixel
@@ -484,7 +490,7 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
         try:
             if kind in ("eyring", "van_t_hoff"):
                 if kind == "eyring":
-                    draw_eyring(ax, runs, settings, windows)
+                    draw_eyring(ax, runs, settings, windows, figure_choice({"exploratory_run_ids": exploratory}, runs))
                     _panel(ax, settings, 3)
                 else:
                     draw_van_t_hoff(ax, runs, settings, windows)
@@ -496,7 +502,8 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
                     _relaxation(ax, runs, settings)
                 elif kind == "kinetics":
                     spec = {"kinetic_model": kinetic_model, "arrhenius_policy": arrhenius_policy,
-                            "windows": windows, "comparison_id": comparison_id}
+                            "windows": windows, "comparison_id": comparison_id,
+                            "exploratory_run_ids": list(exploratory or ())}
                     if kinetic_report is not None:
                         spec["kinetic_report"] = kinetic_report
                     report = publication_report(store, runs, spec)

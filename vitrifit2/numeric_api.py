@@ -298,6 +298,8 @@ class SeriesSelection(BaseModel):
     run_ids: list[StrictStr] = Field(default_factory=list)
     previews: list[QuickTime] = Field(default_factory=list)
     name: StrictStr | None = Field(default=None, min_length=1, max_length=200)
+    # Saved run IDs, or workbook IDs for previews, that the researcher includes although unqualified.
+    exploratory_run_ids: list[StrictStr] = Field(default_factory=list)
 
 
 @router.post("/relaxation/kinetics")

@@ -9,7 +9,7 @@ import math
 import numpy as np
 from scipy.stats import t as student_t
 
-from can_relax.core.kinetic_inputs import MODES_UNRESOLVED, kinetic_inputs
+from can_relax.core.kinetic_inputs import LEGACY_MODES_UNVERIFIED, MODES_UNRESOLVED, kinetic_inputs
 from can_relax.core.models import TAU_INDICES
 from .timing import one_over_e, retained_indices
 from .arrhenius_policy import MEAN_POLICY, LIMITATIONS, fit_arrhenius, r2_diagnostics, temperature_means
@@ -131,14 +131,18 @@ def _policy_reason(source, run, time, modulus):
     try:
         _, meta = kinetic_inputs([{**run, "sample_id": source["sample_id"],
                                    "temperature_c": source["temperature_c"]}])
-        if meta["excluded"]:
-            reason = meta["excluded"][0]["reason"]
-            return "unresolved_multimode_fit" if reason == MODES_UNRESOLVED else reason
+        reason = meta["excluded"][0]["reason"] if meta["excluded"] else None
+        if reason == MODES_UNRESOLVED:
+            return "unresolved_multimode_fit"
+        if reason and reason != LEGACY_MODES_UNVERIFIED:
+            return reason
         # An explicit flag on an older fit says more than its missing mode check.
         if len(TAU_INDICES[model]) > 1 and any(
                 phrase in flag for flag in (r.get("flags") or []) for phrase in (
                     "modes may be unresolved", "component below 5% amplitude")):
             return "unresolved_multimode_fit"
+        if reason:
+            return reason
         if meta["warnings"]:
             return meta["warnings"][0]["reason"]
         fit_t = np.asarray(r["fit_time_s"], dtype=float)

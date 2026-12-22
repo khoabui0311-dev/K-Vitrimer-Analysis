@@ -1,3 +1,4 @@
+import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason} from "./Qualification";
 import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
 import {canOverlay,type Snapshot,type Transfer} from "./figureTransfer";
 import {autoSize,isAutoSize,overlayTraces} from "./figureDraft";
@@ -18,7 +19,7 @@ function PreviewChecks({report}:{report:Advisory|null}) {
 }
 
 type Run = {id:string;curve_id:string;sample_id:string;sample_name:string;project_name:string;temperature_c:number;
-  model:string;tau_definition:string;original_filename:string;source_curve_id:string;is_current:boolean};
+  model:string;tau_definition:string;original_filename:string;source_curve_id:string;is_current:boolean;results?:{flag_codes?:string[]}};
 type Preset = {id:string;name:string;settings:Record<string,unknown>};
 type Source = {id:string;name:string;kind:"tts"|"spectrum";created_at:string};
 type MaterialSource={analysis_id:string;measurement_id:string;technique:"DMA"|"DSC"|"Tensile";
@@ -29,13 +30,13 @@ type Kind = "snapshot"|"relaxation"|"kinetics"|"tts"|"shift_factors"|"spectrum"|
 type Regression = {id:string;name:string;mode:string};
 type Panel = {kind:Kind;comparison_id?:string;source_figure_id?:string;source_panel?:number;kinetic_report?:unknown;time_unit?:string;snapshot?:Snapshot;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
   modulus:"observed"|"absolute";legend:boolean;legend_position:string;kinetic_model:"Arrhenius"|"VFT";arrhenius_policy:string;
-  windows:Record<string,number[]>};
+  windows:Record<string,number[]>;exploratory_run_ids?:string[]};
 type Design = {columns:number;panels:Panel[];style:Record<string,unknown>};
 type Project = {id:string;name:string;created_at:string};
 type Template = Project & {design:Design};
 type Saved = Project & {design:Design;stale_run_ids:string[];provenance:{panels:{panel:string;kind:Kind;run_ids:string[];
   session_ids:string[];measurement_analysis_ids?:string[];limitations?:string[];eligibility?:{excluded:{run_id:string;reason:string;temperature_c:number}[];
-  warnings:{run_id:string;reason:string;temperature_c:number}[]}}[]}};
+  warnings:{run_id:string;reason:string;temperature_c:number}[];unqualified?:{run_id:string}[]}}[]}};
 const single="ACS/RSC Single-Column (85 x 75 mm)", double="ACS/RSC Double-Column (170 x 140 mm)";
 const kinds:Record<Kind,string>={snapshot:"Transferred plot",relaxation:"Relaxation observations",kinetics:"Arrhenius / VFT kinetics",
   tts:"TTS master curve candidate",shift_factors:"TTS shift factors",spectrum:"Relaxation spectrum",
@@ -71,7 +72,8 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
   function toggle(id:string,checked:boolean){
     const key=fit?"run_ids":material?"measurement_analysis_ids":"session_ids";
     const ids=sourceIds(panel);
-    update({[key]:checked?[...ids,id]:ids.filter(v=>v!==id)});
+    update({[key]:checked?[...ids,id]:ids.filter(v=>v!==id),
+      ...(kind==="kinetics"?{exploratory_run_ids:(panel.exploratory_run_ids??[]).filter(v=>checked||v!==id)}:{})});
   }
   const bound=kind==="kinetics" && Boolean(panel.comparison_id||panel.source_figure_id);
   const selected=sourceIds(panel);
@@ -127,6 +129,8 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
       {!fit&&!material&&!sessions.some(s=>s.kind===sessionKind)&&<p className="hint">Create a {sessionKind} session in Advanced Relaxation first.</p>}
     </div>
     {kind==="kinetics"&&<>
+      {!bound&&<ExploratoryChoice chosen={panel.exploratory_run_ids??[]} onChange={exploratory_run_ids=>update({exploratory_run_ids})}
+        items={runs.filter(r=>panel.run_ids.includes(r.id)).map(r=>({id:r.id,label:label(r),reason:unqualifiedReason(r.model,r.results??{})}))}/>}
       {panel.kinetic_model==="Arrhenius"&&<label className="field">Replicate regression policy
         <select value={panel.arrhenius_policy} onChange={e=>update({arrhenius_policy:e.target.value})}>
           <option value="equal_temperature_mean_ln_tau_v1">Equal weight per temperature (current)</option>
@@ -206,7 +210,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       const session=await api<{run_ids:string[];settings:any}>("/comparisons/"+id);
       const report=session.settings.project_report??session.settings.workbook_report;
       if(!report)throw Error("This historical selection has no saved regression. Calculate and save one in Compare first.");
-      update(index,{comparison_id:id,source_figure_id:undefined,source_panel:undefined,
+      update(index,{comparison_id:id,source_figure_id:undefined,source_panel:undefined,exploratory_run_ids:undefined,
         run_ids:session.run_ids,kinetic_model:report.kinetic_model,windows:report.windows_c,
         arrhenius_policy:report.arrhenius_policy??"equal_temperature_mean_ln_tau_v1"});
     });
@@ -503,6 +507,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       <details><summary>Scientific provenance and limitations</summary>{saved.provenance.panels.map(p=><div key={p.panel}>
         <h4>({p.panel}) {kinds[p.kind]}</h4><p className="hint">{p.run_ids.length} source fits · {p.session_ids.length} advanced sessions · {p.measurement_analysis_ids?.length||0} specimen analyses</p>
         {p.limitations?.map(v=><p key={v} className="hint">{v}</p>)}
+        <UnqualifiedNote show={Boolean(p.eligibility?.unqualified?.length)}/>
         {p.eligibility?.excluded.map(v=><p className="warning" key={v.run_id+v.reason}>Excluded: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
         {p.eligibility?.warnings.map(v=><p className="warning" key={v.run_id+v.reason}>Review: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
       </div>)}</details>

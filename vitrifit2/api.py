@@ -181,6 +181,7 @@ class TTSRequest(Named):
     run_ids: list[str] = Field(min_length=2, max_length=40)
     reference_run_id: str
     normalization: str = "observed"
+    exploratory_run_ids: list[str] = Field(default_factory=list)
 
 
 class SpectrumRequest(Named):
@@ -210,6 +211,7 @@ class CompositionPanel(BaseModel):
     kinetic_model: str = "Arrhenius"
     arrhenius_policy: str = MEAN_POLICY
     windows: dict[str, list[float]] = Field(default_factory=dict)
+    exploratory_run_ids: list[str] = Field(default_factory=list)
 
 
 class CompositionDraft(BaseModel):
@@ -237,6 +239,7 @@ class CompareRequest(BaseModel):
     kinetic_model: str = "Arrhenius"
     windows: dict[str, list[float]] = Field(default_factory=dict)
     arrhenius_policy: str = MEAN_POLICY
+    exploratory_run_ids: list[str] = Field(default_factory=list)
 
 
 class ModelComparisonRequest(BaseModel):
@@ -447,7 +450,7 @@ def list_advanced_relaxation(store: VitriFitStore = Depends(get_store)):
 
 @app.post("/api/advanced-relaxation/tts", status_code=201)
 def create_tts(req: TTSRequest, store: VitriFitStore = Depends(get_store)):
-    report = build_tts(store, req.run_ids, req.reference_run_id, req.normalization)
+    report = build_tts(store, req.run_ids, req.reference_run_id, req.normalization, req.exploratory_run_ids)
     return store.save_advanced_relaxation(req.name, "tts", report)
 
 
@@ -473,7 +476,8 @@ def export_advanced_relaxation(session_id: str, section: str = "points",
 @app.post("/api/compare")
 def compare(req: CompareRequest, store: VitriFitStore = Depends(get_store)):
     return compare_runs(store, req.run_ids, req.mode, req.temperature_c,
-                        req.kinetic_model, req.windows, req.arrhenius_policy, capture=req.capture)
+                        req.kinetic_model, req.windows, req.arrhenius_policy, capture=req.capture,
+                        exploratory=req.exploratory_run_ids)
 
 
 @app.get("/api/comparisons")
@@ -499,7 +503,8 @@ def save_comparison(req: SavedComparison, store: VitriFitStore = Depends(get_sto
         settings["project_report"] = compare_runs(
             store, req.run_ids, "kinetics", kinetic_model=settings.get("kinetic_model", "Arrhenius"),
             windows=settings.get("windows") or {},
-            arrhenius_policy=settings.get("arrhenius_policy", MEAN_POLICY), preview_id=req.preview_id)
+            arrhenius_policy=settings.get("arrhenius_policy", MEAN_POLICY), preview_id=req.preview_id,
+            exploratory=settings.get("exploratory_run_ids") or ())
     return {"id": store.save_comparison(req.name, req.mode, req.run_ids, settings)}
 
 
@@ -1163,7 +1168,8 @@ def preview_publication(req: FigureDraft, store: VitriFitStore = Depends(get_sto
 
 @app.post("/api/figures/eligibility")
 def draft_figure_eligibility(req: FigureDraft, store: VitriFitStore = Depends(get_store)):
-    return figure_eligibility(store, req.run_ids, req.composition)
+    # A draft has no older choice to keep: unqualified fits stay out unless named.
+    return figure_eligibility(store, req.run_ids, {"exploratory_run_ids": [], **req.composition})
 
 
 @app.get("/api/figures/{figure_id}/eligibility")
@@ -1203,7 +1209,9 @@ def _render_figure(store: VitriFitStore, figure: dict, fmt: str, dpi: int,
         kinetic_model=composition.get("kinetic_model", "Arrhenius"),
         windows=composition.get("windows", {}),
         temperature_c=composition.get("temperature_c"),
-        arrhenius_policy=composition.get("arrhenius_policy", MEAN_POLICY), kinetic_report=report)
+        arrhenius_policy=composition.get("arrhenius_policy", MEAN_POLICY), kinetic_report=report,
+        exploratory=(composition.get("exploratory_run_ids") if figure.get("id")
+                     else composition.get("exploratory_run_ids") or []))
 
 
 @app.get("/api/figures/{figure_id}/export")

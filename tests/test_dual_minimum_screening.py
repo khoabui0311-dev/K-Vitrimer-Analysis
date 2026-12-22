@@ -68,7 +68,7 @@ def test_true_minimum_is_found_and_stays_exploratory(tmp_path, amplitude):
     assert report == dict(saved=0, preview=0, tts=False, material=[False]*3)
 
 
-def test_fit_saved_by_the_frozen_candidate_is_warned_and_unchanged(tmp_path, monkeypatch):
+def test_fit_saved_by_the_frozen_candidate_is_left_out_and_unchanged(tmp_path, monkeypatch):
     """The frozen candidate saved the wrong minimum as "no_screening_flag"."""
     monkeypatch.setattr(science, "CurveAnalyzer", HistoricalSearch)
     store = VitriFitStore(tmp_path)
@@ -87,8 +87,8 @@ def test_fit_saved_by_the_frozen_candidate_is_warned_and_unchanged(tmp_path, mon
         ids.append(store.save_analysis(curve, "Dual_KWW", run["tau_definition"], run["config"], result))
     before = [store.get_analysis(i) for i in ids]
     report = compare_runs(store, ids, "kinetics")["eligibility"]
-    assert len(report["included"]) == 3
-    assert {w["reason"] for w in report["warnings"]} == {"legacy_mode_resolution_unverified"}
+    assert not report["included"]
+    assert {e["reason"] for e in report["excluded"]} == {"legacy_mode_resolution_unverified"}
     with pytest.raises(ValueError, match="legacy_mode_resolution_unverified"):
         build_tts(store, ids, ids[0])
     source, run, revision = load_relaxation_source(store, ids[0])

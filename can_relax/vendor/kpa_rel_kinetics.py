@@ -7,7 +7,7 @@ tools/build_toolbox.py. Copy this one file into your repository and import from 
 Do not edit the copy; fix the component in the Library and copy the regenerated file again.
 
 Entry points:
-    kinetic_inputs(runs, observable="tau", windows=None)
+    kinetic_inputs(runs, observable="tau", windows=None, exploratory=())
     fit_arrhenius(temps, taus, policy=MEAN_POLICY, *, ols=None)
     KineticsEngine().fit_vft(temps_C, taus)
     fit_observed_window(rows, lo, hi, index)
@@ -32,7 +32,7 @@ Sources:
     components/materials-analysis/relaxation/rel_kinetics.py @ git blob acd2b026b4d976488926997859e496745def2648
     components/materials-analysis/relaxation/rel_policy.py @ git blob 4450ee922d0901729a80d5a47ab6c16187c3b8f0
     components/materials-analysis/relaxation/rel_ids.py @ git blob 688024b42e5a62be05866f3d07a85adc8ab01c73
-    components/materials-analysis/relaxation/rel_inputs.py @ git blob d0cc18c08ac8bef80218e19ca562e81c7fa72cae
+    components/materials-analysis/relaxation/rel_inputs.py @ git blob fc3294eb3b62497721d12c4c2629e4366bee0f11
     components/materials-analysis/relaxation/rel_windows.py @ git blob a995c52ff10c9afec5808c05631c63905ef16644
 
 ---- Upstream license (components/materials-analysis/relaxation/LICENSE) ----
@@ -335,26 +335,37 @@ def require_unique_curves(runs):
 
 
 def unverified_modes(run, result):
-    """Fits saved before mode screening cannot be assumed resolved or unresolved.
+    """Two-Maxwell fits flagged only in text, before modes were screened by code."""
+    return (result.get("mode_resolution") is None
+            and any("modes may be unresolved" in f for f in result.get("flags") or [] if isinstance(f, str)))
 
-    Dual_KWW fits saved as "no_screening_flag" came from the 13-start search,
-    which missed weak modes. Current Dual_KWW fits always carry an unresolved code.
+
+def unqualified_reason(run):
+    """Why a fitted time is not qualified for downstream use by default, or None.
+
+    None means no recorded reason. It does not mean the time was validated.
     """
-    if run.get("model") != "Dual_KWW" and result.get("mode_resolution") is not None:
-        return False
-    return (run.get("model") == "Dual_KWW"
-            or any("modes may be unresolved" in f for f in result.get("flags") or [] if isinstance(f, str)))
+    result = _result(run)
+    if MODES_UNRESOLVED in (result.get("flag_codes") or []):
+        return MODES_UNRESOLVED
+    if run.get("model") == "Dual_KWW":
+        return LEGACY_MODES_UNVERIFIED
+    return None
 
 
 def _result(run):
     return run["analysis"]["results"] if "analysis" in run else run["results"]
 
 
-def kinetic_inputs(runs, observable="tau", windows=None):
+def kinetic_inputs(runs, observable="tau", windows=None, exploratory=()):
     """Return grouped (run, value) pairs and a JSON-safe eligibility record.
 
-    Retain the existing conservative any-component tau flag. Times from fits coded
-    as unresolved modes are excluded; older two-mode fits are warned. Reference modulus
+    Retain the existing conservative any-component tau flag. Times from unresolved or
+    unverified Dual_KWW fits, and from any fit coded as unresolved modes, are excluded
+    unless the caller names their run IDs in exploratory. Named times are included,
+    listed under "unqualified" and warned. They are never treated as validated, and the
+    choice does not override the measurement window. Older flagged Two-Maxwell fits are
+    warned. Reference modulus
     is a distinct observable; never exclude it merely because tau is unresolved.
     Invalid physical metadata is rejected, not silently discarded.
     """
@@ -363,9 +374,12 @@ def kinetic_inputs(runs, observable="tau", windows=None):
     require_unique_curves(runs)
     if windows is not None and not isinstance(windows, dict):
         raise ValueError("Temperature windows must be keyed by sample ID")
+    if isinstance(exploratory, str) or not set(exploratory) <= {run["id"] for run in runs}:
+        raise ValueError("Exploratory choices must be selected run IDs")
     groups = defaultdict(list)
     excluded = []
     warnings = []
+    unqualified = []
     for run in runs:
         result = _result(run)
         identity = {"run_id": run["id"], "curve_id": run["curve_id"],
@@ -418,10 +432,14 @@ def kinetic_inputs(runs, observable="tau", windows=None):
             if outside:
                 excluded.append({**identity, "reason": TAU_OUTSIDE_WINDOW})
                 continue
-            if codes is not None and MODES_UNRESOLVED in codes:
-                excluded.append({**identity, "reason": MODES_UNRESOLVED})
-                continue
-            if unverified_modes(run, result):
+            reason = unqualified_reason(run)
+            if reason:
+                if run["id"] not in exploratory:
+                    excluded.append({**identity, "reason": reason})
+                    continue
+                unqualified.append({**identity, "reason": reason})
+                warnings.append({**identity, "reason": reason})
+            elif unverified_modes(run, result):
                 warnings.append({**identity, "reason": LEGACY_MODES_UNVERIFIED})
             value = result.get("tau_s")
         else:
@@ -449,6 +467,7 @@ def kinetic_inputs(runs, observable="tau", windows=None):
         "included_run_ids": [run["id"] for pairs in groups.values() for run, _ in pairs],
         "excluded": excluded,
         "warnings": warnings,
+        "unqualified": unqualified,
         "retained_windows_c": {
             sample: [min(float(run["temperature_c"]) for run, _ in pairs),
                      max(float(run["temperature_c"]) for run, _ in pairs)]
@@ -474,6 +493,7 @@ def eligibility_for_sample(metadata, sample_id):
         "included_run_ids": [item["run_id"] for item in included],
         "excluded": [item for item in metadata["excluded"] if item["sample_id"] == sample_id],
         "warnings": [item for item in metadata["warnings"] if item["sample_id"] == sample_id],
+        "unqualified": [item for item in metadata["unqualified"] if item["sample_id"] == sample_id],
         "retained_windows_c": {key: value for key, value in metadata["retained_windows_c"].items()
                                if key == sample_id},
     }

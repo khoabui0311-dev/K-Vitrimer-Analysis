@@ -10,6 +10,7 @@ import matplotlib.ticker as ticker
 import io
 from PIL import Image
 import matplotlib.mathtext as mathtext
+from can_relax.core.qualification import UNQUALIFIED, label_axes
 from can_relax.core.kinetics import KineticsEngine, predict_van_t_hoff
 from can_relax.gui.labels import curve_labels
 from can_relax.gui.exporting import figure_bytes, MIME_TYPES
@@ -361,6 +362,8 @@ def _render_figure2(pan_settings, pan_preview, active_res, kinetics_df, glob, au
                             if show_kin_fit:
                                 ax2.plot(1000 / T_K_grid, y_fit, '--', color=glob.get('fit_color', 'red'), linewidth=kin_line_width, label=label_fit, zorder=2)
 
+                        if any(active_k['Qualification'] == UNQUALIFIED):
+                            label_axes(ax2)
                         ax2.set_xlabel(r"$1000/T\ (\mathrm{K}^{-1})$", fontdict=font_label_kin, labelpad=8)
                         ax2.set_ylabel(r"$\ln(\tau\,/\,\mathrm{s})$", fontdict=font_label_kin, labelpad=8)
 
@@ -467,6 +470,8 @@ def _render_figure3(pan_settings, pan_preview, kinetics_df, glob, auto_bounds):
                         if show_eyr_fit:
                             ax3.plot(x_range * 1000, y_fit, '--', color=glob.get('fit_color', 'red'), linewidth=eyr_line_width, label=label_fit, zorder=2)
 
+                        if any(active_k['Qualification'] == UNQUALIFIED):
+                            label_axes(ax3)
                         ax3.set_xlabel(r"$1000/T\ (\mathrm{K}^{-1})$", fontdict={'family': eyr_font_family, 'size': eyr_label_size, 'weight': eyr_label_weight, 'style': eyr_label_style})
                         ax3.set_ylabel(r"$\ln(\tau \cdot T)$", fontdict={'family': eyr_font_family, 'size': eyr_label_size, 'weight': eyr_label_weight, 'style': eyr_label_style})
                         if eyr_custom_lims:

@@ -10,7 +10,8 @@ from io import StringIO
 import json
 
 from .persistence import VitriFitStore
-from can_relax.core.kinetic_inputs import kinetic_inputs
+from .qualification import NOT_FLAGGED, saved_choice, unqualified_runs
+from can_relax.core.kinetic_inputs import kinetic_inputs, unqualified_reason
 from .arrhenius_policy import fit_arrhenius as fit_arrhenius  # historical module export
 
 COLUMNS = (
@@ -21,6 +22,7 @@ COLUMNS = (
     "config_json", "results_json", "kinetic_eligibility", "kinetic_reason", "kinetic_warning",
     "arrhenius_policy", "n_distinct_temperatures", "regression_df", "ci_df", "n_replicates_at_temperature", "mean_ln_tau",
     "temperature_grouping", "r2_basis", "r2_regression", "r2_observations",
+    "tau_qualification",
 )
 
 
@@ -50,6 +52,8 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
         included = set(eligibility["included_run_ids"])
         excluded = {item["run_id"]: item["reason"] for item in eligibility["excluded"]}
         warnings = _warnings(eligibility)
+        for run_id, reason in unqualified_runs(frozen).items():
+            warnings.setdefault(run_id, reason)
         if policy:
             for sample in frozen["samples"]:
                 means = {m["temperature_c"]: m for m in sample["temperature_means"]}
@@ -62,7 +66,8 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
     elif comparison["mode"] == "kinetics":
         selected = [metadata[key] for key in comparison["run_ids"]]
         try:
-            _, eligibility = kinetic_inputs(selected, "tau", comparison["settings"].get("windows"))
+            _, eligibility = kinetic_inputs(selected, "tau", comparison["settings"].get("windows"),
+                                            saved_choice(comparison["settings"]))
         except ValueError as exc:
             # Legacy saved selections were not always validated. Export all
             # pinned rows but never represent an invalid selection as fit-ready.
@@ -103,6 +108,8 @@ def comparison_rows(store: VitriFitStore, comparison_id: str) -> list[dict]:
             "kinetic_reason": invalid_reason or excluded.get(run_id, ""),
             "kinetic_warning": invalid_detail or warnings.get(run_id, ""),
             "arrhenius_policy": policy,
+            # Describes the fitted time in this row, whether or not it was included.
+            "tau_qualification": unqualified_reason(run) or NOT_FLAGGED,
             **regression_metadata.get(run_id, {}),
         })
     return rows

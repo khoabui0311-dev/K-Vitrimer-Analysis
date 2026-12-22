@@ -15,7 +15,7 @@ export const uncertaintyNote = (u?: Uncertainty | null) => u
     + u.assumptions + (u.parameters_at_bounds.length ? " At least one parameter is at a fit bound." : "")
   : "Historical standard errors omit noise in the reference point and are likely too small. Do not use them as uncertainties. Fit again for a corrected estimate.";
 export const REASONS: Record<string, string> = {
-  modes_unresolved: "Unresolved two-mode fit; excluded",
+  modes_unresolved: "Unresolved two-mode fit",
   legacy_mode_resolution_unverified: "Saved without the current mode checks; two modes not verified",
 };
 export const LEGACY = "legacy_all_observations_v0";

@@ -544,7 +544,8 @@ class VitriFitStore:
                 try:
                     settings["project_report"] = compare_runs(
                         self, run_ids, "kinetics", kinetic_model=settings.get("kinetic_model", "Arrhenius"),
-                        windows=settings.get("windows"), arrhenius_policy=settings.get("arrhenius_policy"))
+                        windows=settings.get("windows"), arrhenius_policy=settings.get("arrhenius_policy"),
+                        exploratory=settings.get("exploratory_run_ids") or ())
                 except ValueError as exc:
                     settings["selection_only_reason"] = str(exc)
         key = _id()
@@ -590,6 +591,8 @@ class VitriFitStore:
             composition = policy_settings(composition)
             composition["kinetic_report"] = publication_report(self, _get_pinned_runs(self, run_ids), composition)
             composition.pop("source_figure_id", None)
+        elif composition.get("plot_type") == "eyring":
+            composition = {"exploratory_run_ids": [], **composition}
         key = _id()
         with self._db() as db:
             for run_id in run_ids:

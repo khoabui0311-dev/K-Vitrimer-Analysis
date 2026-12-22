@@ -9,6 +9,7 @@ import numpy as np
 from matplotlib import ticker
 
 from . import numeric_dataset as nd
+from .qualification import NOTE, unqualified_runs
 
 # Snapshots of saved workbook analyses: series with construction lines and markers.
 THERMAL = ("DMA", "DSC", "TGA", "FTIR")
@@ -334,6 +335,8 @@ def prepare_snapshot(snap, index, remaining):
     if unsaved:
         disclosures.append("Source not saved in the Research Library: " + _names(unsaved)
                            + ". Coordinates cannot be verified.")
+    if kinetic and unqualified_runs(kinetic["report"]):
+        disclosures.append(NOTE)
     run_ids = {pin["run_id"] for pin in sources if pin.get("run_id")}
     if kinetic:
         run_ids.update(key for key, source in kinetic["inputs"].items() if source.get("revision_id"))

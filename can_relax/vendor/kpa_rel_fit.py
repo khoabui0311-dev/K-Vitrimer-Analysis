@@ -17,7 +17,7 @@ Returns: Selected fit gives (definition, tau_s, raw_1e, analysis). Analysis incl
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Require matching finite vectors, >=8 ordered times (s), positive modulus (MPa), °C above absolute zero. Choose fast/slow for dual modes. Dual_KWW only supports Zero. Two-mode fits coded modes_unresolved are not usable as two relaxation times. Dual_KWW always carries this code until a resolution criterion is approved. Standard errors include reference-point noise but assume independent equal-variance errors, and are too small if noise grows with modulus. Automatic trim requires unique timestamps or a host group_duplicate_times override. Default raw 1/e assumes contiguous rows. Supply crossing= with REL-CROSS-01 and original indices for masked selections.
+Limits: Require matching finite vectors, >=8 ordered times (s), positive modulus (MPa), °C above absolute zero. Choose fast/slow for dual modes. Dual_KWW only supports Zero. Two-mode fits coded modes_unresolved are not usable as two relaxation times. Dual_KWW always carries this code. kinetic_inputs includes such fits only when their run IDs are named in exploratory, and lists them as unqualified. Standard errors include reference-point noise but assume independent equal-variance errors, and are too small if noise grows with modulus. Automatic trim requires unique timestamps or a host group_duplicate_times override. Default raw 1/e assumes contiguous rows. Supply crossing= with REL-CROSS-01 and original indices for masked selections.
 
 Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Corrections to the Dual_KWW search, mode checks, uncertainty and crossing inputs await independent scientific review.
 
@@ -39,7 +39,7 @@ Sources:
     components/materials-analysis/relaxation/rel_quality.py @ git blob db681e9a659d67c48531ec71e255f44688299df8
     components/materials-analysis/relaxation/rel_optimization.py @ git blob c72959ff54403b172250610e6a5a3ce5acc9bc01
     components/materials-analysis/relaxation/rel_uncertainty.py @ git blob c2125c5080a7e210cc04deae17d5f369a7ad53e8
-    components/materials-analysis/relaxation/rel_analyzer.py @ git blob 8deeb2c7faba17189c826de4023edd16702f2a3e
+    components/materials-analysis/relaxation/rel_analyzer.py @ git blob ceae320c66cbe63ee1a80ef2aa55f8e9a640935e
     components/materials-analysis/relaxation/rel_observations.py @ git blob 607e2c0a126b3377545f9ebf65cfe2291cc1d801
     components/materials-analysis/relaxation/rel_fit.py @ git blob a9c5da6f98ef25000348407bd58ad0396302fe71
 
@@ -903,7 +903,7 @@ class CurveAnalyzer:
                     # Fail closed until the owner approves a resolution criterion.
                     if not unresolved:
                         unresolved.append('resolution_not_established')
-                        flags.append('Dual-KWW times are exploratory: no approved check establishes that these data resolve both modes. Not used in kinetics.')
+                        flags.append('Dual-KWW times are exploratory: no approved check establishes that these data resolve both modes. Unqualified for kinetics unless you choose it.')
                 if name == PRONY:
                     fraction, fast, slow = popt[:3]
                     # Scale the relaxing modulus back to loading, not to G(t_ref).

@@ -27,4 +27,4 @@ def test_unresolved_dual_fits_start_excluded(monkeypatch):
     assert all('modes_unresolved' in r['Fits']['Dual_KWW']['flag_codes'] for r in results)
     frame = app.session_state['kinetics_df']
     assert len(frame) == 3 and not frame['Include'].any()
-    assert any('start excluded' in w.value for w in app.warning)
+    assert any('left out by default' in w.value for w in app.warning)

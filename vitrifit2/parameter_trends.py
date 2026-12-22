@@ -12,6 +12,7 @@ from can_relax.core.models import PRONY, TAU_INDICES
 from .comparison_points import _safe_cell
 from .fit_reliability import EVIDENCE_VERSION
 from .model_comparison import _verify_fit
+from .qualification import saved_choice, status as qualification_status, unqualified_runs
 
 VERSION = "saved-relaxation-parameter-trends-v1"
 MAX_RUNS = 500
@@ -114,7 +115,9 @@ def saved_parameter_trends(store, comparison_id):
     definitions = {r["tau_definition"] for r in selected}
     if len(definitions) != 1:
         raise ValueError("Comparisons require one relaxation-time definition")
-    _, eligibility = kinetic_inputs(selected, "tau", saved["settings"].get("windows") or {})
+    _, eligibility = kinetic_inputs(selected, "tau", saved["settings"].get("windows") or {},
+                                    saved_choice(saved["settings"]))
+    unqualified = unqualified_runs({"eligibility": eligibility})
     included = {r["run_id"]:r for r in eligibility["included"]}
     excluded = {r["run_id"]:r for r in eligibility["excluded"]}
     warnings = {}
@@ -135,6 +138,7 @@ def saved_parameter_trends(store, comparison_id):
                    x_1000_per_k=1000/(float(source["temperature_c"])+273.15),
                    saved_tau_s=included[run_id]["value"] if run_id in included else None,
                    eligibility_warnings=warnings.get(run_id, []),fit_flags=flags,
+                   qualification=qualification_status([run_id], unqualified) if run_id in included else None,
                    status="parent_excluded",reason=excluded.get(run_id,{}).get("reason"),
                    group_id=None,reference_time_s=None,plateau_mode=None,values=dict.fromkeys(METRIC_KEYS))
         if run_id in included:
@@ -164,7 +168,7 @@ def parameter_trends_csv(report):
     common["parent_settings_json"]=json.dumps(report["parent_settings"],sort_keys=True)
     cols = [*common,"run_id","curve_id","revision_id","sample_id","sample_name","project_name",
             "original_filename","source_curve_id","temperature_c","x_1000_per_k","model","tau_definition",
-            "status","reason","saved_tau_s","group_id","plateau_mode","reference_time_s",
+            "status","reason","qualification","saved_tau_s","group_id","plateau_mode","reference_time_s",
             *METRIC_KEYS,"fit_flags_json","eligibility_warnings_json"]
     buf=io.StringIO(newline="")
     writer=csv.DictWriter(buf,fieldnames=cols)
