@@ -197,6 +197,9 @@ def _windows(config, names, keys=("a","b")):
 
 
 def analyze(dataset, config):
+    if config["method"] == "spectrum":
+        from .numeric_ftir import analyze as analyze_ftir
+        return analyze_ftir(dataset, config)
     ds = nd.check_dataset(dataset)
     method, columns = config["method"], config["columns"]
     rules, indices = _mapping(ds, method, columns)

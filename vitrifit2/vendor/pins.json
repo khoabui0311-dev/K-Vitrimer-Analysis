@@ -13,6 +13,13 @@
       "library_path": "toolbox/kpa_dsc.py",
       "path": "vitrifit2/vendor/kpa_dsc.py",
       "git_blob_sha": "716973a6a1c21b5be6e2cd44b350ed681790ac21"
+    },
+    {
+      "id": "FTIR-CORE-01",
+      "library_path": "toolbox/kpa_ftir.py",
+      "path": "vitrifit2/vendor/kpa_ftir.py",
+      "commit": "7986da5d8c12e4a225e43c283f97411b34e3b572",
+      "git_blob_sha": "4201d338ee578a463b1a969155da20a28bbac379"
     }
   ]
 }

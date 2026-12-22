@@ -10,6 +10,8 @@ from matplotlib import ticker
 
 from . import numeric_dataset as nd
 
+# Snapshots of saved workbook analyses: series with construction lines and markers.
+THERMAL = ("DMA", "DSC", "TGA", "FTIR")
 DASHES = {"solid": "-", "dash": "--", "dot": ":", "dashdot": "-.", "none": "None"}
 MARKERS = {"circle": "o", "square": "s", "diamond": "D", "triangle": "^", "cross": "x", "none": "None"}
 # Display conversions only. Keep arbitrary workbook units exact, as in axisControls.
@@ -46,7 +48,7 @@ def _text(value):
     return value
 
 
-def _values(values, unit, axis):
+def _values(values, unit, axis, offset=0.):
     if not isinstance(values, list) or any(x is not None and type(x) not in (float, int) for x in values):
         raise ValueError("Expected numeric coordinates or explicit gaps")
     factor = _factor(unit, axis["unit"])
@@ -56,7 +58,10 @@ def _values(values, unit, axis):
         raise ValueError("Coordinate out of range") from exc
     with np.errstate(over="ignore"):
         result = raw * factor
-    if np.isinf(result).any() or np.any((result == 0) & (raw != 0)):
+        lost = (result == 0) & (raw != 0)
+        if offset:
+            result = result + offset * factor
+    if np.isinf(result).any() or np.any(lost):
         raise ValueError("Coordinates cannot be represented in the selected display unit")
     if axis["scale"] == "log":
         result[result <= 0] = np.nan
@@ -117,7 +122,7 @@ def verify_sources(store, design):
                     checked_fit(key, source)
         for trace in snap["traces"]:
             pin = trace["pin"]
-            if snap["kind"] in ("DMA", "DSC", "TGA"):
+            if snap["kind"] in THERMAL:
                 from .thermal_revisions import verify_curve
                 verify_curve(store, trace, snap["kind"], thermal)
                 continue
@@ -192,7 +197,7 @@ def _kinetic_coordinates(kinetic, kind):
 
 
 def prepare_snapshot(snap, index, remaining):
-    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", "DMA", "DSC", "TGA"):
+    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", *THERMAL):
         raise ValueError("Missing plot snapshot")
     axes, traces = snap.get("axes"), snap.get("traces")
     if not isinstance(axes, dict) or set(axes) not in ({"x","y1"}, {"x","y1","y2"}):
@@ -201,7 +206,7 @@ def prepare_snapshot(snap, index, remaining):
         _check_axis(axis)
     if not isinstance(traces, list) or not 1 <= len(traces) <= 80:
         raise ValueError("Choose 1–80 traces")
-    thermal = snap["kind"] in ("DMA", "DSC", "TGA")
+    thermal = snap["kind"] in THERMAL
     kinetic = snap.get("kinetics")
     if snap["kind"] in ("Arrhenius", "VFT"):
         expected = _kinetic_coordinates(kinetic, snap["kind"])
@@ -242,8 +247,12 @@ def prepare_snapshot(snap, index, remaining):
             raise ValueError("Coordinate and source row counts disagree")
         if any(type(r) is not int or r < 1 for r in trace["rows"]):
             raise ValueError("Expected positive workbook row numbers")
+        # A drawing offset separates stacked spectra. The stored coordinates stay those of the saved result.
+        offset = _number(trace.get("offset", 0))
+        if offset and snap["kind"] != "FTIR":
+            raise ValueError("Vertical offsets are for FTIR spectra")
         x = _values(trace["x"], trace.get("xUnit"), axes["x"])
-        y = _values(trace["y"], trace.get("yUnit"), axes[trace["axis"]])
+        y = _values(trace["y"], trace.get("yUnit"), axes[trace["axis"]], offset)
         if kinetic:
             pair = expected.get(trace.get("role"))
             if (trace["xUnit"] != "K⁻¹" or trace["yUnit"] != "1" or not pair
@@ -251,7 +260,8 @@ def prepare_snapshot(snap, index, remaining):
                     or not _same(trace["x"], pair[0]) or not _same(trace["y"], pair[1])):
                 raise ValueError("Kinetic coordinates must match the frozen report")
         sources.append({**trace["pin"], "role":trace["role"], "label":trace["label"],
-                        "quantity":trace["yQuantity"], "unit":trace["yUnit"], "visible":trace["visible"]})
+                        "quantity":trace["yQuantity"], "unit":trace["yUnit"], "visible":trace["visible"],
+                        **({"display_offset": offset} if offset else {})})
         if not trace["visible"]:
             continue
         if trace["marker"] == trace["dash"] == "none":
