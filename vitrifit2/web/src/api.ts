@@ -20,7 +20,9 @@ export async function api<T>(url: string, method = "GET", body?: unknown, signal
 export async function compositionPreview(design:unknown, signal?:AbortSignal) {
   const response = await request("/figure-compositions/preview","POST",design,signal);
   const header = response.headers.get("X-VitriFit-Preflight");
-  return {blob:await response.blob(), advisory:header ? JSON.parse(header) : null};
+  const notices = response.headers.get("X-VitriFit-Notices");
+  return {blob:await response.blob(), advisory:header ? JSON.parse(header) : null,
+    notices:(notices ? JSON.parse(notices) : []) as string[]};
 }
 
 export async function apiBlob(url: string, method = "GET", body?: unknown, signal?:AbortSignal) {

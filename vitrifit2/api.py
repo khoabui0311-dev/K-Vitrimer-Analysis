@@ -1068,13 +1068,16 @@ def list_figure_compositions(store: VitriFitStore = Depends(get_store)):
 def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
     advisory = {}
     try:
-        content, mime, _, _ = render_composition(store, req.model_dump(), "png", 300,
-                                                 preview=True, preview_checks=advisory)
+        content, mime, _, manifest = render_composition(store, req.model_dump(), "png", 300,
+                                                        preview=True, preview_checks=advisory)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     headers = {"Cache-Control": "no-store"}
     if advisory:
         headers["X-VitriFit-Preflight"] = json.dumps(advisory, ensure_ascii=True)
+    notices = [f"({p['panel']}) {note}" for p in manifest["panels"] for note in p.get("disclosures", [])]
+    if notices:
+        headers["X-VitriFit-Notices"] = json.dumps(notices, ensure_ascii=True)
     return Response(content, media_type=mime, headers=headers)
 
 

@@ -1,5 +1,7 @@
 import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
 import {canOverlay,type Snapshot,type Transfer} from "./figureTransfer";
+import {autoSize,isAutoSize,overlayTraces} from "./figureDraft";
+import {UnsavedFigure} from "./UnsavedFigure";
 import {exportFileName,sendToDownloads,type ExportFormat} from "./figureExport";
 import {useEffect,useState} from "react";
 import {api,apiBlob,compositionPreview,errorMessage} from "./api";
@@ -157,12 +159,25 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const [templateId,setTemplateId]=useState("");
   const [templateName,setTemplateName]=useState("");
   const [saved,setSaved]=useState<Saved|null>(null);
-  const [preview,setPreview]=useState<{key:string;url:string;advisory:Advisory|null}|null>(null);
+  const [preview,setPreview]=useState<{key:string;url:string;advisory:Advisory|null;notices:string[]}|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [fmt,setFmt]=useState("tiff");
   const [dpi,setDpi]=useState(600);
   const fingerprint=JSON.stringify(design);
+  // Unsaved edits: anything that differs from the last saved, reopened or newly sent figure.
+  const state=(d:Design,n:string)=>JSON.stringify([d,n]);
+  const [clean,setClean]=useState(()=>state(initial,""));
+  const dirty=state(design,name)!==clean;
+  const [leaving,setLeaving]=useState<{go:()=>void}|null>(null);
+  const guard=(go:()=>void)=>{if(dirty)setLeaving({go});else go();};
+  const [sizeChosen,setSizeChosen]=useState(false);
+  useEffect(()=>{
+    if(!dirty)return;
+    const stay=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};
+    window.addEventListener("beforeunload",stay);
+    return ()=>window.removeEventListener("beforeunload",stay);
+  },[dirty]);
   const transferred=design.panels[0]?.kind==="snapshot";
   useEffect(()=>{
     if(!visible)return;
@@ -184,7 +199,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   function remove(index:number){setDesign(d=>({...d,columns:Math.min(d.columns,d.panels.length-1),panels:d.panels.filter((_,i)=>i!==index)}));}
   function move(index:number,offset:number){setDesign(d=>{const panels=[...d.panels];[panels[index],panels[index+offset]]=[panels[index+offset],panels[index]];return {...d,panels};});}
   const ready=design.panels.every(p=>sourceIds(p).length>0);
-  async function action(task:()=>Promise<void>){setBusy(true);setError("");try{await task();}catch(e){setError(errorMessage(e));}finally{setBusy(false);}}
+  async function action(task:()=>Promise<void>){setBusy(true);setError("");try{await task();return true;}catch(e){setError(errorMessage(e));return false;}finally{setBusy(false);}}
   function bind(index:number,id:string) {
     if(!id){update(index,{comparison_id:undefined,source_figure_id:undefined,source_panel:undefined});return;}
     void action(async()=>{
@@ -203,17 +218,20 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     })};
   }
   async function render(){await action(async()=>{
-    setPreview(null);const {blob,advisory}=await compositionPreview(design);
-    setPreview({key:fingerprint,url:URL.createObjectURL(blob),advisory});
+    setPreview(null);const {blob,...checks}=await compositionPreview(design);
+    setPreview({key:fingerprint,url:URL.createObjectURL(blob),...checks});
   });}
-  async function save(){await action(async()=>{
+  async function save(){return action(async()=>{
     const result=await api<Saved>("/figure-compositions","POST",{...design,name});
     setSaved(result);setProjects(old=>[result,...old]);setName(result.name);
-    setDesign(editorDesign(result));
+    const next=editorDesign(result);
+    setDesign(next);setClean(state(next,result.name));
   });}
   async function reopen(id:string){
     if(!id){setSaved(null);return;}
-    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);setDesign(editorDesign(result));
+    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);
+      const next=editorDesign(result);
+      setDesign(next);setClean(state(next,result.name));setSizeChosen(!isAutoSize(next.style,next.panels.length));
       setName(result.name);setPreview(null);setActivePanel(0);setPending(null);setFeedback("");
       if(result.design.panels[0].snapshot)setFmt("svg");});
   }
@@ -272,17 +290,17 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     setError("");setPending(null);setFeedback("");setSaved(null);setPreview(null);
     if(append){
       const size=design.panels.length+1, columns=Math.min(2,size);
-      setDesign({...design,columns,panels:[...design.panels,panel],style:{...design.style,pub_preset:"Custom",
-        pub_w:17,pub_h:Math.ceil(size/columns)*9}});
+      setDesign({...design,columns,panels:[...design.panels,panel],style:{...design.style,...(sizeChosen?{}:autoSize(size))}});
       setActivePanel(size-1);
     }else{
-      setDesign({columns:1,panels:[panel],style:{...initial.style,pub_preset:"Custom",pub_w:14,pub_h:9,pub_dpi:300,pub_transparent:false}});
-      setName(t.name.slice(0,200));setFmt("svg");setActivePanel(0);
+      const next={columns:1,panels:[panel],style:{...initial.style,...autoSize(1),pub_dpi:300,pub_transparent:false}};
+      const title=t.name.slice(0,200);
+      setDesign(next);setClean(state(next,title));setSizeChosen(false);setName(title);setFmt("svg");setActivePanel(0);
     }
   };
   useEffect(()=>{
     if(!incoming) return;
-    if(transferred) setPending(incoming); else accept(incoming);
+    if(transferred) setPending(incoming); else guard(()=>accept(incoming));
     received();
   },[incoming]);
   useEffect(()=>{
@@ -291,8 +309,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     setPreviewError("");
     const timer=setTimeout(async()=>{
       try{
-        const {blob,advisory}=await compositionPreview(design,controller.signal);
-        if(!controller.signal.aborted) setPreview({key:fingerprint,url:URL.createObjectURL(blob),advisory});
+        const {blob,...checks}=await compositionPreview(design,controller.signal);
+        if(!controller.signal.aborted) setPreview({key:fingerprint,url:URL.createObjectURL(blob),...checks});
       }catch(e){if(!controller.signal.aborted)setPreviewError(errorMessage(e));}
     },320);
     return ()=>{clearTimeout(timer);controller.abort();};
@@ -311,11 +329,15 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     if(!settings)return;
     const values=Object.fromEntries(Object.entries(settings).filter(([k,v])=>styleKeys.includes(k)&&k!=="pub_colorspace"&&v!=null));
     const curves=settings.pub_curve_styles;
+    if(["pub_preset","pub_w","pub_h"].some(k=>k in values))setSizeChosen(true);
     setDesign(d=>({...d,style:{...d.style,...values},panels:d.panels.map((p,i)=>{
       if(!p.snapshot || i!==index || !Array.isArray(curves)) return p;
       return {...p,snapshot:{...p.snapshot,traces:p.snapshot.traces.map((t,j)=>curves[j]?{...t,...plotStyle(curves[j])}:t)}};
     })}));
   }
+  const unsaved=leaving && <UnsavedFigure name={name} busy={busy} canSave={ready&&Boolean(name.trim())}
+    cancel={()=>setLeaving(null)} discard={()=>{setLeaving(null);leaving.go();}}
+    save={async()=>{const done=await save();setLeaving(null);if(done)leaving.go();}}/>;
   if(transferred && current.snapshot){
     const plot=current.snapshot;
     const [width,height]=dimensions(design.style);
@@ -323,7 +345,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     const transparent=Boolean(design.style.pub_transparent);
     const valid=preview?.key===fingerprint && !previewError;
     const blocked=rasterTooLarge(design.style,fmt,resolution)||(transparent&&fmt==="tiff");
-    const printDims=(side:"w"|"h",value:number)=>setStyle({pub_preset:"Custom",pub_w:width/10,pub_h:height/10,["pub_"+side]:value/10});
+    const printDims=(side:"w"|"h",value:number)=>{setSizeChosen(true);setStyle({pub_preset:"Custom",pub_w:width/10,pub_h:height/10,["pub_"+side]:value/10});};
     const mm=(side:"w"|"h",label:string,value:number)=><label className="field">{label} (mm)
       <input type="number" step=".1" min="10" max="400" value={+value.toFixed(5)} onChange={e=>printDims(side,+e.target.value)}/></label>;
     const sendDraft=()=>action(async()=>{
@@ -335,19 +357,20 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       sendToDownloads(new Blob([JSON.stringify(content,null,2)],{type:"application/json"}),exportFileName(name,"svg").slice(0,-4)+".json");
     };
     return <section className="card fs-composer" aria-label="Figure Composer">
+      {unsaved}
       <fieldset className="composer-fields" disabled={busy}>
         {pending && <div className="fs-row fs-offer"><strong>{pending.name}</strong>
           {canOverlay(plot,pending.plot) && <button className="subtle" onClick={()=>{
-            update(index,{snapshot:{...plot,traces:[...plot.traces,...pending.plot.traces]}});
+            update(index,{snapshot:{...plot,traces:overlayTraces(plot,pending.plot)}});
             setPending(null);setFeedback("Added curves using the current panel axes and display units.");
           }}>Overlay on {letter(index)}</button>}
           <button className="primary" disabled={design.panels.length>=6} onClick={()=>accept(pending,true)}>Add as panel {letter(design.panels.length)}</button>
-          <button className="subtle" onClick={()=>accept(pending)}>Start new figure</button>
+          <button className="subtle" onClick={()=>guard(()=>accept(pending))}>Start new figure</button>
           <button className="link-button" onClick={()=>setPending(null)}>Cancel</button></div>}
         <div className="fs-row fs-head">
           {back && <button className="subtle" onClick={back}>← Back to source</button>}
           <label className="field fs-grow">Figure name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label>
-          <label className="field">Reopen composition<select aria-label="Reopen composition" value={saved?.id??""} onChange={e=>reopen(e.target.value)}>
+          <label className="field">Reopen composition<select aria-label="Reopen composition" value={saved?.id??""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));else void reopen(id);}}>
             <option value="">Choose saved figure</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name} · {new Date(p.created_at).toLocaleString()}</option>)}
           </select></label>
           <button className="primary" title="Save an independent copy to the Research Library" disabled={!valid||!name.trim()} onClick={save}>Save new figure</button>
@@ -359,7 +382,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
         <div className="fs-layout">
           <div className="fs-artwork">
             <div className="fs-row fs-format">
-              <label className="field">Journal size<select aria-label="Journal size" value={String(design.style.pub_preset)} onChange={e=>style("pub_preset",e.target.value)}>
+              <label className="field">Journal size<select aria-label="Journal size" value={String(design.style.pub_preset)} onChange={e=>{setSizeChosen(true);style("pub_preset",e.target.value);}}>
                 <option value="Custom">Custom</option><option value={single}>Single column</option><option value={double}>Double column</option>
               </select></label>
               {mm("w","Width",width)}{mm("h","Height",height)}
@@ -374,6 +397,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
               {previewError?<p className="warning" role="alert">{previewError}</p>:preview?
                 <img style={{opacity:valid?1:.35}} alt="Publication rendering" src={preview.url}/>:<span>Preparing the print layout…</span>}
             </div>
+            {valid && preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
             {valid && <PreviewChecks report={preview.advisory}/>}
             {design.panels.map((p,i)=>{
               const {missing,log}=gaps(p.snapshot!);
@@ -418,11 +442,12 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   }
 
   return <div className="profile-stack">
+    {unsaved}
     <section className="card"><div className="card-head"><h2>Multi-panel publication studio</h2><span className="tag">ACS/RSC dimensions</span></div>
       <p className="muted">Compose up to six independent panels from saved DMA/DSC windows, legacy thermal and tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Existing Figure Studio projects stay unchanged.</p>
       <fieldset disabled={busy} className="composer-fields">
         <div className="controls"><label className="field">Figure project name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder="Figure 4 — relaxation mechanisms"/></label>
-          <label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>reopen(e.target.value)}>
+          <label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));else void reopen(id);}}>
             <option value="">Choose saved composition</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label>
         </div>
         <div className="advanced-figure-controls"><h3>Reusable layout templates</h3>
