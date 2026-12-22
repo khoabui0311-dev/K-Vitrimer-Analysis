@@ -1,39 +1,53 @@
 # VitriFit 2.0 integration candidate
 
-**Interim.** The Stress Relaxation corrections R1–R7 are not included yet, so this is not the final candidate. Exact commit
-and tree IDs of each checkpoint are recorded in issue #39.
+**Complete candidate for independent qualification.** It includes the Stress Relaxation corrections R1–R7 and the Figure
+Studio stabilization. It is not approved for release. Issue #39 records the exact commits, tree IDs and CI results,
+because this file cannot name its own commit.
 
 ## Contents
 
-Merge only the four tips. Each one already contains the pull requests it is stacked on.
+Each tip already contains the pull requests it is stacked on. They were merged in this order, and no source branch was changed.
 
 | Order | Library | Contains | VitriFit | Contains | Module |
 |---|---|---|---|---|---|
-| 1 | #51 `f4effed` | – | #35 `e9d4281` | – | Stress Relaxation (**uncorrected**) |
+| 1 | #51 `f4effed` | – | #35 `e9d4281` | – | Stress Relaxation |
 | 2 | #55 `ebd3c51` | #52 `92b4a69` | #42 `062c663` | #36 `e5460a7` | TGA and DSC, with the #40 correction |
 | 3 | #56 `510f9a8` | #54 `7986da5` | #43 `9193893` | #37 `deaee6b`, #36 | FTIR, with the #41 correction |
 | 4 | #57 `a5b4db0` | #53 `826179b` | #44 `3c8ff8d` | #38 `46a2ca5` | Rheology, with corrections D1–D8 |
+| 5 | #59 `2ce9dc2` | #51 | #46 `4c32247` | #35 | Stress Relaxation corrections R1–R7 |
+| 6 | – | – | #47 `fd13dc6` | orders 1–4 | Figure Studio stabilization |
 
-Bases: Library `main` `499e6c1`, VitriFit `develop` `7db03ec`. Merge Library first, because VitriFit pins Library commits.
+Bases: Library `main` `499e6c1`, VitriFit `develop` `7db03ec`. The only conflict was in `vitrifit2/vendor/pins.json`
+(order 3), where both corrected pins were kept. #48 is the Figure Studio audit record. It is documentation only and not included.
 
 ## Qualification matrix
 
-"Smoke" means the focused checks below on the assembled interim candidate. It is not an independent approval.
+"Implementation evidence" comes from the sessions that wrote or assembled the code. It is not an independent approval.
 
-| Module | Pins | Smoke | Independent review | Blocks the final candidate |
-|---|---|---|---|---|
-| Stress Relaxation | match | pass, on uncorrected code | **Changes required** (R1–R7) | Yes: corrections, then a new review |
-| TGA | match | pass | Numeric probes 11/11, on the earlier head | No open finding |
-| DSC | match | pass | #40 found; **correction not retested independently** | Yes |
-| FTIR | match | pass | #41 found; **correction not retested independently** | Yes |
-| Rheology | match | pass | D1–D8 found; **corrections not accepted independently** | Yes |
-| DMA | n/a | pass | Nothing recorded for this candidate | See Figure Studio |
-| Tensile | n/a | pass: opens, demo results and figure | Nothing recorded for this candidate | See Figure Studio |
-| Figure Studio | n/a | pass: six saved source types | **Audit active, no result published** | Yes |
-| Windows 3.11 and 3.13 | n/a | **not run** | Passed on #37 and #43 only | Yes |
+| Area | Implementation evidence | Independent acceptance |
+|---|---|---|
+| Stress Relaxation | Focused tests and browser check pass; fits saved by the uncorrected code reopen unchanged | **Pending** for R1–R7. The reviewer also wrote the corrections |
+| TGA | Pass | Numeric probes 11/11 on an earlier head; no open finding |
+| DSC | Pass | **Pending** for the #40 correction |
+| FTIR | Pass | **Pending** for the #41 correction |
+| Rheology | Pass | **Pending** for D1–D8 |
+| DMA and Tensile | Pass; Tensile only with its demo data | Nothing recorded for this candidate |
+| Figure Studio | Overlay identity, unsaved edits, page size and disclosures pass | **Pending** for #47. Other audit findings in #48 stay open |
+| Full suites, Linux and Windows | See issue #39 | – |
 
-Open Relaxation findings: R1 and R2 (high), R3 and R4 (medium), R5 (low to medium), R6 and R7 (low).
-R1, R3, R4 and R5 change the Library. R2, R6 and R7 change VitriFit.
+### Scientific limits that stay open
+
+- **Uncertainty (R4):** standard errors assume independent, equal-variance errors. When noise grows with modulus, 95% interval
+  coverage for a single-mode τ falls to 82–85%. For noisy Dual KWW fits, the slow τ interval contained the truth in 18 of 24 cases.
+- **Mode screening (R3):** the thresholds (5% amplitude, 1.2 time ratio, 25% spread, 50% standard error, BIC) are **not approved**.
+  An unflagged fit does not prove two processes.
+- **Fit search (R1):** thirteen starts do not guarantee the global minimum.
+- **Older Dual KWW fits** stay in kinetics with a warning. New TTS sessions and material links refuse them until refitted.
+- **Older TTS and spectrum sessions** read `not_recorded`, because their original rows cannot be recovered.
+- **Eyring axis** still reads ln(τ·T) without units.
+- **Rheology:** saved fraction bounds are not recalculated, and Quick Analysis coordinates are only labelled as unchecked.
+- **Figure Studio** warnings appear beside the preview and in saved provenance, not on the exported artwork.
+- Real instrument data and browsers other than Chromium are not tested.
 
 ## Focused checks
 
@@ -41,29 +55,32 @@ From the repository root, with the requirements and `playwright` installed. All 
 
 ```sh
 # 1. Module tests, including the pin checks
-python -m pytest -q tests/test_relaxation_library.py tests/test_sr01_relaxation.py tests/test_v2_advanced_relaxation.py
+python -m pytest -q tests/test_relaxation_library.py tests/test_relaxation_review_fixes.py tests/test_unresolved_modes_desktop.py tests/test_v2_fit_reliability.py tests/test_reliability.py tests/test_sr01_relaxation.py tests/test_v2_advanced_relaxation.py
 python -m pytest -q tests/test_thermal_library.py tests/test_th01_thermal.py tests/test_th02_workbook.py tests/test_ftir_workbook.py
 python -m pytest -q tests/test_v2_rheology_*.py tests/test_rheology_legacy_kpa.py tests/test_v2_lvr_*.py
 python -m pytest -q tests/test_mechanical_studio_integration.py tests/test_tensile.py tests/test_v2_tensile_*.py tests/test_dma_{app,import,engine}.py
-python -m pytest -q tests/test_wb01_workbook.py tests/test_fs01_figures.py tests/test_v2_figure_{composer,templates}.py tests/test_cl54_backup_restore.py tests/test_v2_backup_verify*.py
+python -m pytest -q tests/test_wb01_workbook.py tests/test_fs01_figures.py tests/test_fs02_figure_disclosures.py tests/test_v2_figure_{composer,templates}.py tests/test_cl54_backup_restore.py tests/test_v2_backup_verify*.py
+python -m pytest -q tests/test_v2_comparison_export*.py tests/test_v2_publication_export.py tests/test_v2_{guided_material,material}_publication.py tests/test_v2_backup_and_publication.py
 
 # 2. Interface: types, build and Node tests
 (cd vitrifit2/web && npm ci && npx tsc --noEmit && npm run build && npm run test:ftir)
-node --test
+(cd vitrifit2/web && node --test --experimental-strip-types tests/*.test.mjs src/*.test.mjs)
 
 # 3. One library shared by all modules: save, reopen, Figure Studio, export, backup and restore
 PYTHONPATH=.:tests python validation/integration_candidate.py check "$DIR"
 
-# 4. Browser, one at a time. Needs the build and port 5173.
+# 4. Browser, one at a time. Needs the build and ports 5173 and 8000.
 python validation/integration_entry_browser.py "$DIR"
 python validation/sr01_workbook_browser.py
+python validation/fs01_figure_browser.py
+python validation/fs02_figure_stability_browser.py
 python validation/th03_thermal_browser.py
 python validation/ftir01_browser.py
 python -m validation.mechanical_studio_browser
 ```
 
 To prove that records from the separate branches still open, run this in a checkout of each tip before step 3, with the
-same `$DIR`. Modules: `relaxation` on #35, `thermal` on #42, `ftir` on #43, `rheology` on #44.
+same `$DIR`. Modules: `relaxation` on #35 (the uncorrected code), `thermal` on #42, `ftir` on #43, `rheology` on #44.
 
 ```sh
 PYTHONPATH=.:tests python <candidate>/validation/integration_candidate.py write <module> "$DIR"
@@ -76,10 +93,8 @@ python tools/build_toolbox.py --check
 python -m pytest -q tests/test_toolbox.py tests/test_build_toolbox_clash.py tests/test_relaxation.py tests/test_thermal.py tests/test_ftir.py tests/test_rheology.py
 ```
 
-## Completing the candidate
+## Rules while the candidate is frozen
 
-1. Merge the corrected Library and VitriFit Relaxation heads into the integration branches. Earlier merges stay as they are.
-2. Check that `can_relax/vendor/pins.json` names the corrected Library commit, then run the focused checks.
-3. Records saved with the uncorrected Relaxation code must still open. Repeat the `write relaxation` step from `e9d4281`.
-4. Merge any Figure Studio correction and repeat step 3 of the checks.
-5. Push without `[skip ci]`. The full Ubuntu and Windows suites then run once, on the final candidate.
+- Reviewers test the exact commits in issue #39. Any correction goes to its own branch and is merged on top, Library first.
+- After a merge, repeat the pin check, the focused checks for the changed module, and the full suites on the new head.
+- A cancelled or missing CI job is "not run", never "passed".
