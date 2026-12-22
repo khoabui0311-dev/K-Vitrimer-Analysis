@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {config,draft,modeOf,selection,trace} from "../src/rheologyWorkbook.ts";
@@ -88,4 +89,18 @@ test("contradictory frequency declarations are refused",()=>{
   for(const [name,quantity,unit] of [["f","Frequency","Hz"],["Frequency (Hz)","Frequency","Hz"],["Frequency (1/s)","Frequency","Hz"],
     ["Frequency","Frequency","rad/s"],["omega (rad s-1)","Angular frequency","rad/s"],["omega_rad_s","Frequency","rad/s"]])
     assert.doesNotThrow(attempt(name,quantity,unit),undefined,name);
+});
+
+test("the web guard agrees with the server on every shared frequency header",()=>{
+  const cases=JSON.parse(readFileSync(new URL("../../../tests/fixtures/rheology_frequency_headers.json",import.meta.url),"utf8"));
+  const attempt=(name,unit)=>()=>{
+    const d=sweep("Frequency",unit);
+    d.columns[0].name=name;
+    mapped(d,"frequency");
+  };
+  const both=names=>names.flatMap(h=>[[h,"Hz"],[h,"rad/s"]]), one=(names,unit)=>names.map(h=>[h,unit]);
+  for(const [h,u] of [...both(cases.refused_for_both_units),...one(cases.refused_for_hz,"Hz"),...one(cases.refused_for_rad_s,"rad/s")])
+    assert.throws(attempt(h,u),undefined,h+" as "+u);
+  for(const [h,u] of [...both(cases.accepted_for_both_units),...one(cases.accepted_for_hz,"Hz"),...one(cases.accepted_for_rad_s,"rad/s")])
+    assert.doesNotThrow(attempt(h,u),undefined,h+" as "+u);
 });

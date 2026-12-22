@@ -65,13 +65,17 @@ export function selection(p:Draft, n:number) {
 
 // Same rules as shear_header on the server. An explicit header can only veto.
 const RAD_S=/^rad(?:ians?)?(?:\/s(?:ec)?|s(?:ec)?\^?[-−⁻][1¹])$/i;
-const OTHER_FREQUENCY=/^(?:[mMGTnuµμ]Hz|(?:deg|°)(?:\/s|s[-⁻][1¹])|rev\/s|r\/s|(?:1|rev|r|cycles)\/min|min\^?[-−⁻][1¹])$/;
+// Every SI prefix, case-sensitive. NFKC has already merged both micro signs into μ.
+const OTHER_FREQUENCY=/^(?:(?:da|[QRYZEPTGMkhdcmuμnpfazyrq])(?:Hz|rad(?:\/s(?:ec)?|s(?:ec)?\^?[-−⁻][1¹]))|(?:deg|°)(?:\/s|s[-−⁻][1¹])|rev\/s|r\/s|[Rr][Pp][MmSs]|Hz\/s|(?:1|rad|rev|r|cycles)\/min|min\^?[-−⁻][1¹])$/;
+const DECLARED=/(?:[[(]\s*([^)\]]+?)\s*[)\]]|_([^\s_]+)|(?:^|[\s/,;:])([^\s_/,;:()[\]]*Hz))\s*$/;
 function checkFrequency(name:string, unit:string) {
-  const match=/(?:[[(]\s*([^)\]]+?)\s*[)\]]|_([^\s_]+))\s*$/.exec(name);
-  const declared=(match?.[1]??match?.[2]??"").replace(/[\s·⋅.*]/g,"");
+  const text=name.normalize("NFKC").trim();
+  const match=text==="fHz"?null:DECLARED.exec(text); // a bare fHz reads as f in Hz
+  const declared=(match?.[1]??match?.[2]??match?.[3]??"").replace(/[\s·⋅.*]/g,"");
   if (OTHER_FREQUENCY.test(declared)) throw Error("Unsupported source unit in "+name+". Convert the column to Hz or rad/s first.");
+  if (unit==="rad/s" && declared==="Hz") throw Error("The header of "+name+" declares Hz. Choose the unit the file was exported in.");
   const angular=RAD_S.test(declared) ||
-    declared!=="Hz" && /angular[\s_-]*freq|(?:^|[^a-z])omega(?:[^a-z]|$)|[ωΩ]/i.test(name);
+    (declared!=="Hz" || !!match?.[3]) && /angular[\s_-]*freq|(?:^|[^a-z])omega(?:[^a-z]|$)|[ωΩ]/i.test(name);
   if (unit==="Hz" && angular) throw Error(name+" is an angular frequency. Choose rad/s or correct the column name.");
 }
 
