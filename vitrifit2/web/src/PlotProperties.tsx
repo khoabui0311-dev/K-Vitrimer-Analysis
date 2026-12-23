@@ -1,6 +1,7 @@
 import {useState} from "react";
 import {AxisFields} from "./AxisProperties";
 import type {Snapshot, Trace, Axis, CurveStyle} from "./figureTransfer";
+import {valueAt,type PanelGeometry} from "./figureAnnotations";
 
 export const fonts=["DejaVu Sans","DejaVu Serif","DejaVu Sans Mono"];
 export const column="ACS/RSC Single-Column (85 x 75 mm)";
@@ -26,14 +27,22 @@ export function gaps(plot:Snapshot) {
   return {missing,log};
 }
 
-export function PlotProperties({plot,change,legend,position,setLegend}:{
-  plot:Snapshot;change:(s:Snapshot)=>void;legend:boolean;position:string;setLegend:(show:boolean,location:string)=>void;
+export function PlotProperties({plot,view,change,legend,position,setLegend}:{
+  plot:Snapshot;view?:PanelGeometry;change:(s:Snapshot)=>void;legend:boolean;position:string;setLegend:(show:boolean,location:string)=>void;
 }) {
   const [picked,pick]=useState(0);
   const index=Math.min(picked,plot.traces.length-1);
   const current=plot.traces[index];
   const edit=(patch:Partial<Trace>,i=index)=>change({...plot,traces:plot.traces.map((t,j)=>i===j?{...t,...patch}:t)});
-  const axis=(side:keyof Snapshot["axes"],patch:Partial<Axis>)=>change({...plot,axes:{...plot.axes,[side]:{...plot.axes[side],...patch}}});
+  const axis=(side:keyof Snapshot["axes"],patch:Partial<Axis>)=>{
+    // Manual limits start from the drawn ones, so that the figure stays valid while they are edited.
+    const seen=view?.[side], a=plot.axes[side];
+    if(patch.rangeMode==="manual"&&seen&&a&&a.min===""&&a.max===""&&plot.kind!=="Statistics"){
+      const ends=[valueAt(0,seen),valueAt(1,seen)].sort((p,q)=>p-q);
+      if(ends[0]<ends[1])patch={...patch,min:String(ends[0]),max:String(ends[1])};
+    }
+    change({...plot,axes:{...plot.axes,[side]:{...plot.axes[side],...patch}}});
+  };
   return <section className="fs-inspector" aria-label="Panel properties">
     <div className="fs-row"><h3>Curves</h3><span>{plot.traces.filter(t=>t.visible).length} visible</span></div>
     <div className="fs-traces">
@@ -56,6 +65,10 @@ export function PlotProperties({plot,change,legend,position,setLegend}:{
         {["none","circle","square","diamond","triangle","cross"].map(v=><option key={v}>{v}</option>)}</select></label>
       <label className="field">Size (pt)<input aria-label="Marker size" type="number" step=".5" min="1" max="20" value={current.size} onChange={e=>edit({size:Number(e.target.value)})}/></label>
     </div>
+    {plot.statistics && <div className="fs-row"><label className="field">Show groups as<select aria-label="Group display" value={plot.statistics.display}
+      onChange={e=>change({...plot,statistics:{...plot.statistics!,display:e.target.value as "bar"|"points"}})}>
+      <option value="bar">Bars, mean ± SD</option><option value="points">Points, mean ± SD</option></select></label>
+      <label className="fs-check"><input type="checkbox" checked={plot.statistics.points} onChange={e=>change({...plot,statistics:{...plot.statistics!,points:e.target.checked}})}/> Show specimens</label></div>}
     {plot.kind==="FTIR" && <div className="fs-row"><label className="field">Vertical offset ({current.yUnit})<input aria-label="Curve offset" type="number" step="any"
       value={current.offset??0} onChange={e=>change({...plot,traces:plot.traces.map(t=>t.pin.analysis_id===current.pin.analysis_id&&t.pin.digest===current.pin.digest?{...t,offset:Number(e.target.value)}:t)})}/></label></div>}
     <div className="fs-row">
@@ -70,17 +83,20 @@ export function PlotProperties({plot,change,legend,position,setLegend}:{
       return a && <div key={side} className="fs-axis">
         <div className="fs-row">
           <label className="field fs-grow">{label} title<input aria-label={label+" title"} value={a.title} onChange={e=>axis(side,{title:e.target.value})}/></label>
-          <label className="fs-check"><input type="checkbox" aria-label={label+" logarithmic"} checked={a.scale==="log"}
-            onChange={e=>axis(side,{scale:e.target.checked?"log":"linear"})}/> Log</label>
+          {!(side==="x"&&plot.statistics)&&<label className="fs-check"><input type="checkbox" aria-label={label+" logarithmic"} checked={a.scale==="log"}
+            onChange={e=>axis(side,{scale:e.target.checked?"log":"linear"})}/> Log</label>}
         </div>
-        <details><summary>{label} · {a.unit} · range and ticks</summary>
+        {side==="x"&&plot.statistics?<p className="hint">Groups are evenly spaced, in the order of the list.</p>:<details><summary>{label} · {a.unit} · range and ticks</summary>
           <div className="fs-axis-fields"><AxisFields label={label} unit={a.unit} axis={a} change={patch=>axis(side,patch)}/></div>
           <p className="hint">Limits and additive tick spacing use the displayed unit.</p>
-        </details>
+        </details>}
       </div>;
     })}
     <details className="fs-source"><summary>Curve source and units</summary>
       <p>{current.xQuantity||"X"} ({current.xUnit}) → {current.yQuantity||"Y"} ({current.yUnit}) · {current.x.length} points</p>
+      {current.stats && <p>n = {current.stats.n} · mean = {current.stats.mean} · SD = {current.stats.sd??"not defined"} ({current.yUnit}, n − 1)</p>}
+      {(["members","skipped"] as const).map(k=>Array.isArray(current.pin[k])&&(current.pin[k] as {title?:string;dataset_sha256?:string}[]).map((m,i)=>
+        <p key={k+i}>{k==="members"?"Specimen":"Without a valid value"} · {m.title} · {m.dataset_sha256}</p>))}
       {Object.entries(current.pin).filter(([,v])=>typeof v==="string"||typeof v==="number").map(([k,v])=>
         <p key={k}>{k.replaceAll("_"," ")} · {String(v)}</p>)}
       {plot.kinetics && <>

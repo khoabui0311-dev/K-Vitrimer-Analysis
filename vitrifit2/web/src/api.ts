@@ -25,6 +25,14 @@ export async function compositionPreview(design:unknown, signal?:AbortSignal) {
     notices:(notices ? JSON.parse(notices) : []) as string[]};
 }
 
+export type StudioPreview={url:string;advisory:any;notices:string[];caption:string[]};
+/** Rendering of transferred plots with its checks. The caller owns the object URL. */
+export async function studioPreview(design:unknown, signal?:AbortSignal):Promise<StudioPreview> {
+  const {png_base64,...rest}=await (await request("/figure-compositions/studio-preview","POST",design,signal)).json();
+  const bytes=Uint8Array.from(atob(png_base64),c=>c.charCodeAt(0));
+  return {...rest,url:URL.createObjectURL(new Blob([bytes],{type:"image/png"}))};
+}
+
 export async function apiBlob(url: string, method = "GET", body?: unknown, signal?:AbortSignal) {
   return (await request(url,method,body,signal)).blob();
 }

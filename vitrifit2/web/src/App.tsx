@@ -1,7 +1,7 @@
 import {REASONS} from "./relaxationSeries";
 import {useTimeAxis} from "./useTimeAxis";
 import {clickedRow} from "./relaxationPick";
-import {SendPlot, type Transfer} from "./figureTransfer";
+import {SendPlot, studioTransfer, type Transfer} from "./figureTransfer";
 import {trimRegion} from "./trimRegion";
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -139,6 +139,17 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     openTab("Multi-panel Studio");
     window.scrollTo(0,0);
   }
+  // Plots sent by the embedded DMA & Tensile Studio. Only that same-origin frame is accepted.
+  const mechanicalFrame=useRef<HTMLIFrameElement>(null);
+  useEffect(()=>{
+    const listen=(e:MessageEvent)=>{
+      if(e.origin!==window.location.origin||!mechanicalFrame.current||e.source!==mechanicalFrame.current.contentWindow)return;
+      const transfer=studioTransfer(e.data);
+      if(transfer)sendPlot(transfer);
+    };
+    window.addEventListener("message",listen);
+    return ()=>window.removeEventListener("message",listen);
+  });
   const [formulationBatch,setFormulationBatch]=useState<BatchRef|null>(null);
   const [formulationDirty,setFormulationDirty]=useState(false);
   // Unsaved formulation edits are never discarded silently by in-app navigation (CL-60).
@@ -721,7 +732,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           </div>}
         </section>}
         {!alpha&&tab==="Mechanical Studio"&&<section className="card" style={{padding:0,overflow:"hidden"}}>
-          <iframe title="DMA and Tensile Studio" src="/api/mechanical-studio/" style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
+          <iframe ref={mechanicalFrame} title="DMA and Tensile Studio" src="/api/mechanical-studio/" style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
         </section>}
         <SendPlot.Provider value={alpha?null:sendPlot}>
         <div hidden={studioOpen}>

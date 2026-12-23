@@ -601,8 +601,45 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-preview-title {justify-content:space-between;margin-top:20px;color:#46636b}
 .fs-preview {display:grid;place-items:center;min-height:145px;border:1px solid #dde5e8;background:white}
 .fs-preview.transparent {background:repeating-conic-gradient(#eee 0 25%,white 0 50%) 0 0/16px 16px}
-.fs-preview img {display:block;width:100%;height:auto;max-height:490px;object-fit:contain}
+.fs-preview img {display:block;width:100%;height:100%;object-fit:contain}
+.fs-canvas {position:relative;max-width:100%}
+.fs-layer {position:absolute;inset:0;touch-action:none;user-select:none}
+.fs-layer.placing {cursor:crosshair}
+.fs-active-panel {position:absolute;outline:1px dashed #7fb4b1;outline-offset:3px;pointer-events:none}
+.fs-handle {position:absolute;width:13px;height:13px;margin:-7px 0 0 -7px;padding:0;border:2px solid #126664;border-radius:50%;background:#ffffffb0;cursor:grab;opacity:.55}
+.fs-handle.beside-left {margin-left:-17px}
+.fs-handle.beside-right {margin-left:4px}
+.fs-handle.above {margin-top:-22px}
+.fs-handle:hover,.fs-handle.picked,.fs-handle:focus-visible {opacity:1;background:white;box-shadow:0 0 0 3px #12666440}
+.fs-handle span {position:absolute;left:14px;top:-6px;white-space:nowrap;font-size:12px;color:#126664;background:#ffffffd0;padding:1px 4px}
+.placing .fs-handle,.placing .fs-line {pointer-events:none}
+.fs-line {position:absolute}
+.fs-line.hline {height:9px;margin-top:-4px;cursor:ns-resize}
+.fs-line.vline {width:9px;margin-left:-4px;cursor:ew-resize}
+.fs-line.live.hline {background:linear-gradient(#0000 4px,#126664 4px 5px,#0000 5px)}
+.fs-line.live.vline {background:linear-gradient(90deg,#0000 4px,#126664 4px 5px,#0000 5px)}
+.fs-ghost {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.fs-ghost line {stroke:#126664;stroke-width:1.5px;vector-effect:non-scaling-stroke;stroke-dasharray:4 3}
+.fs-notes {margin-bottom:12px}
+.fs-tools button {font-size:12px;padding:6px 8px}
+.fs-tools button[aria-pressed=true] {color:white;background:#126664}
+.fs-delete {flex:0!important;font-size:12px}
+.fs-inspector .fs-row.fs-coordinates .field,.fs-row.fs-coordinates .field {width:auto;flex:1 1 100px}
+.fs-row input[type=text][inputmode=decimal] {width:100%;min-width:52px}
+.fs-row input[aria-invalid=true] {border-color:#ad3629}
+.fs-preflight {margin:8px 0;padding:8px 12px;border:1px solid #dbe5e9;border-radius:8px;font-size:12px}
+.fs-preflight ul {list-style:none;margin:8px 0;padding:0}
+.fs-preflight li {display:grid;grid-template-columns:82px 1fr;gap:8px;padding:3px 0}
+.fs-preflight li strong {font-weight:600;color:#527078}
+.fs-preflight .fail strong {color:#ad3629}
+.fs-preflight .warn strong {color:#924e17}
+.fs-preflight .pass strong {color:#0b6560}
+.fs-symbols {display:flex;flex-wrap:wrap;gap:3px;margin:6px 0}
+.fs-symbols button {min-width:27px;height:27px;border:1px solid #c9d8dc;border-radius:4px;background:white;color:#28454d;font-size:13px;padding:0 5px;cursor:pointer}
+.fs-tabs button small {display:block;max-width:135px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;font-size:11px}
 .fs-gap {color:#924e17;font-size:12px}
+.fs-caption {margin:8px 0;padding:8px 12px;background:#f6f9fa;border:1px solid #dbe5e9;border-radius:8px;font-size:12px}
+.fs-caption p {margin:5px 0;user-select:text}
 .fs-unsaved {max-width:440px;border:1px solid #c9d8dc;border-radius:10px;padding:20px;color:#28454d;box-shadow:0 12px 40px #0b2a3340}
 .fs-unsaved::backdrop {background:#0b2a3366}
 .fs-tabs button {font-size:13px;padding:6px 9px}
@@ -619,7 +656,7 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-composer summary {font-size:12px;cursor:pointer;color:#166865;font-weight:600}
 .fs-axis-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding-top:8px}
 .fs-axis-fields .field {min-width:0;font-size:12px}
-.fs-source,.fs-type {font-size:12px;border-top:1px solid #d4e2e4;margin-top:14px;padding-top:10px;overflow-wrap:anywhere}
+.fs-source,.fs-type,.fs-spacing {font-size:12px;border-top:1px solid #d4e2e4;margin-top:14px;padding-top:10px;overflow-wrap:anywhere}
 @container(max-width:850px) {.fs-layout {grid-template-columns:1fr}.fs-grow {flex-basis:130px}}
 
 /* TH-01 uses the workbook and relaxation controls. */

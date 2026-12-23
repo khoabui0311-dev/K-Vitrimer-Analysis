@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import dataio, engine, figures
+from . import dataio, engine, figure_transfer, figures
 from .workspace import Workspace, WorkspaceError, dumps
 
 STATIC = Path(__file__).with_name("static")
@@ -97,11 +97,13 @@ class WorkspaceRoutes:
         if path == "groups":
             ws.set_groups(body.get("enabled", False), body.get("groups", []))
             return self._json(ws.state())
-        if path in ("figure/preview", "figure/export"):
+        if path in ("figure/preview", "figure/export", "figure/transfer"):
             target = ws.tensile if body.get("figure_kind") == "tensile" else ws
             target.set_figure_format(body.get("format"), body.get("samples"))
             samples, groups = target.figure_inputs()
             fmt = target.figure_format
+            if path == "figure/transfer":
+                return self._json(figure_transfer.build(samples, fmt, groups, ws.name))
             if path == "figure/preview":
                 png, checks = figures.preview_png(samples, fmt, groups=groups, dpi=float(body.get("dpi", 160)))
                 return self._json({"png_base64": base64.b64encode(png).decode("ascii"), "checks": checks,

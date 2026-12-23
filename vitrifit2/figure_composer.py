@@ -21,7 +21,9 @@ from vitrifit_dma.vendor.kpa_journal_preflight import preflight
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
-from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS
+from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS, _factor
+from .mechanical_panel import draw_statistics
+from . import figure_annotations, figure_layout, figure_text
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
 from .kinetic_provenance import publication_report
@@ -67,7 +69,8 @@ def normalize_design(design, *, template=False):
             style["pub_size_mode"] = source_style["pub_size_mode"]
         if style["pub_dpi"] not in (300, 600, 1200):
             raise ValueError("Choose 300, 600 or 1200 DPI")
-        if style["pub_relfont_family"] not in ("DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "Arial", "Times New Roman", "Courier New"):
+        style.update(figure_layout.style_options(source_style))
+        if style["pub_relfont_family"] not in figure_text.FAMILIES:
             raise ValueError("Choose a supported font")
         try:
             mpl.font_manager.findfont(mpl.font_manager.FontProperties(family=style["pub_relfont_family"]), fallback_to_default=False)
@@ -115,6 +118,11 @@ def normalize_design(design, *, template=False):
                 raise ValueError("Unknown legend position")
             normalized.append({"kind":kind, "snapshot":panel["snapshot"], "legend":bool(panel.get("legend",True)),
                                "legend_position":panel.get("legend_position","best")})
+            if panel.get("annotations"):
+                axes = panel["snapshot"].get("axes")
+                if not isinstance(axes, dict) or not all(isinstance(axes.get(k), dict) and "unit" in axes[k] for k in ("x", "y1")):
+                    raise ValueError("Missing plot snapshot")
+                normalized[-1]["annotations"] = figure_annotations.normalize(panel["annotations"], axes)
             continue
         if kind not in KINDS:
             raise ValueError("Unknown panel kind")
@@ -208,7 +216,8 @@ def _series(ax, x, y, label, idx, style, *, line=False, trace=None):
                 markerfacecolor="none" if measured or trace["role"] == "means" else trace["color"],
                 alpha=.68 if measured else 1.,
                 marker=MARKERS[trace["marker"]], markersize=float(trace["size"]),
-                linewidth=float(trace["width"]), label=label, markeredgewidth=.5)
+                linewidth=float(trace["width"]), label=label,
+                markeredgewidth=float(trace["width"]) if trace["marker"] == "cross" and "sent_sha256" in trace["pin"] else .5)
         return
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     if x.ndim != 1 or x.shape != y.shape or not len(x) or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
@@ -334,6 +343,11 @@ def _draw(ax,panel,sources,style):
     if kind == "snapshot":
         axes = panel["snapshot"]["axes"]
         right = None
+        if panel["snapshot"]["kind"] == "Statistics":
+            draw_statistics(ax, panel["snapshot"], sources, _factor, style)
+            apply_axis(ax, "y", axes["y1"])
+            ax.set_xlabel(axes["x"]["title"], parse_math=False)
+            return None
         if any(t["axis"] == "y2" for t, _, _ in sources):
             right = ax.twinx()
             props = _style_axes(right, style, "relaxation")
@@ -457,7 +471,7 @@ def _draw(ax,panel,sources,style):
     return None
 
 
-def render_composition(store, design, fmt="png", dpi=300, *, preview=False, preview_checks=None):
+def render_composition(store, design, fmt="png", dpi=300, *, preview=False, preview_checks=None, studio=None):
     """Return serialized artwork plus manifest; no saved data are mutated."""
     design=normalize_design(design)
     if fmt not in MIME_TYPES or type(dpi) is not int or dpi not in (300,600,1200):
@@ -476,9 +490,10 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
     if transparent and (fmt not in ("svg","png","pdf") or style["pub_colorspace"] != "RGB"):
         raise ValueError("Choose RGB PNG, SVG or PDF for transparent output")
     columns=design["columns"]; rows=math.ceil(len(panels)/columns)
-    with _RENDER_LOCK, mpl.rc_context({"font.family":style["pub_relfont_family"],
+    scientific = style.get("pub_text_mode") == "scientific"
+    with _RENDER_LOCK, mpl.rc_context({**figure_text.settings(style["pub_relfont_family"], scientific),
             "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
-            "text.usetex":False,"axes.unicode_minus":False}):
+            "text.usetex":False}):
         fig=Figure(figsize=dimensions,facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
         rheology = frozen and any(t["role"] == "rheology" for panel in design["panels"]
@@ -487,6 +502,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             from vitrifit_dma.vendor import kpa_pub_figure
             fig.set_size_inches(*kpa_pub_figure.size_inches(width * 10, height * 10))
         axes=fig.subplots(rows,columns,squeeze=False).ravel()
+        figure_layout.space(fig, style, columns, rows)
+        twins=[]
         for i,(panel,src,ax) in enumerate(zip(design["panels"],panels,axes)):
             ps={**style,"pub_relleg":panel["legend"],"pub_kinleg":False,
                 "pub_kinfont_family":style["pub_relfont_family"],
@@ -495,10 +512,12 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                 "pub_kinlegfont":style["pub_rellegfont"],"pl_1":"","pl_2":""}
             # Clear inherited v1 custom axis limits for new independent panels.
             ps["pub_kin_cust_lims"]=False
+            ps["panel_mm"]=width*10/columns
             labels=_style_axes(ax,ps,"kinetics" if panel["kind"]=="kinetics" else "relaxation")
             before = len(fig.axes)
             eligibility=_draw(ax,panel,src,ps)
             twin = fig.axes[-1] if len(fig.axes)>before else None
+            twins.append(twin)
             if eligibility is not None:
                 provenance[i]["eligibility"]=eligibility
             if panel["legend"]:
@@ -518,10 +537,17 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                         for label in legend.get_texts():
                             label.set_parse_math(False)
             if not frozen or len(panels)>1:
-                ax.set_title(f"({chr(97+i)})",loc="left",fontweight="bold",
-                             fontsize=_validated_number(style,"pub_rel_lbl_sz",9,4,30))
+                ax.set_title(figure_layout.panel_letter(style,i),loc="left",
+                             fontweight="bold" if style.get("pub_panel_bold",True) else "normal",
+                             fontsize=style.get("pub_panel_sz") or _validated_number(style,"pub_rel_lbl_sz",9,4,30))
             ax.xaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
+            if frozen:
+                figure_layout.finish(ax, twin, style)
+                outside = figure_annotations.draw(ax, twin, panel, _factor, scientific, chr(97+i))
+                provenance[i]["disclosures"] += outside
+                if panel.get("annotations"):
+                    provenance[i]["annotations"] = panel["annotations"]
         for ax in axes[len(panels):]:
             ax.set_visible(False)
         if rheology:
@@ -529,6 +555,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             advisory = publication_advisory(fig, width)
         else:
             fig.canvas.draw()
+        text_notes = figure_layout.glyphs(fig, style, final=not preview)
         # Reject collapsed or clipped layout instead of exporting unreadable art.
         renderer=fig.canvas.get_renderer()
         for ax,panel in zip(axes[:len(panels)],design["panels"]):
@@ -545,6 +572,13 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                     or tight.y0 < -1 or tight.x1 > fig.bbox.width+1 or tight.y1 > fig.bbox.height+1):
                 raise ValueError("Panel layout is too crowded. Enlarge figure, reduce font/legend or use fewer panels.")
         fig.set_layout_engine(None)
+        if scientific:
+            figure_text.refuse_dummies(figure_layout.drawn_texts(fig))
+        if text_notes:
+            provenance[0].setdefault("disclosures", []).extend(text_notes)
+        if studio is not None:
+            studio.update(geometry=figure_layout.geometry(fig, axes, twins, design["panels"]),
+                          checks=figure_layout.preflight(fig, design, width*10, height*10, text_notes))
         if relaxation and preview and preview_checks is not None:
             # One illustrative manuscript profile, separate from the design.
             # Only inspect the live figure. The preview raster has screen DPI.
@@ -555,7 +589,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             # Round physical dimensions to the nearest pixel instead of truncating.
             pixels = np.rint(fig.get_size_inches()*dpi)
             fig.set_size_inches(np.nextafter(pixels/dpi, np.inf))
-        content=figure_bytes(fig,fmt,dpi=110 if frozen and preview else dpi,colorspace="RGB" if preview else style["pub_colorspace"])
+        content=figure_bytes(fig,fmt,dpi=(200 if studio is not None else 110) if frozen and preview else dpi,colorspace="RGB" if preview else style["pub_colorspace"])
         # Detach twins before clearing shared logarithmic axes. Otherwise Matplotlib
         # tries to reset one side of the still-linked X axis to a zero lower limit.
         if frozen:

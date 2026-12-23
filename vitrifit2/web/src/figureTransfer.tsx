@@ -14,11 +14,22 @@ export type Trace = CurveStyle & {
   xUnit:string; yUnit:string; xQuantity:string; yQuantity:string; inLegend:boolean;
   role:string; pin:Record<string,unknown>;
   auto_label?:string; // Default label written by the composer. A different label was typed by a person.
+  stats?:{n:number;mean:number;sd:number|null}; // Group statistics as reported by the source.
   offset?:number; // Drawing only. The coordinates stay those of the saved result.
 };
-export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"; axes:{x:Axis; y1:Axis; y2?:Axis};
-  traces:Trace[]; kinetics?:Omit<Regression,"csv">};
-export type Transfer = {plot:Snapshot; name:string};
+export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"|"Mechanical"|"Statistics"; axes:{x:Axis; y1:Axis; y2?:Axis};
+  traces:Trace[]; kinetics?:Omit<Regression,"csv">; statistics?:{display:"bar"|"points";points:boolean}};
+export type Transfer = {plot:Snapshot; name:string; more?:Snapshot[]; notes?:string[]}; // "more" are further panels of one source figure.
+export const transferPlots=(t:Transfer)=>[t.plot,...(t.more??[])];
+/** Checks the shape of a message from the embedded DMA & Tensile Studio. The server validates every value again. */
+export function studioTransfer(data:unknown):Transfer|null {
+  const t=(data as {type?:string;transfer?:{name?:unknown;panels?:unknown;notes?:unknown}}|null);
+  if(t?.type!=="vitrifit-figure-transfer"||!t.transfer)return null;
+  const {name,panels,notes}=t.transfer;
+  const valid=(p:Snapshot)=>["Mechanical","Statistics"].includes(p?.kind)&&Array.isArray(p.traces)&&p.traces.length>0&&Boolean(p.axes?.x&&p.axes.y1);
+  if(typeof name!=="string"||!Array.isArray(panels)||!panels.length||!panels.every(valid))return null;
+  return {name,plot:panels[0],more:panels.slice(1),notes:Array.isArray(notes)?notes.map(String):[]};
+}
 export const SendPlot = createContext<((t:Transfer)=>void)|null>(null);
 
 // Keep separate regressions in independent panels. For overlays, require a
@@ -32,8 +43,10 @@ export function canOverlay(target:Snapshot, next:Snapshot) {
     };
     if(next.traces.some(t=>convention(t)!==convention(target.traces[0])))return false;
   }
+  if(target.kind==="Statistics" && target.statistics?.display!==next.statistics?.display)return false;
+  const units=(unit:string)=>unit==="J/m³"?[unit,"kJ/m³","MJ/m³"]:unitChoices(unit);
   return next.traces.every(t=>t.xQuantity && t.yQuantity &&
-    overlayUnits(t.xUnit,t.role).includes(target.axes.x.unit) && unitChoices(t.yUnit).includes(target.axes[t.axis]?.unit??"") &&
+    (target.kind==="Mechanical"&&t.xUnit==="fraction"?["%","fraction"]:overlayUnits(t.xUnit,t.role)).includes(target.axes.x.unit) && units(t.yUnit).includes(target.axes[t.axis]?.unit??"") &&
     target.traces.some(v=>t.axis===v.axis && v.xQuantity.toLowerCase()===t.xQuantity.toLowerCase() &&
       v.yQuantity.toLowerCase()===t.yQuantity.toLowerCase()));
 }

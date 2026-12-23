@@ -1,0 +1,52 @@
+{
+ "size_mm": {
+  "svg": [
+   177.8,
+   135.0
+  ],
+  "pdf": [
+   177.8,
+   135.0
+  ],
+  "png": [
+   177.8,
+   134.959
+  ],
+  "tiff": [
+   177.8,
+   134.959
+  ]
+ },
+ "curves": {
+  "Film A-1": {
+   "vertices": 492,
+   "largest_distance_pt": 0.0
+  },
+  "Blend B-1": {
+   "vertices": 194,
+   "largest_distance_pt": 0.0
+  }
+ },
+ "bars": {
+  "Film A": {
+   "studio_mean_MPa": 8.445028018421189,
+   "drawn_MPa": 8.44503,
+   "n": 3,
+   "sd_MPa": 0.49568543611487065
+  },
+  "Blend B": {
+   "studio_mean_MPa": 9.88083203609255,
+   "drawn_MPa": 9.88083,
+   "n": 3,
+   "sd_MPa": 0.23889580874453342
+  }
+ },
+ "Tα line": {
+  "entered": 105,
+  "off_by_pt": 0.0
+ },
+ "pdf_against_png_within_4_px": {
+  "ink only in png": 0,
+  "ink only in pdf": 0
+ }
+}
