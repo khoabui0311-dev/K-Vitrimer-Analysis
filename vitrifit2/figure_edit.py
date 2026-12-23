@@ -98,6 +98,17 @@ def normalize_look(panel, ids):
     return out
 
 
+def unused_look(panel, ids):
+    """Notes on curve settings that ``normalize_look`` leaves out because they were made for other sources."""
+    look = panel.get("curve_styles")
+    items = [i for i in look["items"] if any(i.get(k) is not None for k in CURVE)] if look else []
+    if not items or look["sources"] == ids:
+        return []
+    names = list(dict.fromkeys(f"“{readable(str(i.get('label') or i['name']))[:60]}”" for i in items))
+    return [f"Curve names and styles made for other sources are not used: {', '.join(names[:3])}"
+            + (f" and {len(names) - 3} more" if len(names) > 3 else "") + ". The sources of this panel or their order have changed."]
+
+
 def calculated_axes(panel, sources, ax):
     """Unit, scale and title of the two axes of a calculated panel, in the form transferred plots use."""
     kind, time = panel["kind"], panel["time_unit"]

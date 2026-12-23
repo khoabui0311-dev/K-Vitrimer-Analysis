@@ -174,7 +174,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   const [templateId,setTemplateId]=useState("");
   const [templateName,setTemplateName]=useState("");
   const [saved,setSaved]=useState<Saved|null>(null);
-  const [preview,setPreview]=useState<{key:string;url:string;advisory:Advisory|null;notices:string[];caption:string[];geometry?:PanelGeometry[];checks?:Check[]}|null>(null);
+  const [preview,setPreview]=useState<{key:string;sources:string[][];url:string;advisory:Advisory|null;notices:string[];caption:string[];geometry?:PanelGeometry[];checks?:Check[]}|null>(null);
   const [busy,setBusy]=useState(false);
   const [previewError,setPreviewError]=useState("");
   const [feedback,setFeedback]=useState("");
@@ -238,7 +238,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   }
   async function render(){await action(async()=>{
     setPreview(null);setLive(true);setPreviewError("");
-    setPreview({key:fingerprint,...await studioPreview(design)});
+    setPreview({key:fingerprint,sources:design.panels.map(sourceIds),...await studioPreview(design)});
   });}
   /** "changes" adds a version to the open figure. "new" stores an independent figure. A failed save leaves the draft as it is. */
   async function save(mode:"changes"|"new"){
@@ -418,7 +418,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     const timer=setTimeout(async()=>{
       try{
         const next=await studioPreview(design,controller.signal);
-        if(controller.signal.aborted)URL.revokeObjectURL(next.url);else setPreview({key:fingerprint,...next});
+        if(controller.signal.aborted)URL.revokeObjectURL(next.url);else setPreview({key:fingerprint,sources:design.panels.map(sourceIds),...next});
       }catch(e){if(!controller.signal.aborted)setPreviewError(errorMessage(e));}
     },320);
     return ()=>{clearTimeout(timer);controller.abort();};
@@ -670,7 +670,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
           {valid&&preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}</div>
         <div onFocus={lastInput.onFocus}><AnnotationEditor panel={letter(index)} geometry={geometry?.[index]} annotations={current.annotations??[]} selected={selected} tool={tool} setTool={setTool} select={pickNote}
             statistics={false} change={annotations=>annotate(index,annotations)}/>
-          {geometry?.[index]&&<CalculatedInspector key={index+current.kind} panel={current} view={geometry[index]} sources={sourceIds(current)} change={p=>update(index,p)} shared={shared}
+          {geometry?.[index]&&<CalculatedInspector key={index+current.kind} panel={current} view={geometry[index]} drawn={preview.sources[index]} change={p=>update(index,p)} shared={shared}
             picked={picked?.panel===index?picked:null} curve={curve} pickCurve={pickCurve}/>}
           <label className="fs-check"><input type="checkbox" checked={design.style.pub_text_mode==="scientific"} onChange={e=>style("pub_text_mode",e.target.checked?"scientific":undefined)}/> Scientific text in typed labels</label>
           {design.style.pub_text_mode==="scientific"&&<SymbolBar last={lastInput.last}/>}
