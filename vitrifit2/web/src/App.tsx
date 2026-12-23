@@ -981,7 +981,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         {tab==="Network Density"&&<NetworkDensity/>}
         {tab==="LCE Actuation"&&<Actuation/>}
         {(studioOpen || composerVisited) && <div hidden={!studioOpen}>
-          <FigureComposer visible={studioOpen} runs={runs} presets={presets} incoming={incoming} received={()=>setIncoming(null)}
+          <FigureComposer visible={studioOpen} runs={runs} presets={presets} reloadPresets={refreshPresets} incoming={incoming} received={()=>setIncoming(null)}
             back={figureSource?()=>{openTab(figureSource);requestAnimationFrame(()=>window.dispatchEvent(new Event("resize")));}:undefined}/>
         </div>}
         {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>

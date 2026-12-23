@@ -19,6 +19,7 @@ import sqlite3
 from typing import Any
 from uuid import uuid4
 
+from . import figure_library
 from .arrhenius_policy import policy_settings
 
 
@@ -166,7 +167,7 @@ class VitriFitStore:
             );
             CREATE INDEX IF NOT EXISTS idx_curves_experiment ON curves(experiment_id);
             CREATE INDEX IF NOT EXISTS idx_runs_curve ON analysis_runs(curve_id);
-            """)
+            """ + figure_library.SCHEMA)
 
     @staticmethod
     def _require(db, table: str, key: str):
@@ -577,7 +578,8 @@ class VitriFitStore:
     def get_figure_preset(self, preset_id: str) -> dict:
         with self._db() as db:
             row = self._require(db, "figure_presets", preset_id)
-            return {"id": preset_id, "name": row["name"],
+            name = figure_library.labels(db, "styles").get(preset_id, {}).get("name")
+            return {"id": preset_id, "name": name or row["name"],
                     "settings": json.loads(row["settings_json"])}
 
     def save_figure(self, name: str, run_ids: list[str], preset_id: str | None,
@@ -628,16 +630,20 @@ class VitriFitStore:
     def get_figure_template(self, key: str) -> dict:
         with self._db() as db:
             row = self._require(db,"figure_layout_templates",key)
-            return {"id":key,"name":row["name"],"created_at":row["created_at"],
+            name = figure_library.labels(db, "templates").get(key, {}).get("name")
+            return {"id":key,"name":name or row["name"],"created_at":row["created_at"],
                     "design":json.loads(row["design_json"])}
 
     def list_figure_templates(self) -> list[dict]:
         with self._db() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT id,name,created_at FROM figure_layout_templates ORDER BY created_at DESC,id DESC")]
+            return figure_library.shown(db, "templates", [dict(row) for row in db.execute(
+                "SELECT id,name,created_at FROM figure_layout_templates ORDER BY created_at DESC,id DESC")])
 
-    def save_figure_composition(self, name: str, design: dict, provenance: dict) -> dict:
-        """Freeze a validated composition and retain foreign-key provenance."""
+    def save_figure_composition(self, name: str, design: dict, provenance: dict, *, base_id: str | None = None) -> dict:
+        """Freeze a validated composition and retain foreign-key provenance.
+
+        With base_id it becomes the next version of that figure. Earlier versions stay as they are.
+        """
         if not name.strip():
             raise ValueError("Figure project name is required")
         from .material_publication import WORKSPACE_SOURCE_PREFIX
@@ -659,6 +665,8 @@ class VitriFitStore:
                                (key, analysis_id[len(WORKSPACE_SOURCE_PREFIX):]))
                 else:
                     db.execute("INSERT INTO figure_composition_measurements VALUES (?,?)", (key, analysis_id))
+            if base_id is not None:
+                figure_library.add_version(db, self, key, base_id, name)
         return self.get_figure_composition(key)
 
     def get_figure_composition(self, key: str) -> dict:
@@ -670,15 +678,14 @@ class VitriFitStore:
                 JOIN curves c ON c.id=a.curve_id
                 WHERE src.figure_id=? AND a.revision_id!=c.active_revision_id
                 ORDER BY src.run_id""", (key,))]
-            return {"id": key, "name": row["name"], "created_at": row["created_at"],
+            return {"id": key, **figure_library.describe(db, key, row["name"]), "created_at": row["created_at"],
                     "design": json.loads(row["design_json"]),
                     "provenance": json.loads(row["provenance_json"]),
                     "stale_run_ids": stale}
 
     def list_figure_compositions(self) -> list[dict]:
         with self._db() as db:
-            return [dict(r) for r in db.execute(
-                "SELECT id,name,created_at FROM figure_compositions ORDER BY created_at DESC,id DESC")]
+            return figure_library.projects(db)
 
     # Read-only library queries for the browser UI.
     def list_projects(self) -> list[dict]:
@@ -746,8 +753,8 @@ class VitriFitStore:
 
     def list_figure_presets(self) -> list[dict]:
         with self._db() as db:
-            return [self.get_figure_preset(row["id"]) for row in db.execute(
-                "SELECT id FROM figure_presets ORDER BY created_at, id")]
+            return [self.get_figure_preset(row["id"]) for row in figure_library.shown(db, "styles", [dict(r) for r in db.execute(
+                "SELECT id, name FROM figure_presets ORDER BY created_at, id")])]
 
     def list_saved_figures(self) -> list[dict]:
         with self._db() as db:

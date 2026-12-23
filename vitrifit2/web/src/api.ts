@@ -24,13 +24,6 @@ export async function figureExport(url:string, method="GET", body?:unknown) {
   return {blob:await response.blob(),notices:noticesOf(response)};
 }
 
-export async function compositionPreview(design:unknown, signal?:AbortSignal) {
-  const response = await request("/figure-compositions/preview","POST",design,signal);
-  const header = response.headers.get("X-VitriFit-Preflight");
-  return {blob:await response.blob(), advisory:header ? JSON.parse(header) : null,
-    notices:noticesOf(response)};
-}
-
 export type StudioPreview={url:string;advisory:any;notices:string[];caption:string[]};
 /** Rendering of transferred plots with its checks. The caller owns the object URL. */
 export async function studioPreview(design:unknown, signal?:AbortSignal):Promise<StudioPreview> {
