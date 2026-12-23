@@ -114,3 +114,35 @@ The project rule that no route deletes or rewrites records (`test_h8_no_route_de
 ![Delete asks first](evidence/cp4-library.png)
 
 Tests: `tests/test_fs05_library.py`, `validation/fs05_studio_browser.py library` and `calculated_library`.
+
+## CP5 · Exports
+
+| Item | Result | Checked by |
+|---|---|---|
+| Line thinning stated (P2-13) | Vertices written and points are named beside the export button and in the preflight. A 20,001-point curve stays within 0.2 pt of all its points | `test_thinning_…_measured`, `test_stated_vertices_match_the_file_…` (linear, log and right axes) |
+| SVG font stated (P2-13) | The SVG names its font but does not contain it. The PDF contains it | `pdffonts`: every font embedded, with a Unicode map |
+| SVG text as outlines | New option. Curves are the same, text becomes shapes | `test_svg_text_as_outlines_draws_the_same_figure` |
+| Copied SVG text | **Defect fixed.** Formatted labels copied with line breaks and in the order of their styles. Now “n = 3 per group” and “Tα” copy as typed | `test_formatted_svg_labels_read_in_order_and_do_not_move` |
+| Preflight | New rows: points outside the axes, n and SD of each group, line vertices, text in files. Page, text size, clipping, overlap, units, titles and sources were there | `tests/test_fs05_exports.py` |
+| Journals | ACS, Elsevier and Nature pages read on 2026-12-22. www.rsc.org refuses automated reading (HTTP 403, tried again on 2026-12-23), so RSC limits stay “Not verified” and can never pass | `JOURNALS` in `figure_layout.py` |
+
+The preflight advises. It does not say that a journal accepts a figure.
+
+**One accepted output changes.** The SVG of a figure with scientific text has its characters in reading order now. In the control figure all 28 formatted characters keep position and style, and Chromium draws the old and the new file with no pixel difference. PNG, TIFF and PDF are identical.
+
+**Other programs.** Four-panel figure, 177.8 × 135 mm, and a figure calculated from saved fits. Dark pixels at 300 dpi that have no counterpart nearby in VitriFit's own PNG:
+
+| Program | File | Four panels | Calculated |
+|---|---|---|---|
+| Poppler | PDF | 0 within 0.5 mm | 0 within 0.5 mm |
+| MuPDF | PDF | 0 within 0.5 mm | 0 within 0.5 mm |
+| LibreOffice Draw | SVG, outlines | 0 within 0.5 mm | not tested |
+| LibreOffice Draw | SVG, editable text | 0 within 0.85 mm | 0 within 1.5 mm: it moves an axis title by 1.3 mm |
+
+Use PDF or outlines when the place of the text matters in another program. Illustrator, CorelDRAW and Inkscape are not available here and were not tested.
+
+Values measured in the exported SVG with its own ticks: curves 0.0 pt from the stored points, bars equal to the group means, page 177.80 × 135.00 mm.
+
+![Export notes](evidence/cp5-exports.png)
+
+Tests: `tests/test_fs05_exports.py`, `validation/fs05_studio_browser.py exports` and `calculated_library`.

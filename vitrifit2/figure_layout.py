@@ -61,7 +61,7 @@ JOURNALS = [
 BY_ID = {j["id"]: j for j in JOURNALS}
 NUMBERS = {"pub_panel_sz": (4, 30), "pub_axis_lw": (.25, 3), "pub_margin_mm": (0, 25), "pub_gap_x_mm": (0, 40),
            "pub_gap_y_mm": (0, 40), "pub_tick_len": (0, 12), "pub_legend_cols": (1, 6), "pub_plot_w_mm": (10, 380), "pub_plot_h_mm": (10, 380)}
-FLAGS = ("pub_panel_bold", "pub_minor_ticks", "pub_all_vertices")
+FLAGS = ("pub_panel_bold", "pub_minor_ticks", "pub_all_vertices", "pub_svg_outlines")
 
 
 def style_options(source):
