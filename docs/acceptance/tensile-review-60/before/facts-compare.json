@@ -1,0 +1,32 @@
+{
+ "seen": {
+  "σ peak without a target peak strain (mean, n)": [
+   [
+    "0.6667",
+    "3"
+   ]
+  ],
+  "says why": false,
+  "σ peak at 50 % (n)": [
+   "2"
+  ],
+  "ε res at 50 % (n)": [
+   "2"
+  ],
+  "σ(ε m) at 50 % (n)": [
+   "2"
+  ],
+  "settings shown": false,
+  "c3 listed as unmatched": true,
+  "settings in the CSV": false,
+  "page errors": []
+ },
+ "wrong": [
+  "σ peak without a target peak strain (mean, n)",
+  "says why",
+  "ε res at 50 % (n)",
+  "σ(ε m) at 50 % (n)",
+  "settings shown",
+  "settings in the CSV"
+ ]
+}

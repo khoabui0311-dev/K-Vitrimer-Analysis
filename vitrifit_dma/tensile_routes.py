@@ -31,13 +31,13 @@ def dispatch(h, method, parts):
         b = h._body()
         r = tc.compare_monotonic(ts, sample_ids=b.get("sample_ids"), window=b.get("window"),
                                  basis=b.get("basis", "raw"), averaging=bool(b.get("averaging")))
-        return _result(h, r, parts[0], "tensile_comparison.csv")
+        return _result(h, r, parts[0], "tensile_comparison.csv", b)
     if parts in (["compare-cyclic"], ["compare-cyclic.csv"]):
         b = h._body()
         r = tc.compare_cyclic(cs, sample_ids=b.get("sample_ids"), cycle=b.get("cycle", 1),
                               target_peak_strain=b.get("target_peak_strain"),
                               peak_tolerance=b.get("peak_tolerance", 0.0), averaging=bool(b.get("averaging")))
-        return _result(h, r, parts[0], "cyclic_comparison.csv")
+        return _result(h, r, parts[0], "cyclic_comparison.csv", b)
     if parts == ["batch", "preview"]:
         b = h._body()
         return h._json(tc.preview_batch(ts, b.get("sample_ids"), b.get("recipe")))
@@ -52,8 +52,9 @@ def dispatch(h, method, parts):
     return NOT_MATCHED
 
 
-def _result(h, r, name, filename):
+def _result(h, r, name, filename, body):
     if name.endswith(".csv"):
+        tc.check_displayed(r, body.get("displayed_sha256"))
         return h._download(tc.comparison_csv(r).encode("utf-8-sig"), "text/csv", filename)
     return h._json(r)
 
