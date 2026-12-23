@@ -1,0 +1,23 @@
+{
+ "seen": {
+  "unchanged source keeps its name": true,
+  "notice without a change": false,
+  "inspector shows the old name": false,
+  "notice after the change": true,
+  "name returns with its source": true,
+  "settings saved for the new source": [
+   {
+    "color": "#0000aa",
+    "index": 0
+   }
+  ],
+  "old name in the SVG": false,
+  "new colour in the SVG": true,
+  "sources of the settings are the sources of the panel": true,
+  "undo gives": "Aged 24 h",
+  "version": 2,
+  "name in version 2": "Aged 24 h",
+  "version 1 unchanged": true
+ },
+ "wrong": []
+}

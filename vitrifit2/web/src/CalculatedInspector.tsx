@@ -8,15 +8,19 @@ type CurveLook={index:number;name:string;label?:string;color?:string;width?:numb
 type AxisLook={unit:string;title?:string;rangeMode?:string;min?:number;max?:number;tickSpacing?:number};
 export type Look=LegendPlace&{title?:string;curve_styles?:{sources:string[];items:CurveLook[]};axis_settings?:Partial<Record<"x"|"y1",AxisLook>>};
 
-export function CalculatedInspector({panel,view,sources,change,shared,picked,curve,pickCurve}:{panel:Look;shared:SharedLegend;view:PanelGeometry;sources:string[];change:(p:Partial<Look>)=>void;
+const same=(a:string[],b:string[])=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+
+/** `view` was drawn from the sources `drawn`. Curve settings belong to exactly these and are never carried to others. */
+export function CalculatedInspector({panel,view,drawn,change,shared,picked,curve,pickCurve}:{panel:Look;shared:SharedLegend;view:PanelGeometry;drawn:string[];change:(p:Partial<Look>)=>void;
   picked:Pick|null;curve:number;pickCurve:(i:number)=>void}) {
   const root=useShowPart(picked), curves=view.curves??[];
   const current:DrawnCurve|undefined=curves.find(c=>c.index===curve)??curves[0];
-  const items=panel.curve_styles?.items??[], own=items.find(i=>i.index===current?.index);
+  const look=panel.curve_styles, items=look&&same(look.sources,drawn)?look.items:[];
+  const settingsOf=(c?:DrawnCurve)=>items.find(i=>i.index===c?.index&&i.name===c.name), own=settingsOf(current);
   const edit=(patch:Partial<CurveLook>|null)=>{
     const rest=items.filter(i=>i.index!==current!.index);
     const next=patch?[...rest,{...own,...patch,index:current!.index,name:current!.name!}]:rest;
-    change({curve_styles:next.length?{sources,items:next}:undefined});
+    change({curve_styles:next.length?{sources:drawn,items:next}:undefined});
   };
   const axis=(side:"x"|"y1",patch:Partial<AxisLook>|null)=>{
     const {[side]:old,...rest}=panel.axis_settings??{};
@@ -31,7 +35,8 @@ export function CalculatedInspector({panel,view,sources,change,shared,picked,cur
     <h3>Curves</h3>
     <div className="fs-traces">{curves.map(c=><div key={c.index} className={c===current?"picked":""}>
       <button aria-pressed={c===current} aria-label={"Edit curve "+(c.index+1)} onClick={()=>pickCurve(c.index)}><span style={{background:c.color}}/>
-        {items.find(i=>i.index===c.index)?.label??c.text}<small>{c.line?"line":"points"}</small></button></div>)}</div>
+        {settingsOf(c)?.label??c.text}<small>{c.line?"line":"points"}</small></button></div>)}</div>
+    {look&&!same(look.sources,drawn)&&<p className="hint">Names and styles made for other sources are kept until you edit a curve here. They return when those sources are chosen again.</p>}
     {current&&<div data-part="curve" className={"fs-part"+partClass(picked,"curve")}>
       <div className="fs-row"><label className="field fs-color">Color<input type="color" aria-label="Curve color" value={current.color} onChange={e=>edit({color:e.target.value})}/></label>
         <label className="field fs-grow">Curve label<input maxLength={140} value={own?.label??""} placeholder={current.text} onChange={e=>edit({label:e.target.value||undefined})}/></label></div>

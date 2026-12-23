@@ -59,7 +59,7 @@ The server reports where the drawn legend, axes and curves lie. The browser comp
 **Panels calculated from saved analyses** now have the same preview, annotations, free legend and undo, plus curve names, colours, markers, axis titles, limits and ticks.
 These settings are stored beside the sources. Three rules protect the data:
 - Measured points cannot be joined by a line or hidden, because rows left out of the analysis would look measured.
-- A setting is used only for the curve and sources it was made for. Otherwise it is left out and the figure says so.
+- A setting is used only for the curve and sources it was made for. Otherwise it is left out and the figure says so. [Corrected after review](REVIEW_FIXES.md).
 - Points outside manual limits are counted in a warning.
 
 A figure without these settings is stored and drawn as before: the same 48 comparison lines as in CP1 are identical.
@@ -76,7 +76,7 @@ Tests: `tests/test_fs05_editing.py`, `vitrifit2/web/tests/figurePick.test.mjs`, 
 | One legend for the figure (P2-6) | Below, above or right of the panels, with as many columns as fit. Equal entries are listed once. The same name with another look gets its panel letter. A panel can be left out | Lies outside every plot area, title and tick label |
 | Plot area in mm (P2-7) | Every plot area gets exactly the chosen size. Rows and columns stay aligned. A size that does not fit is refused with the largest possible one | 50 × 38.5 mm within 0.0001 mm in the SVG |
 | Panel title | Optional text beside the panel letter | `layout` |
-| Marker spacing (P2-10) | A marker at 1 in n points. Needs a line, because otherwise points would disappear | Line path identical with n = 1 and n = 10 |
+| Marker spacing (P2-10) | A marker at 1 in n points. Needs a line, because otherwise points would disappear | Line path identical with n = 1 and n = 10. Points between gaps: [corrected after review](REVIEW_FIXES.md) |
 | Open or filled markers | Per curve | `test_marker_spacing_and_open_markers_keep_every_point_on_the_line` |
 | Ticks | Inside, outside or across, length, minor ticks on or off, all four sides | Lengths read from the SVG |
 | Every data point in SVG and PDF | Optional. By default Matplotlib leaves out points that do not change the printed line, as in accepted figures | 711 of 711 points in the file |
@@ -119,7 +119,7 @@ Tests: `tests/test_fs05_library.py`, `validation/fs05_studio_browser.py library`
 
 | Item | Result | Checked by |
 |---|---|---|
-| Line thinning stated (P2-13) | Vertices written and points are named beside the export button and in the preflight. A 20,001-point curve stays within 0.2 pt of all its points | `test_thinning_…_measured`, `test_stated_vertices_match_the_file_…` (linear, log and right axes) |
+| Line thinning stated (P2-13) | Vertices written and vertices without thinning are named beside the export button and in the preflight. A 20,001-point curve stays within 0.2 pt of all its points | `test_thinning_…_measured`, `test_stated_vertices_match_the_file_…` (linear, log and right axes) |
 | SVG font stated (P2-13) | The SVG names its font but does not contain it. The PDF contains it | `pdffonts`: every font embedded, with a Unicode map |
 | SVG text as outlines | New option. Curves are the same, text becomes shapes | `test_svg_text_as_outlines_draws_the_same_figure` |
 | Copied SVG text | **Defect fixed.** Formatted labels copied with line breaks and in the order of their styles. Now “n = 3 per group” and “Tα” copy as typed | `test_formatted_svg_labels_read_in_order_and_do_not_move` |
@@ -181,4 +181,4 @@ Single values vary by about 0.1 s between runs, in both directions.
 
 ## State of the backlog
 
-P2-1 to P2-13 are closed by the checkpoints above, or were already done in #52 as listed in CP0. P2-14 and P2-15 are proposals that wait for a decision.
+P2-1 to P2-13 are closed by the checkpoints above, or were already done in #52 as listed in CP0. P2-14 and P2-15 are proposals that wait for a decision. The four minor findings of the independent review are P2-16 to P2-19 in [REVIEW_FIXES.md](REVIEW_FIXES.md).

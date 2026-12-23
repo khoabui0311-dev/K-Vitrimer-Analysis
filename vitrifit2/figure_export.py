@@ -30,13 +30,19 @@ def _outside(ax, x, y):
 
 
 def _vertices(fig, line):
-    """(vertices written, points) of a line in SVG and PDF, whose unit is 1/72 inch."""
-    transform = line.get_transform()
-    path = transform.transform_path_non_affine(line.get_path())  # a log axis is not affine
-    page = mpl.transforms.Affine2D().scale(72 / fig.dpi)
+    """(vertices written, vertices without simplification) of a drawn line in SVG and PDF, whose unit is 1/72 inch.
+
+    Both numbers leave out what lies beyond the axis limits in the same way, so that a difference always means simplification.
+    """
+    # The path as it was drawn. Matplotlib passes on only the visible part of a long line with increasing X.
+    path, affine = line._get_transformed_path().get_transformed_path_and_affine()
+    to_page = affine + mpl.transforms.Affine2D().scale(72 / fig.dpi)
     size = fig.get_size_inches() * 72
-    drawn = path.cleaned(transform=transform.get_affine() + page, clip=(0, 0, *size), simplify=path.should_simplify)
-    return int(np.sum((drawn.codes == path.MOVETO) | (drawn.codes == path.LINETO))), len(path.vertices)
+
+    def count(simplify):
+        codes = path.cleaned(transform=to_page, clip=(0, 0, *size), simplify=simplify, remove_nans=True).codes
+        return int(np.sum((codes == path.MOVETO) | (codes == path.LINETO)))
+    return count(path.should_simplify), count(False)
 
 
 def _statistics(panels):
@@ -74,9 +80,9 @@ def export_checks(fig, axes, design):
                 if line.get_linestyle() not in ("None", "", " ") and total > 1:
                     count += 1
                     if not style.get("pub_all_vertices"):
-                        written, points = _vertices(fig, line)
-                        if written < points and not hidden:
-                            thinned.append(f"({chr(97 + i)}) {written:,} of {points:,}")
+                        written, every = _vertices(fig, line)
+                        if written < every:
+                            thinned.append(f"({chr(97 + i)}) {written:,} of {every:,}")
             for cloud in ax.collections:
                 if isinstance(cloud, PathCollection) and cloud.get_visible():
                     hidden, total = _outside(ax, *np.ma.filled(cloud.get_offsets(), np.nan).T)
