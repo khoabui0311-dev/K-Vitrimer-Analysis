@@ -3,15 +3,16 @@ import {useEffect, useState} from "react";
 import Plot from "react-plotly.js";
 import type {Data} from "plotly.js";
 import {api, errorMessage} from "./api";
+import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason} from "./Qualification";
 
 type Run = {id:string; curve_id:string; sample_id:string; sample_name:string; project_name:string;
   temperature_c:number; model:string; tau_definition:string; is_current:boolean;
-  original_filename:string; source_curve_id:string; results:{tau_s?:number; flags?:string[]}};
+  original_filename:string; source_curve_id:string; results:{tau_s?:number; flags?:string[]; flag_codes?:string[]}};
 type Summary = {id:string; name:string; kind:"tts"|"spectrum"; created_at:string};
 type Source = {run_id:string; curve_id:string; revision_id:string; temperature_c:number;
   sample_name:string; project_name:string; original_filename:string; source_curve_id:string;
   retained_points:number; reference_modulus_mpa:number; reference_time_s:number;
-  fit_flags:string[]; row_identity?:string; tau_s?:number; model:string; tau_definition:string};
+  fit_flags:string[]; row_identity?:string; tau_s?:number; model:string; tau_definition:string; unqualified_reason?:string|null};
 type TTSCurve = {run_id:string; temperature_c:number; shift_factor:number; log10_shift_factor:number;
   time_s:number[]; shifted_time_s:number[]; modulus:number[]; retained_row_indices:number[]};
 type Pair = {run_a:string; run_b:string; overlap_decades:number; grid_points:number;
@@ -67,6 +68,7 @@ function TTSResult({r}:{r:TTS}) {
   const zero=r.curves.some(c=>c.time_s.includes(0));
   const name=(id:string)=>{const s=r.sources.find(v=>v.run_id===id);return s?s.temperature_c+" °C · "+s.source_curve_id+" · "+id.slice(0,6):id;};
   return <>
+    <UnqualifiedNote show={r.sources.some(s=>s.unqualified_reason||s.model==="Dual_KWW")}/>
     <div className="stats"><div><strong>{r.settings.reference_temperature_c} °C</strong><small>Reference temperature</small></div>
       <div><strong>{fmt(r.settings.reference_tau_s)} s</strong><small>Reference fitted τ</small></div>
       <div><strong>{r.curves.length}</strong><small>Individual retained curves</small></div></div>
@@ -124,6 +126,7 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
   const [name,setName]=useState("");
   const [sample,setSample]=useState("");
   const [selected,setSelected]=useState<string[]>([]);
+  const [exploratory,setExploratory]=useState<string[]>([]);
   const [reference,setReference]=useState("");
   const [normalization,setNormalization]=useState("observed");
   const [modes,setModes]=useState(50);
@@ -142,7 +145,7 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
   async function create(){
     setBusy(true);setError("");
     try{
-      const body=kind==="tts"?{name,run_ids:selected,reference_run_id:reference,normalization}:
+      const body=kind==="tts"?{name,run_ids:selected,reference_run_id:reference,normalization,exploratory_run_ids:exploratory.filter(id=>selected.includes(id))}:
         {name,run_id:selected[0],modes,alpha,subtract_tail:tail};
       const result=await api<Session>("/advanced-relaxation/"+kind,"POST",body);
       setSession(result);setSessions(old=>[result,...old]);setName("");
@@ -184,6 +187,8 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
         <p className="hint">Select one fit per measured curve, one sample, ≥2 distinct temperatures, and the same model, component and plateau policy. Replicates are retained. Historical fits use their original masks. Maximum 100,000 retained points across a new TTS session; no automatic downsampling.</p>
         <div style={{maxHeight:260,overflow:"auto"}}>{available.map(r=><label className="profile-analysis-row" key={r.id} style={{padding:"9px",fontSize:12}}>
           <input type="checkbox" checked={selected.includes(r.id)} disabled={busy||(!selected.includes(r.id)&&selected.length>=40)} onChange={e=>choose(r.id,e.target.checked)}/>{label(r)}</label>)}</div>
+        <ExploratoryChoice disabled={busy} chosen={exploratory} onChange={setExploratory}
+          items={selectedRuns.map(r=>({id:r.id,label:label(r),reason:unqualifiedReason(r.model,r.results)}))}/>
         <div className="controls"><label className="field">Reference fit<select value={reference} disabled={busy} onChange={e=>setReference(e.target.value)}>
           <option value="">Choose reference</option>{selectedRuns.map(r=><option key={r.id} value={r.id}>{label(r)}</option>)}</select></label>
           <label className="field">Modulus axis<select value={normalization} disabled={busy} onChange={e=>setNormalization(e.target.value)}>

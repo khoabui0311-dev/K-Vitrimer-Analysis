@@ -11,6 +11,7 @@ from .arrhenius_policy import MEAN_POLICY
 from .comparison import compare_runs
 from .comparison_points import _safe_cell
 from .kinetic_prediction import _celsius, _interval_context, _reopen
+from .qualification import NOTE, UNQUALIFIED, sample_status, unqualified_runs
 
 VERSION = "saved-kinetic-windows-v1"
 LIMITATIONS = [
@@ -58,11 +59,13 @@ def compare_saved_windows(store, comparison_id, sample_id, windows):
                                    "ln_tau": math.log(row["tau_s"])})
     exclusions = [pin(row) for row in exclusions]
     source_ids = [row["run_id"] for row in sources]
+    unqualified = unqualified_runs(parent)
     results = []
     for index, w in enumerate(specs, 1):
         model = w["model"]
         sub = compare_runs(store, source_ids, "kinetics", kinetic_model=model,
-                           windows={sample_id: [w["min_c"], w["max_c"]]}, arrhenius_policy=MEAN_POLICY)
+                           windows={sample_id: [w["min_c"], w["max_c"]]}, arrhenius_policy=MEAN_POLICY,
+                           exploratory=[r for r in source_ids if r in unqualified])
         fitted = next(iter(sub["samples"]), None)
         included = set(sub["eligibility"]["included_run_ids"])
         excluded = {r["run_id"]: r["reason"] for r in sub["eligibility"]["excluded"]}
@@ -74,7 +77,7 @@ def compare_saved_windows(store, comparison_id, sample_id, windows):
                   "r2_basis": "temperature_means" if model == "Arrhenius" else "individual_observations",
                   "n_observations": len(included), "n_distinct_temperatures": 0,
                   "retained_temperature_range_c": None, "fit_available": False, "fitted_curve": None,
-                  "status": "no_eligible_observations", "warnings": [],
+                  "status": "no_eligible_observations", "warnings": [], "qualification": None,
                   "eligibility_warnings": sub["eligibility"]["warnings"],
                   "Ea_kj_mol": None, "Ea_ci95_kj_mol": None, "Ea_std_kj_mol": None,
                   "r2_regression": None, "r2_observations": None, "parameters": None,
@@ -85,6 +88,9 @@ def compare_saved_windows(store, comparison_id, sample_id, windows):
             result.update({k: fitted[k] for k in ("n_observations", "n_distinct_temperatures",
                            "retained_temperature_range_c", "fit_available")})
             result["status"] = "fit_unavailable"
+            result["qualification"] = sample_status(fitted, unqualified)
+            if result["qualification"] == UNQUALIFIED:
+                result["warnings"].append(NOTE)
             if fitted.get("warning"):
                 result["warnings"].append(fitted["warning"])
             if model == "Arrhenius":
@@ -142,7 +148,7 @@ def windows_csv(report):
             "arrhenius_policy", "r2_basis", "status", "n_observations", "n_distinct_temperatures",
             "retained_min_c", "retained_max_c", "Ea_kj_mol", "Ea_std_kj_mol",
             "Ea_ci95_lower_kj_mol", "Ea_ci95_upper_kj_mol", "r2_regression", "r2_observations",
-            "parameters_json", "warnings_json", "run_id", "revision_id", "temperature_c",
+            "parameters_json", "warnings_json", "qualification", "run_id", "revision_id", "temperature_c",
             "x_1000_per_k", "tau_s", "ln_tau", "n_replicates", "included", "reason"]
     buf = io.StringIO(newline="")
     writer = csv.DictWriter(buf, fieldnames=cols)
@@ -151,8 +157,8 @@ def windows_csv(report):
         writer.writerow({k: _safe_cell(v) for k, v in (common | {"row_kind": kind} | row).items()})
     sources = {r["run_id"]: r for r in report["sources"]}
     for w in report["windows"]:
-        wc = {k: w[k] for k in ("window_index", "model", "min_c", "max_c", "arrhenius_policy", "r2_basis")}
-        stats = {k: w[k] for k in ("status", "n_observations", "n_distinct_temperatures",
+        wc = {k: w[k] for k in ("window_index", "model", "min_c", "max_c", "arrhenius_policy", "r2_basis", "qualification")}
+        stats = {k: w[k] for k in ("status", "qualification", "n_observations", "n_distinct_temperatures",
                  "Ea_kj_mol", "Ea_std_kj_mol", "r2_regression", "r2_observations")}
         lo, hi = w["retained_temperature_range_c"] or [None, None]
         cl, ch = w["Ea_ci95_kj_mol"] or [None, None]

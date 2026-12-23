@@ -1,6 +1,7 @@
 """Bind a publication panel to a specific server-side kinetic result."""
 from .arrhenius_policy import MEAN_POLICY
 from .comparison import compare_records
+from .qualification import choice_differs, figure_choice
 
 
 def check_report(report, run_ids, spec):
@@ -14,6 +15,8 @@ def check_report(report, run_ids, spec):
             or report["windows_c"] != (spec.get("windows") or {})
             or (model == "Arrhenius" and report["arrhenius_policy"] != spec.get("arrhenius_policy", MEAN_POLICY))):
         raise ValueError("Publication selection, model, policy or windows differ from the pinned regression")
+    if choice_differs(report, spec.get("exploratory_run_ids")):
+        raise ValueError("The choice of unqualified fits differs from the pinned regression")
     return report
 
 
@@ -59,4 +62,5 @@ def publication_report(store, runs, spec):
     # Its sources are immutable, unlike an interactive comparison's live curves.
     records = [{**r, "results": r["analysis"]["results"]} for r in runs]
     return compare_records(records, "kinetics", historical_figure=True, kinetic_model=spec.get("kinetic_model", "Arrhenius"),
-                           windows=spec.get("windows"), arrhenius_policy=spec.get("arrhenius_policy", MEAN_POLICY))
+                           windows=spec.get("windows"), arrhenius_policy=spec.get("arrhenius_policy", MEAN_POLICY),
+                           exploratory=figure_choice({"exploratory_run_ids": [], **spec}, records))

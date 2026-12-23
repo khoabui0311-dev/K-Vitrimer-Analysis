@@ -10,6 +10,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_svg import FigureCanvasSVG
 
+from can_relax.core.qualification import NOTE, UNQUALIFIED
 from can_relax.core.models import PRONY
 from can_relax.version import APP_NAME, VERSION
 
@@ -194,6 +195,8 @@ def render_report(snapshot, title='Relaxation analysis', notes=''):
     parts.append('<section><h2>Kinetics</h2>')
     if kinetics:
         parts.append(f'<p>Model: {_escape(kinetics["model"])} · Time source: {_escape(kinetics["mode"])} · Component: {_escape(kinetics["component"])}</p>')
+        if kinetics.get('qualification') == UNQUALIFIED:
+            parts.append(f'<p class="notice">{_escape(NOTE)}</p>')
         parts.append(_table(kinetics['selection']))
         fit = kinetics.get('fit')
         if fit:
@@ -215,7 +218,8 @@ def render_report(snapshot, title='Relaxation analysis', notes=''):
                 'Van_t_Hoff': ('1000/T (K⁻¹)', 'Reference modulus (MPa)'),
                 'Coupled': ('1/T (K⁻¹)', 'ln(tau / s)'),
             }[fit['Type']]
-            parts.append(_plot([(plot['x'], plot['y'], 'Included observations', 'points'),
+            points = 'Included observations' + (' (unqualified)' if kinetics.get('qualification') == UNQUALIFIED else '')
+            parts.append(_plot([(plot['x'], plot['y'], points, 'points'),
                                 (np.asarray(plot['x'])[order], np.asarray(plot['y_pred'])[order], 'Fit at measured temperatures', 'line')], x_label, y_label))
         else:
             parts.append('<p class="notice">No valid kinetics regression for this selection. No previous kinetics result has been reused.</p>')

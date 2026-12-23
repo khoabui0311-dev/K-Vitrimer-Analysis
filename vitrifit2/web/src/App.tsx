@@ -1,3 +1,4 @@
+import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason,unqualifiedRuns} from "./Qualification";
 import {REASONS} from "./relaxationSeries";
 import {useTimeAxis} from "./useTimeAxis";
 import {clickedRow} from "./relaxationPick";
@@ -50,12 +51,12 @@ type Curve = { curve_id: string; source_curve_id: string; temperature_c: number;
   modulus_mpa: number[]; mask: boolean[]; active_revision_id: string; can_undo: boolean; can_redo: boolean };
 type Run = { id: string; curve_id: string; revision_id: string; project_name: string; sample_name: string; sample_id: string;
   temperature_c: number; original_filename: string; source_curve_id: string; model: string; tau_definition: string; is_current: boolean;
-  results: { tau_s?: number; r2?: number; beta?: number; flags?: string[] } };
-type Eligibility = { included_run_ids: string[]; excluded: {run_id:string;temperature_c:number;reason:string}[];
+  results: { tau_s?: number; r2?: number; beta?: number; flags?: string[]; flag_codes?: string[] } };
+type Eligibility = { unqualified?: {run_id:string}[]; included_run_ids: string[]; excluded: {run_id:string;temperature_c:number;reason:string}[];
   warnings:{run_id:string;temperature_c:number;reason:string}[] };
 function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   if(!data) return null;
-  return <div className="hint"><p className={data.included_run_ids.length ? undefined : "warning"}>{data.included_run_ids.length ? `${data.included_run_ids.length} eligible observations.` : "No eligible observations remain. Review the exclusion reasons below."}</p>
+  return <div className="hint"><UnqualifiedNote show={Boolean(data.unqualified?.length)}/><p className={data.included_run_ids.length ? undefined : "warning"}>{data.included_run_ids.length ? `${data.included_run_ids.length} eligible observations.` : "No eligible observations remain. Review the exclusion reasons below."}</p>
     {data.excluded.map(r=><p className="warning" key={r.run_id}>Excluded: {r.temperature_c} °C · {REASONS[r.reason]??r.reason} · {r.run_id}</p>)}
     {data.warnings.map(r=><p className="warning" key={r.run_id+":"+r.reason}>{r.reason === "legacy_flag_conflict" ? "Conflicting legacy/structured tau flags; conservatively excluded" : r.reason === "legacy_tau_eligibility_unverified" ? "Unverified legacy eligibility" : REASONS[r.reason]??r.reason}: {r.temperature_c} °C · {r.run_id}</p>)}
   </div>;
@@ -360,10 +361,12 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     });
   }
   const fitSettings = {model,plateau_mode:plateau,fixed_plateau_mpa:fixedPlateau,component};
+  const [exploratory,setExploratory]=useState<string[]>([]);
   const regressionKey=(ids:string[],settings:any)=>JSON.stringify([ids,settings.kinetic_model??"Arrhenius",
-    settings.windows??{},settings.arrhenius_policy??"equal_temperature_mean_ln_tau_v1"]);
-  const currentRegression=regressionKey(selectedRuns,{kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy});
-  const comparisonKey = JSON.stringify([selectedRuns,compareMode,temperature,kineticModel,fitWindows,arrheniusPolicy]);
+    settings.windows??{},settings.arrhenius_policy??"equal_temperature_mean_ln_tau_v1",settings.exploratory_run_ids??[]]);
+  const exploratoryIds=exploratory.filter(id=>selectedRuns.includes(id));
+  const currentRegression=regressionKey(selectedRuns,{kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy,exploratory_run_ids:exploratoryIds});
+  const comparisonKey = JSON.stringify([selectedRuns,compareMode,temperature,kineticModel,fitWindows,arrheniusPolicy,exploratoryIds]);
   const [shownComparisonKey, setShownComparisonKey] = useState("");
   const comparisonIsCurrent = Boolean(comparison && shownComparisonKey===comparisonKey);
 
@@ -393,7 +396,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     if (selectedRuns.length < 2) return;
     await run(async () => {
       setComparison(await api("/compare","POST",
-        {run_ids:selectedRuns, mode:compareMode, capture:compareMode==="kinetics", temperature_c:temperature, kinetic_model:kineticModel, windows:fitWindows, arrhenius_policy:arrheniusPolicy}));
+        {run_ids:selectedRuns, mode:compareMode, capture:compareMode==="kinetics", temperature_c:temperature, kinetic_model:kineticModel, windows:fitWindows, arrhenius_policy:arrheniusPolicy, exploratory_run_ids:exploratoryIds}));
       setActiveComparisonId("");
       setRegressionSource(null);
       setShownComparisonKey(comparisonKey);
@@ -406,7 +409,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     await run(async () => {const saved = await api<{id:string}>("/comparisons","POST",
       {name,run_ids:selectedRuns,mode:compareMode,pin_kinetics:compareMode==="kinetics",
         ...(compareMode==="kinetics"?(activeComparisonId?{source_comparison_id:activeComparisonId}:{preview_id:comparison.preview_id}):{}),
-        settings:{temperature_c:temperature,kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy,
+        settings:{temperature_c:temperature,kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy,exploratory_run_ids:exploratoryIds,
         ...(compareMode==="curves"?{curve_display:curveDisplay}:{})}});
       setSelectionOnly(false);
       setActiveComparisonId(saved.id);
@@ -438,7 +441,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     run_ids:selectedRuns,
     composition:{plot_type:figureKind,kinetic_model:kineticModel,
       comparison_id:boundSource?.comparison_id,source_figure_id:boundSource?.source_figure_id,
-      temperature_c:temperature,windows:fitWindows,arrhenius_policy:arrheniusPolicy},
+      temperature_c:temperature,windows:fitWindows,arrhenius_policy:arrheniusPolicy,exploratory_run_ids:exploratoryIds},
     overrides:style,
   };
   const figureKey = JSON.stringify(figureSettings);
@@ -477,14 +480,16 @@ export default function App({alpha=false}:{alpha?:boolean}) {
       const policy = saved.settings.arrhenius_policy || "equal_temperature_mean_ln_tau_v1";
       setArrheniusPolicy(policy);
       setComparison(null);
+      const report=saved.settings.workbook_report ?? saved.settings.project_report;
+      const chosen:string[]=report?unqualifiedRuns(report):saved.settings.exploratory_run_ids??[];
+      setExploratory(chosen);
       setShownComparisonKey(JSON.stringify([
         saved.run_ids,saved.mode,Number(saved.settings.temperature_c ?? 100),
-        saved.settings.kinetic_model || "Arrhenius",saved.settings.windows || {},policy,
+        saved.settings.kinetic_model || "Arrhenius",saved.settings.windows || {},policy,chosen,
       ]));
-      const report=saved.settings.workbook_report ?? saved.settings.project_report;
       const historical=saved.mode==="kinetics" && !report;
       setSelectionOnly(historical);
-      setRegressionSource(report ? {key:regressionKey(saved.run_ids,saved.settings),comparison_id:id} : null);
+      setRegressionSource(report ? {key:regressionKey(saved.run_ids,{...saved.settings,exploratory_run_ids:chosen}),comparison_id:id} : null);
       // A historical recipe contains no fitted regression to display.
       if(historical) {
         if(figureKind==="kinetics"&&tab==="Figure Studio")
@@ -496,7 +501,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
       setComparison(report ?? await api("/compare","POST",{
         run_ids:saved.run_ids,mode:saved.mode,temperature_c:saved.settings.temperature_c,
         kinetic_model:saved.settings.kinetic_model || "Arrhenius",
-        windows:saved.settings.windows || {}, arrhenius_policy:policy
+        windows:saved.settings.windows || {}, arrhenius_policy:policy, exploratory_run_ids:chosen
       }));
     });
   }
@@ -505,8 +510,12 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     await run(async () => {
       const saved:any = await api("/figures/" + id);
       setSelectedRuns(saved.run_ids);
+      const eligibility=await api<Eligibility|null>("/figures/"+id+"/eligibility");
+      const chosen:string[]=saved.composition.kinetic_report?unqualifiedRuns(saved.composition.kinetic_report):
+        saved.composition.exploratory_run_ids??eligibility?.unqualified?.map(r=>r.run_id)??[];
+      setExploratory(chosen);
       setRegressionSource(saved.composition.kinetic_report ?
-        {key:regressionKey(saved.run_ids,saved.composition),source_figure_id:id} : null);
+        {key:regressionKey(saved.run_ids,{...saved.composition,exploratory_run_ids:chosen}),source_figure_id:id} : null);
       setStyle({...initialStyle,...saved.overrides});
       setFigureKind(saved.composition.plot_type || "curves");
       setTemperature(Number(saved.composition.temperature_c ?? 100));
@@ -515,7 +524,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
       setArrheniusPolicy(saved.composition.arrhenius_policy || "equal_temperature_mean_ln_tau_v1");
       setDraftFigure(null);
       setActiveFigureId(id);
-      setSavedEligibility(await api<Eligibility|null>("/figures/"+id+"/eligibility"));
+      setSavedEligibility(eligibility);
     });
   }
   async function exportFigure() {
@@ -538,6 +547,11 @@ export default function App({alpha=false}:{alpha?:boolean}) {
       link.remove();
       window.setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
     });
+  }
+  function exploratoryChoice() {
+    return <ExploratoryChoice disabled={busy} chosen={exploratoryIds} onChange={setExploratory}
+      items={runs.filter(r=>selectedRuns.includes(r.id)).map(r=>({id:r.id,reason:unqualifiedReason(r.model,r.results),
+        label:`${r.sample_name} ${r.temperature_c} °C ${r.model} ${r.id.slice(0,6)}`}))}/>;
   }
   function comparisonGraph() {
     if (!comparisonIsCurrent) return <p className="muted">Select at least two saved analyses and run the comparison.</p>;
@@ -570,14 +584,16 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           <p className="warning" key={row.run_id}>Absolute fit not shown for {row.sample} · {row.temperature_c} °C: {row.fit_absolute_status||"missing_reference_pin"}. Observations are still displayed.</p>)}</>;
     }
     if (comparison.mode === "fixed_temperature") return <>{clock.selector}{graph([{
-      x:comparison.rows.map((r:any)=>r.sample), y:comparison.rows.map((r:any)=>clock.display(r.tau_s)),
+      x:comparison.rows.map((r:any)=>r.sample+(r.unqualified_reason?" (unqualified)":"")), y:comparison.rows.map((r:any)=>clock.display(r.tau_s)),
       type:"bar",marker:{color:"#2563eb"}
     }],"Sample",clock.label("Relaxation time τ"),"linear","log")}</>;
     const traces:any[]=[];
+    const unqualified=unqualifiedRuns(comparison);
     comparison.samples.forEach((r:any)=>{
+      const mark=r.observations.some((o:any)=>unqualified.includes(o.run_id))?" (unqualified)":"";
       const x=r.observations.map((a:any)=>1000/(a.temperature_c+273.15));
       const y=r.observations.map((a:any)=>Math.log(a.tau_s));
-      traces.push({x,y,type:"scatter",mode:"markers",name:r.sample});
+      traces.push({x,y,type:"scatter",mode:"markers",name:r.sample+mark});
       if (r.arrhenius_policy==="equal_temperature_mean_ln_tau_v1" && r.temperature_means?.some((m:any)=>m.n_replicates>1)) {
         traces.push({x:r.temperature_means.map((m:any)=>1000/(m.temperature_c+273.15)),
           y:r.temperature_means.map((m:any)=>m.mean_ln_tau),type:"scatter",mode:"markers",
@@ -933,6 +949,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
               <>Historical all-observation fit; confidence interval provisional. <button className="subtle" onClick={()=>setArrheniusPolicy("equal_temperature_mean_ln_tau_v1")}>Use current policy</button></>:
               "Equal-weight mean ln(τ) per exact stored temperature (no rounding or tolerance). All replicates remain visible. CI is conditional on fitted τ; fit uncertainty and unequal variances are not propagated. R² on individual observations describes scatter around the same fitted line, not a separate fit."}
           </p>}
+          {compareMode==="kinetics"&&exploratoryChoice()}
           {compareMode==="kinetics"&&selectedRuns.length>0&&kineticWindowEditor()}
           {compareMode==="curves"&&<><label className="field" style={{maxWidth:360}}>Curve display
             <select value={curveDisplay} onChange={e=>setCurveDisplay(curveDisplayFromSettings(e.target.value))}>
@@ -944,6 +961,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <input type="checkbox" checked={showExcluded} onChange={e=>setShowExcluded(e.target.checked)}/>
             Show excluded observations
           </label>}
+          {comparisonIsCurrent&&<UnqualifiedNote show={comparison.mode==="kinetics"?!comparison.eligibility?.unqualified&&unqualifiedRuns(comparison).length>0:
+            comparison.mode==="fixed_temperature"&&comparison.rows.some((r:any)=>r.unqualified_reason)}/>}
           {comparisonGraph()}
           {comparisonIsCurrent&&<EligibilityNotes data={comparison?.eligibility}/>}
           {comparisonIsCurrent&&comparison?.samples&&<table className="results"><thead>
@@ -1039,7 +1058,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             {advancedStyleToggle("pub_relleg","Show legend",true)}
           </div>}
           {(figureKind==="kinetics"||figureKind==="eyring"||figureKind==="van_t_hoff")&&selectedRuns.length>0&&
-            kineticWindowEditor()}
+            <>{figureKind!=="van_t_hoff"&&exploratoryChoice()}{kineticWindowEditor()}</>}
           {(figureKind==="eyring"||figureKind==="van_t_hoff")&&(()=>{
             const p=figureKind==="eyring"?"eyr":"vh";
             const panel=figureKind==="eyring"?3:4;

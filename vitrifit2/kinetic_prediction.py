@@ -16,6 +16,7 @@ from scipy.stats import t as student_t
 from .arrhenius_policy import MEAN_POLICY
 from .comparison import compare_runs as compare_runs  # historical module export
 from .comparison_points import _safe_cell
+from .qualification import NOTE, UNQUALIFIED, sample_status, unqualified_runs
 
 VERSION = "saved-kinetic-prediction-v2"
 MAX_TEMPERATURES = 100
@@ -199,7 +200,9 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
         if not run["is_current"]:
             raise ValueError("A selected fit is stale after trimming")
         source.append({**observation,"revision_id":run["revision_id"],"plateau_status":_plateau_source(run)})
-    warnings = list(filter(None,[sample.get("warning"),ci_reason]))
+    unqualified = unqualified_runs(report)
+    qualification = sample_status(sample, unqualified)
+    warnings = list(filter(None,[NOTE if qualification==UNQUALIFIED else None,sample.get("warning"),ci_reason]))
     if model=="Arrhenius" and slope<=0:
         warnings.append("Nonpositive Arrhenius slope; slowing on cooling is not established.")
     if model=="Arrhenius" and len(sample["temperature_means"])==3:
@@ -253,6 +256,8 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
             "settings":session["settings"],"sample_id":sample_id,"sample_name":sample["sample"],
             "project_name":sample["project"],"kinetic_model":model,"arrhenius_policy":report["arrhenius_policy"],
             "tau_definition":report["tau_definition"],"parameters":params,
+            "qualification":qualification,
+            "unqualified":[{"run_id":r["run_id"],"reason":unqualified[r["run_id"]]} for r in source if r["run_id"] in unqualified],
             "retained_temperature_range_c":measured_range,"allow_extrapolation":allow_extrapolation,
             "n_distinct_temperatures":sample["n_distinct_temperatures"],"sources":source,
             "excluded": [e for e in report["eligibility"]["excluded"] if e["sample_id"]==sample_id],
@@ -267,7 +272,7 @@ def prediction_csv(report):
     """
     common = {k: report[k] for k in ("version", "comparison_id", "comparison_name", "sample_id",
                 "sample_name", "project_name", "kinetic_model", "arrhenius_policy", "tau_definition",
-                "allow_extrapolation", "n_distinct_temperatures")}
+                "allow_extrapolation", "n_distinct_temperatures", "qualification")}
     common.update(window_min_c=report["retained_temperature_range_c"][0],
                   window_max_c=report["retained_temperature_range_c"][1],
                   parameters_json=json.dumps(report["parameters"],sort_keys=True),

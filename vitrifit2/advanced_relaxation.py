@@ -20,6 +20,7 @@ from can_relax.core.tts import TTSEngine
 from can_relax.vendor.kpa_rel_tts import overlap as _overlap, _supported_interpolation
 from can_relax.io.analysis_report import PARAMETERS, plain
 from can_relax.version import VERSION
+from .qualification import NOTE, status
 from .timing import retained_indices
 from .spectrum_solver import SOLVER_ID, solve_spectrum
 
@@ -57,7 +58,7 @@ def _engine():
             "scipy_version": scipy.__version__, "sklearn_version": sklearn.__version__}
 
 
-def build_tts(store, run_ids, reference_run_id, normalization="observed"):
+def build_tts(store, run_ids, reference_run_id, normalization="observed", exploratory=()):
     if not 2 <= len(run_ids) <= MAX_CURVES or len(set(run_ids)) != len(run_ids):
         raise ValueError(f"Select 2–{MAX_CURVES} distinct saved fits")
     if reference_run_id not in run_ids:
@@ -83,9 +84,10 @@ def build_tts(store, run_ids, reference_run_id, normalization="observed"):
         raise ValueError("Choose fits with the same plateau policy")
     if len({r["model"] for r in runs}) != 1:
         raise ValueError("Choose fits with the same model")
-    _, eligibility = kinetic_inputs(runs)
-    if eligibility["excluded"] or eligibility["warnings"]:
-        reasons = eligibility["excluded"] + eligibility["warnings"]
+    _, eligibility = kinetic_inputs(runs, exploratory=exploratory)
+    unqualified = {r["run_id"]: r["reason"] for r in eligibility["unqualified"]}
+    reasons = eligibility["excluded"] + [r for r in eligibility["warnings"] if r["reason"] != unqualified.get(r["run_id"])]
+    if reasons:
         raise ValueError("TTS requires verified in-window tau for every source: " +
                          "; ".join(f"{r['run_id']}: {r['reason']}" for r in reasons))
     records = []
@@ -120,6 +122,7 @@ def build_tts(store, run_ids, reference_run_id, normalization="observed"):
             raise ValueError("Saved fit observations do not match the pinned revision")
         meta.update(tau_s=float(tau), plateau_mode=run["config"]["plateau_mode"],
                     fixed_plateau_mpa=run["config"].get("fixed_plateau_mpa"),
+                    unqualified_reason=unqualified.get(run["id"]),
                     fit_parameters=params, fit_r2=res.get("r2"),
                     fit_engine=run["config"].get("engine_identity"))
         records.append({"Curve_ID": run["id"], "Temp": run["temperature_c"],
@@ -157,6 +160,7 @@ def build_tts(store, run_ids, reference_run_id, normalization="observed"):
     order = np.argsort(master_t, kind="stable")
     return plain({"schema": "v2-tts-1", "engine": _engine(),
                   "sources": [v[1] for v in inputs],
+                  "qualification": status(run_ids, unqualified),
                   "settings": {"normalization": normalization,
                                "reference_run_id": reference_run_id,
                                "reference_temperature_c": master["T_ref"],
@@ -165,7 +169,7 @@ def build_tts(store, run_ids, reference_run_id, normalization="observed"):
                                "overlap_method": "128 log-time grid points per pair; no extrapolation or bridging excluded rows; relative RMSE scaled by maximum modulus in supported overlap"},
                   "curves": curves, "overlaps": overlaps,
                   "master_time_s": master_t[order], "master_modulus": master_g[order],
-                  "limitations": ["Candidate master curve, not a validation of thermorheological simplicity.",
+                  "limitations": ([NOTE] if unqualified else []) + ["Candidate master curve, not a validation of thermorheological simplicity.",
                                   "Shifts are fit-derived; no extra horizontal or vertical optimization.",
                                   "Observed normalization uses each first retained modulus, not an extrapolated zero-time modulus; different reference times can affect overlap.",
                                   "Replicates remain individual; pairwise overlap metrics are descriptive, not acceptance thresholds."]})
@@ -212,6 +216,13 @@ def row_lineage(report):
     return {s["run_id"]: s.get("row_identity", "not_recorded") for s in report["sources"]}
 
 
+def tts_unqualified(report):
+    """Reason per source. Sessions saved before the label existed are read, not rewritten."""
+    return {s["run_id"]: reason for s in report["sources"]
+            if (reason := s.get("unqualified_reason") or ("legacy_mode_resolution_unverified"
+                if s["model"] == "Dual_KWW" else None))}
+
+
 def advanced_csv(session, section):
     report = session["report"]
     lineage = row_lineage(report)
@@ -220,16 +231,19 @@ def advanced_csv(session, section):
     if session["kind"] == "tts" and section == "points":
         unit = "MPa" if report["settings"]["normalization"] == "absolute" else "G/Gref"
         writer.writerow(["run_id", "curve_id", "revision_id", "temperature_c", "a_T",
-                         "raw_row_index", "time_s", "shifted_time_s", "modulus_"+unit, "row_identity"])
+                         "raw_row_index", "time_s", "shifted_time_s", "modulus_"+unit, "row_identity", "qualification"])
+        unqualified = tts_unqualified(report)
+        qualification = status([c["run_id"] for c in report["curves"]], unqualified)
         sources = {s["run_id"]: s for s in report["sources"]}
         for c in report["curves"]:
             s = sources[c["run_id"]]
             for row in zip(c["retained_row_indices"], c["time_s"], c["shifted_time_s"], c["modulus"]):
-                writer.writerow([c["run_id"], s["curve_id"], s["revision_id"], c["temperature_c"], c["shift_factor"], *row, lineage[c["run_id"]]])
+                writer.writerow([c["run_id"], s["curve_id"], s["revision_id"], c["temperature_c"], c["shift_factor"], *row, lineage[c["run_id"]], qualification])
     elif session["kind"] == "tts" and section == "overlap":
         keys = ["run_a", "run_b", "overlap_decades", "grid_points", "supported_fraction", "rmse", "relative_rmse"]
-        writer.writerow(keys)
-        writer.writerows([r[k] for k in keys] for r in report["overlaps"])
+        writer.writerow([*keys, "qualification"])
+        unqualified = tts_unqualified(report)
+        writer.writerows([*(r[k] for k in keys), status([r["run_a"], r["run_b"]], unqualified)] for r in report["overlaps"])
     elif session["kind"] == "spectrum" and section == "weights":
         writer.writerow(["tau_s", "modal_weight_mpa", "within_observed_time_window"])
         writer.writerows(zip(report["tau_s"], report["modal_weights_mpa"], report["within_observed_time_window"]))

@@ -15,8 +15,10 @@ from scipy.stats import t as student_t
 
 from can_relax.core.kinetics import KineticsEngine
 from can_relax.core.kinetic_inputs import (kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW,
-                                           MODES_UNRESOLVED, no_eligible_message)
+                                           MODES_UNRESOLVED, LEGACY_MODES_UNVERIFIED, no_eligible_message,
+                                           unqualified_reason)
 from .persistence import VitriFitStore
+from .qualification import NOTE, sample_status, status, unqualified_runs
 from .arrhenius_policy import (MEAN_POLICY, LEGACY_POLICY, LIMITATIONS,
                                fit_arrhenius, r2_diagnostics, temperature_means, validate_policy)
 
@@ -27,12 +29,12 @@ _previews = OrderedDict()
 _preview_lock = Lock()
 
 
-def _preview_key(records, model, policy, windows):
+def _preview_key(records, model, policy, windows, exploratory=()):
     # A Quick workbook becomes a saved run on commit. Bind numerical inputs
     # to the workbook ID across that transition, then rebuild row provenance.
     rows = [(r.get("workbook_id", r["id"]), r["temperature_c"], r["tau_definition"],
-             r.get("plateau_mode"), r["results"].get("tau_s"), r["results"].get("flag_codes"))
-            for r in records]
+             r.get("plateau_mode"), r["results"].get("tau_s"), r["results"].get("flag_codes"),
+             r["id"] in exploratory) for r in records]
     return rows, model, policy, windows or {}
 
 
@@ -183,7 +185,7 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
                  temperature_c: float | None = None,
                  kinetic_model: str = "Arrhenius",
                  windows: dict[str, list[float]] | None = None,
-                 arrhenius_policy: str = MEAN_POLICY, *, capture=False, preview_id=None) -> dict:
+                 arrhenius_policy: str = MEAN_POLICY, *, capture=False, preview_id=None, exploratory=()) -> dict:
     if not run_ids or len(set(run_ids)) < 2:
         raise ValueError("Select at least two different analysis runs")
     if mode not in ("curves", "fixed_temperature", "kinetics"):
@@ -194,11 +196,12 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
         raise KeyError(f"Unknown analysis run: {missing[0]}")
     records = [catalog[r] for r in run_ids]
     return compare_records(records, mode, temperature_c, kinetic_model, windows, arrhenius_policy, store,
-                           capture=capture, preview_id=preview_id)
+                           capture=capture, preview_id=preview_id, exploratory=exploratory)
 
 
 def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius", windows=None,
-                    arrhenius_policy=MEAN_POLICY, store=None, *, historical_figure=False, capture=False, preview_id=None):
+                    arrhenius_policy=MEAN_POLICY, store=None, *, historical_figure=False, capture=False, preview_id=None,
+                    exploratory=()):
     """Same eligibility, grouping and solvers for saved runs and unsaved workbook kinetics."""
     if len(records) < 2:
         raise ValueError("Select at least two different analysis runs")
@@ -211,7 +214,7 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
         raise ValueError("A selected fit is stale after trimming; re-fit or explicitly restore its revision")
 
     if mode == "kinetics":
-        groups, eligibility = kinetic_inputs(records, "tau", windows)
+        groups, eligibility = kinetic_inputs(records, "tau", windows, exploratory)
         visible_records = [run for pairs in groups.values() for run, _ in pairs]
     else:
         visible_records = records
@@ -234,6 +237,7 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
             "tau_s": float(tau),
             "r2": result.get("r2"),
             "fit_flags": list(result.get("flags") or []),
+            "unqualified_reason": unqualified_reason(r),
         })
     if mode == "fixed_temperature":
         if temperature_c is None or not math.isfinite(float(temperature_c)):
@@ -263,8 +267,8 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
     grouped = {sample: [rows_by_id[run["id"]] for run, _ in pairs]
                for sample, pairs in groups.items()}
     excluded_unresolved = [item["run_id"] for item in eligibility["excluded"]
-                           if item["reason"] in (TAU_OUTSIDE_WINDOW, MODES_UNRESOLVED)]
-    key = _preview_key(records, kinetic_model, arrhenius_policy, windows)
+                           if item["reason"] in (TAU_OUTSIDE_WINDOW, MODES_UNRESOLVED, LEGACY_MODES_UNVERIFIED)]
+    key = _preview_key(records, kinetic_model, arrhenius_policy, windows, exploratory)
     frozen = _preview_samples(key, preview_id) if preview_id is not None else None
     samples = []
     for sample_id, group in grouped.items():
@@ -358,14 +362,19 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
         samples.append(entry)
     if frozen is not None and len(frozen) != len(samples):
         raise ValueError("Eligible sample groups changed. Calculate again before saving.")
+    unqualified = unqualified_runs({"eligibility": eligibility})
+    for entry in samples:
+        entry["qualification"] = sample_status(entry, unqualified)
     report = {"mode": mode, "kinetic_model": kinetic_model, "samples": samples,
             "tau_definition": records[0]["tau_definition"],
             "windows_c": windows or {},
             "excluded_unresolved_run_ids": excluded_unresolved,
             "eligibility": eligibility,
+            "qualification": status(eligibility["included_run_ids"], unqualified),
+            "qualification_note": NOTE if unqualified else None,
             "arrhenius_policy": arrhenius_policy if kinetic_model == "Arrhenius" else None,
             "warning": no_eligible_message(eligibility) if not samples else None,
-            "exclusion_policy": "Exclude fitted tau outside measured time window and times from unresolved two-mode fits from kinetics",
+            "exclusion_policy": "Exclude fitted tau outside the measured time window. Exclude times from unresolved or unverified two-mode fits unless the researcher chooses them for exploratory use",
             "fit_input": "measured fitted relaxation times; independent windows per sample"}
     if capture:
         token = uuid4().hex

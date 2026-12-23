@@ -25,6 +25,8 @@ from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
 from .kinetic_provenance import publication_report
+from .advanced_relaxation import tts_unqualified
+from .qualification import label_axes, unqualified_runs
 from .publication_export import (_physical_size, _style_axes, _kinetics,
                                  _validated_number, V1_PALETTE, DOUBLE_COLUMN)
 
@@ -153,6 +155,8 @@ def normalize_design(design, *, template=False):
                            "legend": bool(panel.get("legend", True)), "legend_position":position,
                            "kinetic_model": model, "arrhenius_policy": policy,
                            "windows": {} if template else panel.get("windows", {})})
+        if kind == "kinetics" and not template and panel.get("exploratory_run_ids"):
+            normalized[-1]["exploratory_run_ids"] = list(panel["exploratory_run_ids"])
         if kind == "kinetics" and not template:
             for field in ("comparison_id", "source_figure_id", "source_panel", "kinetic_report"):
                 if panel.get(field) is not None:
@@ -328,6 +332,9 @@ def _draw(ax,panel,sources,style):
     kind=panel["kind"]
     if kind == "snapshot":
         axes = panel["snapshot"]["axes"]
+        kinetics = panel["snapshot"].get("kinetics")
+        if kinetics and unqualified_runs(kinetics["report"]):
+            label_axes(ax)
         right = None
         if any(t["axis"] == "y2" for t, _, _ in sources):
             right = ax.twinx()
@@ -383,6 +390,8 @@ def _draw(ax,panel,sources,style):
         ax.set_ylabel(r"$G(t)/G_{\mathrm{ref}}$" if panel["modulus"]=="observed" else "Modulus (MPa)")
     elif kind in ("tts","shift_factors"):
         reports=[s["report"] for s in sources]
+        if any(tts_unqualified(r) for r in reports):
+            label_axes(ax, "lower left")
         xs=[]
         i=0
         names=_labels([item for r in reports for item in r["sources"]])

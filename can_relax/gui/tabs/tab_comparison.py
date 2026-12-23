@@ -9,6 +9,7 @@ from can_relax.core.kinetics import KineticsEngine, predict_van_t_hoff
 from can_relax.core.state import analysis_identity
 from can_relax.core.extrapolation import maxwell_equivalent_tv
 from can_relax.gui.exporting import figure_bytes, MIME_TYPES
+from can_relax.core.qualification import NOTE, NOT_FLAGGED, SHORT_NOTE, UNQUALIFIED, label_axes
 
 
 def _clear_sample(index):
@@ -61,6 +62,7 @@ def _render_sample_inputs():
                 uploaded_csv = st.file_uploader("Upload fit_parameters.csv", type=['csv'], key=f"file_{sample_idx}", label_visibility="collapsed")
                 
                 parsed_data = []
+                unqualified_rows = []
                 text_data = ""
                 
                 if uploaded_csv is not None:
@@ -83,6 +85,14 @@ def _render_sample_inputs():
                         parsed_data = parse_manual_data(text_data)
                         if not parsed_data:
                             raise ValueError('CSV contains no valid temperature/time rows.')
+                        # Dual-KWW times are unqualified, including those exported before this column existed.
+                        marked = df_upload['Qualification'].astype(str) != NOT_FLAGGED if 'Qualification' in df_upload else [True] * len(df_upload)
+                        unqualified_rows = [row for row, flag in zip(parsed_data, marked) if flag] if tau_column != 'Tau (s)' else []
+                        if unqualified_rows:
+                            st.warning('This file has unqualified dual-KWW times. They are left out by default.')
+                            if not st.checkbox('Use them for an exploratory comparison', key=f'comp_exploratory_{sample_idx}'):
+                                parsed_data = [row for row in parsed_data if row not in unqualified_rows]
+                                unqualified_rows = []
                     except Exception as e:
                         parsed_data = []
                         st.error(f"Error parsing CSV: {e}")
@@ -95,11 +105,14 @@ def _render_sample_inputs():
                     if uploaded_csv is None:
                         try:
                             parsed_data = parse_manual_data(data_input)
+                            previous = st.session_state.comparison_samples.get(sample_key, {}).get('unqualified', [])
+                            unqualified_rows = [row for row in parsed_data if row in previous]
                         except (ValueError, TypeError) as exc:
                             parsed_data = []
                             st.error(f'Sample {sample_idx}: {exc}')
                 
-                st.session_state.comparison_samples[sample_key] = {'name': sample_name, 'tg': tg_val, 'g_prime': gp_val, 'data': parsed_data}
+                st.session_state.comparison_samples[sample_key] = {'name': sample_name, 'tg': tg_val, 'g_prime': gp_val, 'data': parsed_data,
+                                                                   'unqualified': unqualified_rows}
             
             with col_delete:
                 st.button("🗑️", key=f"delete_{sample_idx}", help="Clear sample",
@@ -141,8 +154,10 @@ def _calculate_kinetics(valid_samples):
                 ln_tau_t = np.log(tau_target)
                 Tv_val = maxwell_equivalent_tv(slope, intercept, g_prime)
                 
+                unqualified = any(row in sample.get('unqualified', []) for row in data if row['Temperature (°C)'] >= tg)
                 results_list.append({
-                    'Sample Name': name, 'sample_key': sample['key'], 'Tg (°C)': tg, "G' (MPa)": g_prime,
+                    'Qualification': UNQUALIFIED if unqualified else NOT_FLAGGED,
+                    'Sample Name': f'{name} (unqualified τ)' if unqualified else name, 'sample_key': sample['key'], 'Tg (°C)': tg, "G' (MPa)": g_prime,
                     'Ea (kJ/mol)': Ea, 'Ea_std (kJ/mol)': fit_res.get('Ea_std', 0), 'Tv (°C)': Tv_val, 'R²': r_sq,
                     'N_points': len(temps), 'inv_T': inv_T, 'warning': warning_msg, 'ln_tau': ln_tau, 'slope': slope,
                     'intercept': intercept, 'tau_target': tau_target, 'ln_tau_target': ln_tau_t,
@@ -211,6 +226,8 @@ def _render_arrhenius_plot(results, PLOTLY_STYLE):
                 fig_comp.add_trace(go.Scatter(x=x_range, y=(r['slope']/1000.0)*x_range + r['intercept'], mode='lines', line=dict(color=color, dash='dash'), showlegend=False))
             fig_comp.update_layout(title="Arrhenius Comparison", xaxis_title="1000/T", yaxis_title="ln(τ / s)", height=500, template="plotly_white")
             fig_comp.update_layout(showlegend=show_comp_legend)
+            if any(r['Qualification'] == UNQUALIFIED for r in results):
+                fig_comp.update_layout(title=f"Arrhenius Comparison · {SHORT_NOTE}")
             if comp_custom_lims:
                 fig_comp.update_xaxes(range=[xmin, xmax])
                 fig_comp.update_yaxes(range=[ymin, ymax])
@@ -229,6 +246,8 @@ def _render_arrhenius_plot(results, PLOTLY_STYLE):
                 x_range = np.linspace(r['inv_T'].min() * 0.9, r['inv_T'].max() * 1.1, 50)
                 ax_mpl.plot(x_range, (r['slope']/1000.0)*x_range + r['intercept'], '--', color=color, linewidth=comp_lw, zorder=2)
             
+            if any(r['Qualification'] == UNQUALIFIED for r in results):
+                label_axes(ax_mpl)
             ax_mpl.set_xlabel("1000/T (K⁻¹)", fontdict={'family': comp_font_family, 'size': comp_lbl_sz})
             ax_mpl.set_ylabel("ln(τ / s)", fontdict={'family': comp_font_family, 'size': comp_lbl_sz})
             ax_mpl.tick_params(axis='both', labelsize=comp_tick_size)
@@ -346,7 +365,9 @@ def render(tab_comparison, PLOTLY_STYLE: dict):
                 if r.get('warning'): st.warning(r['warning'].replace(r['Sample Name'], st.session_state.comparison_samples.get(r.get('sample_key'), {}).get('name', r['Sample Name'])))
             
             st.subheader("📊 Results Summary")
-            results_df = pd.DataFrame([{'Sample': r['Sample Name'], 'Tg': r['Tg (°C)'], 'Ea': r['Ea (kJ/mol)'], 'Tv': r['Tv (°C)'], 'R²': r['R²']} for r in results])
+            results_df = pd.DataFrame([{'Sample': r['Sample Name'], 'Tg': r['Tg (°C)'], 'Ea': r['Ea (kJ/mol)'], 'Tv': r['Tv (°C)'], 'R²': r['R²'], 'Qualification': r['Qualification']} for r in results])
+            if any(r['Qualification'] == UNQUALIFIED for r in results):
+                st.error(NOTE)
             st.dataframe(results_df, hide_index=True, use_container_width=True)
             
             comp_tab_arr, comp_tab_vh = st.tabs(["Arrhenius Kinetics", "Van 't Hoff"])

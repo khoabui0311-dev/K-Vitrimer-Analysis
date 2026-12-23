@@ -9,7 +9,7 @@ import { curveDisplayData, type CurveDisplay } from "./comparisonCurveDisplay";
 // fitting of selected curves (through the caller's existing fit call), and a measured-vs-fitted
 // overlay drawn from the existing /api/compare "curves" response (pinned revisions, no refits).
 export type FitRun = { id: string; curve_id: string; temperature_c: number; source_curve_id: string; model: string;
-  tau_definition: string; is_current: boolean; results: { tau_s?: number; r2?: number; beta?: number; flags?: string[] } };
+  tau_definition: string; is_current: boolean; results: { tau_s?: number; r2?: number; beta?: number; flags?: string[]; flag_codes?: string[] } };
 type Curve = { id: string; temperature_c: number; source_curve_id: string };
 
 /** Newest current fit per curve (the API lists runs in creation order). */

@@ -15,7 +15,7 @@ Returns: retained gives (indices, t, g). Observed gives status, reason, bracket 
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Use retained() on time_s, modulus_mpa and mask lists. Supply raw_indices for compressed rows. Invalid observations give status invalid_observations. Caller verifies model parameters, intrinsic tau and plateau G_inf/G_ref against the same revision. No extrapolation.
+Limits: Use retained() on time_s, modulus_mpa and mask lists. Supply raw_indices for compressed rows. Invalid or non-numeric observations give status invalid_observations. Caller verifies model parameters, intrinsic tau and plateau G_inf/G_ref against the same revision. No extrapolation.
 
 Validation: Pending qualification. Synthetic cases in tests/test_relaxation.py. Corrections to the Dual_KWW search, mode checks, uncertainty and crossing inputs await independent scientific review.
 
@@ -31,7 +31,7 @@ License: Academic and Research License, VitriFit by Vo Khoa Bui. Non-commercial 
 Sources:
     components/materials-analysis/relaxation/rel_ids.py @ git blob 688024b42e5a62be05866f3d07a85adc8ab01c73
     components/materials-analysis/relaxation/rel_decay.py @ git blob e14587e2f5b41d4839fca31441102dfbdd00ce3a
-    components/materials-analysis/relaxation/rel_crossings.py @ git blob 7ceb6a89e96b1cad0a6a25000ba54f060e6f3e79
+    components/materials-analysis/relaxation/rel_crossings.py @ git blob 7f94a7dd783a7f0d2b3f00d06d8a312af9bfd8e6
 
 ---- Upstream license (components/materials-analysis/relaxation/LICENSE) ----
 Academic and Research License
@@ -62,6 +62,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
+from numbers import Real
 import math
 
 from scipy.optimize import brentq
@@ -169,9 +170,22 @@ def validate_indices(indices, count):
         raise ValueError("Expected matching, strictly increasing original row indices")
 
 
+def _real_numbers(values):
+    """Text, bytes, booleans, decimals, dates and durations are not measurements, even if float() accepts them."""
+    kind = getattr(getattr(values, "dtype", None), "kind", None)
+    if isinstance(values, np.ndarray) and kind in "iuf":
+        return True
+    # Conversion to object turns nanosecond dates and durations into integers,
+    # and NumPy registers its timedelta64 scalar as an integer.
+    return kind not in ("M", "m") and all(
+        isinstance(v, Real) and not isinstance(v, (bool, np.timedelta64)) for v in np.asarray(values, dtype=object).ravel())
+
+
 def _observations(t, g=None):
     """Why a standalone series has no defined interval, or None."""
     try:
+        if not _real_numbers(t) or (g is not None and not _real_numbers(g)):
+            return "Time and modulus must be numeric"
         times = np.asarray(t, dtype=float)
         moduli = times if g is None else np.asarray(g, dtype=float)
     except (TypeError, ValueError, OverflowError):

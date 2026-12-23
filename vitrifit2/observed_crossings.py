@@ -19,6 +19,7 @@ from can_relax.core.models import TAU_INDICES
 
 from .comparison_points import _safe_cell
 from .model_comparison import _verify_fit
+from .qualification import saved_choice, status, unqualified_runs
 
 VERSION = "saved-relaxation-crossings-v1"
 MAX_RUNS = 500
@@ -81,7 +82,9 @@ def saved_crossing_comparison(store, comparison_id, threshold="one_over_e"):
     definitions={r["tau_definition"] for r in selected}
     if len(definitions)!=1:
         raise ValueError("Comparisons require one relaxation-time definition")
-    _,eligibility=kinetic_inputs(selected,"tau",saved["settings"].get("windows") or {})
+    _,eligibility=kinetic_inputs(selected,"tau",saved["settings"].get("windows") or {},
+                                 saved_choice(saved["settings"]))
+    unqualified=unqualified_runs({"eligibility":eligibility})
     excluded={r["run_id"]:r["reason"] for r in eligibility["excluded"]}
     warnings={}
     for w in eligibility["warnings"]:
@@ -100,6 +103,7 @@ def saved_crossing_comparison(store, comparison_id, threshold="one_over_e"):
         row.update(run_id=run_id,temperature_c=float(source["temperature_c"]),
                    x_1000_per_k=1000/(float(source["temperature_c"])+273.15),
                    parent_exclusion=reason,eligibility_warnings=warnings.get(run_id,[]),
+                   qualification=status([run_id],unqualified) if reason is None else None,
                    fit_flags=[v for v in flags if isinstance(v,str)] if isinstance(flags,list) else [],
                    reference_time_s=None,reference_modulus_mpa=None,threshold_modulus_mpa=None,
                    last_retained_time_s=None,retained_duration_s=None,retained_points=None,
@@ -142,7 +146,7 @@ def crossing_csv(report):
     common["parent_settings_json"]=json.dumps(report["parent_settings"],sort_keys=True)
     fields=[*common,"run_id","curve_id","revision_id","sample_id","sample_name","project_name",
             "model","tau_definition","original_filename","source_curve_id","temperature_c","x_1000_per_k",
-            "parent_exclusion","reference_time_s","reference_modulus_mpa","threshold_modulus_mpa",
+            "parent_exclusion","qualification","reference_time_s","reference_modulus_mpa","threshold_modulus_mpa",
             "last_retained_time_s","retained_duration_s","retained_points","internal_mask_gaps",
             "intrinsic_tau_s","plateau_over_reference","fit_plateau_mode","eligibility_warnings_json","fit_flags_json"]
     crossing_fields=["status","reason","elapsed_interval_s","crossing_time_s","bracket_raw_indices",

@@ -26,6 +26,8 @@ from . import numeric_dataset as nd
 from can_relax.core.models import PRONY
 from .comparison import _absolute_fit
 from .science import fit_selected
+from .qualification import NOT_FLAGGED
+from can_relax.core.kinetic_inputs import unqualified_reason
 
 ORIGIN = "vitrifit-numeric-dataset-v1"
 # Keep the original M2 / WB-02 mapping contract. SR-01 requires an explicit workbook component.
@@ -343,6 +345,7 @@ def fit_csv(fit) -> str:
     for k, v in (("model", m["model"]), ("tau_definition", fit["tau_definition"]), ("plateau_mode", m["plateau_mode"]),
                  ("temperature_c", m["temperature_c"]), ("window_start_s", m["start_s"]), ("window_end_s", m["end_s"]),
                  ("tau_s", r["tau_s"]), ("beta", r["beta"]), ("r2", r["r2"]), ("aicc", r["aicc"]), ("bic", r["bic"]),
+                 ("qualification", unqualified_reason({"model": m["model"], "results": r}) or NOT_FLAGGED),
                  ("reference_modulus_mpa", r["reference_modulus_mpa"]), ("retained_points", r["retained_points"]),
                  ("parameters", " ".join(repr(p) for p in r["parameters"])),
                  ("engine", fit["config"]["scientific_engine"]), ("run_id", fit.get("run_id", "unsaved")),

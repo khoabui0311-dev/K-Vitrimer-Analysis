@@ -1,3 +1,4 @@
+import {UnqualifiedNote,unqualifiedRuns} from "./Qualification";
 import {SendToStudio,kineticTransfer} from "./figureTransfer";
 import {fmt, MEANS, modelLabel, multi, REASONS, uncertaintyNote, type Fit} from "./relaxationSeries";
 import {kineticTraces} from "./RelaxationKinetics";
@@ -57,7 +58,7 @@ export type Regression = {
   id:string; name:string; run_ids:string[]; csv:string;
   inputs:Record<string,{workbook_id:string;revision_id:string;dataset_id?:string;dataset_sha256?:string}>;
   report:{preview_id?:string; kinetic_model:string; arrhenius_policy:string|null; samples:Sample[]; warning?:string;
-    eligibility:{excluded:Reason[];warnings:Reason[];included_run_ids:string[]}};
+    tau_definition?:string; eligibility:{excluded:Reason[];warnings:Reason[];included_run_ids:string[];unqualified?:Reason[]}};
 };
 export function KineticResult({data}:{data:Regression}) {
   const {csv,...snapshot}=data;
@@ -70,6 +71,7 @@ export function KineticResult({data}:{data:Regression}) {
   }
   const stat=(label:string,value:string)=><div><span>{label}</span><b>{value}</b></div>;
   return <section aria-label="Kinetic result">
+    <UnqualifiedNote show={unqualifiedRuns(r).length>0}/>
     {r.warning && <p className="warning">{r.warning}</p>}
     {[...r.eligibility.excluded,...r.eligibility.warnings].map(x=><p className="sr-warn" key={x.run_id+x.reason}>
       {x.temperature_c} °C · {r.eligibility.included_run_ids.includes(x.run_id)?"Check":"Excluded"} · {REASONS[x.reason]??x.reason.replaceAll("_"," ")}</p>)}

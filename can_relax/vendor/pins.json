@@ -1,6 +1,6 @@
 {
   "repository": "khoabui0311-dev/Library",
-  "commit": "2ce9dc2187d226f3e2b45d0ed81c73499029b01c",
+  "commit": "acad2bb68a8dce68e3ddb27050d89b895b01a0ff",
   "tools": {
     "WB-IMPORT-01": {
       "path": "vitrifit_dma/vendor/kpa_table_import.py",
@@ -28,15 +28,15 @@
     },
     "REL-FIT-01": {
       "path": "can_relax/vendor/kpa_rel_fit.py",
-      "git_blob": "483a4c4ee68c4d143d30c33d78962f71c7755334"
+      "git_blob": "4744e9f63c284a0836e975a24b146d8fe56fedc9"
     },
     "REL-CROSS-01": {
       "path": "can_relax/vendor/kpa_rel_crossings.py",
-      "git_blob": "d9f7d204f2e410fad76cc30e12012f3d63a79013"
+      "git_blob": "aeba5c91da64497efe88d6090835ab8ffaad8f89"
     },
     "REL-KIN-01": {
       "path": "can_relax/vendor/kpa_rel_kinetics.py",
-      "git_blob": "15d1cc88c4bb990dd9c5ece3c2e13b8ecb03358d"
+      "git_blob": "f239dcf25f4899d7fc1ca5d1e28ab058a5a5329e"
     },
     "REL-TTS-01": {
       "path": "can_relax/vendor/kpa_rel_tts.py",
