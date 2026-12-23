@@ -20,7 +20,7 @@ from . import tensile
 from .engine import DMAError, digest
 from .vendor import kpa_tensile_mech as mech
 
-MECHANICS_VERSION = "vitrifit-tensile-mechanics-1"
+MECHANICS_VERSION = "vitrifit-tensile-mechanics-2"
 STRESS_UNITS = {"Pa": 1.0, "kPa": 1e3, "MPa": 1e6}
 STRAIN_UNITS = {"mm/mm": 1.0, "%": 0.01}
 COMPLIANCE_UNITS = {"mm/N": 1.0, "µm/N": 1e-3, "mm/kN": 1e-3}
@@ -34,6 +34,14 @@ DEFINITIONS = {**mech.DEFINITIONS,
                    "by the user's E window on the curve after steps 1–3. True measures are recomputed from the "
                    "corrected engineering values (ln(1 + ε), σ(1 + ε), constant volume). Raw rows are never edited "
                    "or removed.",
+               "tensile_toe_fit_rows_v1":
+                   "With toe compensation, E and the offset line of the corrected curve use exactly the rows of the "
+                   "toe step: the E window is read on the strain before the toe is taken off. The toe then only "
+                   "shifts the strain axis, so E stays the same and the offset yield strain moves by ε_toe.",
+               "tensile_crossing_choice_v1":
+                   "When the offset line crosses the curve several times, the crossing the user chose is kept "
+                   "together with the crossings (measured rows) it was chosen from. If these change, the offset yield "
+                   "is withheld until the user chooses again. No other crossing is taken instead.",
                "tensile_true_stress_note_v1":
                    "True stress σ(1 + ε) assumes constant volume and uniform deformation. It is an estimate unless "
                    "the actual cross-section is measured; it does not correct for necking."}
@@ -112,11 +120,13 @@ def validate(mechanics):
         _num(s["strain_center"], "Tangent centre"), _num(s["half_width"], "Tangent half width", positive=True)
     if m["offset_yield"] is not None:
         s = m["offset_yield"]
-        if not isinstance(s, dict) or set(s) - {"offset", "choose"} or "offset" not in s:
+        if not isinstance(s, dict) or set(s) - {"offset", "choose", "selection"} or "offset" not in s:
             raise DMAError("Offset yield needs the strain offset (mm/mm) and optionally the crossing chosen")
         _num(s["offset"], "Offset", nonnegative=True)
         if s.get("choose") is not None and (isinstance(s["choose"], bool) or not isinstance(s["choose"], int)):
             raise DMAError("Chosen crossing must be a whole number")
+        if s.get("selection") is not None:
+            _check_selection(s["selection"])
     if m["observed_yield"] is not None:
         s = m["observed_yield"]
         if not isinstance(s, dict) or set(s) != {"min_drop", "unit"}:
@@ -125,6 +135,16 @@ def validate(mechanics):
         if not s["min_drop"] > 0:
             raise DMAError("Minimum drop must be greater than 0")
     return m
+
+
+def _check_selection(sel):
+    def record(made_for):
+        return isinstance(made_for, dict) and set(made_for) <= {"raw", "corrected"} and all(
+            isinstance(v, dict) and isinstance(v.get("rows"), list) for v in made_for.values())
+    if not isinstance(sel, dict) or set(sel) - {"made_for", "earlier"} or not record(sel.get("made_for")) \
+            or not isinstance(sel.get("earlier", []), list) \
+            or not all(isinstance(x, dict) and record(x.get("made_for")) for x in sel.get("earlier", [])):
+        raise DMAError("The record of the chosen crossing is not readable")
 
 
 def has_corrections(m):
@@ -226,7 +246,37 @@ def corrected_trace(trace, mechanics, modulus_window=None, break_row_id=None):
               "window": dict(modulus_window), "toe_row_ids": toe_rows[:50], "n_toe_rows": len(toe_rows)},
              e, new, r["warnings"])
         e = new
+        out = _rebuild(trace, e, s, history, "corrected")
+        # Not part of any hash: the fit of the toe step and the strain its window was read on.
+        out["toe_fit"], out["toe_strain"], out["strain_before_toe"] = fit, r["toe_strain"], inter["strain"]
+        return out
     return _rebuild(trace, e, s, history, "corrected")
+
+
+def elastic_fit(trace, recipe):
+    """E of the user's window on this curve. After a toe compensation it is the fit of the toe step on the shifted axis."""
+    fit = trace.get("toe_fit")
+    if fit is None:
+        return tensile.young_modulus(trace, recipe.get("modulus"), recipe.get("break_row_id"))
+    toe, w = trace["toe_strain"], fit["window"]
+    b = fit["intercept_pa"] + fit["value"] * toe
+    return {**fit, "intercept_pa": b, "toe_strain": -b / fit["value"],
+            "window": {k: v - toe for k, v in w.items()}, "window_before_toe": dict(w),
+            "rows_note": f"rows of the toe step: E window {percent(w['strain_low'], w['strain_high'])} before the toe "
+                         f"of {percent(toe)} is taken off"}
+
+
+def percent(*strains):
+    return "–".join(f"{v * 100:.10g}" for v in strains) + " %"
+
+
+def corrected_analysis(ct, recipe):
+    """The unchanged monotonic analysis on the corrected curve, with E from the rows of the toe step if there is one."""
+    if ct.get("toe_fit") is None:
+        return tensile.analyze(ct, recipe)
+    full = {**tensile.default_recipe(), **(recipe or {})}
+    an = tensile.analyze(ct, {**full, "modulus": None})
+    return {**an, "recipe": full, "items": [elastic_fit(ct, full), *an["items"]]}
 
 
 def _item(r, quantity, label, unit, rows, extra=None):
@@ -248,8 +298,117 @@ def _item(r, quantity, label, unit, rows, extra=None):
     return out
 
 
-def methods(trace, m, recipe):
-    """Secant, tangent, offset and observed yield on one basis (trace)."""
+def _offset_yield(trace, p, recipe, end, choose=None):
+    """Offset yield of one curve. Several crossings and no choice: unavailable, with the candidates."""
+    did = "mech_offset_yield_v1"
+    fit = elastic_fit(trace, recipe)
+    if fit is None:
+        return mech._unavailable(did, "Choose the E strain window (the elastic fit) first")
+    if not fit["valid"]:
+        return mech._unavailable(did, f"Elastic fit not valid: {fit['reason']}")
+    read_on = trace.get("strain_before_toe") or trace["strain"]  # the strain the window was read on
+    hi = (fit.get("window_before_toe") or fit["window"])["strain_high"]
+    after = [i for i, x in enumerate(read_on[:end + 1]) if x > hi]
+    if not after:
+        return mech._unavailable(did, "No measured rows after the E window")
+    r = mech.offset_yield(trace["strain"], trace["stress_pa"], modulus=fit["value"], intercept=fit["intercept_pa"],
+                          offset=p["offset"], search_from=after[0], end=end, choose=choose)
+    if fit["warnings"]:
+        r = {**r, "warnings": list(r.get("warnings", [])) + ["Elastic fit: " + w for w in fit["warnings"]]}
+    return r
+
+
+def _crossings(trace, r):
+    return [[trace["row_ids"][c["row_before"]], trace["row_ids"][c["row_after"]]] for c in r.get("candidates") or []]
+
+
+def _outdated(rows, k, selection, basis):
+    """Why the crossing the user chose cannot be used on this curve, and whether choosing again helps.
+
+    (None, False) when it is still the same crossing."""
+    made_for = (selection or {}).get("made_for") or {}
+    seen = made_for.get(basis) or made_for.get("raw")  # corrections declared later: the same rows are the same crossing
+    times = f"{len(rows)} time{'' if len(rows) == 1 else 's'}"
+    now = f"The offset line now crosses the curve {times}: choose again"
+    if not seen:
+        return f"It is not recorded which crossings number {k + 1} was chosen from. {now}", True
+    if seen["rows"] != rows:
+        at = "" if seen.get("strain") is None else f" at ε = {seen['strain'] * 100:.4g} %"
+        return f"Crossing {k + 1}{at} was chosen from {len(seen['rows'])}, and these have changed. {now}", True
+    if not 0 <= k < len(rows):
+        return f"Crossing {k + 1} does not exist on this basis: the offset line crosses the curve {times}", False
+    return None, False
+
+
+def _end(trace, recipe):
+    b = recipe.get("break_row_id")
+    return len(trace["row_ids"]) - 1 if b in (None, "") else trace["row_ids"].index(str(b))
+
+
+def with_selection(trace, recipe, mechanics, stored=None):
+    """Mechanics as entered by the user, with a record of the crossings a chosen number belongs to.
+
+    A choice that comes with its record is an unchanged earlier choice and keeps it, also when it is out of date.
+    A number without a record is a new choice among the present crossings. The earlier one is kept as history.
+    """
+    m = validate(mechanics)
+    p = m["offset_yield"]
+    if p is None or p.get("selection") is not None and p.get("choose") is not None:
+        return m
+    p.pop("selection", None)
+    k, before = p.get("choose"), (stored or {}).get("offset_yield") or {}
+    past = before.get("selection") or {}
+    earlier, made_for = list(past.get("earlier", [])), {}
+    if k is not None:
+        recipe = {**tensile.default_recipe(), **(recipe or {})}
+        curves = {"raw": trace}
+        try:
+            curves["corrected"] = corrected_trace(trace, m, recipe["modulus"], recipe["break_row_id"])
+        except (DMAError, mech.MechError):
+            pass  # reported with the results
+        for basis, curve in curves.items():
+            if curve is None:
+                continue
+            try:
+                found = _offset_yield(curve, p, recipe, _end(curve, recipe)).get("candidates") or []
+            except mech.MechError:
+                continue
+            if found:
+                made_for[basis] = {"rows": _crossings(curve, {"candidates": found}),
+                                   "strain": found[k]["strain"] if 0 <= k < len(found) else None}
+        most = max((len(v["rows"]) for v in made_for.values()), default=None)
+        if k < 0 or most is not None and k >= most:
+            raise DMAError(f"Offset yield: the crossing number must be 1–{most or 1}")
+    if before.get("choose") is not None and (before["choose"], past.get("made_for")) != (k, made_for):
+        earlier.append({"choose": before["choose"], "offset": before["offset"], "made_for": past.get("made_for") or {}})
+    if k is not None or earlier:
+        p["selection"] = {"made_for": made_for, "earlier": earlier}
+    return m
+
+
+def opened(mechanics):
+    """Mechanics of a stored project. A chosen crossing without a record is never matched to the present crossings."""
+    m = validate(mechanics)
+    p = m["offset_yield"]
+    if p and p.get("choose") is not None and p.get("selection") is None:
+        p["selection"] = {"made_for": {}, "earlier": []}
+    return m
+
+
+def methods(trace, m, recipe, basis="raw", strict=False):
+    """Secant, tangent, offset and observed yield on one basis (trace).
+
+    strict: refuse impossible parameters (while the user enters them). Otherwise that one result is unavailable with
+    the reason, so that stored settings never keep a project or the rest of the state from being read.
+    """
+    def run(name, did, f):
+        try:
+            return f()
+        except mech.MechError as exc:
+            if strict:
+                raise DMAError(f"{name}: {exc}") from exc
+            return mech._unavailable(did, str(exc))
+
     rows = trace["row_ids"]
     e, s = trace["strain"], trace["stress_pa"]
     i_b = None if recipe.get("break_row_id") in (None, "") else rows.index(str(recipe["break_row_id"]))
@@ -257,53 +416,55 @@ def methods(trace, m, recipe):
     out = []
     if m["secant"]:
         p = m["secant"]
-        try:
-            r = mech.secant_modulus(e, s, strain_a=p["strain_a"], strain_b=p["strain_b"], reference=p["reference"],
-                                    end=end)
-        except mech.MechError as exc:
-            raise DMAError(f"Secant modulus: {exc}") from exc
+        r = run("Secant modulus", "mech_secant_modulus_v1", lambda: mech.secant_modulus(
+            e, s, strain_a=p["strain_a"], strain_b=p["strain_b"], reference=p["reference"], end=end))
         out.append(_item(r, "secant_modulus", "E sec", "Pa", rows))
     if m["tangent"]:
         p = m["tangent"]
-        r = mech.tangent_modulus(e, s, strain_center=p["strain_center"], half_width=p["half_width"], end=end)
+        r = run("Tangent modulus", "mech_tangent_modulus_ols_v1", lambda: mech.tangent_modulus(
+            e, s, strain_center=p["strain_center"], half_width=p["half_width"], end=end))
         out.append(_item(r, "tangent_modulus", "E tan", "Pa", rows))
     if m["offset_yield"]:
         p = m["offset_yield"]
-        fit = tensile.young_modulus(trace, recipe.get("modulus"), recipe.get("break_row_id"))
-        if fit is None:
-            r = mech._unavailable("mech_offset_yield_v1", "Choose the E strain window (the elastic fit) first")
-        elif not fit["valid"]:
-            r = mech._unavailable("mech_offset_yield_v1", f"Elastic fit not valid: {fit['reason']}")
-        else:
-            hi = fit["window"]["strain_high"]
-            after = [i for i, x in enumerate(e[:end + 1]) if x > hi]
-            if not after:
-                r = mech._unavailable("mech_offset_yield_v1", "No measured rows after the E window")
+        k, again = p.get("choose"), False
+        r = run("Offset yield", "mech_offset_yield_v1", lambda: _offset_yield(trace, p, recipe, end))
+        if k is not None and r.get("candidates"):
+            old, again = _outdated(_crossings(trace, r), k, p.get("selection"), basis)
+            if old:
+                r = {**r, "available": False, "value": None, "reason": old}
             else:
-                try:
-                    r = mech.offset_yield(e, s, modulus=fit["value"], intercept=fit["intercept_pa"],
-                                          offset=p["offset"], search_from=after[0], end=end, choose=p.get("choose"))
-                except mech.MechError as exc:
-                    raise DMAError(f"Offset yield: {exc}") from exc
-                if fit["warnings"]:
-                    r = {**r, "warnings": list(r.get("warnings", [])) + ["Elastic fit: " + w for w in fit["warnings"]]}
+                r = _offset_yield(trace, p, recipe, end, choose=k)
+        fit = elastic_fit(trace, recipe)
         out.append(_item(r, "offset_yield_stress", "σy (offset)", "Pa", rows,
-                         {"strain_at_yield": r.get("strain") if r.get("available") else None}))
+                         {"strain_at_yield": r.get("strain") if r.get("available") else None,
+                          "choose_again": again,
+                          **({"rows_note": fit["rows_note"]} if fit and fit.get("rows_note") else {})}))
     if m["observed_yield"]:
         p = m["observed_yield"]
         drop = p["min_drop"] * STRESS_UNITS[p["unit"]]
-        r = mech.observed_yield(e, s, min_drop=drop, end=end if i_b is not None else None)
+        r = run("Observed yield", "mech_observed_yield_v1", lambda: mech.observed_yield(
+            e, s, min_drop=drop, end=end if i_b is not None else None))
         out.append(_item(r, "observed_yield_stress", "σy (observed)", "Pa", rows,
                          {"strain_at_yield": r.get("strain") if r.get("available") else None,
                           "declared_drop": {"value": p["min_drop"], "unit": p["unit"]}}))
     return out
 
 
-def analyze(trace, recipe, mechanics):
+def inputs_sha256(trace, recipe, m):
+    """Everything the numbers depend on. The history of earlier crossing choices does not count."""
+    p = m["offset_yield"]
+    if p and p.get("selection"):
+        m = {**m, "offset_yield": {**p, "selection": p["selection"]["made_for"]}}
+        if p.get("choose") is None:
+            m["offset_yield"].pop("selection")
+    return digest(canonical({"data": trace["data_sha256"], "recipe": recipe, "mechanics": m}))
+
+
+def analyze(trace, recipe, mechanics, strict=False):
     """Raw-basis and (if declared) corrected-basis results. The raw monotonic analysis is the accepted one."""
     m = validate(mechanics)
     recipe = {**tensile.default_recipe(), **(recipe or {})}
-    raw = {"basis": "raw", "data_sha256": trace["data_sha256"], "methods": methods(trace, m, recipe)}
+    raw = {"basis": "raw", "data_sha256": trace["data_sha256"], "methods": methods(trace, m, recipe, "raw", strict)}
     out = {"version": MECHANICS_VERSION, "mechanics": m, "raw": raw, "corrected": None, "errors": [],
            "notes": []}
     if trace["calculation"]["stress_measure"] == "true":
@@ -314,11 +475,11 @@ def analyze(trace, recipe, mechanics):
         out["errors"].append(f"Corrections not applied: {exc}")
         ct = None
     if ct is not None:
-        an = tensile.analyze(ct, recipe)
+        an = corrected_analysis(ct, recipe)
         out["corrected"] = {"basis": "corrected", "data_sha256": ct["data_sha256"],
                             "raw_data_sha256": trace["data_sha256"], "history": ct["corrections"],
-                            "analysis": an, "methods": methods(ct, m, recipe)}
-    out["inputs_sha256"] = digest(canonical({"data": trace["data_sha256"], "recipe": recipe, "mechanics": m}))
+                            "analysis": an, "methods": methods(ct, m, recipe, "corrected", strict)}
+    out["inputs_sha256"] = inputs_sha256(trace, recipe, m)
     return out
 
 

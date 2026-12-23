@@ -13,7 +13,7 @@ import io
 import re
 
 from . import dataio, engine, figures, synthetic, tensile
-from . import tensile_mechanics, tensile_cyclic  # Tensile Studio extension (CP1–CP4)
+from . import tensile_compare, tensile_mechanics, tensile_cyclic  # Tensile Studio extension (CP1–CP4)
 
 MAX_SAMPLES = 60
 _ID = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
@@ -63,8 +63,11 @@ class TensileSet:
         self.order.append(sid)
         try:
             self.set_recipe(sid, recipe or tensile.default_recipe())
-            if mechanics:
-                self.set_mechanics(sid, mechanics)
+            if mechanics:  # stored settings: an outdated choice makes one result unavailable, never the project
+                try:
+                    self.samples[sid]["mechanics"] = tensile_mechanics.opened(mechanics)
+                except engine.DMAError as exc:
+                    raise TensileError(str(exc)) from exc
         except TensileError:
             self.remove(sid)
             raise
@@ -166,8 +169,8 @@ class TensileSet:
         """Corrections and additional methods for one specimen. The accepted monotonic analysis is unchanged."""
         s = self.get(sid)
         try:
-            m = tensile_mechanics.validate(mechanics)
-            result = tensile_mechanics.analyze(s["trace"], s["recipe"], m)
+            m = tensile_mechanics.with_selection(s["trace"], s["recipe"], mechanics, s.get("mechanics"))
+            result = tensile_mechanics.analyze(s["trace"], s["recipe"], m, strict=True)
         except engine.DMAError as exc:
             raise TensileError(str(exc)) from exc
         s["mechanics"] = m
@@ -384,7 +387,10 @@ class TensileSet:
                         "mapped": sorted(s["import"]["mapping"]),
                         "synthetic": s["synthetic"], "mechanics": s.get("mechanics"),
                         "mechanics_result": tensile_mechanics.analyze(tr, s["recipe"], s.get("mechanics"))})
-        return {"samples": out, "groups": self.groups, "averaging": self.averaging,
+        hashes = {s["sample_id"]: s["mechanics_result"]["inputs_sha256"] for s in out}
+        return {"samples": out, "groups": self.groups,
+                "comparison_inputs": {"monotonic": tensile_compare.monotonic_inputs(self, hashes),
+                                      "cyclic": tensile_compare.cyclic_inputs(self.cyclic)}, "averaging": self.averaging,
                 "group_summaries": self.group_summaries(), "figure_format": self.figure_format,
                 "figure_samples": self.figure_samples, "definitions": tensile.DEFINITIONS,
                 "measures": self.measures, "representatives": self.representatives(),

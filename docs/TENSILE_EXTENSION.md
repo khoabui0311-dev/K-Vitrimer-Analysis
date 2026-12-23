@@ -12,7 +12,7 @@ results table or `.vdma` fields. Everything new is additive and opt-in.
 | Methods | Selects secant (two strains, from origin or chord), tangent (OLS over ε ± half width), offset yield (user offset, E window of the Tensile tab), observed yield (first maximum followed by a declared drop). | Each value with its rows and definition id, or *unavailable* with the reason. The fit lines and selected points are drawn on the curve. Peak strength and break stay the accepted quantities. |
 | Corrections | Declares any of: machine compliance C (crosshead displacement only), zero strain, zero stress, toe compensation. | A corrected curve beside the raw one, before/after values, the formula of each step and its parameters, and a full corrected result table. Raw rows are never edited or removed. |
 | Comparison | Chooses a strain window, basis (raw/corrected), specimens (via *included*) and opt-in averaging; for cycles, a cycle number and a matched peak strain ± tolerance. | Per-specimen values, group mean ± SD with the n actually used, and every excluded specimen with its reason (insufficient coverage, user exclusion, unmatched condition, no corrections declared). CSV export with source hashes, geometry, basis, corrections and rows. |
-| Batch recipe | Takes the E window and/or methods/corrections of one specimen, selects targets, previews. | Nothing changes until *Apply*; apply is refused if any target or the recipe changed after the preview. Break points stay per specimen; each specimen can still be adjusted afterwards. |
+| Batch recipe | Takes the E window and/or methods/corrections of one specimen, selects targets, previews. | Nothing changes until *Apply*; apply is refused if any target or the recipe changed after the preview. Break points and chosen yield crossings stay per specimen; each specimen can still be adjusted afterwards. |
 | Figure Studio | *Send to Figure Studio* on the monotonic or cyclic plot. | The curves exactly as displayed (to the selected break, no extension) through the existing `workbook` snapshot contract (`vitrifit2/snapshot_panel.prepare_snapshot`). Refused if the results changed since they were displayed. |
 
 ## Numerical source
@@ -30,10 +30,34 @@ provenance are in the Library component README.
   2. zero strain ε' = ε − ε0;
   3. zero stress σ' = σ − σ0;
   4. toe: ε' = ε − ε_toe, with E and b fitted by the user's E window on the curve after steps 1–3.
+     E and the offset yield of the corrected curve use exactly the rows of this fit: the E window is always read
+     on the strain **before** the toe is taken off. The toe only shifts the strain axis, so E stays the same and
+     the offset yield strain moves by ε_toe. The results say so (`rows_note`, *E window … before the toe*).
   True strain/stress are then recomputed from the corrected engineering values (ln(1+ε), σ(1+ε)).
 * True stress is a **constant-volume estimate**; no necking correction is applied or claimed.
 * Net cycle work equals the enclosed loop area only when the closing chord does no work (Δε = 0, or the start and
   end stresses are both 0). This is reported per cycle.
+
+## A chosen yield crossing
+
+When the offset line crosses the curve several times, the user chooses one by number. The number is stored with the
+crossings it was chosen from (their measured rows, per basis). If an edit of the E window, break point, offset or a
+correction changes these crossings, that offset yield is *unavailable* and the app asks to choose again. This also
+holds when the number still exists, because it may be another crossing. All other results, the DMA data and the project
+stay usable. The old choice stays in the project (`offset_yield.selection.earlier`) after a new one is made. A batch
+recipe never copies a crossing number to another specimen. Projects saved before this record existed (`8aced33`)
+open, and ask for the crossing once.
+
+## What a comparison averages
+
+* A mean ± SD joins only values of the same basis (kinds of correction) and the same method parameters: E window,
+  secant range and reference, tangent window, offset and crossing, minimum drop, reference stress, matched strain.
+  Values of the same material with other parameters get their own line, and each line names the ones it left out.
+* Cyclic means need a common peak strain. Without a target, no mean is given when the peaks differ by more than the
+  tolerance (for ratios to cycle 1, also the peaks of cycle 1).
+* Parameters are shown beside every value and written to the CSV (`parameters`, `other_parameters`, `peak_strain`).
+* A displayed comparison is marked out of date when data, settings, membership, inclusion, materials or groups change.
+  The CSV request names the displayed result (`displayed_sha256`) and is refused if the calculation now differs.
 
 ## Refused or unavailable (on purpose)
 
@@ -73,7 +97,7 @@ No change to the DMA engine, Figure Studio rendering, `snapshot_panel.py` or `fi
 ## Checks
 
 ```bash
-python -m pytest -q tests/test_tensile_extension.py tests/test_tensile.py tests/test_mechanical_studio_integration.py
+python -m pytest -q tests/test_tensile_extension.py tests/test_tensile_review_fixes.py tests/test_tensile.py tests/test_mechanical_studio_integration.py
 ```
 
 ```bash
@@ -82,4 +106,12 @@ cd vitrifit2/web && npm ci && npm run build
 
 ```bash
 CHROMIUM_EXECUTABLE=/path/to/chrome python -m validation.tensile_extension_browser
+OUT=shots CHROMIUM_EXECUTABLE=/path/to/chrome python -m validation.tensile_review_fixes_browser
 ```
+
+## Backlog (finding F6 of the review of `8aced33`, not changed)
+
+* Cyclic labels are not checked like monotonic ones: a specimen named `A/B` imports, but its trace and *Remove*
+  routes answer 404.
+* The description of Library #64 lists unsorted time as refused, while `analyze_cycles` only warns.
+* `results_identical` in the project report compares the inputs hash, not the results.

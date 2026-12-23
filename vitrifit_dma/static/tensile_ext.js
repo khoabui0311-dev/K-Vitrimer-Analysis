@@ -74,11 +74,16 @@ function noMonotonic() {
 }
 
 // ----------------------------------------------------------------- methods & corrections
+export const mustChooseAgain = res => [res.raw, res.corrected].some(b => b?.methods.some(i => i.choose_again));
+
 function methodsView() {
   if (!tsamples().length) return noMonotonic();
   const sid = X.S.tsel || tsamples()[0].sample_id, s = tsamples().find(x => x.sample_id === sid);
   const m = JSON.parse(JSON.stringify(s.mechanics)), c = m.corrections, res = s.mechanics_result;
   const pick = select(tsamples().map(x => [x.sample_id, x.label]), sid, {id: 'extSpecimen', onchange: () => { X.S.tsel = pick.value; X.render(); }});
+  // A crossing number goes back with the record it was chosen from, unless the user types another one.
+  const kept = m.offset_yield?.choose, again = mustChooseAgain(res);
+  const crossing = () => { const t = f.offC.value.trim(), same = kept != null && (again ? !t : Number(t) === kept + 1); return same ? {choose: kept, selection: m.offset_yield.selection} : t ? {choose: Number(t) - 1} : {}; };
   const comp = c.compliance || {value: '', unit: 'mm/N', signal: 'crosshead', already_applied: false};
   const f = {
     compOn: X.el('input', {type: 'checkbox', checked: !!c.compliance, id: 'corrCompliance'}), compV: input(comp.value, {id: 'corrComplianceValue'}),
@@ -91,7 +96,7 @@ function methodsView() {
     secR: select([['origin', 'from the origin (0, 0)'], ['curve', 'between two curve points']], m.secant?.reference || 'origin'),
     tanOn: X.el('input', {type: 'checkbox', checked: !!m.tangent, id: 'mTangent'}), tanC: input(pct(m.tangent?.strain_center), {id: 'mTangentC'}), tanH: input(pct(m.tangent?.half_width), {id: 'mTangentH'}),
     offOn: X.el('input', {type: 'checkbox', checked: !!m.offset_yield, id: 'mOffset'}), off: input(pct(m.offset_yield?.offset ?? 0.002), {id: 'mOffsetValue'}),
-    offC: input(m.offset_yield?.choose == null ? '' : m.offset_yield.choose + 1, {size: 3}),
+    offC: input(kept == null || again ? '' : kept + 1, {size: 3, id: 'mOffsetChoice', placeholder: again ? 'again' : ''}),
     obsOn: X.el('input', {type: 'checkbox', checked: !!m.observed_yield, id: 'mObserved'}), obs: input(m.observed_yield?.min_drop, {id: 'mObservedDrop'}), obsU: select([['MPa', 'MPa'], ['kPa', 'kPa'], ['Pa', 'Pa']], m.observed_yield?.unit || 'MPa')};
   const collect = () => ({corrections: {
       compliance: f.compOn.checked ? {value: num(f.compV.value), unit: f.compU.value, signal: f.compS.value, already_applied: f.compA.checked} : null,
@@ -99,7 +104,7 @@ function methodsView() {
       stress_zero: f.szOn.checked ? {value: num(f.szV.value), unit: f.szU.value} : null, toe: f.toe.checked},
     secant: f.secOn.checked ? {strain_a: fromPct(f.secA.value), strain_b: fromPct(f.secB.value), reference: f.secR.value} : null,
     tangent: f.tanOn.checked ? {strain_center: fromPct(f.tanC.value), half_width: fromPct(f.tanH.value)} : null,
-    offset_yield: f.offOn.checked ? {offset: fromPct(f.off.value), ...(f.offC.value.trim() ? {choose: Number(f.offC.value) - 1} : {})} : null,
+    offset_yield: f.offOn.checked ? {offset: fromPct(f.off.value), ...crossing()} : null,
     observed_yield: f.obsOn.checked ? {min_drop: num(f.obs.value), unit: f.obsU.value} : null});
   const apply = () => X.guard(async () => { const r = await X.api(`tensile/sample/${encodeURIComponent(sid)}/mechanics`, {mechanics: collect()}); delete E.curve[sid]; await X.refresh(r.state); },
     'Methods and corrections saved · raw rows unchanged; results recomputed.');
@@ -114,6 +119,8 @@ function methodsView() {
     row(f.secOn, 'Secant modulus from ε a (%)', f.secA, X.el('span', {text: 'to ε b (%)'}), f.secB, f.secR),
     row(f.tanOn, 'Tangent modulus (OLS) at ε (%)', f.tanC, X.el('span', {text: '± (%)'}), f.tanH),
     row(f.offOn, 'Offset yield, offset (%)', f.off, X.el('span', {text: 'crossing no. (if several)'}), f.offC),
+    ...(again ? [note(`Crossing ${kept + 1} was chosen for an earlier curve or window. The offset yield is withheld until you enter a crossing number again.`, 'ext-error choose-again')] : []),
+    ...(m.offset_yield?.selection?.earlier?.length ? [note('Earlier choices: ' + m.offset_yield.selection.earlier.map(x => `crossing ${x.choose + 1}${x.made_for.raw?.strain == null ? '' : ` at ε = ${X.fmt(x.made_for.raw.strain * 100)} %`}`).join(', ') + '.')] : []),
     row(f.obsOn, 'Observed yield: first maximum followed by a drop of at least', f.obs, f.obsU),
     note('Offset yield uses E and the intercept of your E window. Unavailable (with the reason) when the curve does not cross, crosses ambiguously, or the elastic assumption fails.'),
     X.el('div', {class: 'ext-actions'}, [X.btn('Apply to this specimen', apply, 'primary', {id: 'mApply'})])]);
@@ -157,16 +164,29 @@ function methodsPlot(s) {
   return wrap;
 }
 
+// Reason, position and warnings of one value. With corrections every basis has its own.
+function itemNotes(i) {
+  if (!i) return '';
+  const times = i.candidates?.length > 1, n = times ? `${i.valid ? `crossing ${i.chosen + 1} of ${i.candidates.length}, ` : ''}candidates at ε = ${i.candidates.map(c => X.fmt(c.strain * 100)).join(', ')} %` : '';
+  const at = i.valid && i.quantity.includes('yield') ? `at ε = ${X.fmt(i.strain_at_yield * 100)} % (rows ${i.row_before_id || i.row_id || ''}${i.row_after_id && i.row_after_id !== i.row_before_id ? '–' + i.row_after_id : ''})` : '';
+  return [i.valid ? '' : i.reason, at, ...(i.warnings || []), n, i.valid ? i.rows_note : ''].filter(Boolean).join(' · ');
+}
+function basisNotes(raw, corrected, both) {
+  const a = itemNotes(raw), b = itemNotes(corrected);
+  if (!both) return a;
+  if (a === b) return a;
+  return X.el('div', {}, [a ? X.el('div', {text: 'Raw: ' + a}) : null, b ? X.el('div', {text: 'Corrected: ' + b}) : null].filter(Boolean));
+}
+
 function methodsResults(s, res) {
   const kids = [];
   const corrItems = res.corrected ? Object.fromEntries(res.corrected.analysis.items.map(i => [i.quantity, i])) : {};
-  const rows = s.items.map(i => ({cells: [i.label, show(i.valid ? i.value : null, i.unit), res.corrected ? show(corrItems[i.quantity]?.valid ? corrItems[i.quantity].value : null, i.unit) : '', showUnit(i.unit), i.valid ? (i.warnings || []).join('; ') : i.reason, i.definition_id]}));
+  const rows = s.items.map(i => ({cells: [i.label, show(i.valid ? i.value : null, i.unit), res.corrected ? show(corrItems[i.quantity]?.valid ? corrItems[i.quantity].value : null, i.unit) : '', showUnit(i.unit), basisNotes(i, corrItems[i.quantity], res.corrected), i.definition_id]}));
   const corrM = res.corrected ? Object.fromEntries(res.corrected.methods.map(i => [i.quantity, i])) : {};
   for (const i of res.raw.methods) {
     const cm = corrM[i.quantity];
-    const where = i.valid && i.quantity.includes('yield') ? ` at ε = ${X.fmt(i.strain_at_yield * 100)} % (rows ${i.row_before_id || i.row_id || ''}${i.row_after_id && i.row_after_id !== i.row_before_id ? '–' + i.row_after_id : ''})` : '';
-    rows.push({cls: i.valid ? '' : 'invalid', cells: [i.label, show(i.valid ? i.value : null, i.unit), res.corrected ? show(cm?.valid ? cm.value : null, i.unit) : '', showUnit(i.unit),
-      (i.valid ? '' : i.reason + ' ') + where + ((i.warnings || []).length ? ' · ' + i.warnings.join('; ') : '') + (i.candidates?.length > 1 ? ` · candidates at ε = ${i.candidates.map(c => X.fmt(c.strain * 100)).join(', ')} %` : ''), i.definition_id]});
+    rows.push({cls: i.valid || cm?.valid ? '' : 'invalid', cells: [i.label, show(i.valid ? i.value : null, i.unit), res.corrected ? show(cm?.valid ? cm.value : null, i.unit) : '', showUnit(i.unit),
+      basisNotes(i, cm, res.corrected), i.definition_id]});
   }
   kids.push(table(['Quantity', 'Raw', res.corrected ? 'Corrected' : '', 'Unit', 'Notes', 'Definition'], rows));
   if (res.corrected) kids.push(X.el('h4', {text: 'Correction history (raw rows unchanged)'}), table(['Step', 'Correction', 'Formula', 'Parameters', 'Before → after (last row)', 'Warnings'],
@@ -207,7 +227,7 @@ function batchView() {
   const useE = X.el('input', {type: 'checkbox', checked: true, id: 'batchE'}), useM = X.el('input', {type: 'checkbox', checked: true, id: 'batchM'});
   const recipe = () => ({...(useE.checked ? {modulus: s.recipe.modulus} : {}), ...(useM.checked ? {mechanics: s.mechanics} : {})});
   const preview = () => X.guard(async () => { E.batchIds = [...document.querySelectorAll('.batch-id')].filter(c => c.checked).map(c => c.value); E.batch = await X.api('tensile/batch/preview', {sample_ids: E.batchIds, recipe: recipe()}); X.render(); }, 'Preview ready · nothing has been changed yet.');
-  const kids = [box('Recipe', [note(`Source: the E window and methods/corrections of ${s.label} (select another specimen in the explorer to change). Break points stay per specimen.`),
+  const kids = [box('Recipe', [note(`Source: the E window and methods/corrections of ${s.label} (select another specimen in the explorer to change). Break points and chosen yield crossings stay per specimen.`),
     X.el('div', {class: 'ext-row'}, [X.el('label', {class: 'ext-check'}, [useE, X.el('span', {text: `E window ${s.recipe.modulus ? X.fmt(s.recipe.modulus.strain_low * 100) + '–' + X.fmt(s.recipe.modulus.strain_high * 100) + ' %' : '(none)'}`})]),
       X.el('label', {class: 'ext-check'}, [useM, X.el('span', {text: 'methods and corrections'})])]),
     X.el('h4', {text: 'Apply to'}), X.el('div', {class: 'ext-row wrap'}, checks), X.el('div', {class: 'ext-actions'}, [X.btn('Preview', preview, 'primary', {id: 'batchPreview'})])])];
@@ -225,19 +245,29 @@ function batchView() {
 }
 
 // ----------------------------------------------------------------- compare
+// Data, settings, membership and inclusion of all specimens (also those left out), and the groups when they are averaged.
 function stale(result, kind) {
-  if (!result) return false;
-  const cur = Object.fromEntries((kind === 'monotonic' ? tsamples().map(s => [s.sample_id, s.mechanics_result.inputs_sha256]) : csamples().map(s => [s.sample_id, s.analysis.inputs_sha256])));
-  return result.specimens.some(s => cur[s.specimen_id] !== s.inputs_sha256);
+  const now = X.S.state.tensile.comparison_inputs[kind];
+  return !!result && (result.inputs.specimens !== now.specimens || (result.averaging || kind === 'cyclic') && result.inputs.groups !== now.groups);
 }
+const STALE = 'Out of date: specimens, included marks, groups or settings changed after this comparison. Compare again; the CSV of the old result is not written.';
+// Says so when the fields above no longer describe the table below them.
+function watchFields(kids, shown, read) {
+  const n = note('These settings are not compared yet. The table and the CSV still use the previous ones.', 'ext-error settings-note'); n.hidden = true;
+  const check = () => { let v; try { v = JSON.stringify(read()); } catch { v = null; } n.hidden = v === JSON.stringify(shown); };
+  for (const k of kids) { k.addEventListener('input', check); k.addEventListener('change', check); }
+  return n;
+}
+const strainNote = x => Object.entries(x.strains || {}).map(([k, v]) => `${k}: ${X.fmt(v * 100)} %`);
+const paramNote = x => [...Object.entries(x.parameters || {}).map(([k, v]) => `${k}: ${v}`), ...strainNote(x)].join('; ');
 
 function resultTables(r) {
   const kids = [];
-  if (r.groups.length) kids.push(X.el('h4', {text: 'Group mean ± SD (opt-in; n = valid values used)'}), table(['Group', 'Quantity', 'Mean', 'SD', 'n', 'Unit', 'Not used'],
-    r.groups.map(g => ({cls: g.valid ? '' : 'invalid', cells: [g.group, g.symbol, show(g.mean, g.unit, g.quantity), show(g.sd, g.unit, g.quantity), String(g.n), showUnit(g.unit, g.quantity),
-      [...g.skipped_invalid.map(x => x + ' (no valid value)'), ...g.not_compared.map(x => x + ' (not compared)')].join(', ') + (g.reason ? ' · ' + g.reason : '')]}))));
-  kids.push(X.el('h4', {text: 'Individual values'}), table(['Specimen', 'Quantity', 'Value', 'Unit', 'Rows', 'Status'], r.rows.map(x => ({cls: x.valid ? '' : 'invalid',
-    cells: [x.label, x.symbol, show(x.valid ? x.value : null, x.unit, x.quantity), showUnit(x.unit, x.quantity), x.rows_used, x.valid ? (x.warnings.join('; ') || 'ok') : x.reason]}))));
+  if (r.groups.length) kids.push(X.el('h4', {text: 'Group mean ± SD (opt-in; n = valid values used)'}), note('Only values with the same basis and method parameters are averaged. Others get their own line.'), table(['Group', 'Quantity', 'Mean', 'SD', 'n', 'Unit', 'Method parameters', 'Not used', 'Warnings'],
+    r.groups.map(g => ({cls: g.valid ? '' : 'invalid', cells: [g.group, g.symbol, show(g.mean, g.unit, g.quantity), show(g.sd, g.unit, g.quantity), String(g.n), showUnit(g.unit, g.quantity), g.parameters,
+      [...g.skipped_invalid.map(x => x + ' (no valid value)'), ...g.not_compared.map(x => x + ' (not compared)'), ...g.not_pooled.map(x => `${x.specimen_id} (other method parameters: ${x.reason})`)].join(', ') + (g.reason ? ' · ' + g.reason : ''), g.warnings.join('; ')]}))));
+  kids.push(X.el('h4', {text: 'Individual values'}), table(['Specimen', 'Quantity', 'Value', 'Unit', 'Rows', 'Method parameters', 'Status'], r.rows.map(x => ({cls: x.valid ? '' : 'invalid',
+    cells: [x.label, x.symbol, show(x.valid ? x.value : null, x.unit, x.quantity), showUnit(x.unit, x.quantity), x.rows_used, paramNote(x), x.valid ? (x.warnings.join('; ') || 'ok') : x.reason]}))));
   if (r.excluded.length) kids.push(X.el('h4', {text: 'Excluded'}), table(['Specimen', 'Reason'], r.excluded.map(x => ({cells: [x.label, x.reason]}))));
   return kids;
 }
@@ -250,22 +280,25 @@ function compareView() {
     const basis = select([['raw', 'raw'], ['corrected', 'corrected (specimens without corrections are excluded)']], b.basis, {id: 'cmpBasis'});
     const avg = X.el('input', {type: 'checkbox', checked: b.averaging, id: 'cmpAvg'});
     const body = () => { const l = fromPct(lo.value), h = fromPct(hi.value); return {window: l == null && h == null ? null : {strain_low: l, strain_high: h}, basis: basis.value, averaging: avg.checked}; };
-    const run = () => X.guard(async () => { E.cmpBody = body(); E.cmp = await X.api('tensile/compare', E.cmpBody); X.render(); }, 'Comparison computed.');
+    const run = () => X.guard(async () => { const b = body(), r = await X.api('tensile/compare', b); E.cmpBody = b; E.cmp = r; X.render(); }, 'Comparison computed.');
     const head = [X.el('div', {class: 'ext-row'}, [X.field('Common strain window from (%)', lo), X.field('to (%)', hi), X.field('Basis', basis), X.el('label', {class: 'ext-check'}, [avg, X.el('span', {text: 'mean ± SD per material'})]),
-      X.btn('Compare', run, 'primary', {id: 'cmpRun'}), E.cmp ? X.btn('Export CSV', () => X.guard(() => X.download('tensile/compare.csv', E.cmpBody), n => 'Saved ' + n), 'outline', {id: 'cmpCsv'}) : null]),
+      X.btn('Compare', run, 'primary', {id: 'cmpRun'}), E.cmp ? X.btn('Export CSV', () => X.guard(() => X.download('tensile/compare.csv', {...E.cmpBody, displayed_sha256: E.cmp.result_sha256}), n => 'Saved ' + n), 'outline', {id: 'cmpCsv', disabled: stale(E.cmp, 'monotonic')}) : null]),
       note('Specimens whose curve does not cover the whole window up to their break are excluded with the reason; nothing is extrapolated. Materials come from the Tensile tab.')];
-    if (E.cmp && stale(E.cmp, 'monotonic')) head.push(note('Out of date: a specimen changed after this comparison. Compare again.', 'ext-error stale-note'));
+    if (E.cmp && stale(E.cmp, 'monotonic')) head.push(note(STALE, 'ext-error stale-note'));
+    if (E.cmp) head.push(watchFields([lo, hi, basis, avg], E.cmpBody, body));
     kids.push(box('Monotonic specimens', [...head, ...(E.cmp ? resultTables(E.cmp) : [])], {id: 'cmpMono'}));
   }
   if (csamples().length) {
     const b = E.cycBody || {cycle: 1, target_peak_strain: null, peak_tolerance: 0.001, averaging: false};
     const cyc = input(b.cycle, {size: 3, id: 'ccCycle'}), tgt = input(pct(b.target_peak_strain), {id: 'ccTarget'}), tol = input(pct(b.peak_tolerance), {id: 'ccTol'});
     const avg = X.el('input', {type: 'checkbox', checked: b.averaging, id: 'ccAvg'});
-    const run = () => X.guard(async () => { E.cycBody = {cycle: Number(cyc.value), target_peak_strain: fromPct(tgt.value), peak_tolerance: fromPct(tol.value) ?? 0, averaging: avg.checked}; E.cyc = await X.api('tensile/compare-cyclic', E.cycBody); X.render(); }, 'Cyclic comparison computed.');
+    const body = () => ({cycle: Number(cyc.value), target_peak_strain: fromPct(tgt.value), peak_tolerance: fromPct(tol.value) ?? 0, averaging: avg.checked});
+    const run = () => X.guard(async () => { const b = body(), r = await X.api('tensile/compare-cyclic', b); E.cycBody = b; E.cyc = r; X.render(); }, 'Cyclic comparison computed.');
     const head = [X.el('div', {class: 'ext-row'}, [X.field('Cycle no.', cyc), X.field('Peak strain (%)', tgt), X.field('± (%)', tol), X.el('label', {class: 'ext-check'}, [avg, X.el('span', {text: 'mean ± SD per material'})]),
-      X.btn('Compare cycles', run, 'primary', {id: 'ccRun'}), E.cyc ? X.btn('Export CSV', () => X.guard(() => X.download('tensile/compare-cyclic.csv', E.cycBody), n => 'Saved ' + n), 'outline', {id: 'ccCsv'}) : null]),
-      note('Only cycles with the same number and a peak strain within the tolerance are compared; the others are listed as unmatched.')];
-    if (E.cyc && stale(E.cyc, 'cyclic')) head.push(note('Out of date: a cyclic specimen changed after this comparison. Compare again.', 'ext-error stale-note'));
+      X.btn('Compare cycles', run, 'primary', {id: 'ccRun'}), E.cyc ? X.btn('Export CSV', () => X.guard(() => X.download('tensile/compare-cyclic.csv', {...E.cycBody, displayed_sha256: E.cyc.result_sha256}), n => 'Saved ' + n), 'outline', {id: 'ccCsv', disabled: stale(E.cyc, 'cyclic')}) : null]),
+      note('Cycles with the same number are compared. With a peak strain, cycles outside its tolerance are listed as unmatched. Without one, every cycle is listed, and a mean is only given when all peak strains agree within the tolerance.')];
+    if (E.cyc && stale(E.cyc, 'cyclic')) head.push(note(STALE, 'ext-error stale-note'));
+    if (E.cyc) head.push(watchFields([cyc, tgt, tol, avg], E.cycBody, body));
     kids.push(box('Cyclic specimens', [...head, ...(E.cyc ? resultTables(E.cyc) : [])], {id: 'cmpCyc'}));
   }
   if (!kids.length) return noMonotonic();

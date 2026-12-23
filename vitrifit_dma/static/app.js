@@ -2,7 +2,7 @@
 // displays them and sends confirmed recipes. Temperature display unit changes display only.
 import {dataToImagePoint, imagePointToData, dragExceeded} from './vendor/kpa_plot_geometry.mjs';
 import {nearestCurve} from './vendor/kpa_curve_picking.mjs';
-import {renderTensileExt} from './tensile_ext.js';  // Tensile Studio extension (methods, corrections, cyclic, compare)
+import {mustChooseAgain, renderTensileExt} from './tensile_ext.js';  // Tensile Studio extension (methods, corrections, cyclic, compare)
 
 const $ = s => document.querySelector(s);
 const K0 = 273.15;
@@ -436,7 +436,9 @@ async function setTRecipe(sid, recipe, msg) {
   S.ttraces[sid] = r.trace;
   await refresh(r.state);
   const s = tsample(sid);
-  status(s.errors.length ? 'Saved · ' + s.errors.join(' · ') : (msg || 'Results recomputed.'), s.errors.length > 0);
+  const again = mustChooseAgain(s.mechanics_result) ? ['Offset yield withheld: the crossings have changed. Choose the crossing again in Tensile methods.'] : [];
+  const bad = [...s.errors, ...again];
+  status(bad.length ? 'Saved · ' + bad.join(' · ') : (msg || 'Results recomputed.'), bad.length > 0);
   return true;
 }
 function tHint() {
