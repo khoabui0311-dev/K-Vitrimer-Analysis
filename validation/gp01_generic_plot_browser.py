@@ -17,7 +17,7 @@ from tests.gp01_helpers import Svg  # noqa: E402
 from validation import fs02_figure_stability_browser as fs02  # noqa: E402
 
 HEAD = [["Time", "Modulus", "SD", "Loss factor", "Temperature", "Film"], ["s", "Pa", "Pa", "1", "°C", ""]]
-ROWS = [[t, 2e9 * 10 ** (-t / 40), 1e8 * (1 + t / 100), round(.02 + .4 * math.exp(-((t - 60) / 20) ** 2), 6), 25 + 1.5 * t, "ABC"[i % 3]]
+ROWS = [[t, 2e9 * 10 ** (-t / 40), 3e8 * 10 ** (-t / 40), round(.02 + .4 * math.exp(-((t - 60) / 20) ** 2), 6), 25 + 1.5 * t, "ABC"[i % 3]]
         for i, t in enumerate([0, 10, 20, 30, 50, 40, 60, 70, 80, 90, 100, 110])]  # one step back: rows keep their order
 
 
