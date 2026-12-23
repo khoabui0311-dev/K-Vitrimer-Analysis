@@ -163,17 +163,20 @@ def user_texts(design):
         yield from ((a["text"], a["bold"]) for a in p.get("annotations", []))
 
 
-def glyphs(design):
-    """Notice for replaced characters. A character that no font can draw stops a scientific figure."""
+def glyphs(design, final=True):
+    """Notice for replaced characters. A character that cannot be drawn stops a scientific figure and every final export.
+
+    Older figures can still be previewed, edited and saved with it, so that nobody loses a draft.
+    """
     style = design["style"]
     family, scientific = style["pub_relfont_family"], style.get("pub_text_mode") == "scientific"
     replaced, missing = check_glyphs(user_texts(design), family, scientific)
-    if missing and scientific:
-        able = [f["family"] for f in fonts() if not check_glyphs(user_texts(design), f["family"], True)[1]]
+    if missing and (scientific or final):
+        able = [f["family"] for f in fonts() if not check_glyphs(user_texts(design), f["family"], scientific)[1]]
         raise ValueError(f"{family} cannot draw {' '.join(missing)} in this text. " + (
             f"Choose {' or '.join(able[:3])}." if able else "No available font can. Use another character."))
     return ([f"Drawn with another font because {family} lacks it: {' '.join(replaced)}"] if replaced else []) + (
-        [f"{family} cannot draw {' '.join(missing)}. An empty box is printed instead."] if missing else [])
+        [f"{family} cannot draw {' '.join(missing)}. The preview shows a wrong sign or an empty box, and export is refused."] if missing else [])
 
 
 def preflight(fig, design, width_mm, height_mm, notes):

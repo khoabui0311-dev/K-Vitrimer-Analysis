@@ -297,6 +297,17 @@ def layout(u, fixture):
     alert = u.p.locator(".fs-preview [role=alert]").filter(has_text="cannot draw ᵃ in this text. Choose DejaVu Sans")
     alert.wait_for()
     assert u.b("Export figure").is_disabled() and u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Cure ᵃ x_{2}"
+    # A figure with literal text, as older ones have, still shows and keeps the draft. Its export is refused.
+    u.p.get_by_role("checkbox", name="Scientific text").uncheck()
+    title.fill("Cure 漢")
+    settle(u)
+    u.p.get_by_text("export is refused", exact=False).first.wait_for()
+    with u.p.expect_response(lambda r: "export" in r.url and r.request.method == "POST") as reply:
+        u.b("Export figure").click()
+    assert reply.value.status == 422, reply.value.status
+    u.p.get_by_role("alert").filter(has_text="cannot draw 漢 in this text").first.wait_for()
+    assert u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Cure 漢"
+    u.p.get_by_role("checkbox", name="Scientific text").check()
     title.fill("Specimen")
     settle(u)
     # Page: journal width, points, spacing.

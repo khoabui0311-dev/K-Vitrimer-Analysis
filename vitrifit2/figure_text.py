@@ -12,6 +12,8 @@ from matplotlib.ft2font import FT2Font
 from matplotlib.mathtext import MathTextParser
 
 FALLBACK = "DejaVu Sans"
+# STIXGeneral holds these two glyphs swapped. Mathtext corrects this only when STIX is its second font.
+SWAPPED = {"STIXGeneral": frozenset("\u22d2\u22d3")}
 DUMMY = "\u00a4"  # what mathtext draws instead of a missing glyph
 # Only fonts shipped with Matplotlib (free licences) or already installed are offered. None is copied into VitriFit.
 BUNDLED = ("DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "STIXGeneral")
@@ -75,7 +77,7 @@ def fonts():
 def _characters(family, style="normal", weight="normal"):
     path = font_manager.findfont(font_manager.FontProperties(family=family, style=style, weight=weight),
                                  fallback_to_default=False)
-    return frozenset(FT2Font(path).get_charmap())
+    return frozenset(FT2Font(path).get_charmap()) - {ord(c) for c in SWAPPED.get(family, ())}
 
 
 def settings(family, scientific):
@@ -102,6 +104,8 @@ def _drawn(c, role, family, bold):
         glyphs = MathTextParser("path").parse(text if "$" in text else text + "$\\ $", 72, prop).glyphs
     if c != DUMMY and any(g[2] == ord(DUMMY) for g in glyphs):
         return "missing"
+    if any(g[2] == ord(c) and c in SWAPPED.get(g[0].family_name, ()) for g in glyphs):
+        return "missing"  # the font would draw the opposite symbol
     return "own" if all(g[0].family_name == family for g in glyphs) else "replaced"
 
 
@@ -129,7 +133,8 @@ def check_glyphs(texts, family, scientific):
             continue
         second = _characters(FALLBACK, weight=weight) if scientific else frozenset()
         for c in {c for c in text if not c.isspace() and ord(c) not in _characters(family, weight=weight)}:
-            (replaced if ord(c) in second else missing).add(c)
+            # A swapped glyph is there, so the second font is never asked for it.
+            (replaced if ord(c) in second and c not in SWAPPED.get(family, ()) else missing).add(c)
     return sorted(replaced), sorted(missing)
 
 

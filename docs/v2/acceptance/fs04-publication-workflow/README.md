@@ -80,6 +80,13 @@ The pinned Library tool PUB-PREFLIGHT-01 links ACS Macro Letters with `coden=amc
 | Zero-length whisker at n = 1 | No whisker without an SD |
 | Resolution wording, grayscale, Nature panel letters | Each journal's own wording, and a warning for letters that differ |
 
+### Review of `649cb5d`
+| Finding | Change |
+|---|---|
+| STIXGeneral draws ⋒ and ⋓ swapped | Refused with DejaVu Sans as the alternative. Of 1140 symbols that DejaVu Sans and STIXGeneral share, no other pair is swapped. Tests check the drawn shape |
+| Bars at n = 1 had SD caps | Caps only where an SD is defined. A measured SD of 0 keeps its cap |
+| Older figures exported with an empty box | They open, preview and save as before. Export of missing characters is refused in all formats |
+
 ### Reproduce
 ```
 pip install -r requirements.txt -r requirements-v2.txt playwright pytest
@@ -95,6 +102,7 @@ PyMuPDF is optional. Without it the PDF is checked by size only, and the script 
 - The onset construction line of a DMA plot is not sent. A vertical line can mark it.
 - Preflight finds labels that overlap each other. It does not find a label over a curve or marker.
 - Text metrics differ slightly between raster and vector output, so a label can move by a few pixels at 300 DPI.
+- SVG keeps text as text, so a viewer without the chosen font shows another one. PDF embeds it.
 - Undo starts again when a figure is opened and is not saved with it.
 - Browser checks ran in Chromium on Linux only.
 

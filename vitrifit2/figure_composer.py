@@ -494,7 +494,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
     with _RENDER_LOCK, mpl.rc_context({**figure_text.settings(style["pub_relfont_family"], scientific),
             "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
             "text.usetex":False}):
-        text_notes = figure_layout.glyphs(design) if frozen else []
+        text_notes = figure_layout.glyphs(design, final=not preview) if frozen else []
         fig=Figure(figsize=dimensions,facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
         rheology = frozen and any(t["role"] == "rheology" for panel in design["panels"]

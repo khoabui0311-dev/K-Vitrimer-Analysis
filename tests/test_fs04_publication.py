@@ -171,7 +171,11 @@ def test_missing_glyphs_stop_a_scientific_figure_and_replaced_ones_are_reported(
         render(fig([p]))
     old = fig([p])
     del old["style"]["pub_text_mode"]
-    assert any("empty box" in d for d in render(old)[2]["panels"][0]["disclosures"])
+    for fmt in ("svg", "pdf", "png", "tiff"):
+        with pytest.raises(ValueError, match="cannot draw 漢 in this text. No available font can"):
+            render(old, fmt)
+    preview = render_composition(None, old, "png", preview=True)[3]
+    assert any("export is refused" in d for d in preview["panels"][0]["disclosures"])
     p["snapshot"]["axes"]["x"]["title"] = "ᵃ"  # in DejaVu Sans only
     assert figure_text.check_glyphs([("ᵃ", False)], "STIXGeneral", True) == (["ᵃ"], [])
     p["snapshot"]["traces"][0]["label"] = "ᵃ curve"
@@ -238,6 +242,54 @@ def test_check_agrees_with_what_the_renderer_draws():
                                 figure_text.refuse_dummies(figure.texts)
                         else:
                             figure_text.refuse_dummies(figure.texts)
+
+
+@pytest.mark.parametrize("form", ["%s", "%s x_{2}", "x_{%s}", "<i>%s</i>"])
+@pytest.mark.parametrize("scientific", [True, False])
+def test_double_union_and_intersection_have_the_right_shape_or_are_refused(panels, form, scientific):
+    if not scientific and form != "%s":
+        pytest.skip("literal text has one form")
+    outcomes = {}
+    for family in figure_text.BUNDLED:
+        for symbol, arch in (("⋒", True), ("⋓", False)):
+            def picture(c, fmt):
+                panels[1]["annotations"] = [{"id": "g", "type": "text", "space": "axes", "x": .5, "y": .3, "size": 30,
+                                             "text": form % c}] if c else []
+                design = fig([panels[1]], pub_relfont_family=family)
+                if not scientific:
+                    del design["style"]["pub_text_mode"]
+                return Image.open(io.BytesIO(render(design, fmt)[0])).convert("RGB")
+            try:
+                shown = picture(symbol, "png")
+            except ValueError as error:
+                assert f"cannot draw {symbol}" in str(error) and "DejaVu Sans" in str(error).split("Choose")[1]
+                outcomes[family] = "refused"
+                continue
+            assert ImageChops.difference(shown, picture(symbol, "tiff")).getbbox() is None
+            # The outer edge of an arch sits low in the glyph, that of a cup sits high.
+            ink = ImageChops.difference(shown, picture(None, "png")).convert("L").point(lambda v: 255 * (v > 60))
+            left, top, right, bottom = ink.getbbox()
+            side = (lambda n: (right - n, top, right, bottom)) if form == "x_{%s}" else (lambda n: (left, top, left + n, bottom))
+            (_, t0, _, b0), (_, t1, _, b1) = ink.crop(side(25)).getbbox(), ink.crop(side(3)).getbbox()
+            assert (t1 + b1 > t0 + b0) == arch, (family, symbol)
+            outcomes[family] = "drawn"
+    # The italic STIX face lacks both symbols, so mathtext takes its corrected second font there.
+    assert outcomes.get("DejaVu Sans", "drawn") == "drawn"
+    assert outcomes.get("STIXGeneral", "refused") == ("drawn" if form == "<i>%s</i>" and scientific else "refused")
+
+
+def test_bars_draw_a_whisker_for_every_defined_sd_only(panels):
+    p = panels[2]["snapshot"]
+    base = next(t for t in p["traces"] if t["role"] == "group")
+    groups = [([2.], None), ([2., 2.], 0.), ([1., 3.], 2 ** .5)]
+    visible = [({**base, "label": str(i), "stats": {"n": len(v), "mean": 2., "sd": sd}}, [1] * len(v), v) for i, (v, sd) in enumerate(groups)]
+    axes = Figure().subplots()
+    draw_statistics(axes, {"axes": p["axes"], "statistics": {"display": "bar", "points": False}}, visible, lambda a, b: 1,
+                    {"pub_rel_num_sz": 8, "panel_mm": 80})
+    assert [b.get_height() for b in axes.patches] == [2, 2, 2]
+    _, caps, (stems,) = axes.containers[-1].errorbar
+    assert [list(c.get_xdata()) for c in caps] == [[1, 2], [1, 2]]
+    assert [s[:, 1].tolist() for s in stems.get_segments()] == [[2, 2], pytest.approx([2 - 2 ** .5, 2 + 2 ** .5])]
 
 
 def test_one_specimen_has_no_whisker(panels):
