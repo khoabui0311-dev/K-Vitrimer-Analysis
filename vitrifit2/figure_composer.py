@@ -491,10 +491,10 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
         raise ValueError("Choose RGB PNG, SVG or PDF for transparent output")
     columns=design["columns"]; rows=math.ceil(len(panels)/columns)
     scientific = style.get("pub_text_mode") == "scientific"
-    text_notes = figure_layout.glyphs(design) if frozen else []
     with _RENDER_LOCK, mpl.rc_context({**figure_text.settings(style["pub_relfont_family"], scientific),
             "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
             "text.usetex":False}):
+        text_notes = figure_layout.glyphs(design) if frozen else []
         fig=Figure(figsize=dimensions,facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
         rheology = frozen and any(t["role"] == "rheology" for panel in design["panels"]
@@ -572,6 +572,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                     or tight.y0 < -1 or tight.x1 > fig.bbox.width+1 or tight.y1 > fig.bbox.height+1):
                 raise ValueError("Panel layout is too crowded. Enlarge figure, reduce font/legend or use fewer panels.")
         fig.set_layout_engine(None)
+        if scientific:
+            figure_text.refuse_dummies(figure_layout.drawn_texts(fig))
         if frozen and text_notes:
             provenance[0]["disclosures"] += text_notes
         if studio is not None:

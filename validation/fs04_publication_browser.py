@@ -293,6 +293,10 @@ def layout(u, fixture):
     u.p.locator(".fs-preview [role=alert]").filter(has_text="cannot draw 漢").wait_for()
     assert u.p.locator(".fs-canvas img").count() and u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Strain 漢"
     u.shot_error = u.p.screenshot(path=fs02.OUT / "cp5-invalid-keeps-draft.png")
+    title.fill("Cure ᵃ x_{2}")  # drawn alone, but not beside markup
+    alert = u.p.locator(".fs-preview [role=alert]").filter(has_text="cannot draw ᵃ in this text. Choose DejaVu Sans")
+    alert.wait_for()
+    assert u.b("Export figure").is_disabled() and u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Cure ᵃ x_{2}"
     title.fill("Specimen")
     settle(u)
     # Page: journal width, points, spacing.

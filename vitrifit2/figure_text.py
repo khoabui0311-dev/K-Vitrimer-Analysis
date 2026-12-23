@@ -7,10 +7,12 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from matplotlib import font_manager
+from matplotlib import cbook, font_manager, rc_context
 from matplotlib.ft2font import FT2Font
+from matplotlib.mathtext import MathTextParser
 
-FALLBACK, MATH_FALLBACK = "DejaVu Sans", "STIXGeneral"
+FALLBACK = "DejaVu Sans"
+DUMMY = "\u00a4"  # what mathtext draws instead of a missing glyph
 # Only fonts shipped with Matplotlib (free licences) or already installed are offered. None is copied into VitriFit.
 BUNDLED = ("DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "STIXGeneral")
 SYSTEM = ("Arial", "Helvetica", "Liberation Sans", "Times New Roman", "Liberation Serif", "Courier New")
@@ -28,14 +30,14 @@ def has_markup(text):
 
 
 def _math(text):
-    if "\\" in text:
-        raise ValueError("Use _{ }, ^{ } or <i> </i> without a backslash")
     text = re.sub(r"([#$%_^~])", r"\\\1", text.replace("-", "\u2212").replace("'", "\u2032"))
     return text.replace(" ", r"\ ").replace(r"\^", r"\hat{\ }").replace(r"\~", r"\sim ")
 
 
 def mathtext(text):
     """Matplotlib text of a label with markup. Everything outside the markup stays literal."""
+    if "\\" in text:
+        raise ValueError("Use _{ }, ^{ } or <i> </i> without a backslash")
     out, end, math = [], 0, ""
     for m in MARK.finditer(text):
         if m.start() > end and math:
@@ -86,16 +88,56 @@ def settings(family, scientific):
             "mathtext.default": "regular", "mathtext.fallback": "stix"}
 
 
+@lru_cache(maxsize=4096)
+def _drawn(c, role, family, bold):
+    """"own", "replaced" or "missing" for one character, answered by the parser that draws it.
+
+    The second font of mathtext serves _{ }, ^{ } and <i> only. Plain characters beside markup use the chosen font alone.
+    """
+    source = {"plain": c, "script": "_{%s}" % c, "italic": "<i>%s</i>" % c}[role]
+    text = mathtext(source)
+    weight = "bold" if bold else "normal"
+    with rc_context(settings(family, True)):
+        prop = font_manager.FontProperties(family=[family, FALLBACK], weight=weight)
+        glyphs = MathTextParser("path").parse(text if "$" in text else text + "$\\ $", 72, prop).glyphs
+    if c != DUMMY and any(g[2] == ord(DUMMY) for g in glyphs):
+        return "missing"
+    return "own" if all(g[0].family_name == family for g in glyphs) else "replaced"
+
+
+def _spans(text):
+    """(character, role) of a label with markup."""
+    end = 0
+    for m in MARK.finditer(text):
+        yield from ((c, "plain") for c in text[end:m.start()])
+        sub, sup, italic = m.groups()
+        yield from ((c, "script") for c in (sub or "") + (sup or ""))
+        yield from ((c, "italic") for c in italic or "")
+        end = m.end()
+    yield from ((c, "plain") for c in text[end:])
+
+
 def check_glyphs(texts, family, scientific):
-    """(characters drawn with another font, characters no font can draw)."""
+    """(characters drawn with another font, characters that cannot be drawn) for (text, bold) pairs."""
     replaced, missing = set(), set()
-    for text in texts:
-        marked = scientific and has_markup(text)
-        text = plain(text) if marked else text
-        absent = {c for c in text.replace("-", "\u2212") if scientific and not c.isspace()} if marked else {
-            c for c in text if not c.isspace()}
-        absent = {c for c in absent if ord(c) not in _characters(family)}
-        second = _characters(MATH_FALLBACK if marked else FALLBACK) if scientific else frozenset()
-        for c in absent:
+    for text, bold in texts:
+        weight = "bold" if bold else "normal"
+        if scientific and has_markup(text):
+            for c, role in _spans(text):
+                state = "own" if c.isspace() else _drawn(c, role, family, bold)
+                {"own": set(), "replaced": replaced, "missing": missing}[state].add(c)
+            continue
+        second = _characters(FALLBACK, weight=weight) if scientific else frozenset()
+        for c in {c for c in text if not c.isspace() and ord(c) not in _characters(family, weight=weight)}:
             (replaced if ord(c) in second else missing).add(c)
     return sorted(replaced), sorted(missing)
+
+
+def refuse_dummies(artists):
+    """Last guard on the finished figure: no label may contain the placeholder that mathtext puts for a missing glyph."""
+    for artist in artists:
+        text = artist.get_text()
+        if artist.get_parse_math() and cbook.is_math_text(text):
+            glyphs = MathTextParser("path").parse(text, 72, artist.get_fontproperties()).glyphs
+            if sum(g[2] == ord(DUMMY) for g in glyphs) > text.count(DUMMY):
+                raise ValueError(f"A character of “{text.replace('$', '')}” is in no available font. Choose another font or character.")

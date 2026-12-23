@@ -3,15 +3,21 @@ import copy
 import io
 import re
 import warnings
+import zlib
 from xml.etree import ElementTree
 
 import pytest
+from matplotlib import rc_context
+from matplotlib.backends.backend_svg import FigureCanvasSVG
+from matplotlib.collections import LineCollection
+from matplotlib.figure import Figure
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageChops
 
 from tests.test_fs04_mechanical_transfer import sent, ws  # noqa: F401
 from vitrifit2 import api, figure_annotations, figure_layout, figure_text
 from vitrifit2.figure_composer import normalize_design, render_composition
+from vitrifit2.mechanical_panel import draw_statistics
 
 NEW = {"pub_preset": "Custom", "pub_w": 17.78, "pub_h": 13., "pub_text_mode": "scientific"}
 
@@ -167,13 +173,84 @@ def test_missing_glyphs_stop_a_scientific_figure_and_replaced_ones_are_reported(
     del old["style"]["pub_text_mode"]
     assert any("empty box" in d for d in render(old)[2]["panels"][0]["disclosures"])
     p["snapshot"]["axes"]["x"]["title"] = "ᵃ"  # in DejaVu Sans only
-    assert figure_text.check_glyphs(["ᵃ"], "STIXGeneral", True) == (["ᵃ"], [])
+    assert figure_text.check_glyphs([("ᵃ", False)], "STIXGeneral", True) == (["ᵃ"], [])
     p["snapshot"]["traces"][0]["label"] = "ᵃ curve"
     p.update(legend=True, annotations=[note("text", x=20, y=5, text="ᵃ note")])
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message="Glyph")
         manifest = render(fig([p], pub_relfont_family="STIXGeneral"), "png")[2]
     assert any("another font" in d for d in manifest["panels"][0]["disclosures"])
+
+
+def drawn_text(svg):
+    """Text of an SVG without comments, where Matplotlib repeats what was typed."""
+    return "".join(ElementTree.fromstring(re.sub(rb"<!--.*?-->", b"", svg, flags=re.S)).itertext())
+
+
+@pytest.mark.parametrize("fmt", ["svg", "pdf", "png", "tiff"])
+@pytest.mark.parametrize("text", ["<i>T</i> ⨋", "⨋ x_{2}", "⟂ x^{2}"])
+def test_plain_character_beside_markup_is_never_replaced_by_a_placeholder(panels, fmt, text):
+    symbol = next(c for c in text if c in "⨋⟂")
+    p = panels[1]
+    p["annotations"] = [{"id": "g", "type": "text", "space": "axes", "x": .5, "y": .5, "text": text}]
+    with pytest.raises(ValueError, match=f"DejaVu Sans cannot draw {symbol} in this text. Choose .*STIXGeneral"):
+        render(fig([p]), fmt)
+    content, _, manifest = render(fig([p], pub_relfont_family="STIXGeneral"), fmt)
+    assert not any("another font" in d for d in manifest["panels"][0]["disclosures"])
+    if fmt == "svg":
+        assert symbol in drawn_text(content) and "¤" not in drawn_text(content)
+
+
+def pictures(panel, text, fmt):
+    panel["annotations"] = [{"id": "g", "type": "text", "space": "axes", "x": .5, "y": .5, "text": text}]
+    content, _, manifest = render(fig([panel]), fmt)
+    return content, " ".join(manifest["panels"][0]["disclosures"])
+
+
+def test_replaced_character_is_drawn_and_reported_in_four_formats(panels):
+    text = "<i>T</i>_{⨋}"  # scripts do have a second font
+    svg, notice = pictures(panels[1], text, "svg")
+    assert "⨋" in drawn_text(svg) and "¤" not in drawn_text(svg) and "lacks it: ⨋" in notice
+    pdf, notice = pictures(panels[1], text, "pdf")
+    streams = b"".join(zlib.decompress(m) for m in re.findall(rb"/FlateDecode.*?stream\r?\n(.*?)\r?\nendstream", pdf, re.S))
+    assert re.search(rb"(?i)2a0b|uni2A0B|sumint", pdf + streams) and "lacks it: ⨋" in notice
+    for fmt in ("png", "tiff"):
+        image, notice = pictures(panels[1], text, fmt)
+        placeholder, _ = pictures(panels[1], "<i>T</i>_{¤}", fmt)
+        a, b = (Image.open(io.BytesIO(v)).convert("RGB") for v in (image, placeholder))
+        assert ImageChops.difference(a, b).getbbox() and "lacks it: ⨋" in notice
+
+
+def test_check_agrees_with_what_the_renderer_draws():
+    for family in figure_text.BUNDLED:
+        for symbol in "⨋⟂ₘᵃ漢α−→Å∫≤′ν":
+            for text in (symbol + " x_{2}", "x_{%s}" % symbol, "<i>%s</i>" % symbol):
+                for bold in (False, True):
+                    _, missing = figure_text.check_glyphs([(text, bold)], family, True)
+                    figure = Figure()
+                    with rc_context(figure_text.settings(family, True)):
+                        FigureCanvasSVG(figure)
+                        figure_text.write(figure.text(.5, .5, "", fontweight="bold" if bold else "normal"), text, True)
+                        out = io.BytesIO()
+                        figure.savefig(out, format="svg")
+                        if missing:
+                            with pytest.raises(ValueError):
+                                figure_text.refuse_dummies(figure.texts)
+                        else:
+                            figure_text.refuse_dummies(figure.texts)
+
+
+def test_one_specimen_has_no_whisker(panels):
+    p = panels[3]
+    p["snapshot"]["traces"] = [t for t in p["snapshot"]["traces"] if t["role"] == "group"][:1]
+    t = p["snapshot"]["traces"][0]
+    axes = Figure().subplots()
+    axis = {"axes": p["snapshot"]["axes"], "statistics": {"display": "points", "points": True}}
+    for sd, whiskers in ((None, 0), (1.5, 1)):
+        axes.clear()
+        draw_statistics(axes, axis, [({**t, "stats": {**t["stats"], "sd": sd}}, t["x"], t["y"])], lambda a, b: 1,
+                        {"pub_rel_num_sz": 8, "panel_mm": 80})
+        assert sum(isinstance(c, LineCollection) for c in axes.collections) == whiskers
 
 
 def test_group_names_use_the_second_font_too(panels):
@@ -235,6 +312,11 @@ def test_journal_limits_of_text_and_resolution(panels):
     seven = {k: 7 for k in ("pub_rel_lbl_sz", "pub_rel_num_sz", "pub_rellegfont")}
     found = checks(fig(panels[1:2], pub_panel_sz=8, **seven, **nature))
     assert found["text size"]["status"] == "PASS", found
+    assert "panel letters" not in found  # one panel has no letter
+    two = dict(pub_w=18.3, pub_journal="nature", pub_journal_column="double", **seven)
+    assert checks(fig(panels[:2], pub_panel_sz=20, pub_panel_label="A", pub_panel_bold=False, **two))["panel letters"]["status"] == "WARN"
+    assert checks(fig(panels[:2], pub_panel_sz=8, pub_panel_label="a", **two))["panel letters"]["status"] == "PASS"
+    assert "450 for images" in found["raster resolution"]["detail"]
     assert found["font"]["status"] == "WARN" and found["raster resolution"]["status"] == "WARN"
     elsevier = checks(fig(panels[2:3], pub_w=9, pub_journal="elsevier", pub_journal_column="single", **seven))
     assert elsevier["text size"]["status"] == "FAIL" and "4.9 pt" in elsevier["text size"]["detail"]  # subscript of 7 pt, 6 pt needed

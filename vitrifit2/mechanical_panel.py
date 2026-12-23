@@ -101,7 +101,7 @@ def draw_statistics(ax, snap, visible, factor, style):
                 ax.scatter([i] * len(v), v, s=float(t["size"]) ** 2, color=t["color"], zorder=3, linewidths=0)
             if t["role"] == "group":
                 k = factor(t["yUnit"], axis["unit"])
-                ax.errorbar(i + .2, t["stats"]["mean"] * k, yerr=(t["stats"]["sd"] or 0) * k, fmt="_", color="0.15",
+                ax.errorbar(i + .2, t["stats"]["mean"] * k, yerr=None if t["stats"]["sd"] is None else t["stats"]["sd"] * k, fmt="_", color="0.15",
                             capsize=2.5, lw=float(t["width"]), markersize=8)
     names = [t["label"] for t, _, _ in visible]
     marked = style.get("pub_text_mode") == "scientific" and any(map(has_markup, names))

@@ -9,7 +9,7 @@ from matplotlib.text import Text
 
 from vitrifit_dma.vendor.kpa_journal_preflight import PROFILES
 
-from .figure_text import FALLBACK, FAMILIES, check_glyphs, has_markup, write
+from .figure_text import FALLBACK, FAMILIES, check_glyphs, fonts, has_markup, refuse_dummies, write
 
 PT = 25.4 / 72
 SUBSCRIPT = .7  # Matplotlib's size of sub- and superscripts
@@ -27,10 +27,10 @@ def _acs(key, name, coden):
     columns = PROFILES[key]["columns"]
     return {"id": key, "name": name, "single": list(columns["single"]), "double": list(columns["double"]),
             "suggest": {"single": 82.55, "double": 177.8}, "min_text": 4.5, "min_line": .5,
-            "max_height": 660 * PT, "height_includes_caption": True, "dpi": {"color": 300, "line": 1200},
+            "max_height": 660 * PT, "height_includes_caption": True, "dpi": {"color": 300, "line": 1200, "text": "300 colour, 600 grayscale, 1200 line art"},
             "fonts": ["Arial", "Helvetica"], "url": ACS + coden, "verified": True,
             "basis": f"Author guidelines read {READ}: up to 240 pt, or 300 to 504 pt wide; 660 pt high with caption; "
-                     "text from 4.5 pt; lines from 0.5 pt; 300 dpi colour, 1200 dpi line art."}
+                     "text from 4.5 pt; lines from 0.5 pt; 300 dpi colour, 600 grayscale, 1200 line art."}
 
 
 # Limits enter this table with the page they come from. "verified" is set only after reading that page itself.
@@ -40,17 +40,18 @@ JOURNALS = [
     _acs("acs-macro-letters", "ACS Macro Letters", "amlccd"),
     {"id": "elsevier", "name": "Elsevier journals", "single": [30, 90], "double": [140, 190], "suggest": {"single": 90, "double": 190},
      "min_text": 7, "min_script": 6, "min_line": None, "max_height": None, "height_includes_caption": False,
-     "dpi": {"color": 300, "line": 1000},
+     "dpi": {"color": 300, "line": 1000, "text": "300 halftone, 500 combination, 1000 line art"},
      "url": "https://www.elsevier.com/about/policies-and-standards/author/artwork-and-media-instructions/artwork-sizing",
      "verified": True, "basis": f"Artwork sizing page read {READ}: 90 mm single, 140 mm 1.5 column, 190 mm full width; text 7 pt and "
      "scripts 6 pt as a rule of thumb; 300 dpi halftone, 500 combination, 1000 line art. A journal can set its own rules."},
     {"id": "nature", "name": "Nature", "single": [88.9, 89], "double": [182.9, 183], "suggest": {"single": 89, "double": 183},
      "min_text": 5, "max_text": 7, "min_line": None, "max_height": 170, "height_includes_caption": False,
-     "dpi": {"color": 300, "line": 450}, "fonts": ["Arial", "Helvetica"], "url": NATURE, "verified": True,
+     "letters": {"form": "a", "bold": True, "size": 8},
+     "dpi": {"color": 300, "line": 450, "text": "300 at least for photographs, 450 for images"}, "fonts": ["Arial", "Helvetica"], "url": NATURE, "verified": True,
      "basis": f"Figure guide read {READ}: 89 or 183 mm wide, 170 mm high at most, text 5 to 7 pt, panel letters 8 pt bold a, b, c. "
      "It prefers PDF or EPS with editable text and Symbol for Greek letters, which is not checked here."},
     {"id": "rsc", "name": "RSC journals", "single": [0, 83], "double": [83, 171], "suggest": {"single": 83, "double": 171},
-     "min_text": None, "min_line": None, "max_height": 233, "height_includes_caption": False, "dpi": {"color": 600, "line": 600},
+     "min_text": None, "min_line": None, "max_height": 233, "height_includes_caption": False, "dpi": {"color": 600, "line": 600, "text": "600"},
      "url": "https://www.rsc.org/journals-books-databases/author-and-reviewer-hub/authors-information/prepare-and-format/figures-graphics-images",
      "verified": False, "basis": "Limits from a search excerpt. The publisher page refuses automated reading, so they are not confirmed."},
 ]
@@ -136,7 +137,7 @@ def geometry(fig, axes, twins, panels):
     return out
 
 
-def _texts(fig):
+def drawn_texts(fig):
     """Text that is really drawn. Matplotlib keeps labels of ticks beyond the axis limits without drawing them."""
     hidden = set()
     for ax in fig.axes:
@@ -154,11 +155,12 @@ def _texts(fig):
 
 
 def user_texts(design):
+    """(text, bold) of everything a person can write on the figure."""
     for p in design["panels"]:
         for name, axis in p["snapshot"]["axes"].items():
-            yield axis["title"] + axis["unit"]
-        yield from (t["label"] for t in p["snapshot"]["traces"] if t["visible"])
-        yield from (a["text"] for a in p.get("annotations", []))
+            yield axis["title"] + axis["unit"], False
+        yield from ((t["label"], False) for t in p["snapshot"]["traces"] if t["visible"])
+        yield from ((a["text"], a["bold"]) for a in p.get("annotations", []))
 
 
 def glyphs(design):
@@ -167,7 +169,9 @@ def glyphs(design):
     family, scientific = style["pub_relfont_family"], style.get("pub_text_mode") == "scientific"
     replaced, missing = check_glyphs(user_texts(design), family, scientific)
     if missing and scientific:
-        raise ValueError(f"{family} cannot draw {' '.join(missing)}. Choose DejaVu Sans, or write it as _{{ }} or ^{{ }}.")
+        able = [f["family"] for f in fonts() if not check_glyphs(user_texts(design), f["family"], True)[1]]
+        raise ValueError(f"{family} cannot draw {' '.join(missing)} in this text. " + (
+            f"Choose {' or '.join(able[:3])}." if able else "No available font can. Use another character."))
     return ([f"Drawn with another font because {family} lacks it: {' '.join(replaced)}"] if replaced else []) + (
         [f"{family} cannot draw {' '.join(missing)}. An empty box is printed instead."] if missing else [])
 
@@ -194,7 +198,7 @@ def preflight(fig, design, width_mm, height_mm, notes):
                 f"{height_mm:.2f} mm of {journal['max_height']:.1f} mm" + (", caption included in the limit" if journal["height_includes_caption"] else ""))
         dpi, need = style.get("pub_dpi", 300), journal["dpi"]
         add("raster resolution", "FAIL" if dpi < need["color"] else "UNKNOWN" if not journal["verified"] else "PASS" if dpi >= need["line"] else "WARN",
-            f"{dpi} DPI chosen for PNG and TIFF. Listed: {need['color']} colour, {need['line']} line art. SVG and PDF do not depend on it")
+            f"{dpi} DPI chosen for PNG and TIFF. Listed: {need['text']}. SVG and PDF do not depend on it")
         add("journal rules", "PASS" if journal["verified"] else "UNKNOWN", journal["basis"] + " Compare with the current author guidelines.")
         if journal.get("fonts") and style["pub_relfont_family"] not in journal["fonts"]:
             add("font", "WARN", f"{style['pub_relfont_family']}. The guidelines name {' or '.join(journal['fonts'])}")
@@ -202,15 +206,22 @@ def preflight(fig, design, width_mm, height_mm, notes):
         add("journal rules", "UNKNOWN", "No journal chosen. General reading limits are used")
 
     # Reading size
+    rule = (journal or {}).get("letters")
+    drawn = [t for t in drawn_texts(fig) if t in {ax._left_title for ax in fig.axes}]
+    if rule and drawn:
+        size, bold, form = drawn[0].get_fontsize(), style.get("pub_panel_bold", True), style.get("pub_panel_label", "(a)")
+        good = form == rule["form"] and bold == rule["bold"] and abs(size - rule["size"]) < 1e-6
+        add("panel letters", "PASS" if good else "WARN", f"{form}, {size:g} pt, {'bold' if bold else 'regular'}. "
+            f"The guidelines ask for {rule['size']} pt bold upright a, b, c")
     limit, letters = (journal or {}).get("min_text") or READABLE, {ax._left_title for ax in fig.axes}
     sizes = []  # (size, limit) of all text, sub- and superscripts on their own
-    for t in _texts(fig):
+    for t in drawn_texts(fig):
         sizes.append((t.get_fontsize(), limit))
         if t.get_parse_math() and "$" in t.get_text() and any(c in t.get_text() for c in "_^"):
             sizes.append((t.get_fontsize() * SUBSCRIPT, (journal or {}).get("min_script") or limit))
     if sizes:
         size, needed = min(sizes, key=lambda p: p[0] - p[1])
-        largest = max((t.get_fontsize() for t in _texts(fig) if t not in letters), default=0)
+        largest = max((t.get_fontsize() for t in drawn_texts(fig) if t not in letters), default=0)
         most = (journal or {}).get("max_text")
         add("text size", "FAIL" if size < needed - 1e-6 or most and largest > most + 1e-6 else "PASS",
             f"Smallest text {size:.1f} pt, sub- and superscripts included. Limit used: {needed:g} pt" + (
@@ -223,7 +234,7 @@ def preflight(fig, design, width_mm, height_mm, notes):
 
     # Clipping and overlap, measured on the drawn text
     page, boxes = fig.bbox, []
-    for t in _texts(fig):
+    for t in drawn_texts(fig):
         box = t.get_window_extent(renderer)
         if box.width > 0 and box.height > 0:
             boxes.append((t.get_text().replace("$", "")[:40], box, t))

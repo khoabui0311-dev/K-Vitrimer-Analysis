@@ -57,7 +57,7 @@ Panels: DMA ramp, tensile curves, strength (bars, n = 3), Tα (points, n = 3 and
 ### How it behaves
 - **Transfer.** The studio sends its stored values in °C, Pa and fractions. Each curve carries the project, sample, file, dataset and analysis hashes and a hash of the sent coordinates. The renderer refuses changed numbers.
 - **Annotations.** Each one states its coordinates: data values with units and Y axis, or fractions of the plot area. They are stored beside the plot, never in it. They do not move axis limits. One that falls outside the limits is not drawn, and a warning says so.
-- **Text.** `_{sub}`, `^{super}` and `<i>italic</i>`. All other characters print as typed. A design without the new setting keeps literal text, so older figures do not change. A character that no font can draw stops a new figure with a message.
+- **Text.** `_{sub}`, `^{super}` and `<i>italic</i>`. All other characters print as typed. A design without the new setting keeps literal text, so older figures do not change. Each character is checked with the parser that draws it, in its place (plain, script, italic) and weight. If it cannot be drawn there, the figure stops and names fonts that can. Plain characters beside markup have no second font, so they stop sooner than plain labels.
 - **Fonts.** DejaVu and STIX come with Matplotlib under free licences. Arial, Helvetica, Times New Roman, Courier New and Liberation appear only when the computer has them. VitriFit does not ship any font.
 - **Preflight.** It reports page size, text and line size, clipping, overlapping labels, units, titles, characters, resolution and source warnings. It advises and does not certify acceptance.
 
@@ -66,12 +66,19 @@ Read on the publisher pages on 2026-12-22.
 
 | Publisher | Used here | Source | State |
 |---|---|---|---|
-| ACS Macromolecules, Applied Materials & Interfaces, Macro Letters | Up to 240 pt, or 300–504 pt wide; 660 pt high with caption; text ≥ 4.5 pt; lines ≥ 0.5 pt; 300/1200 dpi | [mamobx](https://researcher-resources.acs.org/publish/author_guidelines?coden=mamobx), [aamick](https://researcher-resources.acs.org/publish/author_guidelines?coden=aamick), [amlccd](https://researcher-resources.acs.org/publish/author_guidelines?coden=amlccd) | Confirmed |
+| ACS Macromolecules, Applied Materials & Interfaces, Macro Letters | Up to 240 pt, or 300–504 pt wide; 660 pt high with caption; text ≥ 4.5 pt; lines ≥ 0.5 pt; 300/600/1200 dpi for colour, grayscale, line art | [mamobx](https://researcher-resources.acs.org/publish/author_guidelines?coden=mamobx), [aamick](https://researcher-resources.acs.org/publish/author_guidelines?coden=aamick), [amlccd](https://researcher-resources.acs.org/publish/author_guidelines?coden=amlccd) | Confirmed |
 | Elsevier | 90, 140, 190 mm; text 7 pt, scripts 6 pt (rule of thumb); 300/500/1000 dpi | [Artwork sizing](https://www.elsevier.com/about/policies-and-standards/author/artwork-and-media-instructions/artwork-sizing) | Confirmed, a journal can differ |
-| Nature | 89, 183 mm; at most 170 mm high; text 5–7 pt, panel letters 8 pt | [Figure sizing](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/), [specifications](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/) | Confirmed |
+| Nature | 89, 183 mm; at most 170 mm high; text 5–7 pt, panel letters 8 pt bold a, b, c; 450 dpi for images | [Figure sizing](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/), [specifications](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/) | Confirmed |
 | RSC | 83, 171 mm; 233 mm high; 600 dpi | Search excerpt only | **Not verified**, and shown so |
 
 The pinned Library tool PUB-PREFLIGHT-01 links ACS Macro Letters with `coden=amclct`. The page with that journal's name is `amlccd`. The limits are the same. The pin is not changed here.
+
+### Review of `e5d91fb`
+| Finding | Change |
+|---|---|
+| A plain character beside markup was drawn as ¤ and reported as replaced | The check now asks the renderer. A last guard refuses any ¤ that nobody typed. Tests cover four formats |
+| Zero-length whisker at n = 1 | No whisker without an SD |
+| Resolution wording, grayscale, Nature panel letters | Each journal's own wording, and a warning for letters that differ |
 
 ### Reproduce
 ```
