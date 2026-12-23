@@ -24,16 +24,18 @@ for k, h, u in [("pHz","f (pHz)","Hz"),("KHz","f (KHz)","Hz"),("good","f (Hz)","
     out["csv"][k] = legacy(h, u)
 out["csv"]["amp"] = legacy("Strain (%)", "%", "amplitude_sweep")
 n = 0
-def wb(key, header, unitrow, saved, freq=True, attach=True, rows=None, drop=0):
+def wb(key, header, unitrow, saved, freq=True, attach=True, rows=None, drop=0, unit="Hz", raw_file=None, cond=None):
     global n; n += 1
     rows = rows or (F if freq else A)
     data = raw([header,"Gp","Gpp"], unitrow and [unitrow,"Pa","Pa"], rows)
-    x, q = ("Hz","Frequency") if freq else ("%","Strain")
+    data = raw_file or data
+    x, q = (unit,"Frequency") if freq else ("%","Strain")
     ds = dict(format=FORMAT, workbook=dict(id=f"s{n}"), display=dict(x="x",y1="a",y2="b"), rows=rows[drop:],
       columns=[dict(id="x",name=saved,quantity=q,unit=x),dict(id="a",name="Gp",quantity="Storage modulus",unit="Pa"),dict(id="b",name="Gpp",quantity="Loss modulus",unit="Pa")])
     if attach: ds["workbook"]["source"] = dict(name="s.csv", sheet=None, sha256=hashlib.sha256(data).hexdigest())
     cfg = dict(method="frequency_sweep" if freq else "amplitude_sweep", x="x", storage="a", loss="b", x_unit=x, modulus_unit="Pa",
-      first_row=1, last_row=len(rows)-drop, conditions={**C, "strain_percent": .025 if freq else None, "frequency_hz": None if freq else 1})
+      first_row=1, last_row=len(rows)-drop, conditions={**C, "strain_percent": .025 if freq else None, "frequency_hz": None if freq else 1, **(cond or {})})
+    if cond and not freq: cfg.update(plateau_start_row=1, plateau_end_row=3)
     r = c.post(f"/api/v2/numeric/samples/{sample}/datasets", json=dict(kind="workbook", request_id=f"sheet-{n:04}", title=key, dataset=ds,
         **({"source_base64": base64.b64encode(data).decode()} if attach else {}))); assert r.status_code == 201, r.text
     p = c.post("/api/v2/numeric/rheology/preview", json=dict(title=key, dataset=ds, config=cfg)); assert p.status_code == 200, p.text
@@ -43,4 +45,17 @@ wb("renamed_pHz","f (pHz)",None,"Frequency"); wb("split_pHz","f","pHz","f"); wb(
 wb("kept_pHz","f (pHz)",None,"f (pHz)"); wb("good","f (Hz)",None,"Frequency"); wb("good_units_row","Frequency","Hz","Frequency")
 wb("generic","Frequency",None,"Frequency"); wb("renamed_dropped_row","f (pHz)",None,"Frequency",rows=[[.5,990,100],*F],drop=1)
 wb("krpm","f (krev/min)",None,"Frequency"); wb("amp","Strain (%)",None,"Strain",freq=False)
+# Fixtures of the second independent review: identical original columns, and a units row with one filled cell.
+R = [[x, 900+x, 50+x] for x in (1, 3, 7, 9, 13)]; K = dict(temperature_c=38)
+def columns(*names):
+    return raw([*names, "Gp", "Gpp"], None, [[r[0]]*len(names) + r[1:] for r in R])
+def review(key, data, saved="Frequency (Hz)", rows=R, **more): wb(key, "", None, saved, rows=rows, raw_file=data, cond={**K, "strain_percent": .02}, **more)
+review("twin_generic", columns("f (pHz)", "Frequency"), "Frequency"); review("twin_reversed", columns("Frequency", "f (pHz)"), "Frequency")
+review("twin_stated", columns("f (pHz)", "f (Hz)")); review("twin_same", columns("f (Hz)", "Frequency (Hz)"))
+review("sparse_pHz", raw(["Frequency", "Gp", "Gpp"], ["pHz", "", ""], R)); review("sparse_Hz", raw(["Frequency", "Gp", "Gpp"], ["Hz", "", ""], R))
+review("sparse_ones", raw(["Frequency", "Gp", "Gpp"], ["pHz", "1", "1"], R))
+W = [[6.283185307179586*x, *r] for x, *r in R]
+review("rad_s", raw(["omega (rad/s)", "Gp", "Gpp"], None, W), "omega", rows=W, unit="rad/s"); review("one_generic", columns("Frequency"))
+review("review_no_source", None, attach=False)
+wb("review_amp", "Strain (%)", None, "Strain", freq=False, rows=[[.01,900,60],[.02,900,60],[.03,900,60],[.04,897,62],[.06,760,82]], cond=K)
 json.dump(out, open(os.path.join(sys.argv[1], "ids.json"), "w"))

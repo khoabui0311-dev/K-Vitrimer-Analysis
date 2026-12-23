@@ -4,6 +4,7 @@ Usage: python -m validation.cp15_unit_evidence_browser LIBRARY
 LIBRARY is written by running validation/cp15_library.py with the #45 checkout on PYTHONPATH. It is copied, not changed.
 Requires a built UI (vitrifit2/web/dist). CP15_SCREENSHOTS saves screenshots to a directory.
 """
+import html
 import json
 import os
 import re
@@ -22,6 +23,7 @@ ROWS = "1,1000,100\n2,1005,100\n4,1010,100\n8,1015,100\n"
 IMPORTS = [("f (pHz),Gp,Gpp", False), ("f,Gp,Gpp\npHz,Pa,Pa", False), ("Frequency (krpm),Gp,Gpp", False),
            ("f (Hz × 2),Gp,Gpp", False), ("f [Hz] scaled by 1000,Gp,Gpp", False), ("f (10⁻³ s⁻¹),Gp,Gpp", False),
            ("f (s⁻¹ × 60),Gp,Gpp", False), ("f (kilocycles per second),Gp,Gpp", False),
+           ("Frequency,Gp,Gpp\npHz,,", False), ("Frequency,Gp,Gpp\npHz,1,1", False), ("Frequency,Gp,Gpp\nHz,,", True),
            ("f (Hz),Gp,Gpp", True), ("Frequency,Gp,Gpp", True), ("Frequency,Gp,Gpp\nHz,Pa,Pa", True)]
 
 
@@ -65,6 +67,14 @@ def main():
                     page.get_by_role("button", name="Workbook", exact=True).first.click()
                     return page
 
+                def history():
+                    page = quick()
+                    page.get_by_role("button", name="Library", exact=True).click()
+                    page.get_by_label("Library project").select_option(label="Synthetic")
+                    page.get_by_label("Library sample").select_option(label="A")
+                    page.get_by_role("button", name="Rheology", exact=True).click()
+                    return page
+
                 for number, (head, valid) in enumerate(IMPORTS):
                     page = quick()
                     page.locator("input[aria-label='Open data file']").set_input_files(
@@ -90,32 +100,48 @@ def main():
                     page.context.close()
                     print("import", repr(head), "analysed" if valid else "refused")
 
-                page = quick()
-                page.get_by_role("button", name="Library", exact=True).click()
-                page.get_by_label("Library project").select_option(label="Synthetic")
-                page.get_by_label("Library sample").select_option(label="A")
-                page.get_by_role("button", name="Rheology", exact=True).click()
+                page = history()
                 for key, verified, text in (("renamed_pHz", False, "f (pHz)"), ("split_pHz", False, "pHz"),
-                                            ("no_source", True, "No original column header is recorded"), ("good", True, "states Hz")):
+                                            ("no_source", True, "No original column header is recorded"), ("good", True, "states Hz"),
+                                            ("twin_generic", False, "Several columns or tables"), ("twin_reversed", False, "Several columns or tables"),
+                                            ("sparse_pHz", False, "Frequency (pHz)"), ("sparse_Hz", True, "states Hz"),
+                                            ("twin_same", True, "states Hz"), ("one_generic", True, "states no unit"),
+                                            ("rad_s", True, "states rad/s"), ("review_no_source", True, "No original column header is recorded")):
                     page.get_by_label("Saved rheology results").select_option(ids["wb"][key])
                     page.get_by_role("heading", name="Saved revision", exact=False).wait_for()
                     expect(page.locator(".th-panel").get_by_text(text, exact=False).first).to_be_visible()
-                    page.locator("label.field", has_text="Amplitude evidence").locator("select").select_option(ids["wb"]["amp"])
+                    page.locator("label.field", has_text="Amplitude evidence").locator("select").select_option(ids["wb"]["amp" if key in ("renamed_pHz", "split_pHz", "no_source", "good") else "review_amp"])
                     page.get_by_role("button", name="Check compatibility").click()
                     cell = page.get_by_role("cell", name="Verified oscillatory LVR")
                     page.get_by_role("cell", name=re.compile("Not directly verified")).first.wait_for()
                     expect(cell).to_have_count(1 if verified else 0)
-                    if key in ("renamed_pHz", "no_source"):
+                    if key in ("renamed_pHz", "no_source", "twin_generic", "sparse_pHz"):
                         shot(page, "history-" + key)
                     print("saved workbook", key, "verified at 1 Hz" if verified else "withheld")
-                page.get_by_label("Saved rheology results").select_option(ids["wb"]["renamed_pHz"])
-                expect(page.locator(".th-panel").get_by_text("f (pHz)", exact=False).first).to_be_visible()
-                page.get_by_role("button", name="Send to Figure Studio").click()
-                expect(page.locator(".fs-gap").get_by_text("f (pHz)", exact=False).first).to_be_visible(timeout=30000)
-                expect(page.get_by_role("button", name="Export figure")).to_be_enabled()
-                shot(page, "figure-notice")
-                print("Figure Studio shows the unit notice and still displays the figure")
                 page.context.close()
+
+                for key, text in (("renamed_pHz", "'f (pHz)'"), ("twin_generic", "several possible columns"), ("sparse_pHz", "'Frequency (pHz)'"),
+                                  ("sparse_Hz", None)):
+                    page = history()
+                    page.get_by_label("Saved rheology results").select_option(ids["wb"][key])
+                    page.get_by_role("heading", name="Saved revision", exact=False).wait_for()
+                    page.get_by_role("button", name="Send to Figure Studio").click()
+                    export = page.get_by_role("button", name="Export figure")
+                    expect(export).to_be_enabled(timeout=30000)
+                    expect(page.locator(".fs-gap").filter(has_text="cannot be verified" if key == "twin_generic" else "not supported")).to_have_count(1 if text else 0)
+                    for kind in ("svg", "png"):
+                        page.get_by_label("Export format").select_option(kind)
+                        with page.expect_download() as download:
+                            export.click()
+                        data = Path(download.value.path()).read_bytes()
+                        if kind == "svg":
+                            art = " ".join(re.findall(r">([^<>]+)<", data.decode()))
+                            assert ("Frequency scale not verified" in html.unescape(art)) is bool(text) and (text or "") in html.unescape(art), art
+                        elif shots:
+                            (shots / f"export-{key}.png").write_bytes(data)
+                    shot(page, "figure-" + key)
+                    print("exported figure", key, "marked" if text else "not marked")
+                    page.context.close()
 
                 page = quick()
                 page.get_by_role("button", name="Research Workspace", exact=True).click()

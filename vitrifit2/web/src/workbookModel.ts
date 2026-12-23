@@ -139,17 +139,20 @@ export function appendSheets(parts: {sheet: string; grid: string[][]}[], layout:
   return {count: used.length, label, grid: used.flatMap((p, i) => i ? p.grid.slice(layout.dataRow) : p.grid)};
 }
 
-/** The header cells of each column. A row between the names and the data also counts when it was not chosen as units,
- * and so do up to two table header rows when no names row was chosen: skipping a stated unit must not lose it. */
+/** The header cells of each column: every text cell from the names row down to the data, also when its row was not
+ * chosen as units or has no other cell. Without a names row, the two rows above the data are read.
+ * Skipping a stated unit must not lose it. */
 function importedHeaders(grid: string[][], {namesRow, unitsRow, dataRow}: HeaderLayout, width: number): string[][] {
-  let rows: number[];
-  if (namesRow !== null && unitsRow !== null) rows = [namesRow, unitsRow];
-  else {
-    const first = namesRow ?? unitsRow ?? Math.max(0, dataRow - 2);
-    rows = Array.from({length: Math.max(0, dataRow - first)}, (_, i) => first + i)
-      .filter(r => r === namesRow || r === unitsRow || (grid[r] ?? []).filter(c => c.trim()).length > 1 && !numbers(grid[r])).slice(0, 2);
-  }
-  return Array.from({length: width}, (_, i) => rows.map(r => (grid[r]?.[i] ?? "").trim()).filter(Boolean));
+  const first = namesRow ?? unitsRow ?? Math.max(0, dataRow - 2);
+  return Array.from({length: width}, (_, i) => {
+    const cells: string[] = [];
+    for (let r = first; r < Math.max(dataRow, (unitsRow ?? 0) + 1) && cells.length < 3; r++) {
+      const cell = (grid[r]?.[i] ?? "").trim();
+      if (r !== namesRow && r !== unitsRow && cellNumber(commaToPoint(cell)) !== null) break;   // observations left out of the import
+      if (cell) cells.push(cell);
+    }
+    return cells;
+  });
 }
 export function datasetFromGrid(grid: string[][], layout: HeaderLayout, title: string, source: string): WbDataset {
   const width = grid.reduce((w, row) => Math.max(w, row.length), 2);

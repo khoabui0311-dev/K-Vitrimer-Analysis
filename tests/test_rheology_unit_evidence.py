@@ -155,8 +155,123 @@ def test_same_values_under_different_headers_are_not_resolved_by_guessing(env): 
     raw = file_bytes([[r[0], *r] for r in data["dataset"]["rows"]], ["f (Hz)", "f (kHz)", "G'", "G''"])
     ds = nd.get_dataset(store, workbook(client, sample, data, 0, raw=raw)["id"])["dataset"]
     assert ue.column_evidence(store, ds, "x", "Hz", "axis")["status"] == "unmatched"
-    ds["columns"][0]["name"] = "f (Hz)"
-    assert ue.column_evidence(store, ds, "x", "Hz", "axis")["status"] == "stated"
+    ds["columns"][0]["name"] = "f (Hz)"    # a display name does not decide it
+    assert ue.column_evidence(store, ds, "x", "Hz", "axis")["status"] == "unmatched"
+
+
+def review_sweeps(specimen_id):
+    """The observations of the independent CP15 review."""
+    f, a = sweep(specimen_id, temperature=38), sweep(specimen_id, frequency=False, temperature=38)
+    f["dataset"]["rows"] = [[x, 900+x, 50+x] for x in (1, 3, 7, 9, 13)]
+    a["dataset"]["rows"] = [[.01, 900, 60], [.02, 900, 60], [.03, 900, 60], [.04, 897, 62], [.06, 760, 82]]
+    f["config"].update(last_row=5)
+    f["config"]["conditions"]["strain_percent"] = .02
+    return f, a
+
+
+def table(columns):
+    """CSV of named columns: x, g (storage), l (loss) or a function of x. Header cells come first."""
+    values = {"x": lambda x: x, "g": lambda x: 900+x, "l": lambda x: 50+x}
+    lines = [[c[0][i] if i < len(c[0]) else "" for c in columns] for i in range(max(len(c[0]) for c in columns))]
+    return file_bytes([[values.get(c[1], c[1])(x) for c in columns] for x in (1, 3, 7, 9, 13)], *lines)
+
+
+G, L = (["Gp"], "g"), (["Gpp"], "l")
+AMBIGUOUS = {    # original columns, evidence whatever the saved display name is
+    "generic sibling": ([(["f (pHz)"], "x"), (["Frequency"], "x"), G, L], "unmatched"),
+    "generic sibling first": ([(["Frequency"], "x"), (["f (pHz)"], "x"), G, L], "unmatched"),
+    "stated sibling": ([(["f (pHz)"], "x"), (["f (Hz)"], "x"), G, L], "unmatched"),
+    "columns reordered": ([G, (["Frequency"], "x"), L, (["f (pHz)"], "x")], "unmatched"),
+    "units row": ([(["Frequency", "pHz"], "x"), (["Frequency", "Hz"], "x"), G, L], "unmatched"),
+    "sibling without a header": ([([""], "x"), (["f (pHz)"], "x"), G, L], "unmatched"),
+    "generic and stated": ([(["f (Hz)"], "x"), (["Frequency"], "x"), G, L], "unmatched"),
+    "all unsupported": ([(["f (pHz)"], "x"), (["f (krpm)"], "x"), G, L], "contradictory"),
+    "all generic": ([(["Frequency"], "x"), (["f"], "x"), G, L], "declared"),
+    "all stated": ([(["Frequency (Hz)"], "x"), (["f (Hz)"], "x"), G, L], "stated"),
+    # The other saved columns show which rows, and so which column, the values came from.
+    "different rows": ([(["Frequency (Hz)"], "x"), (["f (pHz)"], lambda x: {1: 0, 3: 1, 7: 3, 9: 7, 13: 9}[x]), G, L], "stated"),
+}
+
+
+@pytest.mark.parametrize("case", AMBIGUOUS)
+@pytest.mark.parametrize("name", ["Frequency", "f (Hz)", "x"])
+def test_display_name_never_resolves_an_ambiguous_source_column(env, old, case, name):  # noqa: F811
+    client, store, sample, specimen_id = env
+    columns, status = AMBIGUOUS[case]
+    if name == "x":
+        name = "Frequency (Hz)"
+        columns = columns[::-1]
+    f, a = review_sweeps(specimen_id)
+    f["dataset"]["columns"][0]["name"] = name
+    ds = workbook(client, sample, f, 0, raw=table(columns))
+    with old():
+        run = revision(client, ds["id"], f, 0)
+    run = strip_evidence(store, run["id"])
+    before = saved_rows(store)
+    result = compatibility(client, {"id": run["id"]}, a)
+    evidence = result["unit_evidence"]["frequency"]
+    assert evidence["status"] == status, evidence
+    assert (result["rows"][0]["status"] == VERIFIED) is (status in ("stated", "declared"))
+    records, notices = ue.figure_notices(store, [t for p in figure(run)["panels"] for t in p["snapshot"]["traces"]], {})
+    assert records[0]["status"] == status and bool(notices) is (status in ue.BLOCKING)
+    if status == "unmatched":
+        assert "several" in evidence["message"].lower() and evidence["original_header"] is None
+    assert saved_rows(store) == before
+
+
+@pytest.mark.parametrize("raw_rows,status", [
+    ([["Frequency", "Gp", "Gpp"], ["pHz", "", ""]], "contradictory"),
+    ([["Frequency", "Gp", "Gpp"], ["[pHz]", "", ""]], "contradictory"),
+    ([["Frequency", "Gp", "Gpp"], ["pHz", "1", "1"]], "contradictory"),
+    ([["Frequency", "Gp", "Gpp"], ["pHz", "", ""], ["", "", ""]], "contradictory"),
+    ([["Frequency", "Gp", "Gpp"], ["", "", ""], ["pHz", "", ""]], "contradictory"),
+    ([["Frequency", "Gp", "Gpp"], ["", "kPa", "kPa"], ["pHz", "", ""]], "contradictory"),
+    ([["Rheometer export", "", ""], ["Frequency", "Gp", "Gpp"], ["krpm", "", ""]], "contradictory"),
+    ([["Frequency (Hz)", "Gp", "Gpp"], ["pHz", "", ""]], "contradictory"),
+    ([["f (pHz)", "", ""]], "contradictory"),
+    ([["Frequency", "Gp", "Gpp"], ["Hz", "", ""]], "stated"),
+    ([["Rheometer export", "", ""], ["Frequency", "Gp", "Gpp"], ["Hz", "", ""]], "stated"),
+    ([["Frequency", "Gp", "Gpp"], ["", "kPa", "kPa"]], "declared"),
+    ([["", "Gp", "Gpp"]], "header_missing"),
+    ([], "header_missing"),
+])
+def test_sparse_units_row_is_part_of_the_header(env, old, raw_rows, status):  # noqa: F811
+    client, store, sample, specimen_id = env
+    f, a = review_sweeps(specimen_id)
+    f["dataset"]["columns"][0]["name"] = "Frequency (Hz)"
+    ds = workbook(client, sample, f, 0, raw=file_bytes(f["dataset"]["rows"], *raw_rows))
+    with old():
+        run = revision(client, ds["id"], f, 0)
+    run = strip_evidence(store, run["id"])
+    result = compatibility(client, {"id": run["id"]}, a)
+    evidence = result["unit_evidence"]["frequency"]
+    assert evidence["status"] == status, evidence
+    assert (result["rows"][0]["status"] == VERIFIED) is (status not in ue.BLOCKING)
+    assert nd.get_source(store, ds["id"])[0] == file_bytes(f["dataset"]["rows"], *raw_rows)
+
+
+def test_repeated_tables_use_the_header_of_the_saved_block(env):  # noqa: F811
+    client, store, sample, specimen_id = env
+    f, _ = review_sweeps(specimen_id)
+    rows = f["dataset"]["rows"]
+    other = [[x, g*2, l*2] for x, g, l in rows]
+    for number, (first, second, status) in enumerate([(rows, other, "stated"), (other, rows, "contradictory"),
+                                                      (rows, rows, "unmatched")]):
+        raw = file_bytes([*first, ["f (pHz)", "Gp", "Gpp"], *second], ["f (Hz)", "Gp", "Gpp"])
+        ds = nd.get_dataset(store, workbook(client, sample, f, number, raw=raw)["id"])["dataset"]
+        assert ue.column_evidence(store, ds, "x", "Hz", "axis")["status"] == status
+
+
+def test_a_kept_header_cannot_leave_out_the_units_below_it(env):  # noqa: F811
+    client, store, sample, specimen_id = env
+    head = [["Frequency", "Gp", "Gpp"], ["pHz", "", ""]]
+    f, a = review_sweeps(specimen_id)
+    ds = workbook(client, sample, f, 0, head, {"x": ["Frequency"], "a": ["Gp"], "b": ["Gpp"]})["dataset"]
+    assert ue.column_evidence(store, ds, "x", "Hz", "axis")["status"] == "contradictory"
+    # The import keeps which column was read, so an identical sibling does not make a new dataset ambiguous.
+    ds = workbook(client, sample, f, 1, raw=table([(["f (pHz)"], "x"), (["Frequency"], "x"), G, L]),
+                  headers={"x": ["Frequency"], "a": ["Gp"], "b": ["Gpp"]})["dataset"]
+    assert ue.column_evidence(store, ds, "x", "Hz", "axis")["status"] == "declared"
 
 
 def test_appended_sheets_are_found_in_the_original_file():
@@ -330,3 +445,19 @@ def test_new_figures_disclose_an_unsupported_frequency_scale(env, old, header, n
             text = " ".join(re.findall(r">([^<>]+)<", response.text))
             assert ("Frequency scale not verified" in text) is marked
     assert get_run(store, run["id"]) == run
+
+
+def test_exported_artwork_marks_an_ambiguous_source_column(env, old):  # noqa: F811
+    client, store, sample, specimen_id = env
+    for number, (case, marked) in enumerate((("generic sibling", True), ("all generic", False))):
+        f, _ = review_sweeps(specimen_id)
+        ds = workbook(client, sample, f, number, raw=table(AMBIGUOUS[case][0]))
+        with old():
+            run = revision(client, ds["id"], f, number)
+        design = figure(strip_evidence(store, run["id"]))
+        saved = client.post("/api/figure-compositions", json={**design, "name": "F"}).json()
+        for response in (client.get(f"/api/figure-compositions/{saved['id']}/export", params={"fmt": "svg"}),
+                         client.post("/api/figure-compositions/export", params={"fmt": "svg"}, json=design)):
+            assert ("X-VitriFit-Notices" in response.headers) is marked
+            text = " ".join(re.findall(r">([^<>]+)<", response.text))
+            assert ("Frequency scale not verified. Source header: (a) several possible columns" in text) is marked

@@ -116,14 +116,17 @@ test("the imported header stays with its column and refuses a renamed or reassig
   const names=["f (pHz)","G′","G″"];
   for(const d of [load([names]),load([names],{splitUnits:true}),load([names],{namesRow:null}),
     load([["f","G′","G″"],["pHz","kPa","kPa"]],{unitsRow:1}),load([["f","G′","G″"],["pHz","kPa","kPa"]]),
-    load([["f","G′","G″"],["[pHz]","[kPa]","[kPa]"]],{namesRow:null})]) {
+    load([["f","G′","G″"],["[pHz]","[kPa]","[kPa]"]],{namesRow:null}),
+    // A units row with one filled cell, chosen as units or not, also below an empty line or beside dimensionless units.
+    load([["f","G′","G″"],["pHz","",""]],{unitsRow:1}),load([["f","G′","G″"],["pHz","",""]]),load([["f","G′","G″"],["pHz","",""]],{namesRow:null}),
+    load([["f","G′","G″"],["","",""],["pHz","",""]]),load([["f","G′","G″"],["pHz","1","1"]])]) {
     assert.throws(()=>mapped(d,"frequency"),/pHz/i);
     // Reopening a saved copy keeps the evidence too.
     const saved=datasetFromSaved({id:"d",sample_id:"s",title:"A",dataset:contractDataset(d,undefined,"workbook")});
     assert.deepEqual(saved.headers,d.headers);
     assert.throws(()=>mapped(saved,"frequency"),/pHz/i);
   }
-  for(const d of [load([["f (Hz)","G′","G″"]]),load([["Frequency","G′","G″"],["[Hz]","[kPa]","[kPa]"]],{unitsRow:1}),
+  for(const d of [load([["f (Hz)","G′","G″"]]),load([["f","G′","G″"],["Hz","",""]]),load([["Frequency","G′","G″"],["[Hz]","[kPa]","[kPa]"]],{unitsRow:1}),
     load([["Frequency","G′","G″"]]),load([],{namesRow:null})]) assert.doesNotThrow(()=>mapped(d,"frequency"));
   // A converted copy belongs in a new column. It has no instrument header, and the original keeps its own.
   const d=insertColumn(load([names]),3), key=d.columns[3].key;
