@@ -1,0 +1,745 @@
+{
+ "source_commit": "4338d906aeef3bde4b0a269a039f1cb22b4c2870",
+ "note": "Monotonic tensile results of the accepted 2.0 baseline on its synthetic demo, computed with that commit.",
+ "results_csv": "specimen_id,label,quantity,value,unit,valid,reason,definition_id,input_sha256,data_sha256,stress_measure,strain_measure,included,engine_version\r\nFilm A-1,E,young_modulus,50198363.99193648,Pa,True,,tensile_modulus_ols_window_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,\u03c3max,tensile_strength,8274214.990389746,Pa,True,,tensile_strength_max_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,\u03b5 at \u03c3max,strain_at_max_stress,1.418,1,True,,tensile_strength_max_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,\u03c3b,stress_at_break,8248988.887205317,Pa,True,,tensile_break_user_point_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,\u03b5b,strain_at_break,1.42,1,True,,tensile_break_user_point_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,Toughness,toughness,8472632.359532436,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,E,young_modulus,54323026.10833373,Pa,True,,tensile_modulus_ols_window_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,\u03c3max,tensile_strength,9003532.020981751,Pa,True,,tensile_strength_max_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,\u03b5 at \u03c3max,strain_at_max_stress,1.548,1,True,,tensile_strength_max_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,\u03c3b,stress_at_break,8993664.53326449,Pa,True,,tensile_break_user_point_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,\u03b5b,strain_at_break,1.55,1,True,,tensile_break_user_point_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,Toughness,toughness,9998101.225763883,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,E,young_modulus,53026226.916402034,Pa,True,,tensile_modulus_ols_window_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,\u03c3max,tensile_strength,8057337.043892068,Pa,True,,tensile_strength_max_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,\u03b5 at \u03c3max,strain_at_max_stress,1.36,1,True,,tensile_strength_max_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,\u03c3b,stress_at_break,8057337.043892068,Pa,True,,tensile_break_user_point_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,\u03b5b,strain_at_break,1.36,1,True,,tensile_break_user_point_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,Toughness,toughness,8025791.416402582,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,E,young_modulus,164807066.1674586,Pa,True,,tensile_modulus_ols_window_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,\u03c3max,tensile_strength,9714047.67692667,Pa,True,,tensile_strength_max_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,\u03b5 at \u03c3max,strain_at_max_stress,0.5980000000000001,1,True,,tensile_strength_max_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,\u03c3b,stress_at_break,9693753.791970292,Pa,True,,tensile_break_user_point_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,\u03b5b,strain_at_break,0.6,1,True,,tensile_break_user_point_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,Toughness,toughness,5243832.867486402,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,E,young_modulus,173743631.53699222,Pa,True,,tensile_modulus_ols_window_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,\u03c3max,tensile_strength,10154509.3716623,Pa,True,,tensile_strength_max_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,\u03b5 at \u03c3max,strain_at_max_stress,0.648,1,True,,tensile_strength_max_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,\u03c3b,stress_at_break,10148938.247210631,Pa,True,,tensile_break_user_point_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,\u03b5b,strain_at_break,0.6600000000000001,1,True,,tensile_break_user_point_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,Toughness,toughness,6043866.789738622,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,E,young_modulus,168948602.43594012,Pa,True,,tensile_modulus_ols_window_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,\u03c3max,tensile_strength,9773939.059688678,Pa,True,,tensile_strength_max_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,\u03b5 at \u03c3max,strain_at_max_stress,0.55,1,True,,tensile_strength_max_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,\u03c3b,stress_at_break,9773939.059688678,Pa,True,,tensile_break_user_point_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,\u03b5b,strain_at_break,0.55,1,True,,tensile_break_user_point_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,Toughness,toughness,4849994.922057865,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\n",
+ "items": {
+  "Film A-1": [
+   {
+    "definition_id": "tensile_modulus_ols_window_v1",
+    "valid": true,
+    "reason": null,
+    "value": 50198363.99193648,
+    "quantity": "young_modulus",
+    "label": "E",
+    "unit": "Pa",
+    "window": {
+     "strain_low": 0.005,
+     "strain_high": 0.02
+    },
+    "n": 8,
+    "row_id_first": "line-6",
+    "row_id_last": "line-13",
+    "r_squared": 0.9990425568292546,
+    "intercept_pa": 4562.248082132661,
+    "slope_se_pa": 634422.3097862642,
+    "fit_warnings": [],
+    "toe_strain": -9.088439780359194e-05,
+    "warnings": []
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-712",
+    "row_index": 709,
+    "warnings": [],
+    "quantity": "tensile_strength",
+    "label": "\u03c3max",
+    "value": 8274214.990389746,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-712",
+    "row_index": 709,
+    "warnings": [],
+    "quantity": "strain_at_max_stress",
+    "label": "\u03b5 at \u03c3max",
+    "value": 1.418,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-713",
+    "row_index": 710,
+    "warnings": [],
+    "quantity": "strain_at_break",
+    "label": "\u03b5b",
+    "value": 1.42,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-713",
+    "row_index": 710,
+    "warnings": [],
+    "quantity": "stress_at_break",
+    "label": "\u03c3b",
+    "value": 8248988.887205317,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_engineering_toughness_trapezoid_v2",
+    "valid": true,
+    "reason": null,
+    "value": 8472632.359532436,
+    "quantity": "toughness",
+    "label": "Toughness",
+    "unit": "J/m\u00b3",
+    "basis": "engineering stress\u2013engineering strain",
+    "row_id_first": "line-3",
+    "row_id_last": "line-713",
+    "warnings": []
+   }
+  ],
+  "Film A-2": [
+   {
+    "definition_id": "tensile_modulus_ols_window_v1",
+    "valid": true,
+    "reason": null,
+    "value": 54323026.10833373,
+    "quantity": "young_modulus",
+    "label": "E",
+    "unit": "Pa",
+    "window": {
+     "strain_low": 0.005,
+     "strain_high": 0.02
+    },
+    "n": 8,
+    "row_id_first": "line-6",
+    "row_id_last": "line-13",
+    "r_squared": 0.9974211085825498,
+    "intercept_pa": 4297.872971916338,
+    "slope_se_pa": 1127679.2270711046,
+    "fit_warnings": [],
+    "toe_strain": -7.911696530574904e-05,
+    "warnings": []
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-777",
+    "row_index": 774,
+    "warnings": [],
+    "quantity": "tensile_strength",
+    "label": "\u03c3max",
+    "value": 9003532.020981751,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-777",
+    "row_index": 774,
+    "warnings": [],
+    "quantity": "strain_at_max_stress",
+    "label": "\u03b5 at \u03c3max",
+    "value": 1.548,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-778",
+    "row_index": 775,
+    "warnings": [],
+    "quantity": "strain_at_break",
+    "label": "\u03b5b",
+    "value": 1.55,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-778",
+    "row_index": 775,
+    "warnings": [],
+    "quantity": "stress_at_break",
+    "label": "\u03c3b",
+    "value": 8993664.53326449,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_engineering_toughness_trapezoid_v2",
+    "valid": true,
+    "reason": null,
+    "value": 9998101.225763883,
+    "quantity": "toughness",
+    "label": "Toughness",
+    "unit": "J/m\u00b3",
+    "basis": "engineering stress\u2013engineering strain",
+    "row_id_first": "line-3",
+    "row_id_last": "line-778",
+    "warnings": []
+   }
+  ],
+  "Film A-3": [
+   {
+    "definition_id": "tensile_modulus_ols_window_v1",
+    "valid": true,
+    "reason": null,
+    "value": 53026226.916402034,
+    "quantity": "young_modulus",
+    "label": "E",
+    "unit": "Pa",
+    "window": {
+     "strain_low": 0.005,
+     "strain_high": 0.02
+    },
+    "n": 8,
+    "row_id_first": "line-6",
+    "row_id_last": "line-13",
+    "r_squared": 0.9974335385097828,
+    "intercept_pa": -9994.400013659964,
+    "slope_se_pa": 1098096.4643621754,
+    "fit_warnings": [],
+    "toe_strain": 0.00018848031615405214,
+    "warnings": []
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-683",
+    "row_index": 680,
+    "warnings": [],
+    "quantity": "tensile_strength",
+    "label": "\u03c3max",
+    "value": 8057337.043892068,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-683",
+    "row_index": 680,
+    "warnings": [],
+    "quantity": "strain_at_max_stress",
+    "label": "\u03b5 at \u03c3max",
+    "value": 1.36,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-683",
+    "row_index": 680,
+    "warnings": [],
+    "quantity": "strain_at_break",
+    "label": "\u03b5b",
+    "value": 1.36,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-683",
+    "row_index": 680,
+    "warnings": [],
+    "quantity": "stress_at_break",
+    "label": "\u03c3b",
+    "value": 8057337.043892068,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_engineering_toughness_trapezoid_v2",
+    "valid": true,
+    "reason": null,
+    "value": 8025791.416402582,
+    "quantity": "toughness",
+    "label": "Toughness",
+    "unit": "J/m\u00b3",
+    "basis": "engineering stress\u2013engineering strain",
+    "row_id_first": "line-3",
+    "row_id_last": "line-683",
+    "warnings": []
+   }
+  ],
+  "Blend B-1": [
+   {
+    "definition_id": "tensile_modulus_ols_window_v1",
+    "valid": true,
+    "reason": null,
+    "value": 164807066.1674586,
+    "quantity": "young_modulus",
+    "label": "E",
+    "unit": "Pa",
+    "window": {
+     "strain_low": 0.005,
+     "strain_high": 0.02
+    },
+    "n": 8,
+    "row_id_first": "line-6",
+    "row_id_last": "line-13",
+    "r_squared": 0.999658409386047,
+    "intercept_pa": 82253.37883805018,
+    "slope_se_pa": 1243733.5671773457,
+    "fit_warnings": [],
+    "toe_strain": -0.0004990889089335129,
+    "warnings": []
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-302",
+    "row_index": 299,
+    "warnings": [],
+    "quantity": "tensile_strength",
+    "label": "\u03c3max",
+    "value": 9714047.67692667,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-302",
+    "row_index": 299,
+    "warnings": [],
+    "quantity": "strain_at_max_stress",
+    "label": "\u03b5 at \u03c3max",
+    "value": 0.5980000000000001,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-303",
+    "row_index": 300,
+    "warnings": [],
+    "quantity": "strain_at_break",
+    "label": "\u03b5b",
+    "value": 0.6,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-303",
+    "row_index": 300,
+    "warnings": [],
+    "quantity": "stress_at_break",
+    "label": "\u03c3b",
+    "value": 9693753.791970292,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_engineering_toughness_trapezoid_v2",
+    "valid": true,
+    "reason": null,
+    "value": 5243832.867486402,
+    "quantity": "toughness",
+    "label": "Toughness",
+    "unit": "J/m\u00b3",
+    "basis": "engineering stress\u2013engineering strain",
+    "row_id_first": "line-3",
+    "row_id_last": "line-303",
+    "warnings": []
+   }
+  ],
+  "Blend B-2": [
+   {
+    "definition_id": "tensile_modulus_ols_window_v1",
+    "valid": true,
+    "reason": null,
+    "value": 173743631.53699222,
+    "quantity": "young_modulus",
+    "label": "E",
+    "unit": "Pa",
+    "window": {
+     "strain_low": 0.005,
+     "strain_high": 0.02
+    },
+    "n": 8,
+    "row_id_first": "line-6",
+    "row_id_last": "line-13",
+    "r_squared": 0.9996434928798017,
+    "intercept_pa": 97525.12115704594,
+    "slope_se_pa": 1339506.4277029915,
+    "fit_warnings": [],
+    "toe_strain": -0.0005613162352732428,
+    "warnings": []
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-327",
+    "row_index": 324,
+    "warnings": [],
+    "quantity": "tensile_strength",
+    "label": "\u03c3max",
+    "value": 10154509.3716623,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-327",
+    "row_index": 324,
+    "warnings": [],
+    "quantity": "strain_at_max_stress",
+    "label": "\u03b5 at \u03c3max",
+    "value": 0.648,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-333",
+    "row_index": 330,
+    "warnings": [],
+    "quantity": "strain_at_break",
+    "label": "\u03b5b",
+    "value": 0.6600000000000001,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-333",
+    "row_index": 330,
+    "warnings": [],
+    "quantity": "stress_at_break",
+    "label": "\u03c3b",
+    "value": 10148938.247210631,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_engineering_toughness_trapezoid_v2",
+    "valid": true,
+    "reason": null,
+    "value": 6043866.789738622,
+    "quantity": "toughness",
+    "label": "Toughness",
+    "unit": "J/m\u00b3",
+    "basis": "engineering stress\u2013engineering strain",
+    "row_id_first": "line-3",
+    "row_id_last": "line-333",
+    "warnings": []
+   }
+  ],
+  "Blend B-3": [
+   {
+    "definition_id": "tensile_modulus_ols_window_v1",
+    "valid": true,
+    "reason": null,
+    "value": 168948602.43594012,
+    "quantity": "young_modulus",
+    "label": "E",
+    "unit": "Pa",
+    "window": {
+     "strain_low": 0.005,
+     "strain_high": 0.02
+    },
+    "n": 8,
+    "row_id_first": "line-6",
+    "row_id_last": "line-13",
+    "r_squared": 0.9993626287637664,
+    "intercept_pa": 99453.7289657672,
+    "slope_se_pa": 1741861.6443411363,
+    "fit_warnings": [],
+    "toe_strain": -0.0005886626318999996,
+    "warnings": []
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-278",
+    "row_index": 275,
+    "warnings": [],
+    "quantity": "tensile_strength",
+    "label": "\u03c3max",
+    "value": 9773939.059688678,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_strength_max_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-278",
+    "row_index": 275,
+    "warnings": [],
+    "quantity": "strain_at_max_stress",
+    "label": "\u03b5 at \u03c3max",
+    "value": 0.55,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-278",
+    "row_index": 275,
+    "warnings": [],
+    "quantity": "strain_at_break",
+    "label": "\u03b5b",
+    "value": 0.55,
+    "unit": "1"
+   },
+   {
+    "definition_id": "tensile_break_user_point_v1",
+    "valid": true,
+    "reason": null,
+    "row_id": "line-278",
+    "row_index": 275,
+    "warnings": [],
+    "quantity": "stress_at_break",
+    "label": "\u03c3b",
+    "value": 9773939.059688678,
+    "unit": "Pa"
+   },
+   {
+    "definition_id": "tensile_engineering_toughness_trapezoid_v2",
+    "valid": true,
+    "reason": null,
+    "value": 4849994.922057865,
+    "quantity": "toughness",
+    "label": "Toughness",
+    "unit": "J/m\u00b3",
+    "basis": "engineering stress\u2013engineering strain",
+    "row_id_first": "line-3",
+    "row_id_last": "line-278",
+    "warnings": []
+   }
+  ]
+ },
+ "data_sha256": {
+  "Film A-1": "ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716",
+  "Film A-2": "7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104",
+  "Film A-3": "f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930",
+  "Blend B-1": "c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52",
+  "Blend B-2": "aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b",
+  "Blend B-3": "87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b"
+ },
+ "group_summaries": [],
+ "group_summaries_on": [
+  {
+   "group": "Film A",
+   "label": "E",
+   "unit": "Pa",
+   "quantity": "young_modulus",
+   "valid": true,
+   "reason": null,
+   "mean": 52515872.33889075,
+   "sd": 2109159.9606717117,
+   "n": 3,
+   "samples": [
+    "Film A-1",
+    "Film A-2",
+    "Film A-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Film A",
+   "label": "\u03c3max",
+   "unit": "Pa",
+   "quantity": "tensile_strength",
+   "valid": true,
+   "reason": null,
+   "mean": 8445028.018421188,
+   "sd": 495685.43611487065,
+   "n": 3,
+   "samples": [
+    "Film A-1",
+    "Film A-2",
+    "Film A-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Film A",
+   "label": "\u03b5 at \u03c3max",
+   "unit": "1",
+   "quantity": "strain_at_max_stress",
+   "valid": true,
+   "reason": null,
+   "mean": 1.4420000000000002,
+   "sd": 0.09627045237246992,
+   "n": 3,
+   "samples": [
+    "Film A-1",
+    "Film A-2",
+    "Film A-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Film A",
+   "label": "\u03c3b",
+   "unit": "Pa",
+   "quantity": "stress_at_break",
+   "valid": true,
+   "reason": null,
+   "mean": 8433330.15478729,
+   "sd": 494634.7834907212,
+   "n": 3,
+   "samples": [
+    "Film A-1",
+    "Film A-2",
+    "Film A-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Film A",
+   "label": "\u03b5b",
+   "unit": "1",
+   "quantity": "strain_at_break",
+   "valid": true,
+   "reason": null,
+   "mean": 1.4433333333333334,
+   "sd": 0.09712534856222309,
+   "n": 3,
+   "samples": [
+    "Film A-1",
+    "Film A-2",
+    "Film A-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Film A",
+   "label": "Toughness",
+   "unit": "J/m\u00b3",
+   "quantity": "toughness",
+   "valid": true,
+   "reason": null,
+   "mean": 8832175.0005663,
+   "sd": 1034144.4188636846,
+   "n": 3,
+   "samples": [
+    "Film A-1",
+    "Film A-2",
+    "Film A-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Blend B",
+   "label": "E",
+   "unit": "Pa",
+   "quantity": "young_modulus",
+   "valid": true,
+   "reason": null,
+   "mean": 169166433.38013032,
+   "sd": 4472263.17329068,
+   "n": 3,
+   "samples": [
+    "Blend B-1",
+    "Blend B-2",
+    "Blend B-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Blend B",
+   "label": "\u03c3max",
+   "unit": "Pa",
+   "quantity": "tensile_strength",
+   "valid": true,
+   "reason": null,
+   "mean": 9880832.03609255,
+   "sd": 238895.80874453342,
+   "n": 3,
+   "samples": [
+    "Blend B-1",
+    "Blend B-2",
+    "Blend B-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Blend B",
+   "label": "\u03b5 at \u03c3max",
+   "unit": "1",
+   "quantity": "strain_at_max_stress",
+   "valid": true,
+   "reason": null,
+   "mean": 0.5986666666666667,
+   "sd": 0.049003401242498794,
+   "n": 3,
+   "samples": [
+    "Blend B-1",
+    "Blend B-2",
+    "Blend B-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Blend B",
+   "label": "\u03c3b",
+   "unit": "Pa",
+   "quantity": "stress_at_break",
+   "valid": true,
+   "reason": null,
+   "mean": 9872210.366289867,
+   "sd": 242983.8664375471,
+   "n": 3,
+   "samples": [
+    "Blend B-1",
+    "Blend B-2",
+    "Blend B-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Blend B",
+   "label": "\u03b5b",
+   "unit": "1",
+   "quantity": "strain_at_break",
+   "valid": true,
+   "reason": null,
+   "mean": 0.6033333333333334,
+   "sd": 0.05507570547286107,
+   "n": 3,
+   "samples": [
+    "Blend B-1",
+    "Blend B-2",
+    "Blend B-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  },
+  {
+   "group": "Blend B",
+   "label": "Toughness",
+   "unit": "J/m\u00b3",
+   "quantity": "toughness",
+   "valid": true,
+   "reason": null,
+   "mean": 5379231.526427629,
+   "sd": 608343.7406123255,
+   "n": 3,
+   "samples": [
+    "Blend B-1",
+    "Blend B-2",
+    "Blend B-3"
+   ],
+   "skipped": [],
+   "definition_id": "dma_replicate_summary_v1"
+  }
+ ],
+ "results_csv_groups_on": "specimen_id,label,quantity,value,unit,valid,reason,definition_id,input_sha256,data_sha256,stress_measure,strain_measure,included,engine_version\r\nFilm A-1,E,young_modulus,50198363.99193648,Pa,True,,tensile_modulus_ols_window_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,\u03c3max,tensile_strength,8274214.990389746,Pa,True,,tensile_strength_max_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,\u03b5 at \u03c3max,strain_at_max_stress,1.418,1,True,,tensile_strength_max_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,\u03c3b,stress_at_break,8248988.887205317,Pa,True,,tensile_break_user_point_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,\u03b5b,strain_at_break,1.42,1,True,,tensile_break_user_point_v1,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-1,Toughness,toughness,8472632.359532436,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,a2fbddf9017ac08bff0af0209da9d32a34e88008725cb311660921f66124f14b,ba9ce6677397b973016eb1cbb7c06d57e0994e82943cf89620a5a2aa984d1716,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,E,young_modulus,54323026.10833373,Pa,True,,tensile_modulus_ols_window_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,\u03c3max,tensile_strength,9003532.020981751,Pa,True,,tensile_strength_max_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,\u03b5 at \u03c3max,strain_at_max_stress,1.548,1,True,,tensile_strength_max_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,\u03c3b,stress_at_break,8993664.53326449,Pa,True,,tensile_break_user_point_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,\u03b5b,strain_at_break,1.55,1,True,,tensile_break_user_point_v1,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-2,Toughness,toughness,9998101.225763883,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,79d61c82f5adcb290aefc051ad5f00b4b08d06f320852f778ec3db360fd1276c,7d895bd8450cf0dd93baf78e7f5009f85879b7f427952724fc45cb76b85a2104,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,E,young_modulus,53026226.916402034,Pa,True,,tensile_modulus_ols_window_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,\u03c3max,tensile_strength,8057337.043892068,Pa,True,,tensile_strength_max_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,\u03b5 at \u03c3max,strain_at_max_stress,1.36,1,True,,tensile_strength_max_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,\u03c3b,stress_at_break,8057337.043892068,Pa,True,,tensile_break_user_point_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,\u03b5b,strain_at_break,1.36,1,True,,tensile_break_user_point_v1,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nFilm A-3,Toughness,toughness,8025791.416402582,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,8e6519d6397d43c964c5de06cf689f78bf1f3ce045a1c9b8e386b409bf7b0917,f181da14d36fb7464d9143759526d408cfb7d5ba27b5d5a6ee96abeb7838d930,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,E,young_modulus,164807066.1674586,Pa,True,,tensile_modulus_ols_window_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,\u03c3max,tensile_strength,9714047.67692667,Pa,True,,tensile_strength_max_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,\u03b5 at \u03c3max,strain_at_max_stress,0.5980000000000001,1,True,,tensile_strength_max_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,\u03c3b,stress_at_break,9693753.791970292,Pa,True,,tensile_break_user_point_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,\u03b5b,strain_at_break,0.6,1,True,,tensile_break_user_point_v1,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-1,Toughness,toughness,5243832.867486402,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,b459c87119be22d298c1a6223211b748358031ecf43b8d09eaec982402f9399c,c41657a3a596c3f8b2adb5822ae9d183f04950d4d594c5da5e953dfd4e0ecf52,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,E,young_modulus,173743631.53699222,Pa,True,,tensile_modulus_ols_window_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,\u03c3max,tensile_strength,10154509.3716623,Pa,True,,tensile_strength_max_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,\u03b5 at \u03c3max,strain_at_max_stress,0.648,1,True,,tensile_strength_max_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,\u03c3b,stress_at_break,10148938.247210631,Pa,True,,tensile_break_user_point_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,\u03b5b,strain_at_break,0.6600000000000001,1,True,,tensile_break_user_point_v1,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-2,Toughness,toughness,6043866.789738622,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,5736c975268e766513c98e5fd942fb53fb28efc819c33d568a29ed5d752229e2,aef690d58cc83989b8a61ab563ba1551455ea9106256fc44254cd7cb41bfcd4b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,E,young_modulus,168948602.43594012,Pa,True,,tensile_modulus_ols_window_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,\u03c3max,tensile_strength,9773939.059688678,Pa,True,,tensile_strength_max_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,\u03b5 at \u03c3max,strain_at_max_stress,0.55,1,True,,tensile_strength_max_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,\u03c3b,stress_at_break,9773939.059688678,Pa,True,,tensile_break_user_point_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,\u03b5b,strain_at_break,0.55,1,True,,tensile_break_user_point_v1,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\nBlend B-3,Toughness,toughness,4849994.922057865,J/m\u00b3,True,,tensile_engineering_toughness_trapezoid_v2,526ca03d5036d4ac9e37056bf77e48d5950e042cd6bde3639886e941475ded79,87403352be586b391d215777339649acd7d855d3604a8726f42ec7cc377ecd5b,engineering,engineering,True,vitrifit-tensile-2\r\n\r\ngroup,label,mean,sd,n,unit,specimens,skipped,definition_id\r\nFilm A,E,52515872.33889075,2109159.9606717117,3,Pa,Film A-1 | Film A-2 | Film A-3,,dma_replicate_summary_v1\r\nFilm A,\u03c3max,8445028.018421188,495685.43611487065,3,Pa,Film A-1 | Film A-2 | Film A-3,,dma_replicate_summary_v1\r\nFilm A,\u03b5 at \u03c3max,1.4420000000000002,0.09627045237246992,3,1,Film A-1 | Film A-2 | Film A-3,,dma_replicate_summary_v1\r\nFilm A,\u03c3b,8433330.15478729,494634.7834907212,3,Pa,Film A-1 | Film A-2 | Film A-3,,dma_replicate_summary_v1\r\nFilm A,\u03b5b,1.4433333333333334,0.09712534856222309,3,1,Film A-1 | Film A-2 | Film A-3,,dma_replicate_summary_v1\r\nFilm A,Toughness,8832175.0005663,1034144.4188636846,3,J/m\u00b3,Film A-1 | Film A-2 | Film A-3,,dma_replicate_summary_v1\r\nBlend B,E,169166433.38013032,4472263.17329068,3,Pa,Blend B-1 | Blend B-2 | Blend B-3,,dma_replicate_summary_v1\r\nBlend B,\u03c3max,9880832.03609255,238895.80874453342,3,Pa,Blend B-1 | Blend B-2 | Blend B-3,,dma_replicate_summary_v1\r\nBlend B,\u03b5 at \u03c3max,0.5986666666666667,0.049003401242498794,3,1,Blend B-1 | Blend B-2 | Blend B-3,,dma_replicate_summary_v1\r\nBlend B,\u03c3b,9872210.366289867,242983.8664375471,3,Pa,Blend B-1 | Blend B-2 | Blend B-3,,dma_replicate_summary_v1\r\nBlend B,\u03b5b,0.6033333333333334,0.05507570547286107,3,1,Blend B-1 | Blend B-2 | Blend B-3,,dma_replicate_summary_v1\r\nBlend B,Toughness,5379231.526427629,608343.7406123255,3,J/m\u00b3,Blend B-1 | Blend B-2 | Blend B-3,,dma_replicate_summary_v1\r\n"
+}
