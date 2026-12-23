@@ -35,6 +35,11 @@ def legend_place(panel):
     return {"legend_position": position, "legend_at": [float(v) for v in at]}
 
 
+def panel_title(panel):
+    title = panel.get("title")
+    return {"title": _text(title)} if title and title.strip() else {}
+
+
 def legend_options(panel):
     position = panel["legend_position"]
     if position == "below":
@@ -238,6 +243,8 @@ def regions(fig, ax, twin, panel):
     legend = ax.get_legend()
     if legend is not None and legend.get_visible():
         out["legend"] = box(legend.get_window_extent(renderer))
+    if fig.legends and ax is fig.axes[0]:
+        out["shared_legend"] = box(fig.legends[0].get_window_extent(renderer))
     area = ax.get_window_extent(renderer)
     if panel["kind"] == "snapshot" and panel["snapshot"]["kind"] == "Statistics":
         shown = [i for i, t in enumerate(panel["snapshot"]["traces"]) if t["visible"]]

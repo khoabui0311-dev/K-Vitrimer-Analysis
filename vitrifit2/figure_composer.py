@@ -23,7 +23,7 @@ from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
 from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS, _factor
 from .mechanical_panel import draw_statistics
-from . import figure_annotations, figure_edit, figure_layout, figure_text
+from . import figure_annotations, figure_edit, figure_layout, figure_shared, figure_text
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
 from .kinetic_provenance import publication_report
@@ -118,7 +118,7 @@ def normalize_design(design, *, template=False):
             if run_ids or session_ids or measurement_ids or not isinstance(panel.get("snapshot"), dict):
                 raise ValueError("Use only the references in the plot snapshot")
             normalized.append({"kind":kind, "snapshot":panel["snapshot"], "legend":bool(panel.get("legend",True)),
-                               **figure_edit.legend_place(panel)})
+                               **figure_edit.legend_place(panel), **figure_edit.panel_title(panel)})
             if panel.get("annotations"):
                 axes = panel["snapshot"].get("axes")
                 if not isinstance(axes, dict) or not all(isinstance(axes.get(k), dict) and "unit" in axes[k] for k in ("x", "y1")):
@@ -166,7 +166,7 @@ def normalize_design(design, *, template=False):
                            "kinetic_model": model, "arrhenius_policy": policy,
                            "windows": {} if template else panel.get("windows", {})})
         if not template:
-            normalized[-1].update(figure_edit.normalize_look(panel, ids))
+            normalized[-1].update(figure_edit.normalize_look(panel, ids), **figure_edit.panel_title(panel))
             if panel.get("annotations"):
                 # Calculated panels state their units when they are drawn. Each annotation brings its own.
                 normalized[-1]["annotations"] = figure_annotations.normalize(panel["annotations"], {"x": {"unit": None}, "y1": {"unit": None}})
@@ -220,8 +220,10 @@ def _series(ax, x, y, label, idx, style, *, line=False, trace=None):
                 markerfacecolor="none" if measured or trace["role"] == "means" else trace["color"],
                 alpha=.68 if measured else 1.,
                 marker=MARKERS[trace["marker"]], markersize=float(trace["size"]),
-                linewidth=float(trace["width"]), label=label,
+                linewidth=float(trace["width"]), label=label, markevery=trace.get("markEvery"),
                 markeredgewidth=float(trace["width"]) if trace["marker"] == "cross" and "sent_sha256" in trace["pin"] else .5)
+        if "fill" in trace:
+            line.set_markerfacecolor("none" if trace["fill"] == "open" else trace["color"])
         line.curve = idx  # place in the curve list, for clicking on the preview
         return
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
@@ -500,7 +502,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
     scientific = style.get("pub_text_mode") == "scientific"
     with _RENDER_LOCK, mpl.rc_context({**figure_text.settings(style["pub_relfont_family"], scientific),
             "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
-            "text.usetex":False}):
+            "text.usetex":False, **({"path.simplify":False} if style.get("pub_all_vertices") and not preview else {})}):
         fig=Figure(figsize=dimensions,facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
         rheology = frozen and any(t["role"] == "rheology" for panel in design["panels"]
@@ -510,6 +512,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             fig.set_size_inches(*kpa_pub_figure.size_inches(width * 10, height * 10))
         axes=fig.subplots(rows,columns,squeeze=False).ravel()
         figure_layout.space(fig, style, columns, rows)
+        shared = []  # entries of a legend for the whole figure
         twins, info = [], []  # info: unit, scale and title of the axes of each panel
         for i,(panel,src,ax) in enumerate(zip(design["panels"],panels,axes)):
             ps={**style,"pub_relleg":panel["legend"],"pub_kinleg":False,
@@ -544,7 +547,10 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                     names.extend(extra_names)
                 if panel["kind"]=="kinetics":
                     names=[n.replace("\nMean ln(τ) per T","").replace("\nAll observations (legacy)","") for n in names]
-                if handles:
+                if "pub_shared_legend" in style:
+                    shared.extend({"name": typed.get(id(h), n), "handle": h, "panel": chr(97+i), "typed": frozen or id(h) in typed}
+                                  for h, n in zip(handles, names))
+                elif handles:
                     legend = ax.legend(handles,names,fontsize=style["pub_rellegfont"],frameon=False,
                                        handletextpad=.4,columnspacing=.6,**figure_edit.legend_options(panel))
                     if frozen:
@@ -556,9 +562,11 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                 ax.set_title(figure_layout.panel_letter(style,i),loc="left",
                              fontweight="bold" if style.get("pub_panel_bold",True) else "normal",
                              fontsize=style.get("pub_panel_sz") or _validated_number(style,"pub_rel_lbl_sz",9,4,30))
+            figure_shared.panel_title(ax, panel, style)
             ax.xaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
             figure_layout.finish(ax, twin, style, frozen)
+            figure_shared.ticks(ax, twin, style, panel.get("snapshot", {}).get("kind") == "Statistics")
             if frozen or panel.get("annotations"):
                 outside = figure_annotations.draw(ax, twin, panel, axes_info, _factor, scientific, chr(97+i))
                 if frozen or outside:
@@ -567,6 +575,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                     provenance[i]["annotations"] = panel["annotations"]
         for ax in axes[len(panels):]:
             ax.set_visible(False)
+        common = figure_shared.draw_legend(fig, shared, style) if shared else None
+        figure_shared.exact_plot_areas(fig, list(zip(axes, twins)), style)
         if rheology:
             from .rheology_snapshot import publication_advisory
             advisory = publication_advisory(fig, width)
@@ -588,6 +598,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             if (box.width<fig.dpi*.65 or box.height<fig.dpi*.55 or tight.x0 < -1
                     or tight.y0 < -1 or tight.x1 > fig.bbox.width+1 or tight.y1 > fig.bbox.height+1):
                 raise ValueError("Panel layout is too crowded. Enlarge figure, reduce font/legend or use fewer panels.")
+            if common is not None and common.get_window_extent(renderer).overlaps(tight):
+                raise ValueError("The shared legend does not fit. Enlarge the figure, reduce the legend font or place it elsewhere.")
         fig.set_layout_engine(None)
         if scientific:
             figure_text.refuse_dummies(figure_layout.drawn_texts(fig))

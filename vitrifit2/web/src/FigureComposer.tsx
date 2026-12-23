@@ -1,10 +1,11 @@
 import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
-import {canOverlay,transferPlots,type Snapshot,type Transfer} from "./figureTransfer";
+import {canOverlay,transferPlots,type Snapshot,type SourceView,type Trace,type Transfer} from "./figureTransfer";
 import {autoSize,chosenSize,grownSize,overlayTraces,sharedNames,transferTraces} from "./figureDraft";
 import {UnsavedFigure} from "./UnsavedFigure";
 import {exportFileName,sendToDownloads,sha256,type ExportFormat} from "./figureExport";
 import {useEffect,useRef,useState} from "react";
 import {FigureCanvas} from "./FigureCanvas";
+import {viewText,withView} from "./sourceView";
 import {CalculatedInspector,type Look} from "./CalculatedInspector";
 import type {Pick} from "./figurePick";
 import {AnnotationEditor,NumberField} from "./AnnotationEditor";
@@ -59,7 +60,8 @@ const fresh=(kind:Kind="relaxation"):Panel=>({kind,comparison_id:undefined,sourc
 const initial:Design={columns:2,panels:[fresh(),fresh("kinetics")],style:{
   pub_preset:double,pub_w:17,pub_h:14,pub_relfont_family:"DejaVu Sans",
   pub_rel_lbl_sz:9,pub_rel_num_sz:8,pub_rel_ms:3,pub_rel_lw:1.2,pub_rellegfont:7,pub_colorspace:"RGB"}};
-const styleKeys=Object.keys(initial.style).concat("pub_rel_mirror","pub_dpi","pub_transparent","pub_text_mode","pub_panel_label","pub_panel_sz","pub_panel_bold","pub_axis_lw","pub_margin_mm","pub_gap_x_mm","pub_gap_y_mm");
+const styleKeys=Object.keys(initial.style).concat("pub_rel_mirror","pub_dpi","pub_transparent","pub_text_mode","pub_panel_label","pub_panel_sz","pub_panel_bold","pub_axis_lw","pub_margin_mm","pub_gap_x_mm","pub_gap_y_mm",
+  "pub_shared_legend","pub_legend_cols","pub_tick_dir","pub_tick_len","pub_minor_ticks","pub_plot_w_mm","pub_plot_h_mm","pub_all_vertices");
 function rasterTooLarge(style:Record<string,unknown>,fmt:string,dpi:number) {
   const cmyk=String(style.pub_colorspace||"RGB").startsWith("CMYK");
   if(!cmyk&&["pdf","svg"].includes(fmt))return false;
@@ -318,6 +320,12 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const activate=(i:number)=>{setActivePanel(i);setPicked(null);pickCurve(0);};
   const annotate=(panel:number,annotations:Annotation[])=>update(panel,{annotations});
   const step=(change:typeof undo)=>{setHistory(h=>change(h));setPicked(null);setTool(null);};
+  const shared={value:String(design.style.pub_shared_legend??""),columns:design.style.pub_legend_cols as number|undefined,set:(v:Record<string,unknown>)=>setDesign(d=>({...d,style:{...d.style,...v}}))};
+  // The zoom of the source plot stays an offer until a person uses it. The curve source finds its panel again after moves.
+  const [zoomed,setZoomed]=useState<{view:SourceView;pin:unknown}|null>(null);
+  const zoomPanel=zoomed?design.panels.findIndex(p=>p.snapshot?.traces[0].pin===zoomed.pin):-1;
+  const sameSizes=(t:Trace)=>setDesign(d=>({...d,panels:d.panels.map(p=>p.snapshot&&p.snapshot.kind!=="Statistics"?{...p,snapshot:{...p.snapshot,
+    traces:p.snapshot.traces.map(o=>o.role==="marker"?o:{...o,width:t.width,size:t.size})}}:p)}));
   const canvas={annotations:design.panels.map(p=>p.annotations??[]),active:index,picked,tool,pick,setTool,annotate,
     place:(panel:number,at:[number,number])=>update(panel,{legend_position:"custom",legend_at:at})};
   const duplicate=()=>{
@@ -343,6 +351,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   },[visible,transferred,busy,leaving]);
   const valid=preview?.key===fingerprint && !previewError;
   const geometry=preview?.geometry?.length===design.panels.length?preview.geometry:undefined;
+  const box=geometry?.[index]?.box, sheet=dimensions(design.style);
+  const area:[number,number]|undefined=box&&[(box[2]-box[0])*sheet[0],(box[3]-box[1])*sheet[1]];
   const setStyle=(values:Record<string,unknown>)=>setDesign(d=>({...d,style:{...d.style,...values}}));
   const accept=(t:Transfer,append=false)=>{
     // A figure with literal text gets plain titles, so that markup is never printed.
@@ -350,6 +360,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     const titled=(plot:Snapshot):Snapshot=>literal?{...plot,axes:Object.fromEntries(Object.entries(plot.axes).map(([k,a])=>[k,{...a,title:plain(a.title)}])) as Snapshot["axes"]}:plot;
     const added=transferPlots(t).map(plot=>({...fresh("snapshot"),legend:plot.kind!=="Statistics",
       snapshot:{...titled(plot),traces:transferTraces(plot)}}));
+    setZoomed(t.view?{view:t.view,pin:added[0].snapshot.traces[0].pin}:null);
     setPicked(null);pickCurve(0);setTool(null);setArrived(n=>n+1);
     setError("");setPending(null);setFeedback((t.notes??[]).join(" "));setSaved(null);setPreview(null);
     if(append){
@@ -470,6 +481,9 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
         {error && <p role="alert" className="warning">{error}</p>}
         <div className="fs-layout">
           <div className="fs-artwork">
+            {zoomed&&zoomPanel>=0&&<div className="fs-row fs-offer"><span>The source plot was zoomed to {viewText(zoomed.view,design.panels[zoomPanel].snapshot!)}. Panel {letter(zoomPanel)} shows all points.</span>
+              <button type="button" className="subtle" onClick={()=>{update(zoomPanel,{snapshot:withView(design.panels[zoomPanel].snapshot!,zoomed.view)});setZoomed(null);}}>Use as limits</button>
+              <button type="button" className="link-button" onClick={()=>setZoomed(null)}>Keep all</button></div>}
             <div className="fs-row fs-preview-title"><strong>Publication preview</strong>
               <span>{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":previewError?"Correct settings":"Rendering…"}</span></div>
             <div className={"fs-preview"+(transparent?" transparent":"")}>
@@ -508,7 +522,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
             <AnnotationEditor panel={letter(index)} geometry={geometry?.[index]} annotations={current.annotations??[]} selected={selected} tool={tool} setTool={setTool} select={pickNote}
               statistics={plot.kind==="Statistics"} change={annotations=>annotate(index,annotations)}/>
             <PlotProperties key={index+"-"+plot.kind} plot={plot} view={geometry?.[index]} change={snapshot=>update(index,{snapshot})}
-              legend={current} setLegend={p=>update(index,p)} picked={picked?.panel===index?picked:null} curve={curve} pickCurve={pickCurve}/>
+              legend={current} setLegend={p=>update(index,p)} shared={shared} title={current.title} setTitle={title=>update(index,{title})} sameSizes={sameSizes} picked={picked?.panel===index?picked:null} curve={curve} pickCurve={pickCurve}/>
             {[...sharedNames(plot.traces)].map(n=><p className="fs-gap" key={n}>“{n}” names more than one dataset here. Default labels add part of each dataset ID, listed under Curve source and units.</p>)}
             <h3 className="fs-section">Page</h3>
             <div className="fs-row fs-format">
@@ -524,7 +538,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
               <label className="field fs-grow">Style preset<select aria-label="Style preset" value="" onChange={e=>applyStyle(e.target.value)}>
                 <option value="">Apply style…</option>{styles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
             </div>
-            <LayoutFields style={design.style} set={setStyle}/>
+            <LayoutFields style={design.style} set={setStyle} area={area}/>
             <details className="fs-type"><summary>Typography and reusable style</summary>
               <div className="fs-row"><label className="field">Font<select aria-label="Font" value={family} onChange={e=>style("pub_relfont_family",e.target.value)}>
                 {Array.from(new Set([...(options?.fonts.map(f=>f.family)??fonts),family])).map(f=><option key={f}>{f}</option>)}</select></label>
@@ -618,11 +632,11 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
           {valid&&preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}</div>
         <div onFocus={lastInput.onFocus}><AnnotationEditor panel={letter(index)} geometry={geometry?.[index]} annotations={current.annotations??[]} selected={selected} tool={tool} setTool={setTool} select={pickNote}
             statistics={false} change={annotations=>annotate(index,annotations)}/>
-          {geometry?.[index]&&<CalculatedInspector key={index+current.kind} panel={current} view={geometry[index]} sources={sourceIds(current)} change={p=>update(index,p)}
+          {geometry?.[index]&&<CalculatedInspector key={index+current.kind} panel={current} view={geometry[index]} sources={sourceIds(current)} change={p=>update(index,p)} shared={shared}
             picked={picked?.panel===index?picked:null} curve={curve} pickCurve={pickCurve}/>}
           <label className="fs-check"><input type="checkbox" checked={design.style.pub_text_mode==="scientific"} onChange={e=>style("pub_text_mode",e.target.checked?"scientific":undefined)}/> Scientific text in typed labels</label>
           {design.style.pub_text_mode==="scientific"&&<SymbolBar last={lastInput.last}/>}
-          <LayoutFields style={design.style} set={setStyle}/>
+          <LayoutFields style={design.style} set={setStyle} area={area}/>
           {valid&&preview.checks&&<Preflight checks={preview.checks}/>}
           {valid&&<PreviewChecks report={preview.advisory}/>}</div></div></div></div>}
     </section>

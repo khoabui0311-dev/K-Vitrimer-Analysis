@@ -245,6 +245,98 @@ def calculated_editing(u, fixture):
     print("Calculated panels: curve, line, legend, axis and annotation edited on the figure, saved and exported", flush=True)
 
 
+def layout(u, fixture):
+    """Figure legend, exact plot areas, ticks, marker spacing, titles and a style used again."""
+    three_panels(u)
+    source = u.design()["design"]
+    u.p.locator(".fs-tabs button").nth(1).click()
+    u.f("Legends").select_option("below")
+    u.f("Panel title").fill("Tensile")
+    u.f("Marker style").select_option("circle")
+    u.f("Marker fill").select_option("open")
+    u.f("Marker spacing").fill("25")
+    u.b("Use this line width and marker size for all curves").click()
+    u.p.get_by_text("Spacing, panel letters and axis lines").click()
+    u.f("Plot area width").fill("55")
+    u.f("Plot area height").fill("50")
+    u.f("Tick direction").select_option("out")
+    u.f("Minor ticks").select_option("true")
+    u.p.get_by_role("checkbox", name="Write every data point").check()
+    settle(u)
+    g = u.geometry
+    page = u.size()
+    assert all(abs((p["box"][2] - p["box"][0]) * page[0] - 55) < 1e-6 and abs((p["box"][3] - p["box"][1]) * page[1] - 50) < 1e-6 for p in g)
+    assert "shared_legend" in g[0] and not any("legend" in p for p in g)
+    u.p.get_by_text("Plot area now 55.00 × 50.00 mm").wait_for()
+    press(u, *middle(g[0]["shared_legend"]))
+    assert chosen(u, "legend")
+    path = u.export("layout", "svg")
+    text, trace = path.read_text(), source["panels"][1]["snapshot"]["traces"][0]
+    lines = [len(re.findall("[ML]", d)) for d in re.findall(r'<path d="([^"]+)" clip-path', text)]
+    assert len(trace["x"]) in lines and 'id="legend_1"' in text and ">Tensile<" in text
+    draft = u.design()["design"]
+    for old, new in zip(source["panels"], draft["panels"]):
+        for s, t in zip(old["snapshot"]["traces"], new["snapshot"]["traces"]):
+            assert all(s[k] == t[k] for k in ("x", "y", "rows", "pin", "label", "color"))
+    u.shot("layout")
+    print(f"Layout: plot areas 55 × 50 mm, one legend, 1 marker in 25 and all {len(trace['x'])} points in the file", flush=True)
+
+    # The style carries over to another figure without data or names.
+    u.p.locator(".fs-tabs button").nth(1).click()  # curve looks come from the active panel
+    u.p.get_by_text("Typography and reusable style").click()
+    u.f("Preset name").fill("House style")
+    u.b("Save style").click()
+    u.p.get_by_text("Style saved without data or source labels.").wait_for()
+    preset = next(p for p in json.loads(fs02.urlopen(u.base + "/api/figures/presets").read()) if p["name"] == "House style")
+    assert "Film A-1" not in json.dumps(preset) and "Tensile" not in json.dumps(preset)
+    for _ in range(40):
+        if u.design()["design"] == source:
+            break
+        u.b("Undo").click()
+    settle(u)
+    assert u.design()["design"] == source
+    u.p.locator(".fs-tabs button").nth(1).click()
+    u.f("Style preset").select_option(label="House style")
+    settle(u)
+    again = u.design()["design"]
+    for d in (again, draft):
+        d["style"].pop("pub_size_mode")
+    assert again["style"] == draft["style"] and again["panels"][1]["snapshot"] == draft["panels"][1]["snapshot"]
+    print("Style: saved without data, used on the original figure with the same result", flush=True)
+
+
+def zoom(u, fixture):
+    """The zoom of the source plot is offered as limits and never applied by itself."""
+    watch(u)
+    u.p.goto(u.base)
+    u.b("Workbook").click()
+    u.dma("DMA-A")
+    graph = u.p.locator(".th-work .js-plotly-plot")
+    u.p.wait_for_function("()=>document.querySelector('.th-work .js-plotly-plot')?._fullLayout?.dragmode==='zoom'")
+    area = graph.locator(".nsewdrag").first.bounding_box()
+    u.p.mouse.move(area["x"] + .3 * area["width"], area["y"] + .2 * area["height"])
+    u.p.mouse.down()
+    u.p.mouse.move(area["x"] + .7 * area["width"], area["y"] + .9 * area["height"], steps=8)
+    u.p.mouse.up()
+    u.p.wait_for_function("()=>document.querySelector('.th-work .js-plotly-plot')._fullLayout.xaxis.autorange===false")
+    seen = graph.evaluate("g=>g._fullLayout.xaxis.range.map(Number)")
+    u.send()
+    settle(u)
+    before = u.design()["design"]
+    assert before["panels"][0]["snapshot"]["axes"]["x"]["rangeMode"] == "auto"
+    u.p.get_by_text("The source plot was zoomed to X").wait_for()
+    u.shot("zoom-offer")
+    u.b("Use as limits").click()
+    settle(u)
+    after, x = u.design()["design"], u.geometry[0]["x"]
+    assert abs(x["min"] - min(seen)) < .01 and abs(x["max"] - max(seen)) < .01, (x, seen)
+    assert after["panels"][0]["snapshot"]["traces"] == before["panels"][0]["snapshot"]["traces"]
+    assert any("outside the axis limits" in n for n in u.notices())
+    u.b("Undo").click()
+    assert u.design()["design"] == before
+    print("Source zoom: offered, used as limits, counted in a warning, undone", flush=True)
+
+
 def calculated(u, fixture):
     """A calculated figure shows the same warnings before saving, after export and in the file response."""
     studio(u)
@@ -271,7 +363,8 @@ def calculated(u, fixture):
     print("Calculated figure: warnings shown in the preview, sent with the export and shown again after it", flush=True)
 
 
-PARTS = {"calculated": (calculated, 5173), "editing": (editing, 5173), "calculated_editing": (calculated_editing, 8000)}
+PARTS = {"calculated": (calculated, 5173), "editing": (editing, 5173), "calculated_editing": (calculated_editing, 8000),
+         "layout": (layout, 5173), "zoom": (zoom, 8000)}
 fs02.seed = seed_fits
 for part, (work, port) in PARTS.items():
     setattr(fs02, part, work)

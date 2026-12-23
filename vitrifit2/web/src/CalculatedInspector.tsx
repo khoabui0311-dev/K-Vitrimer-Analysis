@@ -1,14 +1,14 @@
 import {NumberField} from "./AnnotationEditor";
 import {drawnLimits,type DrawnCurve,type PanelGeometry} from "./figureAnnotations";
-import {LegendFields,partClass,useShowPart,type LegendPlace} from "./FigureCanvas";
+import {LegendFields,PanelTitle,partClass,useShowPart,type LegendPlace,type SharedLegend} from "./FigureCanvas";
 import type {Pick} from "./figurePick";
 
 // Presentation settings of a panel calculated from saved analyses. They sit beside the sources and never change a value.
 type CurveLook={index:number;name:string;label?:string;color?:string;width?:number;size?:number;marker?:string;dash?:string};
 type AxisLook={unit:string;title?:string;rangeMode?:string;min?:number;max?:number;tickSpacing?:number};
-export type Look=LegendPlace&{curve_styles?:{sources:string[];items:CurveLook[]};axis_settings?:Partial<Record<"x"|"y1",AxisLook>>};
+export type Look=LegendPlace&{title?:string;curve_styles?:{sources:string[];items:CurveLook[]};axis_settings?:Partial<Record<"x"|"y1",AxisLook>>};
 
-export function CalculatedInspector({panel,view,sources,change,picked,curve,pickCurve}:{panel:Look;view:PanelGeometry;sources:string[];change:(p:Partial<Look>)=>void;
+export function CalculatedInspector({panel,view,sources,change,shared,picked,curve,pickCurve}:{panel:Look;shared:SharedLegend;view:PanelGeometry;sources:string[];change:(p:Partial<Look>)=>void;
   picked:Pick|null;curve:number;pickCurve:(i:number)=>void}) {
   const root=useShowPart(picked), curves=view.curves??[];
   const current:DrawnCurve|undefined=curves.find(c=>c.index===curve)??curves[0];
@@ -27,6 +27,7 @@ export function CalculatedInspector({panel,view,sources,change,picked,curve,pick
     change({axis_settings:Object.keys(next).length?next:undefined});
   };
   return <section className="fs-inspector" aria-label="Panel properties" ref={root}>
+    <PanelTitle value={panel.title} change={title=>change({title})}/>
     <h3>Curves</h3>
     <div className="fs-traces">{curves.map(c=><div key={c.index} className={c===current?"picked":""}>
       <button aria-pressed={c===current} aria-label={"Edit curve "+(c.index+1)} onClick={()=>pickCurve(c.index)}><span style={{background:c.color}}/>
@@ -43,7 +44,7 @@ export function CalculatedInspector({panel,view,sources,change,picked,curve,pick
           <NumberField label="Marker size" text="Size (pt)" value={own?.size??current.size??3} min={1} max={20} change={v=>edit({size:v})}/></>}
         {own&&<button type="button" className="link-button" onClick={()=>edit(null)}>Automatic look</button>}</div>
       {!current.line&&<p className="hint">Measured points stay points, because rows left out of the analysis must not be bridged by a line.</p>}</div>}
-    <div className={"fs-part"+partClass(picked,"legend")}><LegendFields panel={panel} view={view} set={change}/></div>
+    <div className={"fs-part"+partClass(picked,"legend")}><LegendFields panel={panel} view={view} set={change} shared={shared}/></div>
     <h3>Axes</h3>
     {(["x","y1"] as const).map(side=>{
       const a=panel.axis_settings?.[side], label=side==="x"?"X":"Left Y", unit=view[side].unit, manual=a?.rangeMode==="manual";

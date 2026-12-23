@@ -1,6 +1,7 @@
 import {createContext, useContext} from "react";
 import type {Data,PlotData} from "plotly.js";
 import type {PlotController} from "./AxisProperties";
+import {sourceView} from "./sourceView";
 import {axisDefaults, overlayUnits, unitChoices, type AxisChoice, type PlotDataset} from "./axisControls";
 import type {WbDataset} from "./workbookModel";
 import type {Fit} from "./relaxationSeries";
@@ -8,7 +9,9 @@ import type {Regression} from "./RelaxationResults";
 
 // Composer panels hold copies of the original displayed series, never a request to refit.
 export type Axis = Omit<AxisChoice,"variables"> & {title:string};
-export type CurveStyle = {color:string; width:number; size:number; marker:string; dash:string};
+export type CurveStyle = {color:string; width:number; size:number; marker:string; dash:string;
+  markEvery?:number; // Markers at every nth point. The line keeps every point.
+  fill?:"open"|"filled"};
 export type Trace = CurveStyle & {
   x:(number|null)[]; y:(number|null)[]; rows:number[]; label:string; axis:"y1"|"y2"; visible:boolean;
   xUnit:string; yUnit:string; xQuantity:string; yQuantity:string; inLegend:boolean;
@@ -19,7 +22,9 @@ export type Trace = CurveStyle & {
 };
 export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"|"Mechanical"|"Statistics"; axes:{x:Axis; y1:Axis; y2?:Axis};
   traces:Trace[]; kinetics?:Omit<Regression,"csv">; statistics?:{display:"bar"|"points";points:boolean}};
-export type Transfer = {plot:Snapshot; name:string; more?:Snapshot[]; notes?:string[]}; // "more" are further panels of one source figure.
+/** Part of the source plot that was on screen, in the units of the transferred axes. Offered as limits, never applied by itself. */
+export type SourceView=Partial<Record<"x"|"y1"|"y2",[number,number]>>;
+export type Transfer = {plot:Snapshot; name:string; more?:Snapshot[]; notes?:string[]; view?:SourceView}; // "more" are further panels of one source figure.
 export const transferPlots=(t:Transfer)=>[t.plot,...(t.more??[])];
 /** Checks the shape of a message from the embedded DMA & Tensile Studio. The server validates every value again. */
 export function studioTransfer(data:unknown):Transfer|null {
@@ -51,9 +56,20 @@ export function canOverlay(target:Snapshot, next:Snapshot) {
       v.yQuantity.toLowerCase()===t.yQuantity.toLowerCase()));
 }
 
+/** The Plotly graph that stands last before the button, in the closest part of the page that has one. */
+function plotBefore(button:Element):any {
+  for(let part=button.parentElement;part;part=part.parentElement){
+    const plots=Array.from(part.querySelectorAll(".js-plotly-plot")).filter(p=>p.compareDocumentPosition(button)&Node.DOCUMENT_POSITION_FOLLOWING);
+    if(plots.length)return plots[plots.length-1];
+  }
+  return null;
+}
 export function SendToStudio({capture}:{capture:()=>Transfer}) {
   const send=useContext(SendPlot);
-  return send?<button className="subtle fs-send" onClick={()=>send(JSON.parse(JSON.stringify(capture())))}>Send to Figure Studio</button>:null;
+  return send?<button className="subtle fs-send" onClick={e=>{
+    const t=capture(), view=sourceView(plotBefore(e.currentTarget),t.plot);
+    send(JSON.parse(JSON.stringify(view?{...t,view}:t)));
+  }}>Send to Figure Studio</button>:null;
 }
 const axis=(title:string,unit:string):Axis=>({...axisDefaults(),title,unit});
 const base={width:1.2,size:3,visible:true,inLegend:true,axis:"y1" as const};

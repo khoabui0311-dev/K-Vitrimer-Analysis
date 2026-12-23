@@ -68,3 +68,26 @@ A figure without these settings is stored and drawn as before: the same 48 compa
 ![Calculated panels](evidence/cp2-calculated.png)
 
 Tests: `tests/test_fs05_editing.py`, `vitrifit2/web/tests/figurePick.test.mjs`, `validation/fs05_studio_browser.py editing` and `calculated_editing`.
+
+## CP3 · Layout and style
+
+| Setting | Behaviour | Measured |
+|---|---|---|
+| One legend for the figure (P2-6) | Below, above or right of the panels, with as many columns as fit. Equal entries are listed once. The same name with another look gets its panel letter. A panel can be left out | Lies outside every plot area, title and tick label |
+| Plot area in mm (P2-7) | Every plot area gets exactly the chosen size. Rows and columns stay aligned. A size that does not fit is refused with the largest possible one | 50 × 38.5 mm within 0.0001 mm in the SVG |
+| Panel title | Optional text beside the panel letter | `layout` |
+| Marker spacing (P2-10) | A marker at 1 in n points. Needs a line, because otherwise points would disappear | Line path identical with n = 1 and n = 10 |
+| Open or filled markers | Per curve | `test_marker_spacing_and_open_markers_keep_every_point_on_the_line` |
+| Ticks | Inside, outside or across, length, minor ticks on or off, all four sides | Lengths read from the SVG |
+| Every data point in SVG and PDF | Optional. By default Matplotlib leaves out points that do not change the printed line, as in accepted figures | 711 of 711 points in the file |
+| Zoom of the source plot (P2-8) | Offered as manual limits when a zoomed plot is sent, never applied by itself. Points outside are counted in a warning | Limits within 0.01 °C of the zoomed plot |
+| Same line width and marker size | One button for all curves of the figure | `layout` |
+| Style preset | Also carries the settings above. Saved without data, names or titles. Curve looks apply by order in the active panel | Used again on the original figure: same design |
+
+All settings are optional. Without them the 48 comparison lines of CP1 are identical.
+
+The zoom offer covers plots drawn with Plotly: workbook, relaxation, kinetics, thermal, rheology and FTIR results. DMA & Tensile Studio sends its figure from a separate tab that has no zoomed plot.
+
+![One legend, equal plot areas, one marker in 25 points](evidence/cp3-layout.png)
+
+Tests: `tests/test_fs05_layout.py`, `vitrifit2/web/tests/sourceView.test.mjs`, `validation/fs05_studio_browser.py layout` and `zoom`.

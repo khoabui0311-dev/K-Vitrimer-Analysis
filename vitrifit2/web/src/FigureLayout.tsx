@@ -19,7 +19,7 @@ export function Preflight({checks,journal}:{checks:Check[];journal?:Journal}) {
 }
 
 /** Page spacing and panel letters. An empty field keeps the automatic value. */
-export function LayoutFields({style,set}:{style:Style;set:(v:Style)=>void}) {
+export function LayoutFields({style,set,area}:{style:Style;set:(v:Style)=>void;area?:[number,number]}) {
   const field=(key:string,label:string,suffix:string,min:number,max:number)=><NumberField label={label} suffix={suffix} min={min} max={max} optional
     value={style[key] as number|undefined} change={v=>set({[key]:v})}/>;
   return <details className="fs-spacing"><summary>Spacing, panel letters and axis lines</summary>
@@ -29,6 +29,16 @@ export function LayoutFields({style,set}:{style:Style;set:(v:Style)=>void}) {
       {["(a)","a","a)","(A)","A","none"].map(v=><option key={v}>{v}</option>)}</select></label>
       {field("pub_panel_sz","Letter size","pt",4,30)}
       <label className="fs-check"><input type="checkbox" checked={style.pub_panel_bold!==false} onChange={e=>set({pub_panel_bold:e.target.checked})}/> Bold letters</label></div>
+    <div className="fs-row fs-coordinates">{field("pub_plot_w_mm","Plot area width","mm",10,380)}{field("pub_plot_h_mm","Plot area height","mm",10,380)}</div>
+    {area&&<p className="hint">Plot area now {area[0].toFixed(2)} × {area[1].toFixed(2)} mm. A chosen size applies to every panel.</p>}
+    <div className="fs-row"><label className="field">Ticks<select aria-label="Tick direction" value={String(style.pub_tick_dir??"")} onChange={e=>set({pub_tick_dir:e.target.value||undefined})}>
+      <option value="">automatic</option><option value="in">inside</option><option value="out">outside</option><option value="inout">across</option></select></label>
+      {field("pub_tick_len","Tick length","pt",0,12)}
+      <label className="field">Minor ticks<select aria-label="Minor ticks" value={style.pub_minor_ticks===undefined?"":String(style.pub_minor_ticks)} onChange={e=>set({pub_minor_ticks:e.target.value?e.target.value==="true":undefined})}>
+        <option value="">automatic</option><option value="true">on</option><option value="false">off</option></select></label>
+      <label className="fs-check"><input type="checkbox" checked={Boolean(style.pub_rel_mirror)} onChange={e=>set({pub_rel_mirror:e.target.checked})}/> Ticks on all sides</label></div>
+    <label className="fs-check"><input type="checkbox" checked={Boolean(style.pub_all_vertices)} onChange={e=>set({pub_all_vertices:e.target.checked||undefined})}/> Write every data point into SVG and PDF</label>
+    <p className="hint">Without this, points that would not change the printed line are left out of the file. The saved data always keep them.</p>
     <p className="hint">Gaps are measured between axis labels, not between plot areas. Plot areas in a row or column stay aligned and equal in size.</p>
   </details>;
 }

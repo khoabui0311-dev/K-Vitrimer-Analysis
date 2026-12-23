@@ -11,7 +11,7 @@ type Box=[number,number,number,number];
 /** Course of a drawn curve on the page. Calculated panels add its automatic name and present look. */
 export type DrawnCurve={index:number;line?:boolean;box?:Box;points?:([number,number]|null)[];name?:string;text?:string;
   color?:string;width?:number|null;size?:number|null;marker?:string|null;dash?:string};
-export type PanelGeometry={box:Box;x:Span;y1:Span;y2?:Span;legend?:Box;axes?:{x?:Box;y1?:Box;y2?:Box};curves?:DrawnCurve[];titles?:Record<string,string>};
+export type PanelGeometry={box:Box;x:Span;y1:Span;y2?:Span;legend?:Box;shared_legend?:Box;axes?:{x?:Box;y1?:Box;y2?:Box};curves?:DrawnCurve[];titles?:Record<string,string>};
 export type Point={x:number;y:number}; // fractions of the plot area, 0 0 = lower left
 export const typeNames:Record<AnnotationType,string>={text:"Text",arrow:"Arrow",hline:"Horizontal line",vline:"Vertical line"};
 
