@@ -71,6 +71,21 @@ def _values(values, unit, axis, offset=0.):
     return result
 
 
+def lonely_points(x, y):
+    """Places of points that no line can show: gaps on both sides, or equal points between gaps."""
+    known = np.flatnonzero(np.isfinite(x) & np.isfinite(y))
+    if not len(known):
+        return []
+    runs = np.split(known, np.flatnonzero(np.diff(known) > 1) + 1)
+    return [int(run[0]) for run in runs if np.all(x[run] == x[run[0]]) and np.all(y[run] == y[run[0]])]
+
+
+def marked_points(x, y, every):
+    """Marker spacing of a line for Matplotlib. A point without a line keeps its marker, whatever the spacing."""
+    lonely = lonely_points(x, y) if every and every > 1 else []
+    return sorted({*range(0, len(x), every), *lonely}) if lonely else every
+
+
 def _check_axis(axis):
     if not isinstance(axis, dict) or axis.get("scale") not in ("log", "linear"):
         raise ValueError("Choose linear or logarithmic axes")
@@ -361,7 +376,9 @@ def prepare_snapshot(snap, index, remaining):
             if trace["dash"] == "none":
                 raise ValueError("Marker spacing needs a line, so that every point stays drawn")
             if every > 1 and trace["marker"] != "none":
-                notes.append(f"{trace['label']} · Markers at 1 in {every} points. The line passes through all points.")
+                lonely = len(lonely_points(x, y))
+                notes.append(f"{trace['label']} · Markers at 1 in {every} points. The line passes through all points"
+                             + (f" except {lonely} between gaps, which keep{'s' if lonely == 1 else ''} a marker." if lonely else "."))
         gaps = int((~(np.isfinite(x) & np.isfinite(y))).sum())
         if gaps == len(x):
             raise ValueError(f"{trace['label']} has no plottable values on these scales")

@@ -21,7 +21,7 @@ from vitrifit_dma.vendor.kpa_journal_preflight import preflight
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
-from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS, _factor
+from .snapshot_panel import marked_points, prepare_snapshot, apply_axis, DASHES, MARKERS, _factor
 from .mechanical_panel import draw_statistics
 from . import figure_annotations, figure_edit, figure_export, figure_layout, figure_shared, figure_text
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
@@ -220,7 +220,7 @@ def _series(ax, x, y, label, idx, style, *, line=False, trace=None):
                 markerfacecolor="none" if measured or trace["role"] == "means" else trace["color"],
                 alpha=.68 if measured else 1.,
                 marker=MARKERS[trace["marker"]], markersize=float(trace["size"]),
-                linewidth=float(trace["width"]), label=label, markevery=trace.get("markEvery"),
+                linewidth=float(trace["width"]), label=label, markevery=marked_points(x, y, trace.get("markEvery")),
                 markeredgewidth=float(trace["width"]) if trace["marker"] == "cross" and "sent_sha256" in trace["pin"] else .5)
         if "fill" in trace:
             line.set_markerfacecolor("none" if trace["fill"] == "open" else trace["color"])
@@ -482,7 +482,7 @@ def _draw(ax,panel,sources,style):
 
 def render_composition(store, design, fmt="png", dpi=300, *, preview=False, preview_checks=None, studio=None):
     """Return serialized artwork plus manifest; no saved data are mutated."""
-    design=normalize_design(design)
+    requested, design = design, normalize_design(design)
     if fmt not in MIME_TYPES or type(dpi) is not int or dpi not in (300,600,1200):
         raise ValueError("Choose a supported figure format and 300, 600 or 1200 DPI")
     panels, provenance=_prepare(store,design)
@@ -536,6 +536,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             else:
                 axes_info = figure_edit.calculated_axes(panel, src, ax)
                 typed, look_notes = figure_edit.apply_look(ax, panel, axes_info)
+                own_ids = panel["run_ids"] or panel["measurement_analysis_ids"] or panel["session_ids"]
+                look_notes = figure_edit.unused_look(requested["panels"][i], own_ids) + look_notes
                 if look_notes:
                     provenance[i].setdefault("disclosures", []).extend(look_notes)
             info.append(axes_info)
