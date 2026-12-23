@@ -1070,6 +1070,18 @@ def _panel_notes(manifest, *fields):
     return [f"({p['panel']}) {note}" for p in manifest["panels"] for k in fields for note in p.get(k) or []]
 
 
+def _notices(manifest):
+    """Warnings about the sources and points of a figure. The same list goes with every preview, export and record."""
+    points = [f"({p['panel']}) {word}: {e['temperature_c']} °C · {str(e['reason']).replace('_', ' ')}" for p in manifest["panels"]
+              for key, word in (("excluded", "Excluded from the fit"), ("warnings", "Review")) for e in (p.get("eligibility") or {}).get(key) or []]
+    return _panel_notes(manifest, "disclosures") + list(dict.fromkeys(points))
+
+
+def _notice_header(manifest):
+    notices = _notices(manifest)
+    return {"X-VitriFit-Notices": json.dumps(notices, ensure_ascii=True)} if notices else {}
+
+
 @app.post("/api/figure-compositions/provenance")
 def draft_provenance(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
     """Current sources, checks and warnings of an unsaved plot. Nothing is stored."""
@@ -1096,9 +1108,7 @@ def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(ge
     if advisory:
         headers["X-VitriFit-Preflight"] = json.dumps(advisory, ensure_ascii=True)
     record_sources(store, req.model_dump(), manifest)
-    notices = _panel_notes(manifest, "disclosures")
-    if notices:
-        headers["X-VitriFit-Notices"] = json.dumps(notices, ensure_ascii=True)
+    headers.update(_notice_header(manifest))
     return Response(content, media_type=mime, headers=headers)
 
 
@@ -1126,7 +1136,7 @@ def preview_transferred(req: CompositionDraft, store: VitriFitStore = Depends(ge
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     record_sources(store, design, manifest)
-    notices = _panel_notes(manifest, "disclosures")
+    notices = _notices(manifest)
     studio["checks"].append(source_check(notices))
     return JSONResponse({"png_base64": base64.b64encode(content).decode("ascii"), "advisory": advisory or None,
                          "notices": notices, "caption": _panel_notes(manifest, "caption_notes"), **studio},
@@ -1134,12 +1144,15 @@ def preview_transferred(req: CompositionDraft, store: VitriFitStore = Depends(ge
 
 
 @app.post("/api/figure-compositions/export")
-def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300):
-    """Render a temporary plot without accessing a research library or recalculating a fit."""
+def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300, store: VitriFitStore = Depends(get_store)):
+    """Render a temporary plot from its own coordinates. The library is read only to report whether they match."""
+    from .snapshot_panel import record_sources
+
     if any(p.kind != "snapshot" for p in req.panels):
         raise ValueError("Send a workbook or analysis plot to export an unsaved composition")
-    content, mime, _, _ = render_composition(None, req.model_dump(), fmt, dpi)
-    return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
+    content, mime, design, manifest = render_composition(None, req.model_dump(), fmt, dpi)
+    record_sources(store, design, manifest)
+    return Response(content, media_type=mime, headers={"Cache-Control": "no-store", **_notice_header(manifest)})
 
 
 @app.post("/api/figure-compositions", status_code=201)
@@ -1164,6 +1177,8 @@ def load_composition(figure_id: str, store: VitriFitStore = Depends(get_store)):
 @app.get("/api/figure-compositions/{figure_id}/export")
 def export_composition(figure_id: str, fmt: str = "tiff", dpi: int = 300, inline: bool = False,
                        store: VitriFitStore = Depends(get_store)):
+    from .snapshot_panel import record_sources
+
     saved = store.get_figure_composition(figure_id)
     if any(p["kind"] == "kinetics" and not p.get("kinetic_report") and not p.get("comparison_id")
            for p in saved["design"]["panels"]):
@@ -1171,12 +1186,13 @@ def export_composition(figure_id: str, fmt: str = "tiff", dpi: int = 300, inline
     if inline and fmt != "png":
         raise ValueError("Inline preview requires PNG")
     try:
-        content, mime, _, _ = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+        content, mime, design, manifest = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+        record_sources(store, design, manifest)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     disposition = "inline" if inline else "attachment"
     return Response(content, media_type=mime,
-                    headers={"Cache-Control": "no-store", "Content-Disposition":
+                    headers={"Cache-Control": "no-store", **_notice_header(manifest), "Content-Disposition":
                              f'{disposition}; filename="VitriFit_Composition_{figure_id[:8]}.{fmt}"'})
 
 

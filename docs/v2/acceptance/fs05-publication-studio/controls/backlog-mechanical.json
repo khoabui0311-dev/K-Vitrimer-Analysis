@@ -1,0 +1,46 @@
+{
+ "P2-7 panel tabs": [
+  "(a) Mechanical\nFilm A-1",
+  "(b) Mechanical\nFilm A-1, Blend B-1",
+  "(c) Statistics\nFilm A, Blend B"
+ ],
+ "P2-1 undo restores the exact design": true,
+ "P2-2 click below panel (b) opens its X axis": [],
+ "P2-2 legend handle": 0,
+ "P2-2 click changed the design": false,
+ "P2-9 picture px per CSS px": 2.28,
+ "P2-3 preview while switching to manual": true,
+ "P2-3 limits filled": [
+  "5.957",
+  "3348"
+ ],
+ "P2-3 second switch keeps the current view": [
+  [
+   5.95696261204143,
+   3347.847111337796
+  ],
+  [
+   5.957,
+   9000.0
+  ]
+ ],
+ "P2-4 share of the preview visible at the last control": 0.1,
+ "P2-6 legend positions": [
+  "best",
+  "upper left",
+  "upper right",
+  "lower left",
+  "lower right",
+  "below"
+ ],
+ "P2-6 shared legend control": 0,
+ "P2-10 marker spacing control": 0,
+ "P2-12 caption": [
+  "(c) Bars show the mean of the valid specimens of each group. Points show individual specimens.",
+  "(c) Error bars show ± 1 sample standard deviation (SD, n − 1 in the denominator).",
+  "(c) σmax (MPa): Film A, 8.445 ± 0.496 (n = 3); Blend B, 9.881 ± 0.239 (n = 3)."
+ ],
+ "P2-5 actions after saving": [],
+ "P2-13 thinned lines stated": false,
+ "P2-13 SVG fonts stated": false
+}

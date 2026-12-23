@@ -9,9 +9,9 @@ import {AnnotationEditor} from "./AnnotationEditor";
 import {plain,type Annotation,type AnnotationType,type PanelGeometry} from "./figureAnnotations";
 import {LayoutFields,Preflight,PT_PER_MM,SymbolBar,useLastInput,type Check,type StudioOptions} from "./FigureLayout";
 import {record,redo,start,undo} from "./figureHistory";
-import {api,apiBlob,compositionPreview,studioPreview,errorMessage} from "./api";
+import {api,figureExport,compositionPreview,studioPreview,errorMessage} from "./api";
 
-type Artwork={file:string;format:string;dpi?:number;sha256?:string};
+type Artwork={file:string;format:string;dpi?:number;sha256?:string;warnings?:string[]};
 type Advisory = {column:string; checks:{rule:string;status:string;detail:string}[]};
 
 function PreviewChecks({report}:{report:Advisory|null}) {
@@ -272,9 +272,11 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     const a=document.createElement("a");a.href=url;a.download="vitrifit-composition-"+saved.id+".json";a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
+  const [savedNotices,setSavedNotices]=useState<{id:string;notices:string[]}|null>(null);
   async function exportFile(){
     if(!saved)return;
-    await action(async()=>{const blob=await apiBlob("/figure-compositions/"+saved.id+"/export?fmt="+fmt+"&dpi="+dpi);
+    await action(async()=>{const {blob,notices}=await figureExport("/figure-compositions/"+saved.id+"/export?fmt="+fmt+"&dpi="+dpi);
+      setSavedNotices({id:saved.id,notices});
       const url=URL.createObjectURL(blob);const link=document.createElement("a");
       link.href=url;link.download="VitriFit_Composition_"+saved.id.slice(0,8)+"."+fmt;link.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -409,10 +411,10 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     const mm=(side:"w"|"h",label:string,value:number)=><label className="field">{label} ({unit})
       <input type="number" step=".1" min={+(10*k).toFixed(1)} max={+(400*k).toFixed(1)} value={+(value*k).toFixed(unit==="pt"?2:5)} onChange={e=>printDims(side,+e.target.value/k)}/></label>;
     const sendDraft=()=>action(async()=>{
-      const blob=await apiBlob("/figure-compositions/export?fmt="+fmt+"&dpi="+resolution,"POST",design);
+      const {blob,notices}=await figureExport("/figure-compositions/export?fmt="+fmt+"&dpi="+resolution,"POST",design);
       const file=exportFileName(name,fmt as ExportFormat);
       sendToDownloads(blob,file);
-      setExported({key:fingerprint,artwork:{file,format:fmt,...(["png","tiff"].includes(fmt)?{dpi:resolution}:{}),sha256:await sha256(blob)}});
+      setExported({key:fingerprint,artwork:{file,format:fmt,...(["png","tiff"].includes(fmt)?{dpi:resolution}:{}),sha256:await sha256(blob),...(notices.length?{warnings:notices}:{})}});
     });
     // The record always describes the current draft. It is still written, without a check, if the draft cannot be rendered.
     const dataFile=async(artwork?:Artwork)=>{
@@ -498,7 +500,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
               <button className="subtle" onClick={()=>void dataFile()}>Data JSON</button>
             </div>
             {valid && preview.notices.length>0 && <p className="fs-gap">⚠ {preview.notices.length} warning(s) above are not printed on the artwork. Data JSON records them with the sources. No save is needed.</p>}
-            {exported?.key===fingerprint && <p className="fs-status" role="status">Exported {exported.artwork.file}.{" "}
+            {exported?.key===fingerprint && <p className="fs-status" role="status">Exported {exported.artwork.file}{exported.artwork.warnings?" with "+exported.artwork.warnings.length+" warning(s), kept in its record":""}.{" "}
               <button className="link-button" onClick={()=>void dataFile(exported.artwork)}>Download its provenance record</button></p>}
             {blocked && <p className="warning">{transparent&&fmt==="tiff"?"TIFF needs an opaque background.":"Reduce the dimensions or DPI to stay below 40 megapixels."}</p>}
             <p className="hint">The preview uses the print renderer at screen resolution. Export uses the current draft. {["png","tiff"].includes(fmt)?
@@ -596,6 +598,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       {error&&<p className="warning" role="alert">{error}</p>}
       {preview&&<div className="saved-figure-preview"><h3>Current draft (RGB)</h3>
         {preview.key===fingerprint?<><img src={preview.url} alt="Rendered multi-panel figure preview"/>
+          {preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
           <PreviewChecks report={preview.advisory}/></>:<p className="hint">Draft changed. Render a new preview.</p>}</div>}
     </section>
     {saved&&<section className="card"><div className="card-head"><h2>Saved publication project</h2><span className="tag">{saved.name}</span></div>
@@ -614,6 +617,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
         <label className="field">Resolution<select value={dpi} onChange={e=>setDpi(Number(e.target.value))}>{[300,600,1200].map(v=><option key={v} value={v} disabled={rasterTooLarge(saved.design.style,fmt,v)}>{v} DPI{rasterTooLarge(saved.design.style,fmt,v)?" (over 40 MP)":""}</option>)}</select></label>
         <button className="primary" disabled={overLimit||(cmyk&&["svg","png"].includes(fmt))} onClick={exportFile}>Export saved figure</button>
         <button className="subtle" onClick={downloadManifest}>Download provenance JSON</button></div></fieldset>
+      {savedNotices?.id===saved.id&&savedNotices.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
       {overLimit&&<p className="warning">The saved dimensions exceed 40 megapixels at this resolution. Choose a lower DPI or RGB vector output.</p>}
       {cmyk&&<p className="hint">CMYK uses TIFF/JPEG/PDF only. The preview is RGB; CMYK PDF is rasterized.</p>}
       <p className="hint">Large raster exports are limited to 40 megapixels. Increase resolution only when dimensions permit it.</p>
