@@ -3,6 +3,7 @@ import {REASONS} from "./relaxationSeries";
 import {useTimeAxis} from "./useTimeAxis";
 import {clickedRow} from "./relaxationPick";
 import {SendPlot, type Transfer} from "./figureTransfer";
+import {useStudioTransfer} from "./studioTransfer"; // Tensile Studio extension: iframe → Figure Studio
 import {trimRegion} from "./trimRegion";
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -140,6 +141,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     openTab("Multi-panel Studio");
     window.scrollTo(0,0);
   }
+  const studioFrame=useRef<HTMLIFrameElement>(null); // Tensile Studio extension
+  useStudioTransfer(studioFrame, alpha?null:sendPlot);
   const [formulationBatch,setFormulationBatch]=useState<BatchRef|null>(null);
   const [formulationDirty,setFormulationDirty]=useState(false);
   // Unsaved formulation edits are never discarded silently by in-app navigation (CL-60).
@@ -737,7 +740,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           </div>}
         </section>}
         {!alpha&&tab==="Mechanical Studio"&&<section className="card" style={{padding:0,overflow:"hidden"}}>
-          <iframe title="DMA and Tensile Studio" src="/api/mechanical-studio/" style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
+          <iframe ref={studioFrame} title="DMA and Tensile Studio" src="/api/mechanical-studio/" style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
         </section>}
         <SendPlot.Provider value={alpha?null:sendPlot}>
         <div hidden={studioOpen}>
