@@ -55,6 +55,10 @@ every cycle. Heating is never compared with cooling: a cross-direction reference
 reports differences against the same-direction reference only. Descending and irregular ramps are handled,
 since the window rule follows each segment's own direction. The CSV export holds sample, file and data
 SHA-256, row range, direction, label, threshold, rule, step, definition and value with its source rows.
+A selected cycle is bound to the rows it was proposed with. The UI keys a selection by sample, segment number
+and row range. Editing the threshold blocks *Compare* until segments are proposed again. After a new proposal,
+only segments with the same rows stay selected. The server refuses an entry whose segment now spans other rows,
+and names both ranges. The comparison shows the rows each cycle used. (Review F2.)
 
 **CP3 multifrequency.** Either one export with a frequency column (rows grouped by exact frequency value,
 interleaved acquisition supported), or DMA ramp samples whose frequencies you declare. Frequency is given in
@@ -73,12 +77,26 @@ adjust a sample (segment, or hold start/duration/reference) or exclude it with a
 an actionable reason (e.g. *"Segment 0 is cooling; adjust this sample to segment 1"*) and the others are
 unaffected. Summaries give mean, sample SD (n−1), n and every individual value. *Apply* commits only valid
 samples. It is refused if anything (data, a sample's recipe, the settings) changed since the preview.
+A hold summary pools a result only across samples with the same physical conditions. These are the hold start,
+end and reference time (plus the evaluation time or slope interval for those results), compared in seconds, and
+the set point, compared in °C. "60 min" and "3600 s" therefore pool, and so do 150 °C and 423.15 K. A different
+end time, a different reference, the same number in other units, or 150 °C against 150 K does not pool. Then the
+mean and SD are withheld with a reason that lists each sample's canonical value, and the individual values are
+kept. The comparison tolerance (relative or absolute 1e-9) absorbs only unit-conversion roundoff. The summary
+and its CSV row carry the pooled conditions. (Review F1.)
 
 **Saved analyses and stale results.** Every saved analysis stores its settings and a digest of each source.
 If a source is removed or changed, the analysis is shown as *stale*: results and export are withheld until
 *Review & confirm* succeeds on the current data. Saved analyses export as CSV (settings, sources, warnings and
 limits in the header) and JSON. `.vdma` projects store the protocol files' original bytes and recompute on
 open. Projects without protocol data keep exactly the #45 layout.
+The Protocols tab reloads its state whenever it is shown, and fetches the open analysis again. Every draft
+preview records the server's source revision: a digest of protocol datasets, studio traces and recipes. An edit
+in the DMA ramp tab therefore marks saved analyses stale (with *Review & confirm*) and marks draft results out of
+date. Draft inputs are kept. Marking a result out of date only shows the banner and disables Save/Apply; it never
+rebuilds the form, so typing keeps focus. (Review F3, F4.) A cycle analysis saved before row binding (#59 up to
+`035ebed`, never released) has no recorded rows. It opens with its result withheld and the reason *"Confirm the
+rows…"*; compare and save it again to restore it. Its file bytes and the other analyses are unaffected.
 
 ## Withheld on purpose (known limits)
 
@@ -95,15 +113,36 @@ open. Projects without protocol data keep exactly the #45 layout.
 - Plots in the Protocols tab are inspection views. Publication figures go through the Figure tab / Figure
   Studio; transferring protocol tables into Figure Studio is left to the integrator (#52 onward).
 
+## Review backlog (not fixed here, documented)
+
+From the independent review of `6c2c338` (non-blocking):
+
+- **N1. Repeated crossings with an exact row** (Library `dma_protocols.py`, `value_at`): `linear_consecutive`
+  withholds a value that is crossed more than once, but an exact measured row bypasses that check. For
+  x = 0, 10, 20, 5, 15, 25, the value at x = 10 is returned as valid.
+- **N2. Decimal hold limits:** start + duration can round just below the last row, so the row is dropped without
+  a message (e.g. start 0.1, duration 4.1 min drops the 4.2 min row). Values are withheld, never invented.
+- **N3. Slope range:** the slope reports the requested interval, not the measured span, and gives no warning
+  when the data cover only part of it.
+- **N4. Duplicate IDs:** the batch API accepts the same sample twice and reports n = 2. The UI cannot send this.
+- **N5. Compiled file in Library #63:** `components/materials-analysis/dma/__pycache__/dma_protocols.cpython-313.pyc`.
+  Library #63 is kept unchanged in this round, so it still needs removing there. The app branch tracks no
+  compiled files.
+- **N6. Multifrequency UI:** per-frequency windows can be set for Tα only, and E′ onset is reachable only through
+  the API. The multifrequency segment is chosen by typed number with a threshold, like cycles before F2. Its
+  result JSON records the rows used, but the segment is not yet bound to a confirmed proposal.
+
+N1–N3 change the Library file, so fixing them needs a new Library commit and a re-pin.
+
 ## Verification (local, Linux, Python 3.13.18, numpy 2.5.5, scipy 1.18.1)
 
 | Check | Result |
 |---|---|
 | Library `tests/test_dma_protocols.py` (9 closed-form tests) + `test_toolbox.py` and build guards | 82 passed (with toolbox tests); `build_toolbox.py --check` clean |
-| App `tests/test_dma_protocols.py` (18 tests: CP1–CP4 closed forms, stale, persistence, HTTP, ASGI, #45 parity and its comparison rule) | 18 passed on Python 3.11/numpy 2.4.6/scipy 1.17.1 and Python 3.13/numpy 2.5.5/scipy 1.18.1 |
+| App `tests/test_dma_protocols.py` (25 tests: CP1–CP4 closed forms, F1 pooling mismatches and mixed-unit positive control, F2 row binding, stale, persistence, HTTP, ASGI, #45 parity and its comparison rule) | 25 passed on Python 3.11/numpy 2.4.6/scipy 1.17.1 and Python 3.13/numpy 2.5.5/scipy 1.18.1 |
 | #45 parity | `baseline_45.vdma`, `baseline_45_results.csv` and `.json` were written by 4338d906 code; the fixture is unchanged. The re-saved project, its bytes and its hash match exactly, with no `protocols` key. In the same setup, 4338d906 and this branch give byte-identical `.vdma`, results CSV and analysis JSON in all 14 setups tried: Python 3.11/numpy 2.4.6 and Python 3.13/numpy 2.5.5, each under 7 `OPENBLAS_CORETYPE` kernels. Between setups, and between CI runner CPUs, only values from the ANA-OLS-01 fit (or computed directly from it) change in their last digits, by at most 3.2e-13 relative. These values are fit statistics, the heating rate, the rubbery slope, the E′ onset, the tensile modulus fit and the replicate mean/SD of those labels. The test compares them at 1e-10 relative; everything else (structure, line endings, hashes, row ids, all other numbers) must match exactly |
-| Full repository suite `python -m pytest` | 3096 passed, 4 xfailed, 0 failed (locally on both Python versions; also on CI at 6c2c338 for Ubuntu and Windows × Python 3.11 and 3.13, with `windows-desktop` 2308 passed, 4 xfailed) |
-| Chromium end-to-end `python -m validation.dma_protocols_browser` (preinstalled Chromium, Playwright 1.66) | 10/10 PASS (see below) |
+| Full repository suite `python -m pytest` | 3103 passed, 4 xfailed, 0 failed, locally on both Python versions |
+| Chromium end-to-end `python -m validation.dma_protocols_browser` (preinstalled Chromium, Playwright 1.66) | 13/13 PASS (see below). The same script on `035ebed` fails at the first typed setting after a preview (F4) |
 | Embedded full-profile React mount in a browser | **Not run** (needs `npm ci && npm run build`). The ASGI mount's protocol routes and static files are covered by a pytest |
 | Windows package | **Not built** (Linux session). `VitriFit2.spec` already copies `vitrifit_dma/static`; the new modules are imported statically |
 
@@ -113,7 +152,15 @@ refused, same-direction comparison, overlay, and save; multifrequency with no fi
 then Ea, then a deferral after an exclusion; batch requiring a direction, an exclusion with a reason, a stale
 preview refused after a recipe change, and apply; CSV/JSON export of all four kinds; a removed source
 withholding results and export; a `.vdma` round trip with all analyses current; and an import refused for a
-conflicting header unit.
+conflicting header unit. Settings are typed key by key, and each field must keep focus and the whole value.
+Review additions:
+- **F1:** three hold files imported in s/°C and min/K. Equal physical holds pool (64 %, n = 2, end 3600 s). A
+  10 min hold withholds the mean and SD with the reason in the UI and in the exported CSV, and its individual
+  value (94 %) is kept.
+- **F2:** a new threshold blocks *Compare* until segments are proposed again. The selection is not carried to
+  other rows, and the server refuses moved rows.
+- **F3:** removing a Tα window in the DMA ramp drawer marks the saved batch and a draft comparison stale.
+  Export is withheld, inputs are kept, and the batch is then confirmed on the current data.
 
 ## Review checklist
 
@@ -125,3 +172,4 @@ conflicting header unit.
 - [ ] Batch: expected direction, per-sample adjustments, exclusions, n/SD semantics, stale-preview refusal
 - [ ] Stale detection digests (data SHA-256; recipe for ramp batches; canonical numbers)
 - [ ] Integration overlap with #52 in `server.py` / `app.js`
+- [ ] F1 pooling key and conditions; F2 row binding; F3 source revision; F4 no-rebuild dirty marking
