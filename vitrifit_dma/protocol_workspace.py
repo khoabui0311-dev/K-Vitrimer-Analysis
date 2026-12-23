@@ -269,7 +269,7 @@ class ProtocolSet:
                     ensure_ascii=False)])
             text = P.table_csv(rows, note)
         else:
-            text = P.batch_csv(res)
+            text = P.table_csv([], note) + P.batch_csv(res)
         return text.encode("utf-8-sig"), "text/csv", f"{safe}.csv"
 
     def state(self, ws):

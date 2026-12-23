@@ -1,0 +1,23 @@
+/* Protocol workflows (protocols.js). Kept apart from app.css so the studio styles are unchanged. */
+.proto-wrap{padding:14px 18px;overflow:auto;height:100%;box-sizing:border-box}
+.proto-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.proto-head .spacer{flex:1}
+.proto-subtabs{display:flex;gap:4px;flex-wrap:wrap}
+.proto-subtabs button{border:1px solid var(--line);background:var(--white);border-radius:6px;padding:6px 10px;cursor:pointer}
+.proto-subtabs button[aria-selected=true]{background:var(--active);border-color:var(--brand);color:var(--brand-dark);font-weight:600}
+.proto-card{background:var(--white);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:10px 0}
+.proto-card h3{margin:0 0 8px;font-size:14px}
+.proto-card h4{margin:12px 0 6px;font-size:13px}
+.proto-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px 14px;margin:8px 0}
+.proto-card .data-table{min-width:0;table-layout:auto;margin:8px 0}
+.proto-card .data-table td,.proto-card .data-table th{text-align:left;padding:5px 8px;vertical-align:top}
+.proto-results td{white-space:normal}
+.proto-warn{color:var(--amber);background:var(--amber-bg);padding:6px 6px 6px 24px;border-radius:6px;margin:6px 0}
+.proto-stale{color:#8a1c1c;background:#fdecec;border:1px solid #f3b7b7;padding:6px 10px;border-radius:6px}
+.proto-deferred{color:var(--amber);background:var(--amber-bg);padding:8px 10px;border-radius:6px}
+.proto-limits{color:var(--muted);font-size:12px;margin:8px 0 0}
+.proto-plot{display:block;border:1px solid var(--line-soft);border-radius:6px;margin:8px 0;max-width:100%}
+.proto-datasets{margin:0 0 6px}
+.proto-datasets summary{cursor:pointer;font-weight:600}
+button.small{padding:3px 8px;font-size:12px}
+.proto-summary{margin:6px 0;padding-left:20px}

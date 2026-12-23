@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -453,3 +454,48 @@ def test_http_routes_import_preview_save_export_and_errors(server):
     assert "Choose the hold start" in json.loads(err.value.read())["error"]
     proj, _ = call(server, "project")
     assert json.loads(proj)["protocols"]["analyses"][0]["id"] == aid
+
+
+def test_saved_batch_stays_current_after_a_browser_json_round_trip():
+    """Regression: JSON.parse/stringify turns 80.0 into 80; the source digest must not change."""
+    ws = batch_ws()
+    rep = ws.protocols.batch_preview(ws, BATCH)
+    ws.protocols.batch_apply(ws, BATCH, rep["preview_sha256"], "B")
+    text = json.dumps(ws.to_project())
+    browser_like = json.loads(re.sub(r"(?<=[:\[, ])(-?\d+)\.0(?=[,\]} ])", r"\1", text))
+    new = Workspace()
+    new.load_project(browser_like)
+    assert [new.protocols.staleness(new, new.protocols.analyses[a]) for a in new.protocols.analysis_order] == [None]
+
+
+# ================================================================== CP5 parity with the accepted #45 baseline
+
+BASE = __import__("pathlib").Path(__file__).parent / "fixtures" / "dma_protocols_baseline"
+
+
+def test_historical_vdma_from_45_reopens_with_identical_ordinary_results():
+    """Fixture written by commit 4338d906 (#45) code: the new code must reproduce its accepted outputs exactly."""
+    raw = (BASE / "baseline_45.vdma").read_bytes()
+    before = hashlib.sha256(raw).hexdigest()
+    obj = json.loads(raw)
+    ws = Workspace()
+    report = ws.load_project(obj)
+    assert all(r["data_identical"] for r in report)
+    assert ws.results_csv() == (BASE / "baseline_45_results.csv").read_bytes().decode("utf-8")
+    from vitrifit_dma.workspace import dumps
+    assert dumps(ws.analysis_json()) == (BASE / "baseline_45_results.json").read_text(encoding="utf-8")
+    again = ws.to_project()
+    again["saved_at"] = obj["saved_at"]
+    assert dumps(again) == raw.decode("utf-8")              # same layout: no protocols key added
+    assert hashlib.sha256((BASE / "baseline_45.vdma").read_bytes()).hexdigest() == before
+
+
+def test_embedded_asgi_mount_serves_protocol_routes():
+    from fastapi.testclient import TestClient
+    from vitrifit_dma.asgi import create_studio
+    client = TestClient(create_studio())
+    state = client.post("/api/protocols/demo", json={}).json()
+    assert [d["dataset_id"] for d in state["datasets"]] == ["Hold 150 _C", "Multifrequency ramp"]
+    bad = client.post("/api/protocols/hold/preview", json={"spec": {"dataset_id": "Hold 150 _C", "recipe": {}}})
+    assert bad.status_code == 400 and "Choose the signal" in bad.json()["error"]
+    assert client.get("/protocols.js").status_code == 200 and client.get("/protocols.css").status_code == 200
