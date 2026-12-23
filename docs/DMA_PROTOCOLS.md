@@ -100,9 +100,9 @@ open. Projects without protocol data keep exactly the #45 layout.
 | Check | Result |
 |---|---|
 | Library `tests/test_dma_protocols.py` (9 closed-form tests) + `test_toolbox.py` and build guards | 82 passed (with toolbox tests); `build_toolbox.py --check` clean |
-| App `tests/test_dma_protocols.py` (17 tests: CP1–CP4 closed forms, stale, persistence, HTTP, ASGI, #45 parity) | 17 passed |
-| #45 parity | `baseline_45.vdma`, `baseline_45_results.csv` and `.json` were written by 4338d906 code. New code reproduces `results_csv`, `analysis_json` and the re-saved project byte for byte; the fixture file is unchanged |
-| Full repository suite `python -m pytest` | 3095 passed, 4 xfailed, 0 failed |
+| App `tests/test_dma_protocols.py` (18 tests: CP1–CP4 closed forms, stale, persistence, HTTP, ASGI, #45 parity and its comparison rule) | 18 passed on Python 3.11/numpy 2.4.6/scipy 1.17.1 and Python 3.13/numpy 2.5.5/scipy 1.18.1 |
+| #45 parity | `baseline_45.vdma`, `baseline_45_results.csv` and `.json` were written by 4338d906 code; the fixture is unchanged. The re-saved project, its bytes and its hash match exactly, with no `protocols` key. In the same setup, 4338d906 and this branch give byte-identical `.vdma`, results CSV and analysis JSON in all 14 setups tried: Python 3.11/numpy 2.4.6 and Python 3.13/numpy 2.5.5, each under 7 `OPENBLAS_CORETYPE` kernels. Between setups, and between CI runner CPUs, only values from the ANA-OLS-01 fit (or computed directly from it) change in their last digits, by at most 3.2e-13 relative. These values are fit statistics, the heating rate, the rubbery slope, the E′ onset, the tensile modulus fit and the replicate mean/SD of those labels. The test compares them at 1e-10 relative; everything else (structure, line endings, hashes, row ids, all other numbers) must match exactly |
+| Full repository suite `python -m pytest` | 3096 passed, 4 xfailed, 0 failed (locally on both Python versions; also on CI at 6c2c338 for Ubuntu and Windows × Python 3.11 and 3.13, with `windows-desktop` 2308 passed, 4 xfailed) |
 | Chromium end-to-end `python -m validation.dma_protocols_browser` (preinstalled Chromium, Playwright 1.66) | 10/10 PASS (see below) |
 | Embedded full-profile React mount in a browser | **Not run** (needs `npm ci && npm run build`). The ASGI mount's protocol routes and static files are covered by a pytest |
 | Windows package | **Not built** (Linux session). `VitriFit2.spec` already copies `vitrifit_dma/static`; the new modules are imported statically |
