@@ -13,6 +13,7 @@ import io
 import re
 
 from . import dataio, engine, figures, synthetic, tensile
+from . import tensile_mechanics, tensile_cyclic  # Tensile Studio extension (CP1–CP4)
 
 MAX_SAMPLES = 60
 _ID = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
@@ -32,6 +33,7 @@ class TensileSet:
         self.figure_samples = None
         # How strain and stress are calculated, the same for every specimen so materials compare like with like.
         self.measures = {"strain": "engineering", "stress": "engineering"}
+        self.cyclic = tensile_cyclic.CyclicSet()  # extension: cyclic specimens, kept apart from monotonic ones
 
     # ------------------------------------------------------------- samples
     def _unique_id(self, wanted):
@@ -44,7 +46,7 @@ class TensileSet:
         return sid
 
     def add_sample(self, raw, *, filename, label, mapping, units, options, geometry, sources=None, material=None,
-                   recipe=None, sample_id=None, visible=True, included=True, synthetic_data=False):
+                   recipe=None, sample_id=None, visible=True, included=True, synthetic_data=False, mechanics=None):
         if len(self.samples) >= MAX_SAMPLES:
             raise TensileError(f"At most {MAX_SAMPLES} tensile specimens per project")
         sid = sample_id if sample_id and sample_id not in self.samples else self._unique_id(label or filename)
@@ -55,11 +57,14 @@ class TensileSet:
              "import": {"mapping": dict(mapping), "units": dict(units), "options": dict(options),
                         "geometry": dict(geometry or {}), "sources": dict(sources or {})},
              "trace": trace, "recipe": tensile.default_recipe(), "analysis": None,
-             "visible": bool(visible), "included": bool(included), "synthetic": bool(synthetic_data)}
+             "visible": bool(visible), "included": bool(included), "synthetic": bool(synthetic_data),
+             "mechanics": tensile_mechanics.default_mechanics()}
         self.samples[sid] = s
         self.order.append(sid)
         try:
             self.set_recipe(sid, recipe or tensile.default_recipe())
+            if mechanics:
+                self.set_mechanics(sid, mechanics)
         except TensileError:
             self.remove(sid)
             raise
@@ -155,6 +160,27 @@ class TensileSet:
             raise TensileError(str(exc)) from exc
         s["recipe"], s["analysis"] = analysis["recipe"], analysis
         return analysis
+
+    # ------------------------------------------------------------- extension: methods and corrections
+    def set_mechanics(self, sid, mechanics):
+        """Corrections and additional methods for one specimen. The accepted monotonic analysis is unchanged."""
+        s = self.get(sid)
+        try:
+            m = tensile_mechanics.validate(mechanics)
+            result = tensile_mechanics.analyze(s["trace"], s["recipe"], m)
+        except engine.DMAError as exc:
+            raise TensileError(str(exc)) from exc
+        s["mechanics"] = m
+        return result
+
+    def mechanics_view(self, sid):
+        s = self.get(sid)
+        out = tensile_mechanics.analyze(s["trace"], s["recipe"], s.get("mechanics"))
+        out["corrected_curve"] = None
+        if out["corrected"]:
+            ct = tensile_mechanics.basis_trace(s["trace"], s["recipe"], s["mechanics"], "corrected")
+            out["corrected_curve"] = {"row_ids": ct["row_ids"], "strain": ct["strain"], "stress_pa": ct["stress_pa"]}
+        return out
 
     # ------------------------------------------------------------- groups / results
     def set_groups(self, enabled, groups):
@@ -276,8 +302,9 @@ class TensileSet:
                              "file": {"name": s["filename"], "sha256": hashlib.sha256(s["raw"]).hexdigest(),
                                       "data_base64": base64.b64encode(s["raw"]).decode("ascii")},
                              "import": s["import"], "recipe": s["recipe"], "data_sha256": s["trace"]["data_sha256"],
-                             "synthetic": s["synthetic"]}
+                             "synthetic": s["synthetic"], "mechanics": s.get("mechanics")}
                             for sid, s in ((sid, self.samples[sid]) for sid in self.order)],
+                "cyclic": self.cyclic.to_project(),
                 "groups": self.groups, "averaging": self.averaging, "measures": self.measures,
                 "figure": {"format": self.figure_format, "samples": self.figure_samples}}
 
@@ -293,10 +320,13 @@ class TensileSet:
             s = new.add_sample(raw, filename=item["file"]["name"], label=item["label"], mapping=imp["mapping"],
                                units=imp["units"], options=imp["options"], geometry=imp.get("geometry"),
                                sources=imp.get("sources"), recipe=item["recipe"], sample_id=item["sample_id"], visible=item.get("visible", True),
-                               included=item.get("included", True), synthetic_data=item.get("synthetic", False))
+                               included=item.get("included", True), synthetic_data=item.get("synthetic", False),
+                               mechanics=item.get("mechanics"))
             report.append({"sample_id": s["sample_id"], "kind": "tensile",
                            "data_identical": s["trace"]["data_sha256"] == item.get("data_sha256")})
         new.set_groups((obj or {}).get("averaging", False), (obj or {}).get("groups", []))
+        new.cyclic, cyc_report = tensile_cyclic.CyclicSet.from_project((obj or {}).get("cyclic"))
+        report.extend(cyc_report)
         fig = (obj or {}).get("figure") or {}
         new.figure_format = figures.validate_format(fig.get("format"), kind="tensile")
         new.figure_samples = [x for x in (fig.get("samples") or []) if x in new.samples] or None
@@ -352,12 +382,14 @@ class TensileSet:
                         "strain_origin": tr["strain_origin"], "data_sha256": tr["data_sha256"],
                         "calculation": tr["calculation"], "sources": s["import"].get("sources") or {},
                         "mapped": sorted(s["import"]["mapping"]),
-                        "synthetic": s["synthetic"]})
+                        "synthetic": s["synthetic"], "mechanics": s.get("mechanics"),
+                        "mechanics_result": tensile_mechanics.analyze(tr, s["recipe"], s.get("mechanics"))})
         return {"samples": out, "groups": self.groups, "averaging": self.averaging,
                 "group_summaries": self.group_summaries(), "figure_format": self.figure_format,
                 "figure_samples": self.figure_samples, "definitions": tensile.DEFINITIONS,
                 "measures": self.measures, "representatives": self.representatives(),
-                "engine_version": tensile.TENSILE_ENGINE_VERSION}
+                "engine_version": tensile.TENSILE_ENGINE_VERSION,
+                "cyclic": self.cyclic.state(), "mechanics_definitions": tensile_mechanics.DEFINITIONS}
 
     def trace_view(self, sid):
         tr = self.get(sid)["trace"]
