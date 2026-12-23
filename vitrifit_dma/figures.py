@@ -317,6 +317,16 @@ def summary_table(samples, groups=None, peak_label=None):
     return rows, out_groups
 
 
+def keep_defined_whiskers(errorbar, defined):
+    """Remove the whiskers plot_bar draws at zero height for groups without an SD. A measured SD of zero keeps its own."""
+    _, caps, stems = errorbar
+    for cap in caps:
+        x, y = cap.get_data()
+        cap.set_data([v for v, d in zip(x, defined) if d], [v for v, d in zip(y, defined) if d])
+    for stem in stems:
+        stem.set_segments([s for s, d in zip(stem.get_segments(), defined) if d])
+
+
 def _f4(axes, f, samples, groups):
     """Tα and ν per category: a group (points + mean ± SD) or an ungrouped sample (one point)."""
     use_groups = bool(groups) and f["summary_show_groups"]
@@ -332,7 +342,7 @@ def _f4(axes, f, samples, groups):
                 ax.scatter([i] * len(members), [r[key]["value"] for r in members], s=f["font_pt"] * 2, color=col,
                            zorder=3, linewidths=0)
                 if c[key]["valid"]:
-                    ax.errorbar(i + 0.2, c[key]["mean"], yerr=c[key]["sd"] or 0, fmt="_", color="0.15",
+                    ax.errorbar(i + 0.2, c[key]["mean"], yerr=c[key]["sd"], fmt="_", color="0.15",
                                 capsize=2.5, lw=f["line_width_pt"], markersize=f["font_pt"])
                 names.append(c["name"])
             else:
@@ -429,6 +439,7 @@ def _t4(ax, f, samples, groups):
     if not values:
         raise FigureError("No material has a valid value for this property")
     plot_bar(values, error="sd", points=f["bar_points"], palette_name=colors, ax=ax, capsize=2.5, width=0.62)
+    keep_defined_whiskers(ax.containers[-1].errorbar, [len(v) > 1 for v in values.values()])  # one specimen has no SD
     for patch in ax.patches:
         patch.set_linewidth(f["axis_line_width_pt"])
     for line in ax.lines:
@@ -491,7 +502,7 @@ def _t2(axes, f, samples, groups):
                 ax.scatter([i] * len(members), [r[q]["value"] * sc for r in members], s=f["font_pt"] * 2, color=col,
                            zorder=3, linewidths=0)
                 if c[q]["valid"]:
-                    ax.errorbar(i + 0.2, c[q]["mean"] * sc, yerr=(c[q]["sd"] or 0) * sc, fmt="_", color="0.15",
+                    ax.errorbar(i + 0.2, c[q]["mean"] * sc, yerr=None if c[q]["sd"] is None else c[q]["sd"] * sc, fmt="_", color="0.15",
                                 capsize=2.5, lw=f["line_width_pt"], markersize=f["font_pt"])
                 names.append(c["name"])
             else:

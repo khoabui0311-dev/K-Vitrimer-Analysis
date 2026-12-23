@@ -73,16 +73,6 @@ def caption_notes(snap, factor):
     return notes + [f"{plain(axis['title'])}{unit}: " + "; ".join(parts) + "."]
 
 
-def _keep_defined(errorbar, defined):
-    """Remove the whiskers plot_bar draws at zero height for groups without an SD. A measured SD of zero keeps its own."""
-    _, caps, stems = errorbar
-    for cap in caps:
-        x, y = cap.get_data()
-        cap.set_data([v for v, d in zip(x, defined) if d], [v for v, d in zip(y, defined) if d])
-    for stem in stems:
-        stem.set_segments([s for s, d in zip(stem.get_segments(), defined) if d])
-
-
 def draw_statistics(ax, snap, visible, factor, style):
     """Bars (Library SCIPLOT-01 plot_bar) or points with mean ± SD, in the order of the curve list."""
     axis = snap["axes"]["y1"]
@@ -92,10 +82,11 @@ def draw_statistics(ax, snap, visible, factor, style):
     if bars:
         from matplotlib.collections import LineCollection, PathCollection
 
+        from vitrifit_dma.figures import keep_defined_whiskers
         from vitrifit_dma.vendor.kpa_sciplot import plot_bar
         plot_bar({str(i): v for i, v in enumerate(values)}, error="sd", points=points,
                  palette_name=[t["color"] for t, _, _ in visible], ax=ax, capsize=2.5, width=.62)
-        _keep_defined(ax.containers[-1].errorbar, [(t.get("stats") or {}).get("sd") is not None for t, _, _ in visible])
+        keep_defined_whiskers(ax.containers[-1].errorbar, [(t.get("stats") or {}).get("sd") is not None for t, _, _ in visible])
         line = max(t["width"] for t, _, _ in visible)
         for patch in ax.patches:
             patch.set_linewidth(max(.5, line * .75))
@@ -117,6 +108,8 @@ def draw_statistics(ax, snap, visible, factor, style):
     names = [t["label"] for t, _, _ in visible]
     marked = style.get("pub_text_mode") == "scientific" and any(map(has_markup, names))
     ax.set_xticks(range(len(names)), [mathtext(n) for n in names] if marked else names, parse_math=marked)
+    for label, name in zip(ax.get_xticklabels(), names):
+        label.typed_text = name  # what the character check reads
     names = [plain(n) for n in names] if marked else names
     ax.set_xlim(-.6, len(names) - .4)
     ax.xaxis.set_minor_locator(ticker.NullLocator())

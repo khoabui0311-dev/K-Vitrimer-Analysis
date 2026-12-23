@@ -118,10 +118,13 @@ def _wrong(c, glyphs):
 
 
 @lru_cache(maxsize=4096)
-def _wrong_in_formula(c, inside, family, bold):
-    """The same for Matplotlib's own $ $ text, which calculated panels and logarithmic ticks use."""
-    with rc_context(settings(family, False)):
-        prop = font_manager.FontProperties(family=family, weight="bold" if bold else "normal")
+def _wrong_in_formula(c, inside, family, bold, scientific):
+    """The same for Matplotlib's own $ $ text, which calculated panels and logarithmic ticks use.
+
+    Both text modes draw it, with different fonts, so the mode belongs to the remembered answer.
+    """
+    with rc_context(settings(family, scientific)):
+        prop = font_manager.FontProperties(family=[family, FALLBACK] if scientific else family, weight="bold" if bold else "normal")
         return _wrong(c, MathTextParser("path").parse(f"${c}$" if inside else c + "$\\ $", 72, prop).glyphs)
 
 
@@ -147,7 +150,7 @@ def check_glyphs(texts, family, scientific):
         weight = "bold" if bold else "normal"
         if any(formula):
             for i, part in enumerate(re.split(r"(?<!\\)\$", text)):
-                missing |= {c for c in part if not c.isascii() and not c.isspace() and _wrong_in_formula(c, i % 2 == 1, family, bold)}
+                missing |= {c for c in part if not c.isascii() and not c.isspace() and _wrong_in_formula(c, i % 2 == 1, family, bold, scientific)}
             continue
         if scientific and has_markup(text):
             for c, role in _spans(text):
