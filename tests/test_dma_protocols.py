@@ -473,76 +473,134 @@ def test_saved_batch_stays_current_after_a_browser_json_round_trip():
 BASE = __import__("pathlib").Path(__file__).parent / "fixtures" / "dma_protocols_baseline"
 
 
-# Fields returned by the pinned ANA-OLS-01 fit_xy (scipy.stats.linregress) or computed directly from its result.
-# Their last bits depend on the scipy/numpy/OpenBLAS build and on the CPU the BLAS kernels dispatch to: #45 code
-# itself differs from the fixture by up to 4.2e-14 relative on numpy 2.4.6/scipy 1.17.1 (Python 3.11 CI), and one
-# windows-latest 3.13 runner gave a 1-ulp different tensile modulus with the same versions and runner image. The
-# tolerance is ~25x the largest observed and far below any reported digit; every other float, and every non-float
-# leaf (structure, key order, types, strings, hashes, row ids, counts), must match exactly.
+# Floats computed by the pinned ANA-OLS-01 fit_xy (scipy.stats.linregress), or directly from its result, vary in
+# their last bits with the scipy/numpy/OpenBLAS build and with the CPU kernel OpenBLAS dispatches to. Accepted #45
+# code (4338d906) and this branch give byte-identical outputs in every configuration tried (Python 3.11/numpy 2.4.6
+# and Python 3.13/numpy 2.5.5, each under 7 OPENBLAS_CORETYPE kernels), while those outputs differ between kernels;
+# CI runners differed the same way (1 ulp in a tensile modulus, last digit of an E' onset). Largest relative drift
+# seen: 3.2e-13, in a slope standard error (residual-based, amplified by ~1/(1 - R^2)). Only these fields are compared
+# at OLS_RTOL (~300x that, far below any reported or physically meaningful digit). Everything else is exact:
+# structure, key/column order, types, strings, hashes, row ids, counts and all other floats.
 OLS_DERIVED_KEYS = {"slope_log10_per_c", "intercept_log10", "slope_se", "r_squared", "slope_pa_per_c",
                     "relative_change"}
-# Young's modulus is stored as "value": only inside items of this definition is it (and its fit) an OLS output.
-OLS_ITEM_KEYS = {"tensile_modulus_ols_window_v1": {"value", "intercept_pa", "slope_se_pa", "r_squared", "toe_strain"}}
-OLS_RTOL = 1e-12
+# Items whose own result is an OLS output: the keys of that item that come from the fit.
+OLS_ITEM_KEYS = {"tensile_modulus_ols_window_v1": {"value", "intercept_pa", "slope_se_pa", "r_squared", "toe_strain"},
+                 "studio_storage_modulus_tangent_intersection_v1": {"value"}}   # intersection of two OLS tangents
+REPLICATE_SUMMARY = "dma_replicate_summary_v1"   # its mean/sd inherit the drift only for OLS-derived labels
+OLS_RTOL = 1e-10
 
 
-def _assert_same_analysis(got, want, path="", ols=False):
+def _ols_labels(analysis):
+    return {i["label"] for s in analysis.get("samples", []) for i in s.get("items", [])
+            if "value" in OLS_ITEM_KEYS.get(i.get("definition_id"), ())}
+
+
+def _close(got, want, where):
+    assert math.isclose(got, want, rel_tol=OLS_RTOL, abs_tol=0.0), f"{where}: {got!r} != {want!r}"
+
+
+def _assert_same_analysis(got, want, path="", ols=False, labels=frozenset()):
     assert type(got) is type(want), f"{path}: type {type(got).__name__} != {type(want).__name__}"
     if isinstance(want, dict):
         assert list(got) == list(want), f"{path}: keys differ"
-        item_keys = OLS_ITEM_KEYS.get(want.get("definition_id"), set())
+        item_keys = set(OLS_ITEM_KEYS.get(want.get("definition_id"), ()))
+        if want.get("definition_id") == REPLICATE_SUMMARY and want.get("label") in labels:
+            item_keys |= {"mean", "sd"}
         for k in want:
             fit_key = k in OLS_DERIVED_KEYS or k in item_keys or (k == "value" and path.endswith("/heating_rate"))
-            _assert_same_analysis(got[k], want[k], f"{path}/{k}", fit_key)
+            _assert_same_analysis(got[k], want[k], f"{path}/{k}", fit_key, labels)
     elif isinstance(want, list):
         assert len(got) == len(want), f"{path}: length differs"
         for i, (g, w) in enumerate(zip(got, want)):
-            _assert_same_analysis(g, w, f"{path}[{i}]", ols)
+            _assert_same_analysis(g, w, f"{path}[{i}]", ols, labels)
     elif isinstance(want, float) and ols:
-        assert math.isclose(got, want, rel_tol=OLS_RTOL, abs_tol=0.0), f"{path}: {got!r} != {want!r}"
+        _close(got, want, path)
     else:
         assert got == want, f"{path}: {got!r} != {want!r}"
+
+
+def _assert_same_results_csv(got, want):
+    """Same rows, columns, line endings and cells; only OLS-derived numbers (same rule as the JSON) may differ."""
+    import csv
+    import io
+    assert got.count("\r\n") == want.count("\r\n") and got.count("\n") == want.count("\n")
+    g_rows, w_rows = list(csv.reader(io.StringIO(got))), list(csv.reader(io.StringIO(want)))
+    assert len(g_rows) == len(w_rows)
+    labels = {r[1] for r in w_rows if len(r) > 7 and "value" in OLS_ITEM_KEYS.get(r[7], ())}
+    section = "results"
+    for n, (g, w) in enumerate(zip(g_rows, w_rows)):
+        assert len(g) == len(w), f"row {n}: column count"
+        if w and w[0] == "group":
+            section = "groups"
+        tolerant = set()
+        if section == "results" and len(w) > 7 and "value" in OLS_ITEM_KEYS.get(w[7], ()) and w[3]:
+            tolerant = {3}
+        elif section == "groups" and len(w) > 8 and w[8] == REPLICATE_SUMMARY and w[1] in labels:
+            tolerant = {2, 3} - {i for i in (2, 3) if not w[i]}
+        for c, (x, y) in enumerate(zip(g, w)):
+            if c in tolerant:
+                _close(float(x), float(y), f"row {n} col {c}")
+            else:
+                assert x == y, f"row {n} col {c}: {x!r} != {y!r}"
 
 
 def test_analysis_comparison_is_exact_outside_ols_fields():
     """The tolerant comparison must not hide a change anywhere else."""
     want = {"items": [{"value": 87.88, "slope_se": 1e-5, "row_id": "line-3", "n": 61}], "heating_rate": {"value": 3.0}}
     _assert_same_analysis(json.loads(json.dumps(want)), want)
-    _assert_same_analysis({"items": [{"value": 87.88, "slope_se": 1e-5 * (1 + 1e-14), "row_id": "line-3", "n": 61}],
+    _assert_same_analysis({"items": [{"value": 87.88, "slope_se": 1e-5 * (1 + 1e-12), "row_id": "line-3", "n": 61}],
                            "heating_rate": {"value": 3.0 * (1 + 1e-14)}}, want)
     modulus = {"definition_id": "tensile_modulus_ols_window_v1", "value": 1.7e8, "toe_strain": -5e-4, "n": 8}
     _assert_same_analysis({**modulus, "value": 1.7e8 * (1 + 2e-16), "toe_strain": -5e-4 * (1 + 1e-14)}, modulus)
-    for bad in ({**modulus, "value": 1.7e8 * (1 + 1e-9)}, {**modulus, "definition_id": "other", "value": 1.7e8 * (1 + 2e-16)}):
-        with pytest.raises(AssertionError):
-            _assert_same_analysis(bad, modulus if bad["definition_id"] != "other" else {**modulus, "definition_id": "other"})
+    with pytest.raises(AssertionError):
+        _assert_same_analysis({**modulus, "value": 1.7e8 * (1 + 1e-8)}, modulus)
+    other = {**modulus, "definition_id": "other"}
+    with pytest.raises(AssertionError):
+        _assert_same_analysis({**other, "value": 1.7e8 * (1 + 2e-16)}, other)
+    group = {"definition_id": REPLICATE_SUMMARY, "label": "E′ onset", "mean": 88.2, "sd": 1.48, "n": 3}
+    _assert_same_analysis({**group, "sd": 1.48 * (1 + 1e-15)}, group, labels={"E′ onset"})
+    with pytest.raises(AssertionError):
+        _assert_same_analysis({**group, "sd": 1.48 * (1 + 1e-15)}, group, labels={"Tα"})
     for bad in ({"items": [{"value": 87.88 * (1 + 1e-15), "slope_se": 1e-5, "row_id": "line-3", "n": 61}]},
-                {"items": [{"value": 87.88, "slope_se": 1e-5 * (1 + 1e-9), "row_id": "line-3", "n": 61}]},
+                {"items": [{"value": 87.88, "slope_se": 1e-5 * (1 + 1e-8), "row_id": "line-3", "n": 61}]},
                 {"items": [{"value": 87.88, "slope_se": 1e-5, "row_id": "line-4", "n": 61}]},
                 {"items": [{"value": 87.88, "slope_se": 1e-5, "row_id": "line-3", "n": 61.0}]},
                 {"items": [{"slope_se": 1e-5, "value": 87.88, "row_id": "line-3", "n": 61}]}):
         bad["heating_rate"] = {"value": 3.0}
         with pytest.raises(AssertionError):
             _assert_same_analysis(bad, want)
+    head = "sample_id,label,quantity,value,unit,valid,reason,definition_id\r\n"
+    onset = "A,E′ onset,storage_modulus_onset,{},°C,True,,studio_storage_modulus_tangent_intersection_v1\r\n"
+    peak = "A,Tα,tan_delta_peak_temperature,{},°C,True,,studio_dma_tan_delta_peak_v1\r\n"
+    groups = "\r\ngroup,label,mean,sd,n,unit,samples,skipped,definition_id\r\nG,{},{},{},3,°C,A,,dma_replicate_summary_v1\r\n"
+    want_csv = head + onset.format(repr(87.88291936747986)) + peak.format("105.0") + groups.format("E′ onset", 88.2, 1.483106220663171)
+    _assert_same_results_csv(head + onset.format(repr(87.88291936747987)) + peak.format("105.0")
+                             + groups.format("E′ onset", 88.2, 1.4831062206631695), want_csv)
+    for bad in (head + onset.format(repr(87.88291936747986)) + peak.format("105.5") + groups.format("E′ onset", 88.2, 1.483106220663171),
+                head + onset.format(repr(87.9)) + peak.format("105.0") + groups.format("E′ onset", 88.2, 1.483106220663171),
+                want_csv.replace("\r\n", "\n"), want_csv.replace("A,Tα", "B,Tα")):
+        with pytest.raises(AssertionError):
+            _assert_same_results_csv(bad, want_csv)
 
 
 def test_historical_vdma_from_45_reopens_with_identical_ordinary_results():
     """Fixture written by commit 4338d906 (#45) code: the new code must reproduce its accepted outputs.
-    Project bytes, results CSV, source data, hashes, row ids and structure: exact. Analysis JSON floats: exact,
-    except OLS fit outputs, which are compared to OLS_RTOL (dependency-build roundoff, see OLS_DERIVED_KEYS)."""
+    Project bytes, source data, hashes, row ids, structure and every non-OLS number: exact. OLS fit outputs in the
+    analysis JSON and results CSV: OLS_RTOL (BLAS build/CPU roundoff, see OLS_DERIVED_KEYS)."""
     raw = (BASE / "baseline_45.vdma").read_bytes()
     before = hashlib.sha256(raw).hexdigest()
     obj = json.loads(raw)
     ws = Workspace()
     report = ws.load_project(obj)
     assert all(r["data_identical"] for r in report)
-    assert ws.results_csv() == (BASE / "baseline_45_results.csv").read_bytes().decode("utf-8")
     from vitrifit_dma.workspace import dumps
     again = ws.to_project()
     again["saved_at"] = obj["saved_at"]
     assert dumps(again) == raw.decode("utf-8")              # same layout: no protocols key added
     assert hashlib.sha256((BASE / "baseline_45.vdma").read_bytes()).hexdigest() == before
-    analysis = json.loads(dumps(ws.analysis_json()))
-    _assert_same_analysis(analysis, json.loads((BASE / "baseline_45_results.json").read_bytes()))
+    want = json.loads((BASE / "baseline_45_results.json").read_bytes())
+    _assert_same_results_csv(ws.results_csv(), (BASE / "baseline_45_results.csv").read_bytes().decode("utf-8"))
+    _assert_same_analysis(json.loads(dumps(ws.analysis_json())), want, labels=frozenset(_ols_labels(want)))
 
 
 def test_embedded_asgi_mount_serves_protocol_routes():
