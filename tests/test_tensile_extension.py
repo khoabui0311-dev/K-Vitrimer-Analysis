@@ -19,8 +19,8 @@ from vitrifit_dma.workspace import Workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests" / "fixtures"
-REF = json.loads((FIX / "tensile_v45_reference.json").read_text())
-OLD = json.loads((FIX / "tensile_v45_demo.vdma").read_text())
+REF = json.loads((FIX / "tensile_v45_reference.json").read_text(encoding="utf-8"))
+OLD = json.loads((FIX / "tensile_v45_demo.vdma").read_text(encoding="utf-8"))
 
 
 def _blob(data):
@@ -28,7 +28,7 @@ def _blob(data):
 
 
 def test_library_tool_is_pinned_unmodified():
-    pins = json.loads((ROOT / "vitrifit_dma/vendor/mechanics_pins.json").read_text())["MECH-TENSILE-01"]
+    pins = json.loads((ROOT / "vitrifit_dma/vendor/mechanics_pins.json").read_text(encoding="utf-8"))["MECH-TENSILE-01"]
     data = (ROOT / pins["local"]).read_bytes().replace(b"\r\n", b"\n")
     assert len(pins["commit"]) == 40 and _blob(data) == pins["blob"]
     assert b"EXPERIMENTAL:" in data[:600]
@@ -523,7 +523,7 @@ def test_studio_scripts_parse_as_modules():
         pytest.skip("node not available")
     for name in ("app.js", "tensile_ext.js"):
         src = (ROOT / "vitrifit_dma/static" / name).read_text(encoding="utf-8")
-        r = subprocess.run([node, "--input-type=module", "--check"], input=src, text=True, capture_output=True)
+        r = subprocess.run([node, "--input-type=module", "--check"], input=src, text=True, encoding="utf-8", capture_output=True)
         assert r.returncode == 0, name + r.stderr
 
 

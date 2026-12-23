@@ -41,7 +41,7 @@ def exercise(tmp):
     from vitrifit_dma.tensile_cyclic import synthetic_cyclic_csv
     shots = os.environ.get("TENSILE_E2E_SHOTS")
     cyc_file = Path(tmp) / "cyclic_upload.csv"
-    cyc_file.write_text(synthetic_cyclic_csv(e_mpa=1.6, peaks=[0.4, 0.4, 0.8], softening=0.1, seed=7))
+    cyc_file.write_text(synthetic_cyclic_csv(e_mpa=1.6, peaks=[0.4, 0.4, 0.8], softening=0.1, seed=7), encoding="utf-8")
     results = []
     with sync_playwright() as p:
         options = {"args": ["--no-sandbox"]}
@@ -191,7 +191,7 @@ def exercise(tmp):
             fl.locator("#saveBtn").click()
         saved = Path(tmp) / "roundtrip.vdma"
         d.value.save_as(saved)
-        project = json.loads(saved.read_text())
+        project = json.loads(saved.read_text(encoding="utf-8"))
         assert len(project["tensile"]["cyclic"]["samples"]) == 1 and project["tensile"]["samples"][0]["mechanics"]["corrections"]["toe"]
         fl.locator("#newBtn").click()
         fl.get_by_role("button", name="New project").click()
@@ -213,7 +213,7 @@ def exercise(tmp):
         fl.locator("#openFile").set_input_files(str(OLD))
         expect(fl.locator("#status")).to_contain_text("all analyses recomputed", timeout=30000)
         old = frame.evaluate("fetch('api/state').then(r=>r.json())")
-        ref = json.loads((ROOT / "tests/fixtures/tensile_v45_reference.json").read_text())
+        ref = json.loads((ROOT / "tests/fixtures/tensile_v45_reference.json").read_text(encoding="utf-8"))
         for s in old["tensile"]["samples"]:
             assert s["data_sha256"] == ref["data_sha256"][s["sample_id"]]
             for got, want in zip(s["items"], ref["items"][s["sample_id"]]):
