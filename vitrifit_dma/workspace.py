@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 from . import __version__, dataio, engine, figures, synthetic
 from .tensile_workspace import TensileSet
+from .protocol_workspace import ProtocolSet
 
 PROJECT_SCHEMA = "vitrifit-dma-project-1"
 FORMAT_SCHEMA = "vitrifit-dma-format-1"
@@ -42,6 +43,7 @@ class Workspace:
         self.figure_samples = None  # None = all included samples
         self.synthetic = False
         self.tensile = TensileSet()
+        self.protocols = ProtocolSet()
 
     # ------------------------------------------------------------- samples
     def _unique_id(self, wanted):
@@ -231,7 +233,7 @@ class Workspace:
 
     # ------------------------------------------------------------- projects
     def to_project(self):
-        return {
+        out = {
             "schema": PROJECT_SCHEMA, "app_version": __version__, "engine_version": engine.ENGINE_VERSION,
             "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "name": self.name,
             "synthetic": self.synthetic,
@@ -245,6 +247,9 @@ class Workspace:
             "figure": {"format": self.figure_format, "samples": self.figure_samples},
             "tensile": self.tensile.to_project(),
         }
+        if not self.protocols.empty():  # older projects and ordinary DMA projects keep their exact layout
+            out["protocols"] = self.protocols.to_project()
+        return out
 
     def load_project(self, obj):
         if not isinstance(obj, dict) or obj.get("schema") != PROJECT_SCHEMA:
@@ -271,6 +276,8 @@ class Workspace:
         new.figure_samples = [x for x in (fig.get("samples") or []) if x in new.samples] or None
         new.tensile, tensile_report = TensileSet.from_project(obj.get("tensile"))
         report.extend(tensile_report)
+        new.protocols, protocol_report = ProtocolSet.from_project(obj.get("protocols"))
+        report.extend(protocol_report)
         self.__dict__.update(new.__dict__)
         return report
 

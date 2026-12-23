@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import dataio, engine, figures
+from . import dataio, engine, figures, protocol_workspace
 from .workspace import Workspace, WorkspaceError, dumps
 
 STATIC = Path(__file__).with_name("static")
@@ -59,6 +59,9 @@ class WorkspaceRoutes:
                                   "tensile_figure_format.vdmafmt")
         if parts[0] == "tensile":
             return self._tensile(method, parts[1:])
+        if parts[0] == "protocols":  # isothermal hold, cycles, multifrequency and batch (protocol_workspace.py)
+            out = protocol_workspace.route(ws, method, parts[1:], self._body() if method == "POST" else {})
+            return self._json(out[1]) if out[0] == "json" else self._download(*out[1:])
         if method != "POST" and method != "DELETE":
             return self._error("Not found", HTTPStatus.NOT_FOUND)
         body = self._body() if method == "POST" else {}
