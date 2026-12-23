@@ -74,6 +74,24 @@ test("type and axis changes keep the data of the curve",()=>{
   const counts=withBars(withType(third,0,"bar"),{basis:"count"});
   assert.deepEqual([counts.axes.y1.unit,withBars(counts,{basis:"sum"}).axes.y1.unit],["1","MPa"]);
 });
+test("the error of a mean is asked for whenever means are chosen",()=>{
+  const {plot}=buildPlotFromColumns(newDraft(d),[d]), one=withType(plot,0,"bar");
+  assert.equal(one.bars.basis,"values");
+  const mean=withBars(one,{basis:"mean"});
+  assert.equal(mean.bars.error,"");
+  assert.equal(withBars(mean,{width:.5}).bars.error,"");
+  const chosen=withBars(mean,{error:"sd"});
+  assert.equal(chosen.bars.error,"sd");
+  assert.equal(withBars(chosen,{gap:.2}).bars.error,"sd");
+  assert.equal(withBars(withBars(chosen,{basis:"sum"}),{basis:"mean"}).bars.error,"");
+  assert.equal(withBars(mean,{error:"none"}).bars.error,"none");
+});
+test("a histogram says how values on bin edges are compared",()=>{
+  const base=newDraft(d), draft={...base,type:"histogram",series:[base.series[0]],histogram:{...base.histogram,bins:{mode:"count",count:4}}};
+  const {plot}=buildPlotFromColumns(draft,[d]), {rule,...older}=plot.histogram;
+  assert.equal(rule,"decimal");
+  assert.equal(withMeasure({...plot,histogram:older},{bins:{mode:"count",count:5}}).histogram.rule,"decimal");
+});
 test("plots join only with fitting units, X kind and bar rules",()=>{
   const {plot}=buildPlotFromColumns(newDraft(d),[d]);
   assert.equal(canJoin(plot,plot),true);

@@ -6,7 +6,8 @@ from collections import Counter
 
 import matplotlib as mpl
 import numpy as np
-from matplotlib.collections import PathCollection
+from matplotlib.collections import LineCollection, PathCollection
+from matplotlib.container import BarContainer
 
 from .figure_text import plain
 
@@ -27,6 +28,27 @@ def _outside(ax, x, y):
     ex, ey = 1e-9 * max(abs(x0), abs(x1)), 1e-9 * max(abs(y0), abs(y1))
     known = np.isfinite(x) & np.isfinite(y)
     return int(np.sum(known & ~((x >= x0 - ex) & (x <= x1 + ex) & (y >= y0 - ey) & (y <= y1 + ey)))), int(known.sum())
+
+
+def _cut(ax, boxes):
+    """(boxes that are not completely inside the axis limits, all boxes), each as (x from, x to, y from, y to)."""
+    boxes = np.asarray(boxes, float).reshape(-1, 4)
+    limits = np.array([sorted(ax.get_xlim()), sorted(ax.get_ylim())])
+    edge = 1e-9 * np.abs(limits).max(axis=1)
+    x, y = np.sort(boxes[:, :2], axis=1), np.sort(boxes[:, 2:], axis=1)
+    known = np.isfinite(boxes).all(axis=1)
+    out = [(v[:, 0] < lim[0] - e) | (v[:, 1] > lim[1] + e) for v, lim, e in zip((x, y), limits, edge)]
+    return int(np.sum(known & (out[0] | out[1]))), int(known.sum())
+
+
+def _solid(ax):
+    """Bars and error bars as they were drawn: (what, boxes) of each series."""
+    for bars in ax.containers:
+        if isinstance(bars, BarContainer):
+            yield "bars", [(p.get_x(), p.get_x() + p.get_width(), p.get_y(), p.get_y() + p.get_height()) for p in bars.patches if p.get_visible()]
+    for lines in ax.collections:
+        if isinstance(lines, LineCollection) and lines.get_visible() and str(lines.get_gid() or "").startswith("error-"):
+            yield "error bars", [(*s[[0, -1], 0], *s[[0, -1], 1]) for s in map(np.asarray, lines.get_segments()) if len(s)]
 
 
 def _vertices(fig, line):
@@ -71,6 +93,7 @@ def export_checks(fig, axes, design):
         out.append({"rule": rule, "status": status, "detail": detail})
 
     outside, thinned, count = [], [], 0
+    cut, kinds = {"bars": [], "error bars": []}, set()
     for i, (host, twin) in enumerate(axes):
         for ax in (host, *twin.values()):
             for line in _data_lines(ax):
@@ -83,13 +106,21 @@ def export_checks(fig, axes, design):
                         written, every = _vertices(fig, line)
                         if written < every:
                             thinned.append(f"({chr(97 + i)}) {written:,} of {every:,}")
+            for what, boxes in _solid(ax):
+                kinds.add(what)
+                hidden, total = _cut(ax, boxes)
+                if hidden:
+                    cut[what].append(f"({chr(97 + i)}) {hidden} of {total}")
             for cloud in ax.collections:
                 if isinstance(cloud, PathCollection) and cloud.get_visible():
                     hidden, total = _outside(ax, *np.ma.filled(cloud.get_offsets(), np.nan).T)
                     if hidden:
                         outside.append(f"({chr(97 + i)}) {hidden} of {total}")
-    add("data inside the axes", "WARN" if outside else "PASS", "Points outside the axis limits: " + ", ".join(outside[:4])
-        + (f" and {len(outside) - 4} more curves" if len(outside) > 4 else "") if outside else "Every plotted point lies inside the axis limits")
+    found = [f"{text} the axis limits: " + ", ".join(where[:4]) + (f" and {len(where) - 4} more curves" if len(where) > 4 else "")
+             for text, where in (("Points outside", outside), ("Bars outside or cut at", cut["bars"]), ("Error bars outside or cut at", cut["error bars"])) if where]
+    everything = ["point", *(k[:-1] for k in ("bars", "error bars") if k in kinds)]
+    add("data inside the axes", "WARN" if found else "PASS", ". ".join(found) if found else
+        f"Every plotted {', '.join(everything[:-1]) + ' and ' + everything[-1] if len(everything) > 1 else 'point'} lies inside the axis limits")
 
     groups, alone, few = _statistics(design["panels"])
     if groups:
