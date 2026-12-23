@@ -36,6 +36,39 @@ def test_library_tool_is_pinned_unmodified():
 
 # --------------------------------------------------------------------------- regression vs accepted 2.0
 
+def _num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def same(a, b, rel=1e-12):
+    """Equal structure, text and hashes; numbers equal to a relative 1e-12 (last-digit platform differences)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k], rel) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(same(x, y, rel) for x, y in zip(a, b))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+        return a == b or math.isclose(a, b, rel_tol=rel, abs_tol=0.0)
+    return a == b
+
+
+def same_csv(a, b, rel=1e-12):
+    ra, rb = a.splitlines(), b.splitlines()
+    if len(ra) != len(rb):
+        return False
+    for x, y in zip(ra, rb):
+        cx, cy = x.split(","), y.split(",")
+        if len(cx) != len(cy):
+            return False
+        for u, v in zip(cx, cy):
+            nu, nv = _num(u), _num(v)
+            if u != v and not (nu is not None and nv is not None and math.isclose(nu, nv, rel_tol=rel)):
+                return False
+    return True
+
+
 def _demo():
     ws = Workspace()
     ws.load_demo()
@@ -44,12 +77,12 @@ def _demo():
 
 def test_monotonic_numbers_identical_to_accepted_baseline():
     ts = _demo().tensile
-    assert ts.results_csv() == REF["results_csv"]
+    assert same_csv(ts.results_csv(), REF["results_csv"])
     for sid in ts.order:
         assert ts.samples[sid]["trace"]["data_sha256"] == REF["data_sha256"][sid]
-        assert json.loads(json.dumps(ts.samples[sid]["analysis"]["items"])) == REF["items"][sid]
+        assert same(json.loads(json.dumps(ts.samples[sid]["analysis"]["items"])), REF["items"][sid])
     ts.set_groups(True, ts.groups)
-    assert ts.results_csv() == REF["results_csv_groups_on"]
+    assert same_csv(ts.results_csv(), REF["results_csv_groups_on"])
 
 
 def test_methods_and_corrections_do_not_touch_the_accepted_results():
@@ -63,7 +96,7 @@ def test_methods_and_corrections_do_not_touch_the_accepted_results():
                                "offset_yield": {"offset": 0.002}})
     assert {sid: ts.samples[sid]["analysis"] for sid in ts.order} == before
     assert ts.samples[ts.order[0]]["trace"] == raw
-    assert ts.results_csv() == REF["results_csv"]
+    assert same_csv(ts.results_csv(), REF["results_csv"])
 
 
 def test_old_project_opens_with_identical_data_and_results():
@@ -71,7 +104,7 @@ def test_old_project_opens_with_identical_data_and_results():
     report = ws.load_project(copy.deepcopy(OLD))
     tens = [r for r in report if r.get("kind") == "tensile"]
     assert len(tens) == 6 and all(r["data_identical"] for r in tens)
-    assert ws.tensile.results_csv() == REF["results_csv"]
+    assert same_csv(ws.tensile.results_csv(), REF["results_csv"])
     assert ws.tensile.cyclic.order == []
     assert all(s["mechanics"] == tm.default_mechanics() for s in ws.tensile.samples.values())
     assert "cyclic" in ws.tensile.state() and ws.state()["tensile"]["samples"][0]["mechanics_result"]["corrected"] is None

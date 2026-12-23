@@ -216,7 +216,10 @@ def exercise(tmp):
         ref = json.loads((ROOT / "tests/fixtures/tensile_v45_reference.json").read_text())
         for s in old["tensile"]["samples"]:
             assert s["data_sha256"] == ref["data_sha256"][s["sample_id"]]
-            assert json.loads(json.dumps(s["items"])) == ref["items"][s["sample_id"]]
+            for got, want in zip(s["items"], ref["items"][s["sample_id"]]):
+                assert {k: v for k, v in got.items() if k != "value"} == {k: v for k, v in want.items() if k != "value"}
+                assert got["value"] == want["value"] or abs(got["value"] - want["value"]) <= 1e-12 * abs(want["value"])
+            assert len(s["items"]) == len(ref["items"][s["sample_id"]])
         assert old["tensile"]["cyclic"]["samples"] == []
         fl.get_by_role("tab", name="Tensile methods", exact=True).click()
         expect(fl.locator("#mResults")).to_be_visible(timeout=20000)
