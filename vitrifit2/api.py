@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictFloat, StrictBool, StrictInt, ConfigDict, field_validator
 
+from . import figure_library
 from .comparison import compare_runs, curve_series
 from .arrhenius_policy import MEAN_POLICY
 from .comparison_export import comparison_csv
@@ -216,6 +217,10 @@ class CompositionPanel(BaseModel):
     kinetic_model: str = "Arrhenius"
     arrhenius_policy: str = MEAN_POLICY
     windows: dict[str, list[float]] = Field(default_factory=dict)
+
+
+class LibraryName(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
 
 
 class CompositionDraft(BaseModel):
@@ -1157,8 +1162,7 @@ def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300, store: Vi
     return Response(content, media_type=mime, headers={"Cache-Control": "no-store", **_notice_header(manifest)})
 
 
-@app.post("/api/figure-compositions", status_code=201)
-def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
+def _store_composition(req, store, base_id=None):
     # Validate the full render before storing anything; save frozen design and provenance.
     from .snapshot_panel import record_sources, verify_sources
 
@@ -1168,7 +1172,46 @@ def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_sto
         record_sources(store, design, manifest)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return store.save_figure_composition(req.name, design, manifest)
+    try:
+        return store.save_figure_composition(req.name, design, manifest, base_id=base_id)
+    except figure_library.NewerVersion as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/figure-compositions", status_code=201)
+def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
+    return _store_composition(req, store)
+
+
+@app.post("/api/figure-compositions/{figure_id}/versions", status_code=201)
+def save_composition_changes(figure_id: str, req: NewComposition, store: VitriFitStore = Depends(get_store)):
+    """Add a version to a figure. figure_id is the latest version the person has seen."""
+    return _store_composition(req, store, base_id=figure_id)
+
+
+@app.get("/api/figure-library/{kind}/removed")
+def list_removed(kind: str, store: VitriFitStore = Depends(get_store)):
+    return figure_library.removed(store, kind)
+
+
+@app.post("/api/figure-library/{kind}/{item_id}/name")
+def rename_library_item(kind: str, item_id: str, req: LibraryName, store: VitriFitStore = Depends(get_store)):
+    """Show another name. The stored record keeps the one it was saved with."""
+    figure_library.rename(store, kind, item_id, req.name)
+    return {"id": item_id}
+
+
+@app.post("/api/figure-library/{kind}/{item_id}/hide")
+def hide_library_item(kind: str, item_id: str, store: VitriFitStore = Depends(get_store)):
+    """Take an item off the lists. The record itself stays and can be restored."""
+    figure_library.remove(store, kind, item_id)
+    return {"id": item_id}
+
+
+@app.post("/api/figure-library/{kind}/{item_id}/restore")
+def restore_library_item(kind: str, item_id: str, store: VitriFitStore = Depends(get_store)):
+    figure_library.restore(store, kind, item_id)
+    return {"id": item_id}
 
 
 @app.get("/api/figure-compositions/{figure_id}")

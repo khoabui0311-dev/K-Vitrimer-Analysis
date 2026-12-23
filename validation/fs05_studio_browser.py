@@ -337,6 +337,120 @@ def zoom(u, fixture):
     print("Source zoom: offered, used as limits, counted in a warning, undone", flush=True)
 
 
+def versioned(u, button, status=201):
+    with u.p.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/versions")) as reply:
+        button.click()
+    assert reply.value.status == status, reply.value.text()[:300]
+    return reply.value.json()
+
+
+def stored(u, key): return json.loads(fs02.urlopen(u.base + "/api/figure-compositions/" + key).read())
+
+
+def library(u, fixture):
+    """Save changes, versions, copies, failures, conflicts, rename, delete and restore."""
+    three_panels(u)
+    u.f("Figure name").fill("Fig 1")
+    first = u.save()
+    assert u.b("Save changes").is_disabled()  # nothing changed yet
+    u.f("Line width").fill("2")
+    settle(u)
+    second = versioned(u, u.b("Save changes"))
+    assert second["version"] == 2 and [f["id"] for f in u.saved()] == [second["id"]]
+    assert stored(u, first["id"])["design"] == first["design"]
+    u.p.get_by_text("version 2 of 2").wait_for()
+
+    # A refused or interrupted save leaves the draft, its history and the library as they are.
+    u.f("Line width").fill("3")
+    settle(u)
+    draft, before = u.draft(), u.saved()
+    u.p.route("**/versions", lambda r: r.abort())
+    u.b("Save changes").click()
+    u.p.locator("p[role=alert]").wait_for()
+    assert u.draft() == draft and u.saved() == before and u.b("Undo").is_enabled()
+    u.p.unroute("**/versions")
+    u.p.route("**/versions", lambda r: (r.fetch(), r.abort()))  # stored, but the answer never arrives
+    u.b("Save changes").click()
+    u.p.wait_for_function("()=>!document.querySelector('.composer-fields').disabled")
+    u.p.unroute("**/versions")
+    assert u.draft() == draft and u.saved()[0]["version"] == 3
+    refused = versioned(u, u.b("Save changes"), 409)
+    assert "newer version" in refused["detail"].lower()
+    u.p.locator("p[role=alert]").filter(has_text="newer version").wait_for()
+    assert u.draft() == draft and u.saved()[0]["version"] == 3
+    copy = u.save()
+    assert copy["name"] == "Fig 1 (copy)" and copy["version"] == 1 and len(u.saved()) == 2
+    print("Save changes adds a version. A failed, lost or outdated save keeps the draft and never overwrites", flush=True)
+
+    # Go back to version 1 and continue from it.
+    u.reopen({"id": u.saved()[1]["id"]})
+    u.f("Version").wait_for()
+    u.f("Version").select_option(first["id"])
+    u.p.get_by_text("An earlier version").wait_for()
+    settle(u)
+    assert u.design()["design"] == first["design"]
+    fourth = versioned(u, u.b("Save changes"))
+    assert fourth["version"] == 4 and fourth["design"] == first["design"] and stored(u, second["id"])["design"] == second["design"]
+    u.f("Line width").fill("1.5")
+    settle(u)
+    u.f("Version").select_option(second["id"])
+    u.ask().get_by_role("button", name="Cancel").click()
+    assert u.f("Line width").input_value() == "1.5" and u.f("Version").input_value() == fourth["id"]
+    u.f("Version").select_option(second["id"])
+    with u.p.expect_response(lambda r: r.url.endswith("/versions")) as fifth:
+        u.ask().get_by_role("button", name="Save changes").click()
+    assert fifth.value.json()["version"] == 5
+    u.p.get_by_text("version 2 of 5").wait_for()
+    print("Versions: reopened exactly, continued from version 1, cancel keeps the edit", flush=True)
+
+    # Names and removal.
+    u.p.get_by_text("Manage saved figures").click()
+    u.f("Name of Fig 1").fill("Figure S1")
+    u.b("Rename").click()
+    u.f("Name of Figure S1").wait_for()
+    assert u.f("Figure name").input_value() == "Figure S1" and "Figure S1" in [f["name"] for f in u.saved()]
+    u.b("Delete Figure S1…").click()
+    u.b("Keep").click()
+    assert len(u.saved()) == 2
+    u.b("Delete Figure S1…").click()
+    u.p.screenshot(path=fs02.OUT / "library.png")
+    u.b("Delete figure").click()
+    u.p.get_by_text("This figure was deleted from the list").wait_for()
+    assert [f["name"] for f in u.saved()] == ["Fig 1 (copy)"] and not u.b("Save changes").count()
+    assert stored(u, first["id"])["design"] == first["design"]
+    u.b("Restore Figure S1").click()
+    u.b("Save changes").wait_for()
+    assert len(u.saved()) == 2 and [v["version"] for v in stored(u, first["id"])["versions"]] == [1, 2, 3, 4, 5]
+    print("Renamed, delete cancelled, deleted, restored with all five versions", flush=True)
+
+
+def calculated_library(u, fixture):
+    """Versions of a figure calculated from saved fits, and a layout used again."""
+    studio(u)
+    rows = u.p.locator(".composer-panel").nth(0).locator(".composer-source label").filter(has_text="Material A")
+    for i in range(rows.count()):
+        rows.nth(i).locator("input").check()
+    u.b("Remove").nth(1).click()
+    u.p.get_by_label("Figure project name").fill("Relaxation")
+    first = u.saving(u.b("Save new figure project"))
+    rows.nth(0).locator("input").uncheck()
+    second = versioned(u, u.b("Save changes"))
+    assert second["version"] == 2 and len(second["design"]["panels"][0]["run_ids"]) == 2
+    u.f("Version").select_option(first["id"])
+    u.p.wait_for_function("()=>document.querySelectorAll('.composer-source input:checked').length===3")
+    u.p.get_by_label("New template name").fill("Lab layout")
+    u.b("Save current layout").click()
+    u.p.get_by_text("Manage layout templates").click()
+    u.f("Name of Lab layout").fill("Group layout")
+    u.b("Rename").click()
+    u.f("Name of Group layout").wait_for()
+    u.accept = True
+    u.b("Apply layout").click()
+    u.p.wait_for_function("()=>!document.querySelectorAll('.composer-source input:checked').length")
+    assert stored(u, first["id"])["design"] == first["design"]
+    print("Calculated figure: versions kept, layout renamed and used again without sources", flush=True)
+
+
 def calculated(u, fixture):
     """A calculated figure shows the same warnings before saving, after export and in the file response."""
     studio(u)
@@ -364,7 +478,8 @@ def calculated(u, fixture):
 
 
 PARTS = {"calculated": (calculated, 5173), "editing": (editing, 5173), "calculated_editing": (calculated_editing, 8000),
-         "layout": (layout, 5173), "zoom": (zoom, 8000)}
+         "layout": (layout, 5173), "zoom": (zoom, 8000),
+         "library": (library, 5173), "calculated_library": (calculated_library, 8000)}
 fs02.seed = seed_fits
 for part, (work, port) in PARTS.items():
     setattr(fs02, part, work)

@@ -91,3 +91,26 @@ The zoom offer covers plots drawn with Plotly: workbook, relaxation, kinetics, t
 ![One legend, equal plot areas, one marker in 25 points](evidence/cp3-layout.png)
 
 Tests: `tests/test_fs05_layout.py`, `vitrifit2/web/tests/sourceView.test.mjs`, `validation/fs05_studio_browser.py layout` and `zoom`.
+
+## CP4 · Saved figures
+
+| Action | Behaviour | Checked by |
+|---|---|---|
+| Save changes (P2-5) | Adds a version. Earlier versions keep their ID, design and sources | Every stored row compared before and after |
+| Save copy | Independent figure. An unchanged name gets “(copy)” | `library` |
+| Version list | Reopens any version exactly. Saving from an earlier one adds a new latest version | `library` |
+| Failed save | Draft, undo history and library stay as they are | Request interrupted before and after storing |
+| Outdated save | Refused when a newer version exists, also when six saves arrive together | `test_two_people_saving_at_once_get_one_version` |
+| Cancel | Keeps the draft and the open version | `library` |
+| Rename, delete, restore | For figures, layouts and styles. Delete asks first and hides the item. Nothing is erased, because analyses can refer to a version by its ID | `test_rename_delete_and_restore_touch_no_record` |
+| Reuse | Layouts without sources, styles without data | `calculated_library`, `layout` |
+
+**Storage.** Two new tables hold versions, names and hidden items. No existing table or row changes.
+A library written by the accepted app (`e2e6506`) opened in this one with identical records, got a version, a new name and a hidden figure, and then opened again in the accepted app.
+The accepted app does not know the new tables, so it lists each version as a figure of its own and shows hidden ones.
+
+The project rule that no route deletes or rewrites records (`test_h8_no_route_deletes_or_rewrites_scientific_records`) still holds unchanged. There is no way in the app to erase a figure for good.
+
+![Delete asks first](evidence/cp4-library.png)
+
+Tests: `tests/test_fs05_library.py`, `validation/fs05_studio_browser.py library` and `calculated_library`.
