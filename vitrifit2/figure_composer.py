@@ -555,7 +555,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             advisory = publication_advisory(fig, width)
         else:
             fig.canvas.draw()
-        text_notes = figure_layout.glyphs(fig, style, final=not preview) if frozen else []
+        text_notes = figure_layout.glyphs(fig, style, final=not preview)
         # Reject collapsed or clipped layout instead of exporting unreadable art.
         renderer=fig.canvas.get_renderer()
         for ax,panel in zip(axes[:len(panels)],design["panels"]):

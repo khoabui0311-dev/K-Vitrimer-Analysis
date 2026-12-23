@@ -93,6 +93,7 @@ The pinned Library tool PUB-PREFLIGHT-01 links ACS Macro Letters with `coden=amc
 | SVG and copied PDF text held ⋓ for ⋒ where mathtext took STIX as second font | A symbol is refused if its glyph or its stored character is not the one typed. Of 5458 characters in five fonts, only this pair was exchanged |
 | Names that the figure does not print blocked export | The check runs on the finished figure and reads drawn text only |
 | Bold STIXGeneral was refused, although only its regular face is swapped | Accepted, except in italic |
+| Calculated panels had no check | Same check: a notice in preview, no export in any format. Unaffected figures of all six kinds are identical to #51 |
 
 `validation/fs04_glyph_shapes.py` covers 144 cases in six fonts: 50 are drawn and stored as typed in PNG, TIFF, PDF and SVG (Chromium), 94 are refused in all four.
 
