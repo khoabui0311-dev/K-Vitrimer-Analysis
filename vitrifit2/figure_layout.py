@@ -12,6 +12,7 @@ from matplotlib.text import Text
 from vitrifit_dma.vendor.kpa_journal_preflight import PROFILES
 
 from .figure_edit import regions
+from .generic_panel import category_axis
 from .figure_text import FALLBACK, FAMILIES, check_glyphs, fonts, has_markup, refuse_dummies, write
 
 PT = 25.4 / 72
@@ -110,7 +111,7 @@ def finish(ax, twin, style, frozen=True):
     Automatic texts of calculated panels are Matplotlib formulas already. Only what a person typed is written as markup.
     """
     scientific = style.get("pub_text_mode") == "scientific"
-    for each in filter(None, (ax, twin)):
+    for each in (ax, *twin.values()):
         if scientific:
             # Shared axis styling names one family only. Without the second one a missing character prints as a box.
             for text in each.findobj(Text):
@@ -136,7 +137,7 @@ def geometry(fig, axes, twins, panels, info):
     out = []
     for ax, twin, panel, settings in zip(axes, twins, panels, info):
         box = ax.get_position()
-        shift = 1 if panel.get("snapshot", {}).get("kind") == "Statistics" else 0
+        shift = 1 if panel.get("snapshot", {}).get("kind") == "Statistics" else 0  # its categories are drawn from 0
 
         def span(axes_, which, name):
             lo, hi = getattr(axes_, f"get_{which}lim")()
@@ -144,7 +145,7 @@ def geometry(fig, axes, twins, panels, info):
                     "scale": settings[name]["scale"], "unit": settings[name]["unit"]}
 
         out.append({"box": [float(v) for v in (box.x0, 1 - box.y1, box.x1, 1 - box.y0)], "x": span(ax, "x", "x"), "y1": span(ax, "y", "y1"),
-                    **({"y2": span(twin, "y", "y2")} if twin is not None else {}),
+                    **{name: span(other, "y", name) for name, other in twin.items()},
                     "titles": {k: a["title"] for k, a in settings.items()}, **regions(fig, ax, twin, panel)})
     return out
 
@@ -152,7 +153,7 @@ def geometry(fig, axes, twins, panels, info):
 def drawn_texts(fig):
     """Text that is really drawn. Matplotlib keeps labels of ticks beyond the axis limits without drawing them."""
     hidden = set()
-    for ax in fig.axes:
+    for ax in [*fig.axes, *(child for each in fig.axes for child in each.child_axes)]:
         for axis in (ax.xaxis, ax.yaxis):
             lo, hi = sorted(axis.get_view_interval())
             edge = 1e-9 * max(abs(lo), abs(hi))
@@ -270,9 +271,9 @@ def preflight(fig, design, info, width_mm, height_mm, notes):
     unitless, untitled = [], []
     for i, p in enumerate(design["panels"]):
         for name, axis in info[i].items():
-            if name == "x" and p.get("snapshot", {}).get("kind") == "Statistics":
+            if name == "x" and category_axis(p.get("snapshot", {})):
                 continue
-            where = f"({chr(97 + i)}) {'X' if name == 'x' else 'left Y' if name == 'y1' else 'right Y'}"
+            where = f"({chr(97 + i)}) { {'x': 'X', 'y1': 'left Y', 'y2': 'right Y', 'y3': 'third Y'}[name]}"
             if axis["unit"] in ("", "unit not set"):
                 unitless.append(where)
             if not axis["title"].strip():

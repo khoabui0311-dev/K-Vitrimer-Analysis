@@ -3,7 +3,7 @@ import {unitFactor} from "./axisControls.ts";
 
 // Presentation objects of a panel. They sit beside the frozen plot and never change its values.
 export type AnnotationType="text"|"arrow"|"hline"|"vline";
-export type Annotation={id:string;type:AnnotationType;space:"data"|"axes";axis:"y1"|"y2";x?:number;y?:number;x2?:number;y2?:number;
+export type Annotation={id:string;type:AnnotationType;space:"data"|"axes";axis:"y1"|"y2"|"y3";x?:number;y?:number;x2?:number;y2?:number;
   xUnit?:string;yUnit?:string;text:string;size:number;color:string;bold:boolean;width:number;dash:string;align:"left"|"center"|"right"};
 export type Span={min:number;max:number;scale:"linear"|"log";unit:string};
 /** Drawn plot area of one panel: box in fractions of the page, Y down, and the value at each edge. */
@@ -11,7 +11,7 @@ type Box=[number,number,number,number];
 /** Course of a drawn curve on the page. Calculated panels add its automatic name and present look. */
 export type DrawnCurve={index:number;line?:boolean;box?:Box;points?:([number,number]|null)[];name?:string;text?:string;
   color?:string;width?:number|null;size?:number|null;marker?:string|null;dash?:string};
-export type PanelGeometry={box:Box;x:Span;y1:Span;y2?:Span;legend?:Box;shared_legend?:Box;axes?:{x?:Box;y1?:Box;y2?:Box};curves?:DrawnCurve[];titles?:Record<string,string>};
+export type PanelGeometry={box:Box;x:Span;y1:Span;y2?:Span;y3?:Span;legend?:Box;shared_legend?:Box;axes?:{x?:Box;y1?:Box;y2?:Box;y3?:Box};curves?:DrawnCurve[];titles?:Record<string,string>};
 export type Point={x:number;y:number}; // fractions of the plot area, 0 0 = lower left
 export const typeNames:Record<AnnotationType,string>={text:"Text",arrow:"Arrow",hline:"Horizontal line",vline:"Vertical line"};
 

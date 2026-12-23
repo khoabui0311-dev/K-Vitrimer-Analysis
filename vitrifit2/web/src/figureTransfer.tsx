@@ -6,24 +6,33 @@ import {axisDefaults, overlayUnits, unitChoices, type AxisChoice, type PlotDatas
 import type {WbDataset} from "./workbookModel";
 import type {Fit} from "./relaxationSeries";
 import type {Regression} from "./RelaxationResults";
+import {canJoin,type BarOptions,type ErrorColumn,type Inset,type HistogramOptions} from "./genericPlot";
 
 // Composer panels hold copies of the original displayed series, never a request to refit.
-export type Axis = Omit<AxisChoice,"variables"> & {title:string};
+export type YSide="y1"|"y2"|"y3";
+export type AxisSide="x"|YSide;
+export type Axis = Omit<AxisChoice,"variables"> & {title:string;
+  // Plots of workbook columns only: place of a Y axis, its distance (mm, empty = automatic), and where its bars start.
+  side?:"left"|"right"; offset?:number|null; color?:string; base?:string};
 export type CurveStyle = {color:string; width:number; size:number; marker:string; dash:string;
   markEvery?:number; // Markers at every nth point. The line keeps every point.
   fill?:"open"|"filled"};
 export type Trace = CurveStyle & {
-  x:(number|null)[]; y:(number|null)[]; rows:number[]; label:string; axis:"y1"|"y2"; visible:boolean;
+  x:(number|null)[]; y:(number|null)[]; rows:number[]; label:string; axis:YSide; visible:boolean;
   xUnit:string; yUnit:string; xQuantity:string; yQuantity:string; inLegend:boolean;
   role:string; pin:Record<string,unknown>;
   auto_label?:string; // Default label written by the composer. A different label was typed by a person.
   stats?:{n:number;mean:number;sd:number|null}; // Group statistics as reported by the source.
   offset?:number; // Drawing only. The coordinates stay those of the saved result.
+  // Plots of workbook columns only.
+  plot?:"curve"|"bar"|"histogram"; step?:"after"|"before"|"middle"; categories?:(string|null)[]; cap?:number; hatch?:string;
+  errors?:{y?:ErrorColumn;yMinus?:ErrorColumn;x?:ErrorColumn};
 };
-export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"|"Mechanical"|"Statistics"; axes:{x:Axis; y1:Axis; y2?:Axis};
+export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"|"Mechanical"|"Statistics"|"plot"; axes:{x:Axis; y1:Axis; y2?:Axis; y3?:Axis};
+  x_mode?:"number"|"category"|"histogram"; bars?:BarOptions; inset?:Inset; histogram?:HistogramOptions;
   traces:Trace[]; kinetics?:Omit<Regression,"csv">; statistics?:{display:"bar"|"points";points:boolean}};
 /** Part of the source plot that was on screen, in the units of the transferred axes. Offered as limits, never applied by itself. */
-export type SourceView=Partial<Record<"x"|"y1"|"y2",[number,number]>>;
+export type SourceView=Partial<Record<AxisSide,[number,number]>>;
 export type Transfer = {plot:Snapshot; name:string; more?:Snapshot[]; notes?:string[]; view?:SourceView}; // "more" are further panels of one source figure.
 export const transferPlots=(t:Transfer)=>[t.plot,...(t.more??[])];
 /** Checks the shape of a message from the embedded DMA & Tensile Studio. The server validates every value again. */
@@ -41,6 +50,7 @@ export const SendPlot = createContext<((t:Transfer)=>void)|null>(null);
 // declared match on both axes before offering the existing panel as a target.
 export function canOverlay(target:Snapshot, next:Snapshot) {
   if(target.kind!==next.kind || target.kinetics || target.traces.length+next.traces.length>80)return false;
+  if(target.kind==="plot")return canJoin(target,next);
   if(["DMA","DSC","TGA"].includes(target.kind)){
     const convention=(t:Trace)=>{
       const cfg=t.pin.config as {direction?:string;sign?:string;derivative?:string}|undefined;

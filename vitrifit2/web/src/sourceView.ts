@@ -15,8 +15,8 @@ export function sourceView(graph:{data?:{x?:ArrayLike<unknown>}[];layout?:Record
   return Object.keys(view).length?view:null;
 }
 const short=(v:number)=>String(Number(v.toPrecision(4)));
-export const viewText=(view:SourceView,plot:Snapshot)=>(["x","y1","y2"] as const).filter(s=>view[s]&&plot.axes[s]).map(s=>
-  (s==="x"?"X":s==="y1"?"left Y":"right Y")+" "+short(view[s]![0])+" to "+short(view[s]![1])+(["","1","unit not set"].includes(plot.axes[s]!.unit)?"":" "+plot.axes[s]!.unit)).join(", ");
+export const viewText=(view:SourceView,plot:Snapshot)=>(["x","y1","y2","y3"] as const).filter(s=>view[s]&&plot.axes[s]).map(s=>
+  ({x:"X",y1:"left Y",y2:"right Y",y3:"third Y"}[s])+" "+short(view[s]![0])+" to "+short(view[s]![1])+(["","1","unit not set"].includes(plot.axes[s]!.unit)?"":" "+plot.axes[s]!.unit)).join(", ");
 /** The zoomed part as manual limits. Points outside stay in the figure and are counted in a warning. */
 export function withView(plot:Snapshot,view:SourceView):Snapshot {
   const axes={...plot.axes};

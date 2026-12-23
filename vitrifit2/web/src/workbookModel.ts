@@ -5,6 +5,7 @@
  * researcher entered, and an empty one stays "not set". Cells that are not one finite number are shown as invalid
  * and plotted as gaps. Strict numeric CSV v1 remains available for complete tables. */
 import type {PlotDataset} from "./axisControls.ts";
+import type {PlotDraft} from "./genericPlot.ts";
 
 export type WbColumn = {key: string; name: string; quantity: string; unit: string};
 export type WbPlot = {x: string | null; y: string[]; y2: string[]};
@@ -14,7 +15,7 @@ export type WbDataset = {key: string; title: string; columns: WbColumn[]; cells:
   datasetId?: string; file?: WorkbookSource; sourceBase64?: string;
   logX?: boolean; logY?: boolean; overlays?: string[];
   source: string; saved: WbSaved | null; dirty: boolean; rev: number};
-export type Workbook = {datasets: WbDataset[]; active: string};
+export type Workbook = {datasets: WbDataset[]; active: string; plotDraft?: PlotDraft};
 export type ContractColumn = {id: string; name: string; unit: string; quantity?: string};
 export type ContractDataset = {format: string; columns: ContractColumn[]; rows: (number | null | string)[][];
   workbook?: {id: string; source?: WorkbookSource}; display: {x: string; y1: string; y2: string | null}};

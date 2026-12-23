@@ -12,6 +12,7 @@ import WorkbookRelaxation from "./WorkbookRelaxation";
 import NumericRelaxationFit from "./NumericRelaxationFit";
 import WorkbookRheology from "./WorkbookRheology";
 import WorkbookGrid from "./WorkbookGrid";
+import PlotBuilder from "./PlotBuilder";
 import WorkbookImport, {type ImportSource} from "./WorkbookImport";
 import {type ContractDataset, type WbDataset, type Workbook, checkDataset, columnLabel, contractDataset, type HeaderLayout, appendSheets, datasetFromGrid,
   datasetFromSaved, emptyDataset, hasTable, manualTable, plotDatasets, setRole} from "./workbookModel";
@@ -65,6 +66,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   const [thermal,setThermal]=useState<WorkbookTechnique|null>(revision?.technique??null);
   const [relaxation, setRelaxation] = useState(false);
   const [rheology, setRheology] = useState(false);
+  const [plotting, setPlotting] = useState(false);
   const [seriesBusy, setSeriesBusy] = useState(false);
   const key = storageKey(context);
   const [wb, setWb] = useState<Workbook>(() => loadWorkbook(key));
@@ -260,8 +262,8 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   return <section className="card numeric-workspace workbook" aria-label="Workbook" data-context={context ? "research" : "quick"}>
     <fieldset className="sr-toolbar" disabled={seriesBusy}>
     <div className="wb-toolbar" role="toolbar" aria-label="Workbook actions">
-      {rheology && <button className="subtle" onClick={()=>setRheology(false)}>← Back to workbook</button>}
-      {!rheology && <>
+      {(rheology||plotting) && <button className="subtle" onClick={()=>{setRheology(false);setPlotting(false);}}>← Back to workbook</button>}
+      {!rheology && !plotting && <>
       {relaxation && <button className="subtle" onClick={() => setRelaxation(false)}>← Back to workbook</button>}
       {thermal && <button className="subtle" onClick={() => setThermal(null)}>← Back to workbook</button>}
       {!thermal && !relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>}
@@ -271,6 +273,8 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
         onClick={() => {setRelaxation(true); setNotice(""); setError("");}}>Stress relaxation</button>}
       {!alpha&&!thermal&&!relaxation&&(["DMA","DSC","TGA","FTIR"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
         onClick={()=>{setThermal(tool);setNotice("");setError("");}}>{tool}</button>)}
+      {!alpha && !thermal && !relaxation && <button className="subtle" disabled={busy || !!importing || !wb.datasets.length} title="Plot any columns: curves, bars, histograms, error bars and up to three Y axes"
+        onClick={()=>{setPlotting(true);setNotice("");setError("");}}>Plot columns</button>}
       {!alpha && !thermal && !relaxation && <button className="subtle" disabled={busy || !!importing}
         onClick={()=>{setRheology(true);setNotice("");setError("");}}>Rheology</button>}
       </>}
@@ -316,7 +320,8 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     {!alpha && <WorkbookRheology visible={rheology} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
       setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
       chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setRheology(false);}}/>}
-    {!thermal && !relaxation && !rheology && <>
+    {plotting && <PlotBuilder datasets={wb.datasets} active={wb.active} draft={wb.plotDraft} setDraft={plotDraft=>setWb(w=>({...w,plotDraft}))}/>}
+    {!thermal && !relaxation && !rheology && !plotting && <>
     {importing && <WorkbookImport source={importing} busy={busy} onCancel={() => { guard.invalidate(); setBusy(false); setImporting(null); setError(""); }}
       onSheet={sheet => importing.file && openFile(importing.file, sheet, importing.replace)}
       onAppend={(layout, title) => appendLater(importing, layout, title)}

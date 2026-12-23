@@ -76,7 +76,6 @@ def caption_notes(snap, factor):
 def draw_statistics(ax, snap, visible, factor, style):
     """Bars (Library SCIPLOT-01 plot_bar) or points with mean ± SD, in the order of the curve list."""
     axis = snap["axes"]["y1"]
-    font_pt, width_mm = style["pub_rel_num_sz"], style["panel_mm"]
     bars, points = snap["statistics"]["display"] == "bar", snap["statistics"]["points"]
     values = [np.asarray(y, dtype=float) for _, _, y in visible]
     if bars:
@@ -105,13 +104,18 @@ def draw_statistics(ax, snap, visible, factor, style):
                 k = factor(t["yUnit"], axis["unit"])
                 ax.errorbar(i + .2, t["stats"]["mean"] * k, yerr=None if t["stats"]["sd"] is None else t["stats"]["sd"] * k, fmt="_", color="0.15",
                             capsize=2.5, lw=float(t["width"]), markersize=8)
-    names = [t["label"] for t, _, _ in visible]
+    category_ticks(ax, [t["label"] for t, _, _ in visible], style, 0)
+
+
+def category_ticks(ax, names, style, first):
+    """Evenly spaced names on X. They turn when they would not fit side by side."""
+    font_pt, width_mm = style["pub_rel_num_sz"], style["panel_mm"]
     marked = style.get("pub_text_mode") == "scientific" and any(map(has_markup, names))
-    ax.set_xticks(range(len(names)), [mathtext(n) for n in names] if marked else names, parse_math=marked)
+    ax.set_xticks(range(first, first + len(names)), [mathtext(n) for n in names] if marked else names, parse_math=marked)
     for label, name in zip(ax.get_xticklabels(), names):
         label.typed_text = name  # what the character check reads
     names = [plain(n) for n in names] if marked else names
-    ax.set_xlim(-.6, len(names) - .4)
+    ax.set_xlim(first - .6, first + len(names) - .4)
     ax.xaxis.set_minor_locator(ticker.NullLocator())
     ax.tick_params(axis="x", which="both", length=0)
     for label in ax.get_xticklabels():
