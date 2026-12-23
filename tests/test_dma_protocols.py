@@ -473,8 +473,51 @@ def test_saved_batch_stays_current_after_a_browser_json_round_trip():
 BASE = __import__("pathlib").Path(__file__).parent / "fixtures" / "dma_protocols_baseline"
 
 
+# Fields returned by the pinned ANA-OLS-01 fit_xy (scipy.stats.linregress) or computed directly from its slope.
+# Their last bits depend on the scipy/numpy/OpenBLAS build: #45 code itself gives a relative difference of up to
+# 4.2e-14 between numpy 2.5.5/scipy 1.18.1 (fixture) and numpy 2.4.6/scipy 1.17.1 (Python 3.11 CI). The tolerance is
+# ~25x that and far below any reported digit; every other float, and every non-float leaf, must match exactly.
+OLS_DERIVED_KEYS = {"slope_log10_per_c", "intercept_log10", "slope_se", "r_squared", "slope_pa_per_c",
+                    "relative_change"}
+OLS_RTOL = 1e-12
+
+
+def _assert_same_analysis(got, want, path="", parent=""):
+    assert type(got) is type(want), f"{path}: type {type(got).__name__} != {type(want).__name__}"
+    if isinstance(want, dict):
+        assert list(got) == list(want), f"{path}: keys differ"
+        for k in want:
+            _assert_same_analysis(got[k], want[k], f"{path}/{k}", k)
+    elif isinstance(want, list):
+        assert len(got) == len(want), f"{path}: length differs"
+        for i, (g, w) in enumerate(zip(got, want)):
+            _assert_same_analysis(g, w, f"{path}[{i}]", parent)
+    elif isinstance(want, float) and (parent in OLS_DERIVED_KEYS or path.endswith("/heating_rate/value")):
+        assert math.isclose(got, want, rel_tol=OLS_RTOL, abs_tol=0.0), f"{path}: {got!r} != {want!r}"
+    else:
+        assert got == want, f"{path}: {got!r} != {want!r}"
+
+
+def test_analysis_comparison_is_exact_outside_ols_fields():
+    """The tolerant comparison must not hide a change anywhere else."""
+    want = {"items": [{"value": 87.88, "slope_se": 1e-5, "row_id": "line-3", "n": 61}], "heating_rate": {"value": 3.0}}
+    _assert_same_analysis(json.loads(json.dumps(want)), want)
+    _assert_same_analysis({"items": [{"value": 87.88, "slope_se": 1e-5 * (1 + 1e-14), "row_id": "line-3", "n": 61}],
+                           "heating_rate": {"value": 3.0 * (1 + 1e-14)}}, want)
+    for bad in ({"items": [{"value": 87.88 * (1 + 1e-15), "slope_se": 1e-5, "row_id": "line-3", "n": 61}]},
+                {"items": [{"value": 87.88, "slope_se": 1e-5 * (1 + 1e-9), "row_id": "line-3", "n": 61}]},
+                {"items": [{"value": 87.88, "slope_se": 1e-5, "row_id": "line-4", "n": 61}]},
+                {"items": [{"value": 87.88, "slope_se": 1e-5, "row_id": "line-3", "n": 61.0}]},
+                {"items": [{"slope_se": 1e-5, "value": 87.88, "row_id": "line-3", "n": 61}]}):
+        bad["heating_rate"] = {"value": 3.0}
+        with pytest.raises(AssertionError):
+            _assert_same_analysis(bad, want)
+
+
 def test_historical_vdma_from_45_reopens_with_identical_ordinary_results():
-    """Fixture written by commit 4338d906 (#45) code: the new code must reproduce its accepted outputs exactly."""
+    """Fixture written by commit 4338d906 (#45) code: the new code must reproduce its accepted outputs.
+    Project bytes, results CSV, source data, hashes, row ids and structure: exact. Analysis JSON floats: exact,
+    except OLS fit outputs, which are compared to OLS_RTOL (dependency-build roundoff, see OLS_DERIVED_KEYS)."""
     raw = (BASE / "baseline_45.vdma").read_bytes()
     before = hashlib.sha256(raw).hexdigest()
     obj = json.loads(raw)
@@ -483,7 +526,8 @@ def test_historical_vdma_from_45_reopens_with_identical_ordinary_results():
     assert all(r["data_identical"] for r in report)
     assert ws.results_csv() == (BASE / "baseline_45_results.csv").read_bytes().decode("utf-8")
     from vitrifit_dma.workspace import dumps
-    assert dumps(ws.analysis_json()) == (BASE / "baseline_45_results.json").read_text(encoding="utf-8")
+    analysis = json.loads(dumps(ws.analysis_json()))
+    _assert_same_analysis(analysis, json.loads((BASE / "baseline_45_results.json").read_bytes()))
     again = ws.to_project()
     again["saved_at"] = obj["saved_at"]
     assert dumps(again) == raw.decode("utf-8")              # same layout: no protocols key added
