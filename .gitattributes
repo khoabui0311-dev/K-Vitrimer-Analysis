@@ -1,0 +1,9 @@
+# Keep the pinned RHEO-01 and shared toolbox blobs byte-identical on Windows.
+/vitrifit2/rheology_vendor/kpa_rheology.py text eol=lf
+/vitrifit2/rheology_vendor/kpa_numeric.py text eol=lf
+/vitrifit_dma/vendor/kpa_table_import.py text eol=lf
+/vitrifit_dma/vendor/kpa_ols.py text eol=lf
+/vitrifit_dma/static/vendor/kpa_plot_geometry.mjs text eol=lf
+/vitrifit_dma/static/vendor/kpa_curve_picking.mjs text eol=lf
+/vitrifit_dma/vendor/kpa_pub_figure.py text eol=lf
+/vitrifit_dma/vendor/kpa_journal_preflight.py text eol=lf

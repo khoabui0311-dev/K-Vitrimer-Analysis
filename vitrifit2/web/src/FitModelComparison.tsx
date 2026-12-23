@@ -1,3 +1,4 @@
+import {useTimeAxis} from "./useTimeAxis";
 import {useState} from "react";
 import Plot from "react-plotly.js";
 import {api, errorMessage} from "./api";
@@ -23,6 +24,7 @@ function fmt(v:number|null|undefined) {
   return typeof v==="number"&&Number.isFinite(v)?v.toPrecision(5):"—";
 }
 export default function FitModelComparison({run,runs}:{run:RunPin;runs:RunPin[]}) {
+  const clock=useTimeAxis();
   const [selected,setSelected]=useState<string[]>([]);
   const [report,setReport]=useState<Comparison|null>(null);
   const [busy,setBusy]=useState(false);
@@ -61,13 +63,14 @@ export default function FitModelComparison({run,runs}:{run:RunPin;runs:RunPin[]}
         <td>{fmt(r.conditional_aicc)}</td><td>{fmt(r.delta_aicc)}</td><td>{fmt(r.conditional_bic)}</td><td>{r.score_status}</td>
       </tr>)}</tbody></table></div>
       <p className="muted">*R², RMSE and conditional scores omit the first fixed normalization reference. They are deliberately separate from the original saved fitter scores. Lower conditional scores are descriptive, not a mechanism recommendation.</p>
+      {clock.selector}
       <Plot data={[
-        {x:report.time_s,y:report.normalized_observed,type:"scatter",mode:"markers",name:"Saved observations",marker:{color:"#252a32",size:5}},
-        ...report.rows.map(r=>({x:report.time_s,y:r.prediction,type:"scatter" as const,mode:"lines" as const,name:r.model+" · "+r.run_id.slice(0,8)}))
-      ]} layout={{autosize:true,height:360,margin:{l:70,r:20,t:20,b:65},xaxis:{title:{text:"Instrument time (s)"},type:report.time_s.some(t=>t<=0)?"linear":"log"},yaxis:{title:{text:"Modulus / observed reference"}}}}
+        {x:clock.values(report.time_s),y:report.normalized_observed,type:"scatter",mode:"markers",name:"Saved observations",marker:{color:"#252a32",size:5}},
+        ...report.rows.map(r=>({x:clock.values(report.time_s),y:r.prediction,type:"scatter" as const,mode:"lines" as const,name:r.model+" · "+r.run_id.slice(0,8)}))
+      ]} layout={{autosize:true,height:360,margin:{l:70,r:20,t:20,b:65},xaxis:{title:{text:clock.label("Instrument time")},type:report.time_s.some(t=>t<=0)?"linear":"log"},yaxis:{title:{text:"Modulus / observed reference"}}}}
         useResizeHandler style={{width:"100%"}} config={{responsive:true,displaylogo:false}}/>
-      <Plot data={report.rows.map(r=>({x:report.time_s,y:r.residuals_normalized,type:"scatter",mode:"markers",name:r.model+" · "+r.run_id.slice(0,8)}))}
-        layout={{autosize:true,height:320,margin:{l:70,r:20,t:20,b:65},xaxis:{title:{text:"Instrument time (s)"},type:report.time_s.some(t=>t<=0)?"linear":"log"},yaxis:{title:{text:"Observed − fitted (normalized)"},zeroline:true}}}
+      <Plot data={report.rows.map(r=>({x:clock.values(report.time_s),y:r.residuals_normalized,type:"scatter",mode:"markers",name:r.model+" · "+r.run_id.slice(0,8)}))}
+        layout={{autosize:true,height:320,margin:{l:70,r:20,t:20,b:65},xaxis:{title:{text:clock.label("Instrument time")},type:report.time_s.some(t=>t<=0)?"linear":"log"},yaxis:{title:{text:"Observed − fitted (normalized)"},zeroline:true}}}
         useResizeHandler style={{width:"100%"}} config={{responsive:true,displaylogo:false}}/>
       {report.rows.map(r=><details key={r.run_id}><summary>{r.model} · {r.run_id.slice(0,8)} · saved parameters and warnings</summary>
         <p>{r.tau_definition}</p>

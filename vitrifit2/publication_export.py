@@ -16,13 +16,15 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 import numpy as np
 
-from can_relax.core.kinetics import KineticsEngine
-from can_relax.core.kinetic_inputs import kinetic_inputs, no_eligible_message
-from can_relax.core.observations import relaxation_crossing
+from .kinetic_provenance import publication_report, saved_report
+from can_relax.core.kinetic_inputs import kinetic_inputs, no_eligible_message, unqualified_reason
+from .timing import one_over_e, retained_indices
+from can_relax.io.figure_style import time_value_label
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from .thermodynamic_figures import draw_eyring, draw_van_t_hoff
-from .arrhenius_policy import MEAN_POLICY, fit_arrhenius, temperature_means
+from .arrhenius_policy import MEAN_POLICY
 from .persistence import VitriFitStore
+from .qualification import figure_choice, label_axes, labelled_eligibility, unqualified_runs
 
 # Same sequence as can_relax.gui.app.PLOTLY_STYLE["colorway"].
 V1_PALETTE = ("#6366f1", "#f43f5e", "#10b981", "#f59e0b", "#3b82f6", "#8b5cf6")
@@ -162,7 +164,7 @@ def _get_pinned_runs(store: VitriFitStore, run_ids: list[str]) -> list[dict]:
         if len(times) < 2:
             raise ValueError("Saved processing revision has fewer than two points")
         records.append({**meta, "analysis": analysis, "time_s": times,
-                        "modulus_mpa": modulus,
+                        "modulus_mpa": modulus, "raw_indices": retained_indices(pinned),
                         "revision_id": analysis["revision_id"]})
     return records
 
@@ -174,9 +176,23 @@ def figure_eligibility(store: VitriFitStore, run_ids: list[str],
     if kind not in ("kinetics", "eyring", "van_t_hoff"):
         return None
     runs = _get_pinned_runs(store, run_ids)
+    if kind == "kinetics":
+        report = (publication_report(store, runs, composition) if "kinetic_report" in composition
+                  else saved_report(store, run_ids, composition))
+        if report is not None:
+            return labelled_eligibility(report)
     observable = "reference_modulus" if kind == "van_t_hoff" else "tau"
-    _, eligibility = kinetic_inputs(runs, observable, composition.get("windows"))
+    _, eligibility = kinetic_inputs(runs, observable, composition.get("windows"),
+                                    figure_choice(composition, runs) if observable == "tau" else ())
     return eligibility
+
+
+def _display_time(style):
+    units = str(_val(style, "pub_xunit", "Seconds (s)"))
+    factors = {"Seconds (s)": (1, "s"), "Minutes (min)": (60, "min"), "Hours (h)": (3600, "h")}
+    if units not in factors:
+        raise ValueError("Invalid legacy axis unit/scale setting")
+    return factors[units]
 
 
 def _relaxation(ax, runs: list[dict], style: dict) -> None:
@@ -187,12 +203,9 @@ def _relaxation(ax, runs: list[dict], style: dict) -> None:
         raise ValueError("Unknown legacy curve display style")
     xscale = str(_val(style, "pub_xscale", "Log"))
     yscale = str(_val(style, "pub_yscale", "Linear"))
-    units = str(_val(style, "pub_xunit", "Seconds (s)"))
-    factors = {"Seconds (s)": (1, "s"), "Minutes (min)": (60, "min"),
-               "Hours (h)": (3600, "h")}
-    if units not in factors or xscale not in ("Log", "Linear") or yscale not in ("Linear", "Log"):
+    factor, label_unit = _display_time(style)
+    if xscale not in ("Log", "Linear") or yscale not in ("Linear", "Log"):
         raise ValueError("Invalid legacy axis unit/scale setting")
-    factor, label_unit = factors[units]
     line = _validated_number(style, "pub_rel_lw", 1.5, .5, 6)
     marker = _validated_number(style, "pub_rel_ms", 4, 1, 15)
     density = int(_validated_number(style, "pub_rel_md", 20, 0, 100))
@@ -244,9 +257,9 @@ def _relaxation(ax, runs: list[dict], style: dict) -> None:
                 ax.plot(fit_t/factor, fit_g if norm else fit_g*g[0], ":",
                         color="black", linewidth=1, alpha=.7)
         if tau_mark:
-            crossing = relaxation_crossing(t, g)
-            if crossing["status"] == "observed":
-                cross = crossing["crossing_time"]/factor
+            crossing = one_over_e(item.get("raw_indices", range(len(t))), t, g)
+            if crossing["status"] == "observed_interpolation":
+                cross = crossing["crossing_time_s"]/factor
                 reference = 1/math.e if norm else g[0]/math.e
                 ax.plot(cross, reference, "o", color=color, markersize=marker+1,
                         markeredgecolor="black", markeredgewidth=.8, zorder=5)
@@ -255,8 +268,8 @@ def _relaxation(ax, runs: list[dict], style: dict) -> None:
                               linestyles="--", linewidths=.8, alpha=.5)
                 if tau_label:
                     ax.text(cross*1.15, reference*(1.02 if not norm else 1)+(.02 if norm else 0),
-                            r"$\tau^* = %.1f\ \mathrm{%s}$" %
-                            (crossing["tau"]/factor, label_unit), fontsize=7, color=color)
+                            r"$\tau^* = %s\ \mathrm{%s}$" %
+                            (time_value_label(crossing["elapsed_interval_s"]/factor), label_unit), fontsize=7, color=color)
     if tau_mark and norm:
         ax.axhline(1/math.e, color="gray", linestyle="--", linewidth=1)
     ax.set_xscale("log" if xscale == "Log" else "linear")
@@ -305,7 +318,7 @@ def _relaxation(ax, runs: list[dict], style: dict) -> None:
 
 def _kinetics(ax, runs: list[dict], style: dict, model: str,
               windows: dict[str, list[float]] | None,
-              arrhenius_policy: str = MEAN_POLICY) -> dict:
+              arrhenius_policy: str = MEAN_POLICY, *, report=None) -> dict:
     if model not in ("Arrhenius", "VFT"):
         raise ValueError("Kinetic publication plots support Arrhenius or VFT")
     # Distinct fit runs of the same measured curve are alternative models,
@@ -316,52 +329,51 @@ def _kinetics(ax, runs: list[dict], style: dict, model: str,
     defs = {r["tau_definition"] for r in runs}
     if len(defs) != 1:
         raise ValueError("Do not mix different definitions of relaxation time")
-    grouped, eligibility = kinetic_inputs(runs, "tau", windows)
-    if not grouped:
+    if report is None:
+        report = publication_report(None, runs, {"kinetic_model": model, "windows": windows,
+                                                "arrhenius_policy": arrhenius_policy})
+    eligibility = report["eligibility"]
+    if not report["samples"]:
         raise ValueError(no_eligible_message(eligibility))
-    for sample_points in grouped.values():
-        if len({float(r["temperature_c"]) for r, _ in sample_points}) < 2:
+    if unqualified_runs(report):
+        label_axes(ax)
+    names = {r["sample_id"]: r["sample_name"] for r in runs}
+    for i, sample in enumerate(report["samples"]):
+        if sample["n_distinct_temperatures"] < 2:
             raise ValueError("Kinetic comparison requires at least two distinct measured temperatures per sample")
-    for i, group in enumerate(grouped.values()):
-        temps = np.array([r["temperature_c"] for r, _ in group], dtype=float)
-        taus = np.array([tau for _, tau in group], dtype=float)
+        name = names[sample["sample_id"]]
+        line = sample.get("fitted_curve")
+        if not sample["fit_available"] or not line:
+            raise ValueError(f"{name}: {model} fit could not be determined from the selected measurements")
+        if (line["extrapolated"] is not False or len(line["x_1000_per_k"]) != len(line["ln_tau"])
+                or not line["ln_tau"] or line["measured_window_c"] != sample["retained_temperature_range_c"]
+                or not np.all(np.isfinite([line["x_1000_per_k"], line["ln_tau"]]))):
+            raise ValueError("Invalid pinned kinetic line")
         color = V1_PALETTE[i%len(V1_PALETTE)]
-        name = group[0][0]["sample_name"]
-        x = 1000/(temps+273.15)
-        ax.scatter(x, np.log(taus),
+        observations = sample["observations"]
+        ax.scatter([1000/(r["temperature_c"]+273.15) for r in observations],
+                   [math.log(r["tau_s"]) for r in observations],
                    s=_validated_number(style, "pub_kin_ms", 6, 1, 15)**2,
                    alpha=.8, edgecolors="black", linewidth=.8, color=color,
                    label=name, zorder=3)
-        engine = KineticsEngine()
-        fit = fit_arrhenius(temps, taus, arrhenius_policy) if model == "Arrhenius" else engine.fit_vft(temps, taus)
-        if model == "Arrhenius" and arrhenius_policy == MEAN_POLICY and len(set(temps)) < len(temps):
-            means = temperature_means(temps, taus)
-            ax.scatter([1000/(m["temperature_c"]+273.15) for m in means],
-                       [m["mean_ln_tau"] for m in means], marker="D", s=28,
-                       facecolors="none", edgecolors=color, zorder=4,
-                       label=f"{name}: mean ln(τ)")
-        if fit is None:
-            raise ValueError(f"{name}: {model} fit could not be determined from the selected measurements")
-        if fit:
-            tc = np.linspace(temps.min(), temps.max(), 100)
-            if model == "Arrhenius":
-                params = fit["Params"]
-                yfit = params["slope"]/(tc+273.15) + params["intercept"]
-                description = (r"$E_\mathrm{a} = %.1f\ \mathrm{kJ\,mol}^{-1}$" %
-                               fit["Ea"])
-                description += "\nMean ln(τ) per T" if arrhenius_policy == MEAN_POLICY else "\nAll observations (legacy)"
-            else:
-                params = fit["Params"]
-                yfit = params["A"] + params["B"]/(tc+273.15-params["T0"])
-                description = ("VFT B=%.0f K, T0=%.1f °C" %
-                               (params["B"], params["T0"]-273.15))
-                if fit.get("T0_at_bound"):
-                    description += " (T0 at fit bound)"
-            ax.plot(1000/(tc+273.15), yfit, "--", color=color,
-                    linewidth=_validated_number(style, "pub_kin_lw", 1.5, .5, 6),
-                    label=f"{name} fit: {description}", zorder=2)
+        if model == "Arrhenius":
+            means = sample["temperature_means"]
+            if arrhenius_policy == MEAN_POLICY and len(means) < len(observations):
+                ax.scatter([1000/(m["temperature_c"]+273.15) for m in means],
+                           [m["mean_ln_tau"] for m in means], marker="D", s=28,
+                           facecolors="none", edgecolors=color, zorder=4, label=f"{name}: mean ln(τ)")
+            description = r"$E_\mathrm{a} = %.1f\ \mathrm{kJ\,mol}^{-1}$" % sample["Ea_kj_mol"]
+            description += "\nMean ln(τ) per T" if arrhenius_policy == MEAN_POLICY else "\nAll observations (legacy)"
+        else:
+            params = sample["parameters"]
+            description = "VFT B=%.0f K, T0=%.1f °C" % (params["B"], params["T0"]-273.15)
+            if sample.get("t0_at_bound"):
+                description += " (T0 at fit bound)"
+        ax.plot(line["x_1000_per_k"], line["ln_tau"], "--", color=color,
+                linewidth=_validated_number(style, "pub_kin_lw", 1.5, .5, 6),
+                label=f"{name} fit: {description}", zorder=2)
     ax.set_xlabel(r"$1000/T\ (\mathrm{K}^{-1})$")
-    ax.set_ylabel(r"$\ln(\tau)$")
+    ax.set_ylabel(r"$\ln(\tau\,/\,\mathrm{s})$")
     if not _limits(ax, style, "pub_kin_"):
         ax.autoscale(enable=True, axis="both", tight=False)
     _legend(ax, style, "pub_kin")
@@ -418,10 +430,13 @@ def _fixed_temperature(ax, runs: list[dict], style: dict, temp: float | None) ->
     for name in names:
         counts[name] += 1
         labels.append(f"{name} (rep {counts[name]})" if totals[name] > 1 else name)
-    ax.bar(xx, taus, color=[V1_PALETTE[i%len(V1_PALETTE)] for i in range(len(matched))])
+    if any(unqualified_reason(r) for r in matched):
+        label_axes(ax, "beside")
+    factor, unit = _display_time(style)
+    ax.bar(xx, np.asarray(taus)/factor, color=[V1_PALETTE[i%len(V1_PALETTE)] for i in range(len(matched))])
     ax.set_xticks(xx, labels=labels)
     ax.set_yscale("log")
-    ax.set_ylabel(r"Relaxation time, $\tau$ (s)")
+    ax.set_ylabel(rf"Relaxation time, $\tau$ ({unit})")
     ax.set_title(f"Measured at {temp:g} °C", fontsize=10)
     _panel(ax, style, 1)
 
@@ -432,7 +447,8 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
                               *, kinetic_model: str = "Arrhenius",
                               windows: dict[str, list[float]] | None = None,
                               temperature_c: float | None = None,
-                              arrhenius_policy: str = MEAN_POLICY) -> tuple[bytes, str]:
+                              arrhenius_policy: str = MEAN_POLICY, comparison_id=None,
+                              kinetic_report=None, exploratory=()) -> tuple[bytes, str]:
     """Render saved analyses at exact pinned revisions; return bytes and MIME type.
 
     Uses the current v1 format serializer, RGB/CMYK restrictions, 40 MP pixel
@@ -474,7 +490,7 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
         try:
             if kind in ("eyring", "van_t_hoff"):
                 if kind == "eyring":
-                    draw_eyring(ax, runs, settings, windows)
+                    draw_eyring(ax, runs, settings, windows, figure_choice({"exploratory_run_ids": exploratory}, runs))
                     _panel(ax, settings, 3)
                 else:
                     draw_van_t_hoff(ax, runs, settings, windows)
@@ -485,7 +501,16 @@ def export_publication_figure(store: VitriFitStore, run_ids: list[str],
                 if kind == "relaxation":
                     _relaxation(ax, runs, settings)
                 elif kind == "kinetics":
-                    _kinetics(ax, runs, settings, kinetic_model, windows, arrhenius_policy)
+                    spec = {"kinetic_model": kinetic_model, "arrhenius_policy": arrhenius_policy,
+                            "windows": windows, "comparison_id": comparison_id}
+                    # None: a figure saved before the choice existed records none, so its
+                    # saved regression stands and is labelled. [] leaves unqualified fits out.
+                    if exploratory is not None:
+                        spec["exploratory_run_ids"] = list(exploratory)
+                    if kinetic_report is not None:
+                        spec["kinetic_report"] = kinetic_report
+                    report = publication_report(store, runs, spec)
+                    _kinetics(ax, runs, settings, kinetic_model, windows, arrhenius_policy, report=report)
                 else:
                     _fixed_temperature(ax, runs, settings, temperature_c)
                 ax.xaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))

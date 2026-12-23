@@ -1,7 +1,7 @@
 import {createContext, useContext} from "react";
 import type {Data,PlotData} from "plotly.js";
 import type {PlotController} from "./AxisProperties";
-import {axisDefaults, unitChoices, type AxisChoice, type PlotDataset} from "./axisControls";
+import {axisDefaults, overlayUnits, unitChoices, type AxisChoice, type PlotDataset} from "./axisControls";
 import type {WbDataset} from "./workbookModel";
 import type {Fit} from "./relaxationSeries";
 import type {Regression} from "./RelaxationResults";
@@ -13,8 +13,10 @@ export type Trace = CurveStyle & {
   x:(number|null)[]; y:(number|null)[]; rows:number[]; label:string; axis:"y1"|"y2"; visible:boolean;
   xUnit:string; yUnit:string; xQuantity:string; yQuantity:string; inLegend:boolean;
   role:string; pin:Record<string,unknown>;
+  auto_label?:string; // Default label written by the composer. A different label was typed by a person.
+  offset?:number; // Drawing only. The coordinates stay those of the saved result.
 };
-export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"; axes:{x:Axis; y1:Axis; y2?:Axis};
+export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"; axes:{x:Axis; y1:Axis; y2?:Axis};
   traces:Trace[]; kinetics?:Omit<Regression,"csv">};
 export type Transfer = {plot:Snapshot; name:string};
 export const SendPlot = createContext<((t:Transfer)=>void)|null>(null);
@@ -23,15 +25,15 @@ export const SendPlot = createContext<((t:Transfer)=>void)|null>(null);
 // declared match on both axes before offering the existing panel as a target.
 export function canOverlay(target:Snapshot, next:Snapshot) {
   if(target.kind!==next.kind || target.kinetics || target.traces.length+next.traces.length>80)return false;
-  if(target.kind==="DMA"||target.kind==="DSC"){
+  if(["DMA","DSC","TGA"].includes(target.kind)){
     const convention=(t:Trace)=>{
-      const cfg=t.pin.config as {direction?:string;sign?:string}|undefined;
-      return [t.pin.method,cfg?.direction,cfg?.sign].join("|");
+      const cfg=t.pin.config as {direction?:string;sign?:string;derivative?:string}|undefined;
+      return [t.pin.method,cfg?.direction,cfg?.sign,cfg?.derivative].join("|");
     };
     if(next.traces.some(t=>convention(t)!==convention(target.traces[0])))return false;
   }
   return next.traces.every(t=>t.xQuantity && t.yQuantity &&
-    unitChoices(t.xUnit).includes(target.axes.x.unit) && unitChoices(t.yUnit).includes(target.axes[t.axis]?.unit??"") &&
+    overlayUnits(t.xUnit,t.role).includes(target.axes.x.unit) && unitChoices(t.yUnit).includes(target.axes[t.axis]?.unit??"") &&
     target.traces.some(v=>t.axis===v.axis && v.xQuantity.toLowerCase()===t.xQuantity.toLowerCase() &&
       v.yQuantity.toLowerCase()===t.yQuantity.toLowerCase()));
 }
@@ -74,8 +76,8 @@ function drawnTrace(d:Data,role:string):Trace {
     color:String(curve.line?.color??curve.marker?.color??"#176b73"),marker:curve.mode==="lines"?"none":role==="means"?"diamond":"circle",
     dash:curve.mode==="markers"?"none":"solid",pin:{}};
 }
-export function overlayTransfer(items:{title:string;fit:Fit}[],normalized:boolean,data:Data[]):Transfer {
-  const axes={x:axis("Elapsed time","s"), y1:normalized?axis("G / G(ref)","1"):axis("Relaxation modulus","MPa")};
+export function overlayTransfer(items:{title:string;fit:Fit}[],normalized:boolean,data:Data[],displayUnit="s"):Transfer {
+  const axes={x:axis("Elapsed time",displayUnit), y1:normalized?axis("G / G(ref)","1"):axis("Relaxation modulus","MPa")};
   const traces=data.map(d=>{
     const i=Number((d as PlotData).legendgroup);
     const {title,fit:f}=items[i];

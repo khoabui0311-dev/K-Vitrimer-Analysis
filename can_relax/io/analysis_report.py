@@ -10,6 +10,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_svg import FigureCanvasSVG
 
+from can_relax.core.qualification import NOTE, UNQUALIFIED
 from can_relax.core.models import PRONY
 from can_relax.version import APP_NAME, VERSION
 
@@ -18,6 +19,10 @@ PARAMETERS = {
     'Dual_KWW': ['fast fraction', 'tau fast (s)', 'beta fast', 'tau slow (s)', 'beta slow'],
     PRONY: ['fast fraction', 'tau fast (s)', 'tau slow (s)'],
 }
+
+
+LEGACY_UNCERTAINTY = ('Historical standard errors omit noise in the reference point and are likely too small. '
+                      'Do not use them as uncertainties. Fit again for a corrected estimate.')
 
 
 def plain(value):
@@ -52,6 +57,7 @@ def make_snapshot(results, metadata, source_bytes, source_name, kinetics=None, m
             'parameters': dict(zip(PARAMETERS[model], fit['popt'])),
             'local_standard_errors': dict(zip(PARAMETERS[model], errors)),
             'mode_moduli_MPa': fit.get('mode_moduli_MPa'),
+            'uncertainty': fit.get('uncertainty'), 'mode_resolution': fit.get('mode_resolution'),
             'optimization': fit.get('optimization'),
             'residual_diagnostics': fit.get('residual_diagnostics'),
             'plateau_MPa': fit['G_inf'], 'plateau_local_SE_MPa': fit['G_inf_std'],
@@ -158,6 +164,8 @@ def render_report(snapshot, title='Relaxation analysis', notes=''):
         parts.append(_table([{'Reference modulus (MPa)': curve['reference_modulus_MPa'],
                              'Reference time (s)': curve['reference_time_s'], 'Plateau (MPa)': curve['plateau_MPa'],
                              'Plateau local SE (MPa)': curve['plateau_local_SE_MPa']}]))
+        uncertainty = curve.get('uncertainty')
+        parts.append(f'<p>{_escape(uncertainty["assumptions"] if uncertainty else LEGACY_UNCERTAINTY)}</p>')
         if curve['mode_moduli_MPa'] is not None:
             parts.append(_table([{'Loading-time G fast (MPa)': curve['mode_moduli_MPa'][0],
                                  'Loading-time G slow (MPa)': curve['mode_moduli_MPa'][1]}]))
@@ -187,6 +195,8 @@ def render_report(snapshot, title='Relaxation analysis', notes=''):
     parts.append('<section><h2>Kinetics</h2>')
     if kinetics:
         parts.append(f'<p>Model: {_escape(kinetics["model"])} · Time source: {_escape(kinetics["mode"])} · Component: {_escape(kinetics["component"])}</p>')
+        if kinetics.get('qualification') == UNQUALIFIED:
+            parts.append(f'<p class="notice">{_escape(NOTE)}</p>')
         parts.append(_table(kinetics['selection']))
         fit = kinetics.get('fit')
         if fit:
@@ -208,7 +218,8 @@ def render_report(snapshot, title='Relaxation analysis', notes=''):
                 'Van_t_Hoff': ('1000/T (K⁻¹)', 'Reference modulus (MPa)'),
                 'Coupled': ('1/T (K⁻¹)', 'ln(tau / s)'),
             }[fit['Type']]
-            parts.append(_plot([(plot['x'], plot['y'], 'Included observations', 'points'),
+            points = 'Included observations' + (' (unqualified)' if kinetics.get('qualification') == UNQUALIFIED else '')
+            parts.append(_plot([(plot['x'], plot['y'], points, 'points'),
                                 (np.asarray(plot['x'])[order], np.asarray(plot['y_pred'])[order], 'Fit at measured temperatures', 'line')], x_label, y_label))
         else:
             parts.append('<p class="notice">No valid kinetics regression for this selection. No previous kinetics result has been reused.</p>')

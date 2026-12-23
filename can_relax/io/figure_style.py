@@ -17,6 +17,17 @@ AXIS_GROUPS = (
 )
 
 
+def time_value_label(value):
+    """At least one decimal and three significant digits, so hours never round to 0.0."""
+    if not math.isfinite(value) or value == 0:
+        return f"{value:.1f}"
+    exponent = math.floor(math.log10(abs(value)))
+    if exponent < -4 or exponent > 5:
+        mantissa, power = f"{value:.2e}".split("e")
+        return rf"{mantissa}\times10^{{{int(power)}}}"
+    return f"{value:.{max(1, 2-exponent)}f}"
+
+
 def validate_style(value):
     if not isinstance(value, dict) or set(value) - set(FIELDS):
         raise ValueError('The figure format contains unsupported settings.')

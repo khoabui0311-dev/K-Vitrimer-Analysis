@@ -23,7 +23,7 @@ def _assumptions(summaries: list[dict]) -> dict:
     return {c["source_curve_id"]: dict(c["assumed_units"]) for c in summaries if c["assumed_units"]}
 
 
-def _parse_relaxation_file(filename: str, original_bytes: bytes) -> list[dict]:
+def _parse_relaxation_file(filename: str, original_bytes: bytes, *, declared_time_unit=None) -> list[dict]:
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED_SUFFIXES:
         raise ValueError("Use a CSV, TXT, XLS or XLSX relaxation file")
@@ -32,7 +32,7 @@ def _parse_relaxation_file(filename: str, original_bytes: bytes) -> list[dict]:
     with tempfile.TemporaryDirectory(prefix="vitrifit2_parser_") as tmp:
         input_path = Path(tmp) / ("upload" + suffix)
         input_path.write_bytes(original_bytes)
-        return parse_curve_records(input_path)
+        return parse_curve_records(input_path, declared_time_unit=declared_time_unit)
 
 
 def _curve_quality(item: dict) -> dict:
@@ -84,13 +84,13 @@ def _curve_quality(item: dict) -> dict:
     }
 
 
-def preview_relaxation_upload(filename: str, original_bytes: bytes) -> dict:
+def preview_relaxation_upload(filename: str, original_bytes: bytes, *, declared_time_unit=None) -> dict:
     """Read-only scientific preview; does not write a database record.
 
     Returns one record per detected curve, including multiple measurements at
     the same temperature, and optional decimated chart points for the browser.
     """
-    parsed = _parse_relaxation_file(filename, original_bytes)
+    parsed = _parse_relaxation_file(filename, original_bytes, declared_time_unit=declared_time_unit)
     curves = []
     for item in parsed:
         summary = _curve_quality(item)
@@ -120,6 +120,7 @@ def preview_relaxation_upload(filename: str, original_bytes: bytes) -> dict:
         "warnings": warnings,
         "needs_review": bool(warnings),
         "assumed_units": _assumptions(curves),
+        **({"declared_time_unit": declared_time_unit} if declared_time_unit else {}),
         "saved": False,
     }
 
@@ -137,7 +138,8 @@ def import_relaxation_upload(store: VitriFitStore, sample_id: str,
         digest = hashlib.sha256(original_bytes).hexdigest()
         if str(metadata["preview_sha256"]) != digest:
             raise ValueError("The selected source file changed after its preview; inspect it again.")
-    parsed = _parse_relaxation_file(filename, original_bytes)
+    unit = (metadata or {}).get("declared_time_unit")
+    parsed = _parse_relaxation_file(filename, original_bytes, declared_time_unit=unit)
     if metadata and metadata.get("preview_curve_count") is not None:
         if int(metadata["preview_curve_count"]) != len(parsed):
             raise ValueError("Curve count changed after preview; inspect this file again.")

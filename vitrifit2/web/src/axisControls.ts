@@ -7,10 +7,16 @@ export type PlotDataset={id:string;label:string;variables:PlotVariable[];sourceR
 export type AxisChoice=AxisSettings&{variables:string[];unit:string};
 export type PlotSettings={x:AxisChoice;y1:AxisChoice;y2:AxisChoice};
 export const axisDefaults=():AxisSettings=>({scale:"linear",rangeMode:"auto",min:"",max:"",tickSpacing:"",reverse:false});
-const groups:Record<string,Record<string,number>>={modulus:DMA_UNITS,power:{W:1,mW:.001},specificPower:{"W/g":1,"mW/mg":1},
+const groups:Record<string,Record<string,number>>={modulus:DMA_UNITS,power:{W:1,mW:.001},mass:{mg:1,g:1000,"µg":.001},massRate:{"mg/s":1,"mg/min":1/60},percentRate:{"%/s":1,"%/min":1/60},specificPower:{"W/g":1,"mW/mg":1},
   temperature:{"°C":1},time:{s:1,min:60,h:3600},dimensionless:{"1":1,dimensionless:1},row:{row:1},
+  frequency:{Hz:2*Math.PI,"rad/s":1},viscosity:{"Pa·s":1,"mPa·s":.001,"kPa·s":1e3},
   wavenumber:{"cm-1":1,"cm⁻¹":1},wavelength:{"µm":1},absorbance:{AU:1},transmittance_percent:{"%":1},transmittance_fraction:{fraction:1}};
 export function unitChoices(unit:string){return Object.values(groups).find(g=>unit in g)?Object.keys(Object.values(groups).find(g=>unit in g)!):[unit];}
+// Units in which a transferred curve can join an existing panel. Strain amplitude may be
+// shown in % or as a fraction. Other % data (transmittance) keep their own declaration.
+export function overlayUnits(unit:string,role:string){
+  return role==="rheology"&&(unit==="%"||unit==="fraction")?["%","fraction"]:unitChoices(unit);
+}
 export function unitFactor(from:string,to:string){
   if(from===to)return 1;
   const group=Object.values(groups).find(g=>from in g&&to in g);

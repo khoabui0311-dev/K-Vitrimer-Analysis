@@ -27,7 +27,9 @@ from can_relax.core.simulator import MaterialSimulator
 from can_relax.core.kinetics import KineticsEngine, predict_van_t_hoff, predict_coupled
 from can_relax.core.tts import TTSEngine
 from can_relax.core.analyzer import CurveAnalyzer
+from can_relax.core.kinetic_inputs import MODES_UNRESOLVED
 from can_relax.core.models import PRONY, TAU_INDICES
+from can_relax.core.qualification import NOTE, NOT_FLAGGED, SHORT_NOTE, UNQUALIFIED
 from can_relax.version import APP_NAME, VERSION, RELEASE_CHANNEL
 from can_relax.core.spectrum import SpectrumAnalyzer
 from can_relax.gui.workspace import (render_project_open, render_project_save,
@@ -481,6 +483,7 @@ with tab_analysis:
                                     'Software': APP_NAME, 'Software version': VERSION,
                                     'G_inf local SE (MPa)': fit['G_inf_std'],
                                     'Fit flags': '; '.join(fit['flags']) or 'None',
+                                    'Qualification': UNQUALIFIED if MODES_UNRESOLVED in fit['flag_codes'] else NOT_FLAGGED,
                                     'First fitted time (s)': float(r['Raw']['t'][0]),
                                     'Last fitted time (s)': float(r['Raw']['t'][-1])})
                     df_details = pd.DataFrame(fit_details)
@@ -516,7 +519,7 @@ with tab_analysis:
                 residual_plot.add_hline(y=0, line_dash='dash')
                 residual_plot.update_layout(xaxis_title='Time (s)', yaxis_title='Observed − fitted (normalized)', xaxis_type=t_type)
                 st.plotly_chart(residual_plot, width='stretch')
-                st.caption('Flags and local standard errors are screening aids, not proof of parameter identifiability. Normalization can correlate measurement errors.')
+                st.caption('Flags and local standard errors are screening aids, not proof of parameter identifiability. Standard errors include noise in the reference point, assuming independent errors of equal variance. They are too small if noise grows with modulus.')
 
         # 2. KINETICS
         with t2:
@@ -526,9 +529,15 @@ with tab_analysis:
             k_data = []
             st.session_state.kinetics_df = pd.DataFrame()
             st.session_state.kinetics_snapshot = None
+            st.session_state['kinetics_exploratory'] = []
             kinetics_context = analysis_identity(selection_id.encode(), {'component': kinetic_component})
+            unresolved = [r['Curve_ID'] for r in active_results if kinetics_mode == 'Fit Parameter'
+                          and MODES_UNRESOLVED in r['Fits'][fit_model]['flag_codes']]
             if st.session_state.get('kinetics_exclusion_context') != kinetics_context:
-                st.session_state['kinetics_exclusions'] = st.session_state.pop('restore_kinetics_exclusions', [])
+                saved = st.session_state.pop('restore_kinetics_exclusions', [])
+                chosen = st.session_state.pop('restore_kinetics_exploratory', [])
+                # A project without a recorded choice never includes unresolved fits by itself.
+                st.session_state['kinetics_exclusions'] = saved + [c for c in unresolved if c not in chosen and c not in saved]
                 st.session_state['kinetics_exclusion_context'] = kinetics_context
             for r in active_results:
                 t_val = np.nan
@@ -545,7 +554,8 @@ with tab_analysis:
                     beta = (fit['popt'][1] if fit_model == 'Single_KWW' else
                             fit['popt'][4 if kinetic_component == 'Slow (tau2)' else 2] if fit_model == 'Dual_KWW' else 1.0)
                     k_data.append({"Curve_ID": r["Curve_ID"], "Include": True, "Temp": r['Temp'], "1000/T": 1000.0/(r['Temp']+273.15), "Tau": t_val, "ln(Tau)": np.log(t_val), "Type": "Main",
-                                   'Beta': beta, 'Fit flags': '; '.join(flags) or 'None'})
+                                   'Beta': beta, 'Fit flags': '; '.join(flags) or 'None',
+                                   'Qualification': UNQUALIFIED if r['Curve_ID'] in unresolved else NOT_FLAGGED})
 
             if k_data:
                 df_k = pd.DataFrame(k_data)
@@ -553,10 +563,15 @@ with tab_analysis:
                 col_edit, col_chart = st.columns([1, 2])
                 with col_edit:
                     st.markdown("##### Outlier Rejection")
+                    if unresolved:
+                        st.warning('Unresolved two-mode fits are left out by default: ' + ', '.join(unresolved)
+                                   + '. Tick one to use it for exploratory analysis. Results are then labelled unqualified.')
                     st.caption("Review flagged curves and uncheck rows to exclude them. Out-of-window tau values are not automatically rejected.")
                     edited_df = st.data_editor(df_k, column_config={"Include": st.column_config.CheckboxColumn("Fit?", default=True)}, hide_index=True, height=280, width='stretch', disabled=[c for c in df_k.columns if c != "Include"], key=f"kinetics_editor_{kinetics_context}_{st.session_state.get('source_epoch', 0)}")
                     st.session_state.kinetics_df = edited_df
                     st.session_state['kinetics_exclusions'] = edited_df.loc[~edited_df['Include'], 'Curve_ID'].tolist()
+                    chosen = edited_df.loc[edited_df['Include'] & (edited_df['Qualification'] == UNQUALIFIED), 'Curve_ID'].tolist()
+                    st.session_state['kinetics_exploratory'] = chosen
                     
                     st.markdown("---")
                     kinetics_model_type = st.selectbox(
@@ -567,8 +582,12 @@ with tab_analysis:
 
                 with col_chart:
                     active = edited_df[edited_df["Include"] == True]
-                    st.session_state.kinetics_snapshot = {'model': kinetics_model_type, 'mode': kinetics_mode,
+                    # Van 't Hoff uses the measured reference modulus, not a fitted time.
+                    qualification = UNQUALIFIED if chosen and not kinetics_model_type.startswith("Van") else NOT_FLAGGED
+                    st.session_state.kinetics_snapshot = {'qualification': qualification, 'model': kinetics_model_type, 'mode': kinetics_mode,
                         'component': kinetic_component, 'selection': edited_df.to_dict('records'), 'fit': None}
+                    if qualification == UNQUALIFIED:
+                        st.error(f"{NOTE} Curves: {', '.join(chosen)}")
                     if any(active['Fit flags'] != 'None'):
                         st.warning('Included curves have fit-quality flags. Review them before interpreting activation energy.')
                     st.download_button('Download kinetics selection CSV', edited_df.to_csv(index=False), 'kinetics_selection.csv')
@@ -617,6 +636,7 @@ with tab_analysis:
                                     'Apparent Ea (kJ/mol)': Ea, 'Regression SE (kJ/mol)': Ea_std,
                                     'R2': r_sq, 'Minimum temperature (C)': active['Temp'].min(),
                                     'Maximum temperature (C)': active['Temp'].max(), 'Curves': len(active),
+                                    'Qualification': qualification, 'Unqualified curves': '; '.join(chosen),
                                     'Model': fit_model, 'Tau source': kinetics_mode, 'Component': kinetic_component,
                                     'Plateau mode': plateau_mode}]).to_csv(index=False), 'arrhenius_result.csv')
                                 
@@ -702,7 +722,9 @@ with tab_analysis:
                                 fig_k.add_trace(go.Scatter(x=1.0/T_K_grid, y=pred_grid, mode='lines', name="Coupled Fit", line=dict(dash='dash', color='red')))
                                 fig_k.update_layout(xaxis_title="1/T (K\u207b\u00b9)", yaxis_title="ln(\u03c4)")
                                 
-                            fig_k.update_layout(height=420, margin=dict(l=10, r=10, t=20, b=20))
+                            fig_k.update_layout(height=420, margin=dict(l=10, r=10, t=30 if qualification == UNQUALIFIED else 20, b=20))
+                            if qualification == UNQUALIFIED:
+                                fig_k.update_layout(title=SHORT_NOTE)
                             st.plotly_chart(fig_k, width='stretch')
                             if fit_res['Type'] == 'Arrhenius' and kinetics_mode == 'Fit Parameter' and fit_model != 'Maxwell':
                                 beta_plot = go.Figure(go.Scatter(x=active['Temp'], y=active['Beta'], mode='markers', name='Beta'))
@@ -717,17 +739,25 @@ with tab_analysis:
         # 3. MASTERCURVE (TTS)
         with t3:
             regenerate_master = st.session_state.pop('project_regenerate_master', False)
-            if len(active_results) >= 2:
+            tts_unresolved = [r['Curve_ID'] for r in active_results if MODES_UNRESOLVED in r['Fits'][fit_model]['flag_codes']]
+            tts_exploratory = False
+            if tts_unresolved:
+                st.warning('Unresolved two-mode fits are left out by default: ' + ', '.join(tts_unresolved))
+                tts_exploratory = st.checkbox('Use unqualified fits for an exploratory mastercurve', key='tts_exploratory')
+            tts_results = [r for r in active_results if tts_exploratory or r['Curve_ID'] not in tts_unresolved]
+            if len(tts_results) < 2:
+                st.session_state.pop('master_data', None)
+            if len(tts_results) >= 2:
                 col_tts_ctrl, col_tts_plot = st.columns([1, 3])
                 with col_tts_ctrl:
                     st.markdown("##### TTS Settings")
                     # Reference temperature selection
-                    temps_available = sorted(set(r['Temp'] for r in active_results))
+                    temps_available = sorted(set(r['Temp'] for r in tts_results))
                     mid_idx = len(temps_available) // 2
                     if st.session_state.get('tts_reference_temp') not in temps_available:
                         st.session_state['tts_reference_temp'] = temps_available[mid_idx]
                     ref_temp_sel = st.selectbox("Reference T (°C)", temps_available, key='tts_reference_temp')
-                    references = [r for r in active_results if r['Temp'] == ref_temp_sel]
+                    references = [r for r in tts_results if r['Temp'] == ref_temp_sel]
                     reference_id = None
                     if st.session_state.get('tts_reference_curve') not in [r['Curve_ID'] for r in references]:
                         st.session_state['tts_reference_curve'] = None
@@ -740,14 +770,17 @@ with tab_analysis:
                     normalization = st.selectbox('TTS modulus convention', ['observed', 'model_initial', 'absolute'],
                         format_func=lambda v: {'observed': 'Observed reference normalization', 'model_initial': 'Model-extrapolated zero-time normalization', 'absolute': 'Absolute modulus (MPa)'}[v], key='tts_normalization')
                     tts_component = 'fast' if kinetic_component == 'Fast (tau1)' else 'slow'
-                    master_config = (selection_id, ref_temp_sel, reference_id, normalization, tts_component)
+                    master_config = (selection_id, ref_temp_sel, reference_id, normalization, tts_component, tts_exploratory)
                     st.caption('Horizontal shifts alone do not establish superposition. Different acquisition starts can prevent overlap after observed-reference normalization.')
                     if st.session_state.get('master_config') != master_config:
                         st.session_state.pop('master_data', None)
                     # Generate mastercurve
                     if st.button("Generate Mastercurve") or regenerate_master:
                         try:
-                            master_data = tts_engine.generate_mastercurve(active_results, ref_temp=ref_temp_sel, ref_curve_id=reference_id, normalization=normalization, component=tts_component)
+                            master_data = tts_engine.generate_mastercurve(tts_results, ref_temp=ref_temp_sel, ref_curve_id=reference_id, normalization=normalization, component=tts_component)
+                            master_data['Qualification'] = UNQUALIFIED if tts_unresolved and tts_exploratory else NOT_FLAGGED
+                            if master_data['Qualification'] == UNQUALIFIED:
+                                master_data['Warning'] = NOTE + ' ' + master_data['Warning']
                             st.session_state.master_data = master_data
                             st.session_state.master_config = master_config
                             st.success(f"✅ Mastercurve at Tref = {master_data['T_ref']}°C")
@@ -757,6 +790,9 @@ with tab_analysis:
                 with col_tts_plot:
                     if 'master_data' in st.session_state:
                         master = st.session_state.master_data
+                        unqualified_master = master['Qualification'] == UNQUALIFIED
+                        if unqualified_master:
+                            st.error(NOTE)
                         st.caption(f"Reference tau: {master['Tau_ref']:.6g} s; method: {master['Reference_mode']}; curves: {', '.join(master['Reference_curve_ids'])}")
                         
                         # Plot mastercurve
@@ -774,7 +810,7 @@ with tab_analysis:
                         fig_mc.update_xaxes(type="log", title=f"Shifted Time (s) @ Tref={master['T_ref']}°C")
                         fig_mc.update_yaxes(title={'observed': 'G(t) / G(reference)', 'model_initial': 'G(t) / G(0), model extrapolation', 'absolute': 'G(t) (MPa)'}[master['Normalization']])
                         st.caption(master['Warning'])
-                        fig_mc.update_layout(height=500, title="Curves shifted by fitted relaxation time")
+                        fig_mc.update_layout(height=500, title="Curves shifted by fitted relaxation time" + (f" · {SHORT_NOTE}" if unqualified_master else ""))
                         st.plotly_chart(fig_mc, width='stretch')
                         
                         # Display shift factors
@@ -787,7 +823,7 @@ with tab_analysis:
                     else:
                         st.info("👈 Click 'Generate Mastercurve' to create TTS plot")
             else:
-                st.warning("⚠️ Need at least 2 temperatures for TTS mastercurve")
+                st.warning("⚠️ Need at least 2 eligible curves for TTS mastercurve")
 
         # 4. SPECTRUM
         with t4:

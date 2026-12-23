@@ -206,7 +206,7 @@ def _render_simulation_charts(sim, params, PLOTLY_STYLE):
                 fig_k.update_layout(
                     **PLOTLY_STYLE,
                     xaxis_title="1000/T (K⁻¹)",
-                    yaxis_title="ln(τ)",
+                    yaxis_title="ln(τ / s)",
                     margin=dict(l=20, r=20, t=10, b=20),
                     height=300,
                     legend=dict(font=dict(size=9))
@@ -326,7 +326,7 @@ def _export_arrhenius(valid_temps, fitted_taus, G_modulus, fmt, dpi, width, heig
                 color='gold', markeredgecolor='black', markeredgewidth=1.5,
                 label=f'Tᵥ = {Tv_rec:.1f}°C', zorder=4)
     ax_arr.set_xlabel("1000/T (K⁻¹)", fontsize=12)
-    ax_arr.set_ylabel("ln(τ)", fontsize=12)
+    ax_arr.set_ylabel("ln(τ / s)", fontsize=12)
     ax_arr.grid(True, alpha=0.3, linestyle='--')
     ax_arr.legend(frameon=True, fontsize=8)
     ax_arr.tick_params(labelsize=10)

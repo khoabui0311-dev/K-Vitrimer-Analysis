@@ -10,12 +10,13 @@ import matplotlib.ticker as ticker
 import io
 from PIL import Image
 import matplotlib.mathtext as mathtext
+from can_relax.core.qualification import UNQUALIFIED, label_axes
 from can_relax.core.kinetics import KineticsEngine, predict_van_t_hoff
 from can_relax.gui.labels import curve_labels
 from can_relax.gui.exporting import figure_bytes, MIME_TYPES
 from can_relax.core.extrapolation import maxwell_equivalent_tv
 from can_relax.gui.figure_style import render_style_controls, render_style_download
-from can_relax.io.figure_style import JOURNAL_SIZES
+from can_relax.io.figure_style import JOURNAL_SIZES, time_value_label
 
 def save_and_download(fig, title_prefix, pub_colorspace, key_suffix):
     # Render exports only on request. Each rerun drops old downloads so changed
@@ -190,7 +191,7 @@ def _render_figure1(pan_settings, pan_preview, active_res, glob, auto_bounds):
                             if not is_normalized:
                                 ax1.hlines(intersection_level, xmin=t_plot.min() * 0.8, xmax=tau_star_plot, colors=color, linestyles='--', linewidths=0.8, alpha=0.5)
                             if annotate_tau_star:
-                                ax1.text(tau_star_plot * 1.15, intersection_level + (0.02 if is_normalized else intersection_level * 0.02), r"$\tau^* = %.1f\ \mathrm{%s}$" % (r['Tau_1e'] / x_factor, x_label), fontsize=7, color=color)
+                                ax1.text(tau_star_plot * 1.15, intersection_level + (0.02 if is_normalized else intersection_level * 0.02), r"$\tau^* = %s\ \mathrm{%s}$" % (time_value_label(r['Tau_1e'] / x_factor), x_label), fontsize=7, color=color)
 
                 if show_tau_star and is_normalized:
                     ax1.axhline(1/np.e, color='gray', linestyle='--', linewidth=1.0)
@@ -275,8 +276,8 @@ def _render_figure2(pan_settings, pan_preview, active_res, kinetics_df, glob, au
                     kylim_col1, kylim_col2 = st.columns(2)
                     with kxlim_col1: kin_xmin = st.number_input("X Min (1000/T)", value=auto_bounds['auto_kin_xmin'], format="%.4f", key="pub_kin_xmin")
                     with kxlim_col2: kin_xmax = st.number_input("X Max (1000/T)", value=auto_bounds['auto_kin_xmax'], format="%.4f", key="pub_kin_xmax")
-                    with kylim_col1: kin_ymin = st.number_input("Y Min (ln(τ))", value=auto_bounds['auto_kin_ymin'], format="%.4f", key="pub_kin_ymin")
-                    with kylim_col2: kin_ymax = st.number_input("Y Max (ln(τ))", value=auto_bounds['auto_kin_ymax'], format="%.4f", key="pub_kin_ymax")
+                    with kylim_col1: kin_ymin = st.number_input("Y Min (ln(τ / s))", value=auto_bounds['auto_kin_ymin'], format="%.4f", key="pub_kin_ymin")
+                    with kylim_col2: kin_ymax = st.number_input("Y Max (ln(τ / s))", value=auto_bounds['auto_kin_ymax'], format="%.4f", key="pub_kin_ymax")
 
                 show_kin_leg = st.checkbox("Show Legend ", value=True, key="pub_kinleg")
                 if show_kin_leg:
@@ -361,8 +362,10 @@ def _render_figure2(pan_settings, pan_preview, active_res, kinetics_df, glob, au
                             if show_kin_fit:
                                 ax2.plot(1000 / T_K_grid, y_fit, '--', color=glob.get('fit_color', 'red'), linewidth=kin_line_width, label=label_fit, zorder=2)
 
+                        if any(active_k['Qualification'] == UNQUALIFIED):
+                            label_axes(ax2)
                         ax2.set_xlabel(r"$1000/T\ (\mathrm{K}^{-1})$", fontdict=font_label_kin, labelpad=8)
-                        ax2.set_ylabel(r"$\ln(\tau)$", fontdict=font_label_kin, labelpad=8)
+                        ax2.set_ylabel(r"$\ln(\tau\,/\,\mathrm{s})$", fontdict=font_label_kin, labelpad=8)
 
                         if kin_custom_lims:
                             ax2.set_xlim(kin_xmin, kin_xmax)
@@ -467,6 +470,8 @@ def _render_figure3(pan_settings, pan_preview, kinetics_df, glob, auto_bounds):
                         if show_eyr_fit:
                             ax3.plot(x_range * 1000, y_fit, '--', color=glob.get('fit_color', 'red'), linewidth=eyr_line_width, label=label_fit, zorder=2)
 
+                        if any(active_k['Qualification'] == UNQUALIFIED):
+                            label_axes(ax3)
                         ax3.set_xlabel(r"$1000/T\ (\mathrm{K}^{-1})$", fontdict={'family': eyr_font_family, 'size': eyr_label_size, 'weight': eyr_label_weight, 'style': eyr_label_style})
                         ax3.set_ylabel(r"$\ln(\tau \cdot T)$", fontdict={'family': eyr_font_family, 'size': eyr_label_size, 'weight': eyr_label_weight, 'style': eyr_label_style})
                         if eyr_custom_lims:

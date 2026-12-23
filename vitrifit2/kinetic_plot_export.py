@@ -1,8 +1,7 @@
 """Spreadsheet plot coordinates from an explicitly saved kinetic selection.
 
-Uses the existing comparison engine, not another scientific fitting algorithm.
-Workbook sessions export the pinned report. Older comparisons recalculate
-from saved relaxation times and settings.
+Saved regressions export their exact report. Historical selections without a
+report require an explicit new calculation before model lines can be exported.
 """
 from __future__ import annotations
 
@@ -11,9 +10,10 @@ from io import StringIO
 import math
 
 from .arrhenius_policy import MEAN_POLICY
-from .comparison import compare_runs
+from .comparison import compare_runs as compare_runs  # historical module export
 from .comparison_points import _safe_cell
 from .persistence import VitriFitStore
+from .qualification import sample_status, status, unqualified_runs
 
 MAX_ROWS = 100_000
 KINETIC_COLUMNS = (
@@ -28,6 +28,7 @@ KINETIC_COLUMNS = (
     "uncertainty_limitations", "Ea_kj_mol", "Ea_ci95_lower_kj_mol",
     "Ea_ci95_upper_kj_mol", "r2_regression", "r2_observations",
     "r2_basis", "slope_k", "intercept", "vft_A", "vft_B_k", "vft_T0_k",
+    "qualification", "unqualified_reason",
 )
 
 
@@ -55,11 +56,10 @@ def kinetic_plot_csv(store: VitriFitStore, comparison_id: str) -> str:
         raise ValueError("Kinetic plot CSV exceeds row limit; save a smaller comparison")
     if "workbook_report" in settings:
         return report_csv(session, settings["workbook_report"], settings["workbook_inputs"])
-    # On reopen, historical settings already supply the legacy policy.
-    report = compare_runs(store, ids, "kinetics",
-                          kinetic_model=settings.get("kinetic_model", "Arrhenius"),
-                          windows=settings.get("windows") or {},
-                          arrhenius_policy=settings.get("arrhenius_policy", MEAN_POLICY))
+    from .kinetic_provenance import check_report
+    if "selection_only_reason" in settings:
+        raise ValueError(settings["selection_only_reason"])
+    report = check_report(settings.get("project_report"), ids, settings)
     catalog = {r["id"]: r for r in store.list_analysis_runs()}
     if any(not catalog[run_id]["is_current"] for run_id in ids):
         raise ValueError("A saved fit is stale after trimming; no kinetic plot CSV exported")
@@ -75,6 +75,7 @@ def report_csv(session, report, catalog):
     warnings = {}
     for warning in eligibility["warnings"]:
         warnings.setdefault(warning["run_id"], []).append(warning["reason"])
+    unqualified = unqualified_runs(report)
     fits = {s["sample_id"]: s for s in report["samples"]}
     common = {
         "comparison_id": session["id"], "comparison_name": session["name"],
@@ -91,7 +92,7 @@ def report_csv(session, report, catalog):
         ci = entry.get("Ea_ci95_kj_mol") or (None, None)
         params = entry.get("parameters") or {}
         return {
-            **common, "sample_id": sample, "sample_name": record["sample_name"],
+            **common, "qualification": sample_status(entry, unqualified) if entry else None, "sample_id": sample, "sample_name": record["sample_name"],
             "project_name": record["project_name"],
             "selected_min_c": float(bounds[0]) if bounds is not None else None,
             "selected_max_c": float(bounds[1]) if bounds is not None else None,
@@ -136,6 +137,8 @@ def report_csv(session, report, catalog):
         tau = measured["value"] if measured is not None else _positive(rec["results"].get("tau_s"))
         write({
             **sample_metadata(rec), "row_kind": "observation", "run_id": run_id,
+            "qualification": status([run_id], unqualified) if measured is not None else None,
+            "unqualified_reason": unqualified.get(run_id),
             "curve_id": rec["curve_id"], "revision_id": rec["revision_id"],
             "source_curve_id": rec["source_curve_id"], "original_filename": rec["original_filename"],
             "relaxation_model": rec["model"], "inclusion_status": "included" if measured is not None else "excluded",

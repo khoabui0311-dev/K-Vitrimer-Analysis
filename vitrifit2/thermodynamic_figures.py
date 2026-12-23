@@ -14,6 +14,7 @@ import numpy as np
 
 from can_relax.core.kinetics import KineticsEngine, predict_van_t_hoff
 from can_relax.core.kinetic_inputs import kinetic_inputs, eligibility_for_sample, no_eligible_message
+from .qualification import label_axes
 
 LEGEND_POSITIONS = {
     "Best (Auto)": "best", "Upper Right": "upper right",
@@ -95,16 +96,16 @@ def _limits(ax, style: dict, prefix: str):
     ax.set_ylim(bounds[2], bounds[3])
 
 
-def _groups(runs: list[dict], windows: dict | None, property_name: str):
+def _groups(runs: list[dict], windows: dict | None, property_name: str, exploratory=()):
     """Group pinned revisions by sample and apply independent °C windows."""
     observable = "tau" if property_name == "tau" else "reference_modulus"
-    groups, eligibility = kinetic_inputs(runs, observable, windows)
+    groups, eligibility = kinetic_inputs(runs, observable, windows, exploratory)
     if not groups:
         raise ValueError(no_eligible_message(eligibility))
     return groups, eligibility
 
 
-def draw_eyring(ax, runs: list[dict], style: dict, windows: dict | None):
+def draw_eyring(ax, runs: list[dict], style: dict, windows: dict | None, exploratory=()):
     """Figure 3, ln(tau * T) vs 1000/T; parameters are *apparent*.
 
     The inverse-rate interpretation of tau is an assumption. These parameters
@@ -119,7 +120,9 @@ def draw_eyring(ax, runs: list[dict], style: dict, windows: dict | None):
     if len(definitions) != 1:
         raise ValueError("Eyring comparison requires one consistent relaxation-time definition")
     font = _axes(ax, style, "eyr")
-    groups, eligibility = _groups(runs, windows, "tau")
+    groups, eligibility = _groups(runs, windows, "tau", exploratory)
+    if eligibility["unqualified"]:
+        label_axes(ax)
     one_sample = len(groups) == 1
     metrics = []
     for i, (sample_id, points) in enumerate(groups.items()):

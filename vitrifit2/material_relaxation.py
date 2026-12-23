@@ -9,9 +9,9 @@ import math
 import numpy as np
 from scipy.stats import t as student_t
 
-from can_relax.core.kinetic_inputs import kinetic_inputs
+from can_relax.core.kinetic_inputs import LEGACY_MODES_UNVERIFIED, MODES_UNRESOLVED, kinetic_inputs
 from can_relax.core.models import TAU_INDICES
-from can_relax.core.observations import relaxation_crossing
+from .timing import one_over_e, retained_indices
 from .arrhenius_policy import MEAN_POLICY, LIMITATIONS, fit_arrhenius, r2_diagnostics, temperature_means
 from .persistence import _json
 
@@ -80,7 +80,7 @@ def load_relaxation_source(store, run_id):
         raise ValueError("Saved relaxation provenance is invalid")
     conditions = {k: v for k, v in metadata.items() if k not in AUDIT_KEYS}
     evidence = result.get("reliability")
-    evidence_summary = ({k: evidence.get(k) for k in ("schema", "engine", "plateau_mode", "plateau_mpa", "local_standard_errors", "covariance_parameter_names", "limitations")} if isinstance(evidence, dict) else None)
+    evidence_summary = ({k: evidence.get(k) for k in ("schema", "engine", "plateau_mode", "plateau_mpa", "local_standard_errors", "uncertainty", "mode_resolution", "covariance_parameter_names", "limitations")} if isinstance(evidence, dict) else None)
     # Hash the actual frozen analysis and full revision, excluding the mutable
     # current-revision indicator. The original file digest alone is not enough.
     run_digest = _digest({k: v for k, v in run.items() if k != "is_current"})
@@ -96,7 +96,7 @@ def load_relaxation_source(store, run_id):
         "source_sha256": hashlib.sha256(raw).hexdigest(), "source_byte_count": len(raw),
         "experiment_id": exp["id"], "curve_id": run["curve_id"],
         "source_curve_id": revision["source_curve_id"], "revision_id": run["revision_id"],
-        "revision_sha256": _digest(revision), "run_sha256": run_digest,
+        "revision_sha256": _digest({k: v for k, v in revision.items() if k != "raw_indices"}), "run_sha256": run_digest,
         "is_current_at_save": run["is_current"], "temperature_c": revision["temperature_c"],
         "model": run["model"], "tau_definition": run["tau_definition"], "config": config,
         "fit_flags": result.get("flags", []), "fit_flag_codes": result.get("flag_codes"),
@@ -131,8 +131,18 @@ def _policy_reason(source, run, time, modulus):
     try:
         _, meta = kinetic_inputs([{**run, "sample_id": source["sample_id"],
                                    "temperature_c": source["temperature_c"]}])
-        if meta["excluded"]:
-            return meta["excluded"][0]["reason"]
+        reason = meta["excluded"][0]["reason"] if meta["excluded"] else None
+        if reason == MODES_UNRESOLVED:
+            return "unresolved_multimode_fit"
+        if reason and reason != LEGACY_MODES_UNVERIFIED:
+            return reason
+        # An explicit flag on an older fit says more than its missing mode check.
+        if len(TAU_INDICES[model]) > 1 and any(
+                phrase in flag for flag in (r.get("flags") or []) for phrase in (
+                    "modes may be unresolved", "component below 5% amplitude")):
+            return "unresolved_multimode_fit"
+        if reason:
+            return reason
         if meta["warnings"]:
             return meta["warnings"][0]["reason"]
         fit_t = np.asarray(r["fit_time_s"], dtype=float)
@@ -156,12 +166,7 @@ def _policy_reason(source, run, time, modulus):
             return "inconsistent_selected_tau"
         if any(t < time[0] or t > time[-1] for t in taus):
             return "tau_outside_window"
-        # The shared flag policy covers the time window; these independently
-        # explicit diagnostics exclude clearly unresolved multi-mode estimates.
-        if len(taus) > 1 and (taus[0] >= taus[-1] or any(
-                phrase in flag for flag in (r.get("flags") or []) for phrase in (
-                    "modes may be unresolved", "component below 5% amplitude",
-                    "Two Maxwell modes may be unresolved"))):
+        if len(taus) > 1 and taus[0] >= taus[-1]:
             return "unresolved_multimode_fit"
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         return "unverified_fit_provenance"
@@ -208,19 +213,17 @@ def relaxation_rows(source, run, revision):
     add("relax_fit_plateau:" + signature, "Fitted plateau · " + policy, "MPa",
         evidence.get("plateau_mpa") if evidence and evidence.get("plateau_mode") == config.get("plateau_mode") and _finite(evidence.get("plateau_mpa")) and evidence["plateau_mpa"] >= 0 else None,
         "Saved model plateau; not verified equilibrium or rubbery plateau. Zero/Fixed may be imposed.")
-    crossing = relaxation_crossing(t, g)
-    kept = np.flatnonzero(mask)
+    kept = retained_indices(revision)
+    crossing = one_over_e(kept, t, g)
     crossing_detail = "Crossing status: " + crossing["status"]
-    if crossing["status"] == "observed":
-        i = int(np.flatnonzero((g[:-1] > g[0]/np.e) & (g[1:] <= g[0]/np.e))[0])
-        crossing_detail += f"; bracket original rows {kept[i]}–{kept[i+1]} (zero-based)."
-        if kept[i+1] != kept[i]+1:
-            crossing_detail += " Excluded points lie between the bracket observations."
+    if crossing["bracket_raw_indices"]:
+        left, right = crossing["bracket_raw_indices"]
+        crossing_detail += f"; bracket original rows {left}–{right} (zero-based)."
     add("relax_raw_1e", "First-retained-observation 1/e interval", "s",
-        float(crossing["tau"]) if crossing["status"] == "observed" else None,
+        crossing["elapsed_interval_s"],
         "Linear interpolation within a unique observed downward crossing; relative to first retained observation. Not fitted τ. "
         + crossing_detail,
-        None if crossing["status"] == "observed" else "not_captured")
+        None if crossing["status"] == "observed_interpolation" else "not_captured")
     add("relax_reference_modulus", "First retained modulus (see conditions)", "MPa", float(g[0]),
         "First included measured modulus; not equilibrium modulus or rubbery plateau.", index=int(kept[0]))
     add("relax_final_modulus", "Last retained modulus (see conditions)", "MPa", float(g[-1]),

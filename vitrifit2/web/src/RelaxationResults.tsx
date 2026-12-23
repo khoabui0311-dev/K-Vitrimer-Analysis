@@ -1,5 +1,6 @@
+import {UnqualifiedNote,unqualifiedRuns} from "./Qualification";
 import {SendToStudio,kineticTransfer} from "./figureTransfer";
-import {fmt, MEANS, modelLabel, multi, type Fit} from "./relaxationSeries";
+import {fmt, MEANS, modelLabel, multi, REASONS, uncertaintyNote, type Fit} from "./relaxationSeries";
 import {kineticTraces} from "./RelaxationKinetics";
 import {KineticPlot} from "./RelaxationCharts";
 
@@ -24,8 +25,9 @@ export function FitDetail({title,fit,csv}:{title:string;fit:Fit;csv:()=>void}) {
         <tr><td>G∞ (MPa)</td><td>{fmt(ev.plateau_mpa)}</td><td>{fmt(ev.plateau_local_se_mpa,3)}</td></tr>
       </tbody>
     </table>
+    <p className={ev.uncertainty?"hint":"sr-warn"}>{uncertaintyNote(ev.uncertainty)}</p>
     {ev.mode_moduli_mpa && <p>Loading moduli (MPa) · {ev.mode_moduli_mpa.map(x=>fmt(x)).join(" / ")}</p>}
-    <p>Observed 1/e · {r.raw_1e.status==="observed"?fmt(r.raw_1e.tau_s)+" s from reference, crossing at "+fmt(r.raw_1e.crossing_s)+" s":r.raw_1e.status}</p>
+    <p>Observed 1/e · {r.raw_1e.status==="observed"?fmt(r.raw_1e.tau_s)+" s from reference, crossing at "+fmt(r.raw_1e.crossing_s)+" s":r.raw_1e.status==="masked_bracket"?"Unavailable · excluded rows span the threshold":r.raw_1e.status}</p>
     <p>G(ref) {fmt(r.reference_modulus_mpa)} MPa at {fmt(r.reference_time_s)} s · RMSE {fmt(diag.rmse_normalized,3)} normalized</p>
     {multi(m.model) && <p className="hint">Fractions refer to the relaxing amplitude at loading. Fit quality alone cannot establish identifiable modes.</p>}
     <details><summary>Diagnostics and provenance</summary>
@@ -55,8 +57,8 @@ type Reason = {run_id:string;temperature_c:number;reason:string};
 export type Regression = {
   id:string; name:string; run_ids:string[]; csv:string;
   inputs:Record<string,{workbook_id:string;revision_id:string;dataset_id?:string;dataset_sha256?:string}>;
-  report:{kinetic_model:string; arrhenius_policy:string|null; samples:Sample[]; warning?:string;
-    eligibility:{excluded:Reason[];warnings:Reason[];included_run_ids:string[]}};
+  report:{preview_id?:string; kinetic_model:string; arrhenius_policy:string|null; samples:Sample[]; warning?:string;
+    tau_definition?:string; eligibility:{excluded:Reason[];warnings:Reason[];included_run_ids:string[];unqualified?:Reason[]}};
 };
 export function KineticResult({data}:{data:Regression}) {
   const {csv,...snapshot}=data;
@@ -69,9 +71,10 @@ export function KineticResult({data}:{data:Regression}) {
   }
   const stat=(label:string,value:string)=><div><span>{label}</span><b>{value}</b></div>;
   return <section aria-label="Kinetic result">
+    <UnqualifiedNote show={unqualifiedRuns(r).length>0}/>
     {r.warning && <p className="warning">{r.warning}</p>}
     {[...r.eligibility.excluded,...r.eligibility.warnings].map(x=><p className="sr-warn" key={x.run_id+x.reason}>
-      {x.temperature_c} °C · {r.eligibility.included_run_ids.includes(x.run_id)?"Check":"Excluded"} · {x.reason.replaceAll("_"," ")}</p>)}
+      {x.temperature_c} °C · {r.eligibility.included_run_ids.includes(x.run_id)?"Check":"Excluded"} · {REASONS[x.reason]??x.reason.replaceAll("_"," ")}</p>)}
     {s && <div className="sr-pair">
       <div><KineticPlot traces={traces} title={model+" regression"}/>
         {s.fit_available && <SendToStudio capture={()=>kineticTransfer(data,traces)}/>}</div>

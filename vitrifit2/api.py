@@ -15,9 +15,9 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StrictFloat, StrictBool, StrictInt, ConfigDict
+from pydantic import BaseModel, Field, StrictFloat, StrictBool, StrictInt, ConfigDict, field_validator
 
-from .comparison import compare_runs
+from .comparison import compare_runs, curve_series
 from .arrhenius_policy import MEAN_POLICY
 from .comparison_export import comparison_csv
 from .comparison_points import comparison_points_csv
@@ -43,7 +43,8 @@ from .material_matrix import (create_material_matrix, list_material_matrices,
                               get_material_matrix, material_matrix_csv)
 from .material_relaxation import relaxation_catalog
 from .network_density import (list_network_sources, network_trace, build_network_estimate,
-                              save_network_estimate, list_network_estimates, get_network_estimate, network_estimate_csv)
+                              save_network_estimate, list_network_estimates, get_network_estimate, network_estimate_csv,
+                              estimate_unit_notice)
 from .actuation import (
     MAX_BYTES as MAX_ACTUATION_BYTES, list_actuation_measurements, attach_actuation_source,
     inspect_actuation_source, actuation_workbook_layout, actuation_trace, propose_cycles, propose_sheet_pairs, build_actuation_report,
@@ -57,6 +58,7 @@ from .ftir_workspace import router as ftir_router
 from .tga_workspace import router as tga_router
 from .tv_workspace import router as tv_router
 from .numeric_api import router as numeric_router
+from .numeric_rheology import router as rheology_router
 
 DATA_DIR = Path.home() / ".vitrifit2"
 MAX_UPLOAD = 50 * 1024 * 1024
@@ -180,6 +182,7 @@ class TTSRequest(Named):
     run_ids: list[str] = Field(min_length=2, max_length=40)
     reference_run_id: str
     normalization: str = "observed"
+    exploratory_run_ids: list[str] = Field(default_factory=list)
 
 
 class SpectrumRequest(Named):
@@ -190,6 +193,12 @@ class SpectrumRequest(Named):
 
 
 class CompositionPanel(BaseModel):
+    # A pasted numerical report must never be treated as an unbound calculation.
+    kinetic_report: None = Field(default=None, exclude=True)
+    comparison_id: str | None = None
+    source_figure_id: str | None = None
+    source_panel: StrictInt | None = None
+    time_unit: str = "s"
     snapshot: dict | None = None
     kind: str
     run_ids: list[str] = Field(default_factory=list, max_length=40)
@@ -203,6 +212,7 @@ class CompositionPanel(BaseModel):
     kinetic_model: str = "Arrhenius"
     arrhenius_policy: str = MEAN_POLICY
     windows: dict[str, list[float]] = Field(default_factory=dict)
+    exploratory_run_ids: list[str] = Field(default_factory=list)
 
 
 class CompositionDraft(BaseModel):
@@ -223,12 +233,14 @@ class ImportedFigureTemplate(BaseModel):
 
 
 class CompareRequest(BaseModel):
+    capture: StrictBool = False
     run_ids: list[str]
     mode: str
     temperature_c: float | None = None
     kinetic_model: str = "Arrhenius"
     windows: dict[str, list[float]] = Field(default_factory=dict)
     arrhenius_policy: str = MEAN_POLICY
+    exploratory_run_ids: list[str] = Field(default_factory=list)
 
 
 class ModelComparisonRequest(BaseModel):
@@ -236,6 +248,9 @@ class ModelComparisonRequest(BaseModel):
 
 
 class SavedComparison(BaseModel):
+    preview_id: str | None = None
+    pin_kinetics: StrictBool | None = None
+    source_comparison_id: str | None = None
     name: str
     run_ids: list[str]
     mode: str
@@ -248,6 +263,13 @@ class NewPreset(BaseModel):
 
 
 class FigureDraft(BaseModel):
+    @field_validator("composition")
+    @classmethod
+    def server_reports_only(cls, value):
+        if "kinetic_report" in value:
+            raise ValueError("Select a saved kinetic source instead of supplying a report")
+        return value
+
     run_ids: list[str]
     preset_id: str | None = None
     composition: dict = Field(default_factory=dict)
@@ -316,12 +338,12 @@ def list_experiments(sample_id: str, store: VitriFitStore = Depends(get_store)):
 
 
 @app.post("/api/import-preview")
-async def preview_import(file: UploadFile = File(...)):
+async def preview_import(file: UploadFile = File(...), declared_time_unit: str | None = Form(None)):
     """Inspect all detected curves and quality issues without saving the file."""
     content = await file.read(MAX_UPLOAD + 1)
     if len(content) > MAX_UPLOAD:
         raise HTTPException(413, f"File limit is {MAX_UPLOAD} bytes")
-    return preview_relaxation_upload(Path(file.filename or "").name, content)
+    return preview_relaxation_upload(Path(file.filename or "").name, content, declared_time_unit=declared_time_unit)
 
 
 @app.post("/api/samples/{sample_id}/experiments", status_code=201)
@@ -398,6 +420,15 @@ def analysis(run_id: str, store: VitriFitStore = Depends(get_store)):
     return {**run, "specimen_context": relaxation_context(store, run["curve_id"])}
 
 
+@app.get("/api/analyses/{run_id}/curve")
+def analysis_curve(run_id: str, store: VitriFitStore = Depends(get_store)):
+    record = store.get_analysis(run_id)
+    series = curve_series(store, record)
+    if series is None:
+        raise ValueError("This revision has no retained observations")
+    return {"run_id": run_id, "revision_id": record["revision_id"], **series}
+
+
 @app.get("/api/analyses/{run_id}/reliability")
 def list_reliability_reviews(run_id: str, store: VitriFitStore = Depends(get_store)):
     return store.list_fit_reliability_reviews(run_id)
@@ -420,7 +451,7 @@ def list_advanced_relaxation(store: VitriFitStore = Depends(get_store)):
 
 @app.post("/api/advanced-relaxation/tts", status_code=201)
 def create_tts(req: TTSRequest, store: VitriFitStore = Depends(get_store)):
-    report = build_tts(store, req.run_ids, req.reference_run_id, req.normalization)
+    report = build_tts(store, req.run_ids, req.reference_run_id, req.normalization, req.exploratory_run_ids)
     return store.save_advanced_relaxation(req.name, "tts", report)
 
 
@@ -446,7 +477,8 @@ def export_advanced_relaxation(session_id: str, section: str = "points",
 @app.post("/api/compare")
 def compare(req: CompareRequest, store: VitriFitStore = Depends(get_store)):
     return compare_runs(store, req.run_ids, req.mode, req.temperature_c,
-                        req.kinetic_model, req.windows, req.arrhenius_policy)
+                        req.kinetic_model, req.windows, req.arrhenius_policy, capture=req.capture,
+                        exploratory=req.exploratory_run_ids)
 
 
 @app.get("/api/comparisons")
@@ -458,7 +490,23 @@ def list_comparisons(store: VitriFitStore = Depends(get_store)):
 def save_comparison(req: SavedComparison, store: VitriFitStore = Depends(get_store)):
     if {"workbook_inputs", "workbook_report"}.intersection(req.settings):
         raise ValueError("Save workbook regressions from their verified analysis runs")
-    return {"id": store.save_comparison(req.name, req.mode, req.run_ids, req.settings)}
+    if {"project_report", "selection_only_reason"}.intersection(req.settings):
+        raise ValueError("A saved project report must be computed from its analysis runs")
+    settings = dict(req.settings)
+    if req.mode != "kinetics" and (req.pin_kinetics or req.source_comparison_id):
+        raise ValueError("Only a kinetics selection can pin a regression")
+    if req.source_comparison_id:
+        from .kinetic_provenance import saved_report
+        settings["project_report"] = saved_report(
+            store, req.run_ids, {**settings, "comparison_id": req.source_comparison_id})
+    elif req.mode == "kinetics" and (req.pin_kinetics or req.preview_id):
+        # Interactive saves replay the verified preview. Older callers may save a selection alone.
+        settings["project_report"] = compare_runs(
+            store, req.run_ids, "kinetics", kinetic_model=settings.get("kinetic_model", "Arrhenius"),
+            windows=settings.get("windows") or {},
+            arrhenius_policy=settings.get("arrhenius_policy", MEAN_POLICY), preview_id=req.preview_id,
+            exploratory=settings.get("exploratory_run_ids") or ())
+    return {"id": store.save_comparison(req.name, req.mode, req.run_ids, settings)}
 
 
 @app.get("/api/comparisons/{comparison_id}")
@@ -759,7 +807,9 @@ def network_estimates(store: VitriFitStore = Depends(get_store)):
 
 def _verified_network(store, estimate_id):
     try:
-        return get_network_estimate(store, estimate_id)
+        report = get_network_estimate(store, estimate_id)
+        notice = estimate_unit_notice(store, report)
+        return {**report, "unit_notice": notice} if notice else report
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -1022,32 +1072,71 @@ def list_figure_compositions(store: VitriFitStore = Depends(get_store)):
     return store.list_figure_compositions()
 
 
-@app.post("/api/figure-compositions/preview")
-def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+def _panel_notes(manifest, *fields):
+    return [f"({p['panel']}) {note}" for p in manifest["panels"] for k in fields for note in p.get(k) or []]
+
+
+@app.post("/api/figure-compositions/provenance")
+def draft_provenance(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+    """Current sources, checks and warnings of an unsaved plot. Nothing is stored."""
+    from .snapshot_panel import record_sources
+
+    if any(p.kind != "snapshot" for p in req.panels):
+        raise ValueError("Save a computed composition to download its provenance")
     try:
-        content, mime, _, _ = render_composition(store, req.model_dump(), "png", 300, preview=True)
+        _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
+    record_sources(store, design, manifest)
+    return {"provenance": manifest, "warnings": _panel_notes(manifest, "disclosures", "limitations")}
+
+
+@app.post("/api/figure-compositions/preview")
+def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+    from .snapshot_panel import record_sources
+
+    advisory = {}
+    try:
+        content, mime, _, manifest = render_composition(store, req.model_dump(), "png", 300,
+                                                        preview=True, preview_checks=advisory)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    headers = {"Cache-Control": "no-store"}
+    if advisory:
+        headers["X-VitriFit-Preflight"] = json.dumps(advisory, ensure_ascii=True)
+    record_sources(store, req.model_dump(), manifest)
+    return Response(content, media_type=mime, headers={**headers, **_figure_notices(manifest)})
+
+
+def _figure_notices(manifest):
+    notices = _panel_notes(manifest, "disclosures")
+    return {"X-VitriFit-Notices": json.dumps(notices, ensure_ascii=True)} if notices else {}
 
 
 @app.post("/api/figure-compositions/export")
 def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300):
-    """Render a temporary plot without accessing a research library or recalculating a fit."""
+    """Render a temporary plot without recalculating a fit. A library is read only to check units of saved sources."""
     if any(p.kind != "snapshot" for p in req.panels):
         raise ValueError("Send a workbook or analysis plot to export an unsaved composition")
-    content, mime, _, _ = render_composition(None, req.model_dump(), fmt, dpi)
-    return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
+    design = req.model_dump()
+    saved = any(t.get("pin", {}).get("rheology_id") or t.get("pin", {}).get("dataset_id") for p in design["panels"]
+                for t in (p.get("snapshot") or {}).get("traces") or [] if isinstance(t, dict) and isinstance(t.get("pin", {}), dict))
+    try:
+        content, mime, _, manifest = render_composition(get_store() if saved else None, design, fmt, dpi)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(content, media_type=mime, headers={"Cache-Control": "no-store", **_figure_notices(manifest)})
 
 
 @app.post("/api/figure-compositions", status_code=201)
 def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
     # Validate the full render before storing anything; save frozen design and provenance.
-    from .snapshot_panel import verify_sources
+    from .snapshot_panel import record_sources, verify_sources
 
     try:
         _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
         verify_sources(store, design)
+        record_sources(store, design, manifest)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return store.save_figure_composition(req.name, design, manifest)
@@ -1062,15 +1151,18 @@ def load_composition(figure_id: str, store: VitriFitStore = Depends(get_store)):
 def export_composition(figure_id: str, fmt: str = "tiff", dpi: int = 300, inline: bool = False,
                        store: VitriFitStore = Depends(get_store)):
     saved = store.get_figure_composition(figure_id)
+    if any(p["kind"] == "kinetics" and not p.get("kinetic_report") and not p.get("comparison_id")
+           for p in saved["design"]["panels"]):
+        raise ValueError("This historical panel has no pinned regression. Save a new composition to export.")
     if inline and fmt != "png":
         raise ValueError("Inline preview requires PNG")
     try:
-        content, mime, _, _ = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+        content, mime, _, manifest = render_composition(store, saved["design"], fmt, dpi, preview=inline)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     disposition = "inline" if inline else "attachment"
     return Response(content, media_type=mime,
-                    headers={"Cache-Control": "no-store", "Content-Disposition":
+                    headers={"Cache-Control": "no-store", **_figure_notices(manifest), "Content-Disposition":
                              f'{disposition}; filename="VitriFit_Composition_{figure_id[:8]}.{fmt}"'})
 
 
@@ -1110,7 +1202,8 @@ def preview_publication(req: FigureDraft, store: VitriFitStore = Depends(get_sto
 
 @app.post("/api/figures/eligibility")
 def draft_figure_eligibility(req: FigureDraft, store: VitriFitStore = Depends(get_store)):
-    return figure_eligibility(store, req.run_ids, req.composition)
+    # A draft has no older choice to keep: unqualified fits stay out unless named.
+    return figure_eligibility(store, req.run_ids, {"exploratory_run_ids": [], **req.composition})
 
 
 @app.get("/api/figures/{figure_id}/eligibility")
@@ -1139,12 +1232,20 @@ def _render_figure(store: VitriFitStore, figure: dict, fmt: str, dpi: int,
                 composition.get("plot_type", "relaxation"))
     if kind is None:
         raise ValueError("Unknown figure-composition plot type")
+    report = composition.get("kinetic_report")
+    if kind == "kinetics" and report is None:
+        if figure.get("id") and not composition.get("comparison_id"):
+            raise ValueError("This historical figure has no pinned regression. Save a new kinetic figure to export.")
+        from .kinetic_provenance import saved_report
+        report = saved_report(store, figure["run_ids"], composition)
     return export_publication_figure(
         store, figure["run_ids"], kind, settings, fmt=fmt, dpi=dpi,
         kinetic_model=composition.get("kinetic_model", "Arrhenius"),
         windows=composition.get("windows", {}),
         temperature_c=composition.get("temperature_c"),
-        arrhenius_policy=composition.get("arrhenius_policy", MEAN_POLICY))
+        arrhenius_policy=composition.get("arrhenius_policy", MEAN_POLICY), kinetic_report=report,
+        exploratory=(composition.get("exploratory_run_ids") if figure.get("id")
+                     else composition.get("exploratory_run_ids") or []))
 
 
 @app.get("/api/figures/{figure_id}/export")
@@ -1166,6 +1267,7 @@ app.include_router(ftir_router)
 app.include_router(tga_router)
 app.include_router(tv_router)
 app.include_router(numeric_router)
+app.include_router(rheology_router)
 
 # Full-profile only: the parent alpha allowlist refuses every mechanical-studio path.
 from vitrifit_dma.asgi import create_studio

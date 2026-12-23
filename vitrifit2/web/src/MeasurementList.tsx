@@ -4,7 +4,7 @@ import { api, errorMessage } from "./api";
 // CL-67: one readable list of a sample's saved measurements, built only from existing read APIs.
 // Run numbers count measurements of the same technique and method on the same specimen in the
 // order they were created in this library; they are display labels, not stored values.
-type Measurement = { measurement_id: string; specimen_id: string; technique: string; method: string;
+type Measurement = { measurement_id: string; specimen_id: string; technique: string; method: string; conditions:Record<string,unknown>;
   files: { file_id: string; filename: string }[] };
 type Profile = { sample_id: string; name: string; specimens: { specimen_id: string; label: string; measurements: Measurement[] }[] };
 type Links = { curves: { current: { specimen_label: string | null } | null }[] };
@@ -23,13 +23,19 @@ async function analysisCount(m: Measurement) {
 
 export async function sampleRows(sampleId: string, experiments: { id: string; original_filename: string }[]): Promise<Row[]> {
   const profile = await api<Profile>(`/v2/samples/${sampleId}/profile`);
+  const workbookCounts = new Map<string,number>();
+  const fromWorkbook = (m:Measurement) => !!m.conditions?.workbook_dataset || m.technique==="TGA";
+  if(profile.specimens.some(s=>s.measurements.some(fromWorkbook))){
+    const records=await api<{measurement_id:string}[]>(`/v2/numeric/samples/${sampleId}/thermal`);
+    for(const {measurement_id:id} of records)workbookCounts.set(id,(workbookCounts.get(id)??0)+1);
+  }
   const rows: Row[] = [];
   for (const s of profile.specimens) {
     const seen: Record<string, number> = {};
     for (const m of s.measurements) {
       const k = m.technique + "/" + m.method; seen[k] = (seen[k] ?? 0) + 1;
       let n: number | null = null;
-      try { n = await analysisCount(m); } catch { n = null; }
+      try { n = fromWorkbook(m) ? workbookCounts.get(m.measurement_id)??0 : await analysisCount(m); } catch { n = null; }
       const state = n === null ? "unknown" : n > 0 ? "analysed" : m.files.length ? "imported" : "empty";
       rows.push({ key: m.measurement_id, kind: "measurement", name: `${m.technique} ${methodLabel[m.method] ?? m.method}`,
         specimen: s.label, specimenId: s.specimen_id, run: seen[k], files: m.files.map(f => f.filename).join(", "),

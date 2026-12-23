@@ -27,7 +27,7 @@ def open_project(state, data, parse_source):
     if project['selected_curves'] is not None and not set(project['selected_curves']).issubset(curve_ids):
         raise ValueError('Saved curve selection does not match the source data.')
     options = project['options']
-    if not set(options['kinetics_exclusions']).issubset(curve_ids):
+    if not set(options['kinetics_exclusions'] + options['kinetics_exploratory']).issubset(curve_ids):
         raise ValueError('Saved kinetics selection does not match the source data.')
     reference = options['tts_reference_curve']
     if reference is not None and (reference not in curve_ids or
@@ -48,6 +48,7 @@ def open_project(state, data, parse_source):
     state.pop('figure_style_undo', None)
     state['publication_format_name'] = 'Project figure format'
     state['restore_kinetics_exclusions'] = options['kinetics_exclusions']
+    state['restore_kinetics_exploratory'] = options['kinetics_exploratory']
     state.pop('kinetics_exclusion_context', None)
     state['project_regenerate_master'] = options['tts_generated']
     state['use_example_data'] = False
@@ -98,7 +99,7 @@ def render_project_save(source, filename, timing, exclusions, current_id):
     options['tts_generated'] = bool(st.session_state.get('master_data'))
     is_current = bool(st.session_state.get('results')) and st.session_state.get('analysis_id') == current_id
     if not is_current:
-        options.update(kinetics_exclusions=[], tts_reference_temp=None, tts_reference_curve=None, tts_generated=False)
+        options.update(kinetics_exclusions=[], kinetics_exploratory=[], tts_reference_temp=None, tts_reference_curve=None, tts_generated=False)
     recipe = {'settings': settings, 'curve_timing': timing, 'point_exclusions': exclusions,
               'options': options,
               'selected_curves': st.session_state.get(f'selection_{current_id}'),

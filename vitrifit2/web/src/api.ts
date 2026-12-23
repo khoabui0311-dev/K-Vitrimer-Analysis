@@ -13,8 +13,16 @@ async function request(url: string, method = "GET", body?: unknown, signal?:Abor
   }
   return response;
 }
-export async function api<T>(url: string, method = "GET", body?: unknown): Promise<T> {
-  return (await request(url,method,body)).json();
+export async function api<T>(url: string, method = "GET", body?: unknown, signal?:AbortSignal): Promise<T> {
+  return (await request(url,method,body,signal)).json();
+}
+
+export async function compositionPreview(design:unknown, signal?:AbortSignal) {
+  const response = await request("/figure-compositions/preview","POST",design,signal);
+  const header = response.headers.get("X-VitriFit-Preflight");
+  const notices = response.headers.get("X-VitriFit-Notices");
+  return {blob:await response.blob(), advisory:header ? JSON.parse(header) : null,
+    notices:(notices ? JSON.parse(notices) : []) as string[]};
 }
 
 export async function apiBlob(url: string, method = "GET", body?: unknown, signal?:AbortSignal) {

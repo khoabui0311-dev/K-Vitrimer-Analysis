@@ -105,12 +105,19 @@ class WorkspaceRoutes:
             if path == "figure/preview":
                 png, checks = figures.preview_png(samples, fmt, groups=groups, dpi=float(body.get("dpi", 160)))
                 return self._json({"png_base64": base64.b64encode(png).decode("ascii"), "checks": checks,
-                                   "format": fmt, "font_used": figures.font_used(fmt)})
+                                   "format": fmt, "font_used": figures.font_used(fmt),
+                                   "caption_notes": figures.caption_notes(samples, fmt, groups)})
             kind = body.get("kind", "png")
             prefix = "tensile" if target is ws.tensile else "dma"
             if kind == "csv":
                 return self._download(figures.plotted_data_csv(samples, fmt, groups).encode("utf-8-sig"),
                                       "text/csv", f"{prefix}_figure_data.csv")
+            if kind == "caption":
+                notes = figures.caption_notes(samples, fmt, groups)
+                if not notes:
+                    raise figures.FigureError("This figure shows no group statistics to describe")
+                return self._download(("\r\n".join(notes) + "\r\n").encode("utf-8-sig"), "text/plain; charset=utf-8",
+                                      f"{prefix}_{fmt['template']}_caption_notes.txt")
             data, mime, checks = figures.export(samples, fmt, kind, groups=groups)
             ext = "tif" if kind == "tiff" else kind
             return self._download(data, mime, f"{prefix}_{fmt['template']}_{fmt['width_mm']:.0f}mm.{ext}")

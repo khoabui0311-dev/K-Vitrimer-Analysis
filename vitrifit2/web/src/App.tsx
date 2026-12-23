@@ -1,3 +1,7 @@
+import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason,unqualifiedRuns} from "./Qualification";
+import {REASONS} from "./relaxationSeries";
+import {useTimeAxis} from "./useTimeAxis";
+import {clickedRow} from "./relaxationPick";
 import {SendPlot, type Transfer} from "./figureTransfer";
 import {trimRegion} from "./trimRegion";
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
@@ -5,10 +9,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Plot from "react-plotly.js";
 import type { Data, Layout, PlotRelayoutEvent } from "plotly.js";
 import SampleProfile from "./SampleProfile";
+import type {WorkbookTechnique} from "./ThermalPlot";
 import StudioAdvanced from "./StudioAdvanced";
 import RelaxationImport from "./RelaxationImport";
 import NewMeasurement from "./NewMeasurement";
 import MeasurementList from "./MeasurementList";
+import SavedRelaxationCurve from "./SavedRelaxationCurve";
 import RelaxationFitOverlay from "./RelaxationFitOverlay";
 import RelaxationKinetics from "./RelaxationKinetics";
 import RelaxationSpecimenLink from "./RelaxationSpecimenLink";
@@ -45,14 +51,14 @@ type Curve = { curve_id: string; source_curve_id: string; temperature_c: number;
   modulus_mpa: number[]; mask: boolean[]; active_revision_id: string; can_undo: boolean; can_redo: boolean };
 type Run = { id: string; curve_id: string; revision_id: string; project_name: string; sample_name: string; sample_id: string;
   temperature_c: number; original_filename: string; source_curve_id: string; model: string; tau_definition: string; is_current: boolean;
-  results: { tau_s?: number; r2?: number; beta?: number; flags?: string[] } };
-type Eligibility = { included_run_ids: string[]; excluded: {run_id:string;temperature_c:number;reason:string}[];
+  results: { tau_s?: number; r2?: number; beta?: number; flags?: string[]; flag_codes?: string[] } };
+type Eligibility = { unqualified?: {run_id:string}[]; included_run_ids: string[]; excluded: {run_id:string;temperature_c:number;reason:string}[];
   warnings:{run_id:string;temperature_c:number;reason:string}[] };
 function EligibilityNotes({data}:{data:Eligibility|null|undefined}) {
   if(!data) return null;
-  return <div className="hint"><p className={data.included_run_ids.length ? undefined : "warning"}>{data.included_run_ids.length ? `${data.included_run_ids.length} eligible observations.` : "No eligible observations remain. Review the exclusion reasons below."}</p>
-    {data.excluded.map(r=><p className="warning" key={r.run_id}>Excluded: {r.temperature_c} °C · {r.reason} · {r.run_id}</p>)}
-    {data.warnings.map(r=><p className="warning" key={r.run_id+":"+r.reason}>{r.reason === "legacy_flag_conflict" ? "Conflicting legacy/structured tau flags; conservatively excluded" : r.reason === "legacy_tau_eligibility_unverified" ? "Unverified legacy eligibility" : r.reason}: {r.temperature_c} °C · {r.run_id}</p>)}
+  return <div className="hint"><UnqualifiedNote show={Boolean(data.unqualified?.length)}/><p className={data.included_run_ids.length ? undefined : "warning"}>{data.included_run_ids.length ? `${data.included_run_ids.length} eligible observations.` : "No eligible observations remain. Review the exclusion reasons below."}</p>
+    {data.excluded.map(r=><p className="warning" key={r.run_id}>Excluded: {r.temperature_c} °C · {REASONS[r.reason]??r.reason} · {r.run_id}</p>)}
+    {data.warnings.map(r=><p className="warning" key={r.run_id+":"+r.reason}>{r.reason === "legacy_flag_conflict" ? "Conflicting legacy/structured tau flags; conservatively excluded" : r.reason === "legacy_tau_eligibility_unverified" ? "Unverified legacy eligibility" : REASONS[r.reason]??r.reason}: {r.temperature_c} °C · {r.run_id}</p>)}
   </div>;
 }
 type Preset = { id: string; name: string; settings: Record<string, unknown> };
@@ -120,6 +126,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   const shownResearch=alpha?researchTools.filter(t=>alphaResearch.includes(t.tab)):researchTools;
   const shownModes=alpha?modes.filter(m=>m!=="Figure Studio"):modes;
   const [tab, setTab] = useState<Tab>("Quick Analysis");
+  const [revision,setRevision]=useState<{id:string;technique:WorkbookTechnique}>();
   const [explorerOpen,setExplorerOpen]=useState(()=>typeof window==="undefined"||window.innerWidth>=1100);
   const mode=modeOf(tab);
   const [incoming,setIncoming]=useState<Transfer|null>(null);
@@ -172,7 +179,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(100);
   const [clickAnchor, setClickAnchor] = useState<number | null>(null);
-  const [normalized, setNormalized] = useState(true);
+  const [normalized, setNormalized] = useState(false);
+  const clock=useTimeAxis();
   const [timeLog, setTimeLog] = useState(true);
   const [model, setModel] = useState("Single_KWW");
   const [component, setComponent] = useState("characteristic");
@@ -184,12 +192,14 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   const [selectedRuns, setSelectedRuns] = useState<string[]>([]);
   const [compareMode, setCompareMode] = useState("kinetics");
   const [comparisonTechnique,setComparisonTechnique]=useState("relaxation");
-  const [curveDisplay, setCurveDisplay] = useState<CurveDisplay>("normalized");
+  const [curveDisplay, setCurveDisplay] = useState<CurveDisplay>("absolute_mpa");
   const [figureKind, setFigureKind] = useState("curves");
   const [kineticModel, setKineticModel] = useState("Arrhenius");
   const [arrheniusPolicy, setArrheniusPolicy] = useState("equal_temperature_mean_ln_tau_v1");
   const [fitWindows, setFitWindows] = useState<Record<string, [number, number]>>({});
   const [savedComparisons, setSavedComparisons] = useState<SavedComparison[]>([]);
+  const [selectionOnly,setSelectionOnly] = useState(false);
+  const [regressionSource,setRegressionSource]=useState<{key:string;comparison_id?:string;source_figure_id?:string}|null>(null);
   const [activeComparisonId, setActiveComparisonId] = useState("");
   const [savedFigures, setSavedFigures] = useState<Item[]>([]);
   const [temperature, setTemperature] = useState(100);
@@ -278,24 +288,25 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   function graph(data: any[], xLabel: string, yLabel: string, xScale = "linear", yScale = "linear",
                  onSelect?: (event:any) => void, onClick?: (event:any) => void,
                  shapes?: Layout["shapes"], onRelayout?: (event:PlotRelayoutEvent)=>void) {
-    return <Plot key={onSelect ? curveId+":"+xScale : undefined} data={data as any} layout={{
+    return <Plot key={onSelect ? curveId+":"+xScale+":"+clock.unit : undefined} data={data as any} layout={{
       autosize: true, height: 395, paper_bgcolor: "#fff", plot_bgcolor: "#fff",
       font: {family: "Arial, sans-serif", color: "#1e293b", size: 12},
       xaxis: {title: {text: xLabel}, type: xScale as any, gridcolor: "#e8eef5"},
       yaxis: {title: {text: yLabel}, type: yScale as any, gridcolor: "#e8eef5"},
       margin: {l: 76, r: 24, t: 25, b: 64}, dragmode: onSelect?"select":"zoom",
-      selectdirection: "h", shapes, uirevision:onSelect?curveId+":"+xScale:undefined,
+      selectdirection: "h", shapes, uirevision:onSelect?curveId+":"+xScale+":"+clock.unit:undefined,
       legend: {orientation:"h", y:1.18, x:0}
     }} config={{responsive:true, displaylogo:false, scrollZoom:true}}
     style={{width:"100%"}} useResizeHandler onSelected={onSelect} onClick={onClick} onRelayout={onRelayout}/>;
   }
-  const {trimShapes, trimHandles} = trimRegion(start, end, timeLog, trimMode);
+  const {trimShapes, trimHandles} = trimRegion(clock.display(start), clock.display(end), timeLog, trimMode);
   function moveTrimHandle(event: PlotRelayoutEvent) {
     const changes = event as Record<string, unknown>;
     trimHandles.forEach((boundary,index)=>{
       if (!boundary) return;
-      const time = changes[`shapes[${index}].x0`] ?? changes[`shapes[${index}].x1`];
-      if (typeof time !== "number" || !Number.isFinite(time)) return;
+      const coordinate = changes[`shapes[${index}].x0`] ?? changes[`shapes[${index}].x1`];
+      if (typeof coordinate !== "number" || !Number.isFinite(coordinate)) return;
+      const time=clock.seconds(coordinate,curve?.time_s);
       setClickAnchor(null);
       if (boundary==="start") setStart(Math.min(end,Math.max(0,time)));
       else setEnd(Math.max(start,time));
@@ -304,10 +315,13 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   function selectedInterval(event:any) {
     let xs: number[] = event?.range?.x || [];
     if (xs.length < 2 && event?.points?.length) xs = event.points.map((p:any) => Number(p.x));
-    if (xs.length >= 2) {setStart(Math.min(...xs)); setEnd(Math.max(...xs)); setClickAnchor(null);}
+    if (xs.length >= 2) {setStart(clock.seconds(Math.min(...xs),curve?.time_s)); setEnd(clock.seconds(Math.max(...xs),curve?.time_s)); setClickAnchor(null);}
   }
   function pointClicked(event:any) {
-    const x = Number(event?.points?.[0]?.x); if (!Number.isFinite(x)) return;
+    const row = clickedRow(event);
+    // Keep Plotly's measured vertex for events without live axis geometry.
+    const x = row==null ? clock.seconds(event?.points?.[0]?.x,curve?.time_s) : curve?.time_s[row-1];
+    if (typeof x!=="number" || !Number.isFinite(x)) return;
     if (clickAnchor === null) {setClickAnchor(x); setStart(x); setEnd(x);}
     else {setStart(Math.min(clickAnchor, x)); setEnd(Math.max(clickAnchor, x)); setClickAnchor(null);}
   }
@@ -316,15 +330,16 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     const refIndex = curve.mask.findIndex(Boolean);
     const ref = curve.modulus_mpa[Math.max(0,refIndex)] || 1;
     const data = curve.modulus_mpa.map(v => normalized ? v / ref : v);
+    const ids = curve.time_s.map((_,i)=>i+1);
     return [
-      {x:curve.time_s, y:data, type:"scattergl", mode:"lines", name:"Original", line:{color:"#cbd5e1",width:1}},
-      {x:curve.time_s, y:data.map((v,i) => curve.mask[i] ? v : null),
+      {x:clock.values(curve.time_s), y:data, customdata:ids, type:"scattergl", mode:"lines", name:"Original", line:{color:"#cbd5e1",width:1}},
+      {x:clock.values(curve.time_s), customdata:ids, y:data.map((v,i) => curve.mask[i] ? v : null),
         type:"scattergl", mode:"lines+markers", name:"Included", line:{color:"#2563eb",width:2}, marker:{size:3}},
-      {x:curve.time_s.filter((_,i)=>!curve.mask[i]),
+      {x:clock.values(curve.time_s.filter((_,i)=>!curve.mask[i])), customdata:ids.filter((_,i)=>!curve.mask[i]),
         y:data.filter((_,i)=>!curve.mask[i]), type:"scattergl", mode:"markers",
         name:"Excluded", marker:{color:"#da713f",size:6}}
     ];
-  }, [curve,normalized]);
+  }, [curve,normalized,clock.unit]);
 
   async function editCurve(mode: "region"|"undo"|"redo") {
     if (!curveId) return;
@@ -346,7 +361,12 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     });
   }
   const fitSettings = {model,plateau_mode:plateau,fixed_plateau_mpa:fixedPlateau,component};
-  const comparisonKey = JSON.stringify([selectedRuns,compareMode,temperature,kineticModel,fitWindows,arrheniusPolicy]);
+  const [exploratory,setExploratory]=useState<string[]>([]);
+  const regressionKey=(ids:string[],settings:any)=>JSON.stringify([ids,settings.kinetic_model??"Arrhenius",
+    settings.windows??{},settings.arrhenius_policy??"equal_temperature_mean_ln_tau_v1",settings.exploratory_run_ids??[]]);
+  const exploratoryIds=exploratory.filter(id=>selectedRuns.includes(id));
+  const currentRegression=regressionKey(selectedRuns,{kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy,exploratory_run_ids:exploratoryIds});
+  const comparisonKey = JSON.stringify([selectedRuns,compareMode,temperature,kineticModel,fitWindows,arrheniusPolicy,exploratoryIds]);
   const [shownComparisonKey, setShownComparisonKey] = useState("");
   const comparisonIsCurrent = Boolean(comparison && shownComparisonKey===comparisonKey);
 
@@ -376,17 +396,24 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     if (selectedRuns.length < 2) return;
     await run(async () => {
       setComparison(await api("/compare","POST",
-        {run_ids:selectedRuns, mode:compareMode, temperature_c:temperature, kinetic_model:kineticModel, windows:fitWindows, arrhenius_policy:arrheniusPolicy}));
+        {run_ids:selectedRuns, mode:compareMode, capture:compareMode==="kinetics", temperature_c:temperature, kinetic_model:kineticModel, windows:fitWindows, arrhenius_policy:arrheniusPolicy, exploratory_run_ids:exploratoryIds}));
+      setActiveComparisonId("");
+      setRegressionSource(null);
       setShownComparisonKey(comparisonKey);
+      setSelectionOnly(false);
     });
   }
   async function saveComparison() {
     if (!comparisonIsCurrent) return;
     const name=window.prompt("Name this comparison","Cross-sample comparison"); if(!name?.trim()) return;
     await run(async () => {const saved = await api<{id:string}>("/comparisons","POST",
-      {name,run_ids:selectedRuns,mode:compareMode,settings:{temperature_c:temperature,kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy,
+      {name,run_ids:selectedRuns,mode:compareMode,pin_kinetics:compareMode==="kinetics",
+        ...(compareMode==="kinetics"?(activeComparisonId?{source_comparison_id:activeComparisonId}:{preview_id:comparison.preview_id}):{}),
+        settings:{temperature_c:temperature,kinetic_model:kineticModel,windows:fitWindows,arrhenius_policy:arrheniusPolicy,exploratory_run_ids:exploratoryIds,
         ...(compareMode==="curves"?{curve_display:curveDisplay}:{})}});
+      setSelectionOnly(false);
       setActiveComparisonId(saved.id);
+      if(compareMode==="kinetics") setRegressionSource({key:currentRegression,comparison_id:saved.id});
       await refreshComparisons();});
   }
   async function downloadComparisonPlot(id: string, kind: "points" | "kinetics") {
@@ -409,10 +436,12 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     const name=window.prompt("Name this figure style","ACS/RSC style"); if(!name?.trim()) return;
     await run(async () => {await api("/figures/presets","POST",{name,settings:style}); await refreshPresets();});
   }
+  const boundSource=figureKind==="kinetics" && regressionSource?.key===currentRegression ? regressionSource : null;
   const figureSettings = {
     run_ids:selectedRuns,
     composition:{plot_type:figureKind,kinetic_model:kineticModel,
-      temperature_c:temperature,windows:fitWindows,arrhenius_policy:arrheniusPolicy},
+      comparison_id:boundSource?.comparison_id,source_figure_id:boundSource?.source_figure_id,
+      temperature_c:temperature,windows:fitWindows,arrhenius_policy:arrheniusPolicy,exploratory_run_ids:exploratoryIds},
     overrides:style,
   };
   const figureKey = JSON.stringify(figureSettings);
@@ -433,6 +462,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
       const created = await api<{id:string}>("/figures","POST",{name,...figureSettings});
       setDraftFigure(null);
       setActiveFigureId(created.id);
+      if(figureKind==="kinetics") setRegressionSource({key:currentRegression,source_figure_id:created.id});
       setSavedEligibility(await api<Eligibility|null>("/figures/"+created.id+"/eligibility"));
       await refreshFigures();
     });
@@ -450,14 +480,28 @@ export default function App({alpha=false}:{alpha?:boolean}) {
       const policy = saved.settings.arrhenius_policy || "equal_temperature_mean_ln_tau_v1";
       setArrheniusPolicy(policy);
       setComparison(null);
+      const report=saved.settings.workbook_report ?? saved.settings.project_report;
+      const chosen:string[]=report?unqualifiedRuns(report):saved.settings.exploratory_run_ids??[];
+      setExploratory(chosen);
       setShownComparisonKey(JSON.stringify([
         saved.run_ids,saved.mode,Number(saved.settings.temperature_c ?? 100),
-        saved.settings.kinetic_model || "Arrhenius",saved.settings.windows || {},policy,
+        saved.settings.kinetic_model || "Arrhenius",saved.settings.windows || {},policy,chosen,
       ]));
-      setComparison(saved.settings.workbook_report ?? await api("/compare","POST",{
+      const historical=saved.mode==="kinetics" && !report;
+      setSelectionOnly(historical);
+      setRegressionSource(report ? {key:regressionKey(saved.run_ids,{...saved.settings,exploratory_run_ids:chosen}),comparison_id:id} : null);
+      // A historical recipe contains no fitted regression to display.
+      if(historical) {
+        if(figureKind==="kinetics"&&tab==="Figure Studio")
+          throw new Error("This selection has no saved regression. Calculate and save it in Comparison first.");
+        return;
+      }
+      if(saved.settings.project_report && saved.run_ids.some((key:string)=>!runs.some(r=>r.id===key && r.is_current)))
+        throw new Error("A saved fit is stale or unavailable. Restore its revision to reopen this regression.");
+      setComparison(report ?? await api("/compare","POST",{
         run_ids:saved.run_ids,mode:saved.mode,temperature_c:saved.settings.temperature_c,
         kinetic_model:saved.settings.kinetic_model || "Arrhenius",
-        windows:saved.settings.windows || {}, arrhenius_policy:policy
+        windows:saved.settings.windows || {}, arrhenius_policy:policy, exploratory_run_ids:chosen
       }));
     });
   }
@@ -466,6 +510,12 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     await run(async () => {
       const saved:any = await api("/figures/" + id);
       setSelectedRuns(saved.run_ids);
+      const eligibility=await api<Eligibility|null>("/figures/"+id+"/eligibility");
+      const chosen:string[]=saved.composition.kinetic_report?unqualifiedRuns(saved.composition.kinetic_report):
+        saved.composition.exploratory_run_ids??eligibility?.unqualified?.map(r=>r.run_id)??[];
+      setExploratory(chosen);
+      setRegressionSource(saved.composition.kinetic_report ?
+        {key:regressionKey(saved.run_ids,{...saved.composition,exploratory_run_ids:chosen}),source_figure_id:id} : null);
       setStyle({...initialStyle,...saved.overrides});
       setFigureKind(saved.composition.plot_type || "curves");
       setTemperature(Number(saved.composition.temperature_c ?? 100));
@@ -474,7 +524,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
       setArrheniusPolicy(saved.composition.arrhenius_policy || "equal_temperature_mean_ln_tau_v1");
       setDraftFigure(null);
       setActiveFigureId(id);
-      setSavedEligibility(await api<Eligibility|null>("/figures/"+id+"/eligibility"));
+      setSavedEligibility(eligibility);
     });
   }
   async function exportFigure() {
@@ -498,6 +548,11 @@ export default function App({alpha=false}:{alpha?:boolean}) {
       window.setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
     });
   }
+  function exploratoryChoice() {
+    return <ExploratoryChoice disabled={busy} chosen={exploratoryIds} onChange={setExploratory}
+      items={runs.filter(r=>selectedRuns.includes(r.id)).map(r=>({id:r.id,reason:unqualifiedReason(r.model,r.results),
+        label:`${r.sample_name} ${r.temperature_c} °C ${r.model} ${r.id.slice(0,6)}`}))}/>;
+  }
   function comparisonGraph() {
     if (!comparisonIsCurrent) return <p className="muted">Select at least two saved analyses and run the comparison.</p>;
     if (comparison.mode==="curves") {
@@ -507,36 +562,38 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         const color = colors[index % colors.length];
         const shared = {type:"scattergl" as const,legendgroup:row.run_id};
         const values = curveDisplayData(row,curveDisplay);
-        const series: Data[] = [{...shared,name:name+" · Retained",x:row.time_s,y:values.retained,
+        const series: Data[] = [{...shared,name:name+" · Retained",x:clock.values(row.time_s),y:values.retained,
           mode:"markers",marker:{color,size:5}}];
         if (row.fit_time_s?.length && values.fit.length===row.fit_time_s.length) series.push({
-          ...shared,name:name+" · Fit",x:row.fit_time_s,y:values.fit,
+          ...shared,name:name+" · Fit",x:clock.values(row.fit_time_s),y:values.fit,
           mode:"lines",line:{color,width:2},showlegend:false,
         });
         if (showExcluded&&row.excluded_time_s.length&&values.excluded.length===row.excluded_time_s.length) series.push({
-          ...shared,name:name+" · Excluded",x:row.excluded_time_s,y:values.excluded,
+          ...shared,name:name+" · Excluded",x:clock.values(row.excluded_time_s),y:values.excluded,
           mode:"markers",marker:{color,size:6,symbol:"x",opacity:.55},showlegend:false,
         });
         return series;
       });
       const hasZero = comparison.curves.some((row:any)=>row.time_s.includes(0)||
         (showExcluded&&row.excluded_time_s.includes(0)));
-      return <>{graph(traces,"Instrument time (s)",curveDisplay==="absolute_mpa"?"Modulus (MPa)":"G/G(ref)",hasZero?"linear":"log")}
+      return <>{clock.selector}{graph(traces,clock.label("Instrument time"),curveDisplay==="absolute_mpa"?"Modulus (MPa)":"G/G(ref)",hasZero?"linear":"log")}
         {comparison.curves.filter((row:any)=>row.fit_absolute_status==="available" &&
           row.fit_sampled_points<row.retained_points).map((row:any)=>
           <p className="hint" key={"sampling-"+row.run_id}>{row.sample} · {row.temperature_c} °C: saved fit sampled {row.fit_sampled_points} of {row.retained_points} retained observations. All retained measurements are plotted; predictions exist only at saved fit times, with no added model values.</p>)}
         {curveDisplay==="absolute_mpa"&&comparison.curves.filter((row:any)=>curveDisplayData(row,curveDisplay).absoluteFitUnavailable).map((row:any)=>
           <p className="warning" key={row.run_id}>Absolute fit not shown for {row.sample} · {row.temperature_c} °C: {row.fit_absolute_status||"missing_reference_pin"}. Observations are still displayed.</p>)}</>;
     }
-    if (comparison.mode === "fixed_temperature") return graph([{
-      x:comparison.rows.map((r:any)=>r.sample), y:comparison.rows.map((r:any)=>r.tau_s),
+    if (comparison.mode === "fixed_temperature") return <>{clock.selector}{graph([{
+      x:comparison.rows.map((r:any)=>r.sample+(r.unqualified_reason?" (unqualified)":"")), y:comparison.rows.map((r:any)=>clock.display(r.tau_s)),
       type:"bar",marker:{color:"#2563eb"}
-    }],"Sample","Relaxation time τ (s)","linear","log");
+    }],"Sample",clock.label("Relaxation time τ"),"linear","log")}</>;
     const traces:any[]=[];
+    const unqualified=unqualifiedRuns(comparison);
     comparison.samples.forEach((r:any)=>{
+      const mark=r.observations.some((o:any)=>unqualified.includes(o.run_id))?" (unqualified)":"";
       const x=r.observations.map((a:any)=>1000/(a.temperature_c+273.15));
       const y=r.observations.map((a:any)=>Math.log(a.tau_s));
-      traces.push({x,y,type:"scatter",mode:"markers",name:r.sample});
+      traces.push({x,y,type:"scatter",mode:"markers",name:r.sample+mark});
       if (r.arrhenius_policy==="equal_temperature_mean_ln_tau_v1" && r.temperature_means?.some((m:any)=>m.n_replicates>1)) {
         traces.push({x:r.temperature_means.map((m:any)=>1000/(m.temperature_c+273.15)),
           y:r.temperature_means.map((m:any)=>m.mean_ln_tau),type:"scatter",mode:"markers",
@@ -675,7 +732,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>:<div className="studio-research-bridge">
             <h2>Project-linked analysis</h2>
-            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. Send workbook plots and relaxation results directly to Figure Studio. DMA & Tensile opens the dedicated studio without a saved sample. For project-linked records, use Research Workspace. LCE also needs a specimen with a DMA / other measurement.</p>
+            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. DMA, DSC and TGA temperature scans and FTIR spectra open from the same toolbar. Send workbook plots and results directly to Figure Studio. DMA & Tensile opens the dedicated studio without a saved sample. For project-linked records, use Research Workspace. LCE also needs a specimen with a DMA / other measurement.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
           </div>}
         </section>}
@@ -685,7 +742,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         <SendPlot.Provider value={alpha?null:sendPlot}>
         <div hidden={studioOpen}>
         {workbookTab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null}/>}
-        {workbookTab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
+        {workbookTab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId} revision={revision}
+          consumed={()=>setRevision(undefined)} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
           :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open its workbook.</p></section>)}
         </div>
         </SendPlot.Provider>
@@ -705,7 +763,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           </div>
           {experimentId&&<RelaxationSpecimenLink experimentId={experimentId} curveId={curveId}/>}
         </section>}
-        {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId} open={profileTarget}/>}
+        {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId} open={profileTarget}
+          openRevision={(id,technique)=>{setRevision({id,technique});openTab("Sample Numeric Data");}}/>}
         {tab==="New Measurement"&&<NewMeasurement sample={sampleId?{id:sampleId,name:samples.find(s=>s.id===sampleId)?.name??"Sample"}:null}
           context={researchContext?.material?`${researchContext.material} › ${researchContext.batch}`:researchContext?.unassigned?"Unassigned (legacy sample)":""}
           samples={samples} onOpenMeasurement={openMeasurement} onOpenTool={openTab}
@@ -759,7 +818,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             })()}
             <div className="row compact"><label><input type="checkbox" checked={normalized} onChange={e=>setNormalized(e.target.checked)}/> Normalized modulus</label>
               <label><input type="checkbox" checked={timeLog} onChange={e=>setTimeLog(e.target.checked)}/> Log time</label></div>
-            {graph(displayed,"Instrument time (s)",normalized?"G/G(ref)":"Modulus (MPa)",timeLog?"log":"linear","linear",selectedInterval,pointClicked,trimShapes,moveTrimHandle)}
+            {clock.selector}
+            {graph(displayed,clock.label("Instrument time"),normalized?"G/G(ref)":"Modulus (MPa)",timeLog?"log":"linear","linear",selectedInterval,pointClicked,trimShapes,moveTrimHandle)}
             <p className="hint">Brush across the graph or click two points to select a time interval. Click a dashed boundary to activate it, then drag it to refine the interval before applying.</p>
             <div className="controls"><label className="field">Action<select value={trimMode} onChange={e=>setTrimMode(e.target.value)}>
               <option value="keep">Keep region</option><option value="exclude">Exclude region</option></select></label>
@@ -821,9 +881,11 @@ export default function App({alpha=false}:{alpha?:boolean}) {
               <div className="stats"><div><strong>{Number(fit.results.tau_s).toPrecision(5)} s</strong><small>τ</small></div>
               <div><strong>{Number(fit.results.r2).toFixed(4)}</strong><small>R²</small></div>
               <div><strong>{fit.results.beta==null?"—":Number(fit.results.beta).toFixed(3)}</strong><small>β</small></div></div>
-              {graph([{x:fit.results.fit_time_s,y:fit.results.fit_normalized_observed,mode:"markers",name:"Measured"},
-                {x:fit.results.fit_time_s,y:fit.results.fit_normalized_prediction,mode:"lines",name:"Fit"}],
-                "Instrument time (s)","G/G(ref)","log")}
+              {fit.results.raw_1e&&<p>Observed 1/e · {fit.results.raw_1e.status==="observed"?
+                Number(fit.results.raw_1e.tau_s).toPrecision(5)+" s from reference":
+                fit.results.raw_1e.status==="masked_bracket"?"Unavailable · excluded rows span the threshold":fit.results.raw_1e.status}</p>}
+              <SavedRelaxationCurve key={fit.run_id||fit.id} runId={fit.run_id||fit.id}
+                results={fit.results} graph={graph}/>
               {(fit.results.flags||[]).map((f:string,i:number)=><p className="warning" key={i}>{f}</p>)}
               <button className="subtle" disabled={busy} onClick={()=>{setReliabilityRun(fit.run_id||fit.id);setTab("Reliability");}}>Inspect fit reliability</button>
             </>}
@@ -857,11 +919,12 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <p>Exports the saved session (not unsaved selection edits), with every measured point in s/MPa, normalized values and trim mask. Verified predictions appear only at the saved fit sample rows; unsampled or excluded rows have blank predictions. Historical revisions remain pinned.</p>
           </div>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics" && <div className="hint">
-            <button disabled={busy} onClick={()=>downloadComparisonPlot(activeComparisonId,"kinetics")}>Download saved kinetics plot CSV</button>
-            <p>Recalculates the saved kinetic selection from pinned relaxation times and settings, not unsaved edits. Includes excluded observations, temperature means (when applicable), model-line coordinates, and fit diagnostics. Stale fits are refused.</p>
+            <button disabled={busy||selectionOnly} onClick={()=>downloadComparisonPlot(activeComparisonId,"kinetics")}>Download saved kinetics plot CSV</button>
+            <p>Exports the saved regression with exclusions, temperature means where applicable, model lines and diagnostics.</p>
+            {selectionOnly && <p>This comparison contains only a selection. Choose Compare and save the result before exporting a regression.</p>}
           </div>}
-          {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&<KineticPrediction key={activeComparisonId} comparisonId={activeComparisonId}/>}
-          {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&<KineticWindows key={activeComparisonId} comparisonId={activeComparisonId}/>}
+          {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&!selectionOnly&&<KineticPrediction key={activeComparisonId} comparisonId={activeComparisonId}/>}
+          {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&!selectionOnly&&<KineticWindows key={activeComparisonId} comparisonId={activeComparisonId}/>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&<ParameterTrends key={activeComparisonId} comparisonId={activeComparisonId}/>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&<RelaxationCrossings key={activeComparisonId} comparisonId={activeComparisonId}/>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="kinetics"&&<ObservedKinetics key={activeComparisonId} comparisonId={activeComparisonId}/>}
@@ -886,6 +949,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
               <>Historical all-observation fit; confidence interval provisional. <button className="subtle" onClick={()=>setArrheniusPolicy("equal_temperature_mean_ln_tau_v1")}>Use current policy</button></>:
               "Equal-weight mean ln(τ) per exact stored temperature (no rounding or tolerance). All replicates remain visible. CI is conditional on fitted τ; fit uncertainty and unequal variances are not propagated. R² on individual observations describes scatter around the same fitted line, not a separate fit."}
           </p>}
+          {compareMode==="kinetics"&&exploratoryChoice()}
           {compareMode==="kinetics"&&selectedRuns.length>0&&kineticWindowEditor()}
           {compareMode==="curves"&&<><label className="field" style={{maxWidth:360}}>Curve display
             <select value={curveDisplay} onChange={e=>setCurveDisplay(curveDisplayFromSettings(e.target.value))}>
@@ -897,6 +961,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <input type="checkbox" checked={showExcluded} onChange={e=>setShowExcluded(e.target.checked)}/>
             Show excluded observations
           </label>}
+          {comparisonIsCurrent&&<UnqualifiedNote show={comparison.mode==="kinetics"?!comparison.eligibility?.unqualified&&unqualifiedRuns(comparison).length>0:
+            comparison.mode==="fixed_temperature"&&comparison.rows.some((r:any)=>r.unqualified_reason)}/>}
           {comparisonGraph()}
           {comparisonIsCurrent&&<EligibilityNotes data={comparison?.eligibility}/>}
           {comparisonIsCurrent&&comparison?.samples&&<table className="results"><thead>
@@ -928,6 +994,15 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         </div>}
         {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>
           <p className="muted">Select saved analyses, preview your settings, and save a figure to export with its source revisions.</p>
+          {figureKind==="kinetics"&&<div className="controls">
+            <label className="field">Regression source<select value={boundSource?.comparison_id??(boundSource?"figure":"")}
+              onChange={e=>{if(e.target.value) void reopenComparison(e.target.value);else setRegressionSource(null);}}>
+              <option value="">Calculate from selected revisions</option>
+              {boundSource?.source_figure_id&&<option value="figure">Saved figure regression</option>}
+              {savedComparisons.filter(s=>s.mode==="kinetics").map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+            </select></label>
+            <span className="hint">{boundSource?"Using the pinned line and observations.":"Preview and save calculate a new regression."}</span>
+          </div>}
           {figureKind==="kinetics"&&kineticModel==="Arrhenius"&&<p className="hint">
             {arrheniusPolicy==="legacy_all_observations_v0"?
               <>Historical all-observation regression. <button className="subtle" onClick={()=>setArrheniusPolicy("equal_temperature_mean_ln_tau_v1")}>Use current policy for new preview</button></>:
@@ -975,13 +1050,15 @@ export default function App({alpha=false}:{alpha?:boolean}) {
               </label>}
           </div>
 
+          {(figureKind==="curves"||figureKind==="fixed_temperature")&&
+            advancedStyleSelect("pub_xunit","Display time",["Seconds (s)","Minutes (min)","Hours (h)"],"Seconds (s)")}
           {figureKind==="curves"&&<div className="controls">
             {advancedStyleSelect("pub_xscale","Time axis",["Linear","Log"],"Log")}
             {advancedStyleSelect("pub_yscale","Modulus axis",["Linear","Log"],"Linear")}
             {advancedStyleToggle("pub_relleg","Show legend",true)}
           </div>}
           {(figureKind==="kinetics"||figureKind==="eyring"||figureKind==="van_t_hoff")&&selectedRuns.length>0&&
-            kineticWindowEditor()}
+            <>{figureKind!=="van_t_hoff"&&exploratoryChoice()}{kineticWindowEditor()}</>}
           {(figureKind==="eyring"||figureKind==="van_t_hoff")&&(()=>{
             const p=figureKind==="eyring"?"eyr":"vh";
             const panel=figureKind==="eyring"?3:4;

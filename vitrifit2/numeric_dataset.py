@@ -25,6 +25,8 @@ import sys
 import uuid
 from datetime import datetime, timezone
 
+from vitrifit_dma.vendor import kpa_table_import
+
 FORMAT = "vitrifit-numeric-dataset-v1"
 TEMPLATE_MAGIC = "#vitrifit-numeric-template"
 TEMPLATE_VERSION = "v1"
@@ -34,6 +36,8 @@ MAX_ROWS = 100_000
 MAX_SOURCE_BYTES = 10 * 1024 * 1024
 TABLE = "v2_generic_datasets"
 _NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_APPENDED = re.compile(r"(.+?) \[(\d+)–(\d+)\](?: \+ |$)")
+_EDGES = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
 _REQUEST = re.compile(r"[A-Za-z0-9_-]{8,64}")
 
 SCHEMA = f"""
@@ -229,7 +233,7 @@ def build_dataset(columns, rows, display=None):
 def _check_workbook(ds, cols):
     """Validate identity and shape without assigning scientific meaning to a table."""
     meta = ds["workbook"]
-    if (not isinstance(meta, dict) or set(meta) - {"id", "source"}
+    if (not isinstance(meta, dict) or set(meta) - {"id", "source", "headers"}
             or not isinstance(meta.get("id"), str) or not re.fullmatch(r"[\w-]{1,64}", meta["id"])):
         raise ValueError("Invalid workbook dataset identity")
     src = meta.get("source")
@@ -240,6 +244,12 @@ def _check_workbook(ds, cols):
                 or not isinstance(src["sha256"], str) or not re.fullmatch("[0-9a-f]{64}", src["sha256"])
                 or (src["sheet"] is not None and (not isinstance(src["sheet"], str) or len(src["sheet"]) > 255))):
             raise ValueError("Invalid workbook source identity")
+    # Column key -> header cells as imported (name, then unit). Display names may change later, these never do.
+    headers = meta.get("headers", {})
+    if (not isinstance(headers, dict) or set(headers) - {c["id"] for c in cols if isinstance(c["id"], str)}
+            or any(not isinstance(v, list) or not 1 <= len(v) <= 3
+                   or any(not isinstance(t, str) or not t.strip() or len(t) > 32767 for t in v) for v in headers.values())):
+        raise ValueError("Invalid imported column headers")
     if not 2 <= len(cols) <= MAX_COLUMNS:
         raise ValueError(f"A saved workbook needs 2 to {MAX_COLUMNS} columns")
     for c in cols:
@@ -299,13 +309,32 @@ _UNITS = {
     "mass-normalized heat flow": ("W/g", {"W/g": 1., "mW/mg": 1., "mW/g": .001, "W/kg": .001}),
     "scan rate": ("K/s", {"K/min": 1/60, "°C/min": 1/60, "K/s": 1., "°C/s": 1.}),
     "sample mass": ("mg", {"mg": 1., "g": 1000., "µg": .001}),
+    "mass": ("mg", {"mg": 1., "g": 1000., "µg": .001}),
+    "relative mass": ("%", {"%": 1., "1": 100., "fraction": 100.}),
+    "mass percentage": ("%", {"%": 1.}),
+    "wavenumber": ("cm⁻¹", {"cm⁻¹": 1., "cm^-1": 1., "cm-1": 1., "1/cm": 1., "m⁻¹": .01, "m^-1": .01}),
+    "absorbance": ("AU", {"AU": 1., "1": 1.}),
+    "transmittance": ("%", {"%": 1., "%T": 1., "fraction": 100., "1": 100.}),
+    "arbitrary intensity": ("a.u.", {"a.u.": 1., "1": 1.}),
 }
-_KNOWN_UNITS = {u for _, units in _UNITS.values() for u in units}
+# Spellings of one unit. A column name may use either next to its declared unit.
+_SPELLINGS = {"cm^-1": "cm⁻¹", "cm-1": "cm⁻¹", "1/cm": "cm⁻¹", "m^-1": "m⁻¹", "%T": "%"}
+# TH-02. A supplied derivative keeps its own mass basis and axis. K and °C are equal as differences.
+_DTG_UNITS = {
+    f"{num}/{den}": (f"{basis}/{axis}", scale/div)
+    for num, basis, scale in (("mg", "mg", 1.), ("g", "mg", 1000.), ("%", "%", 1.))
+    for den, axis, div in (("°C", "°C", 1.), ("K", "°C", 1.), ("s", "s", 1.), ("min", "s", 60.))
+}
+_KNOWN_UNITS = {u for _, units in _UNITS.values() for u in units} | set(_DTG_UNITS)
 
 
 def conversion(quantity, unit):
     """Source value × factor + offset, in the engine's unit. Unit symbols are case-sensitive."""
     spec = _UNITS.get(quantity.casefold())
+    if isinstance(unit, str) and (not spec or unit not in spec[1]):
+        unit = re.sub(r"\s*/\s*", "/", unit)  # Instrument exports write "% / °C".
+    if quantity.casefold() == "dtg" and unit in _DTG_UNITS:
+        spec = (_DTG_UNITS[unit][0], {unit: _DTG_UNITS[unit][1]})
     if not spec or unit not in spec[1]:
         raise ValueError(f"{quantity} is incompatible with unit '{unit or 'not set'}'. Correct the unit in the workbook.")
     return {"quantity": quantity, "from": unit, "to": spec[0], "factor": spec[1][unit],
@@ -325,7 +354,8 @@ def scientific_column(column, required, *, legacy=False):
         raise ValueError("The modulus column must be absolute relaxation modulus in 'MPa', 'Pa', 'kPa' or 'GPa'")
     # Only flag explicit unit labels. Never derive a unit or quantity from a name.
     label = re.search(r"[\[(]\s*([^()\[\]]+?)\s*[\])]$", name)
-    if label and label[1] in _KNOWN_UNITS and label[1] != column["unit"]:
+    if label and label[1] in _KNOWN_UNITS and \
+            _SPELLINGS.get(label[1], label[1]) != _SPELLINGS.get(column["unit"], column["unit"]):
         raise ValueError(f"Column '{name}' conflicts with unit '{column['unit']}'. Correct the name or unit.")
     return {"id": column["id"], "name": name, **conversion(quantity, column["unit"])}
 
@@ -396,13 +426,18 @@ def save_dataset(store, sample_id, *, request_id, title, kind, source_name=None,
         if src:
             if source_dataset_id is not None:
                 original, prior = get_source(store, source_dataset_id)
-                if upload is not None or prior["dataset"].get("workbook") != ds["workbook"]:
+                before = dict(prior["dataset"].get("workbook") or {})
+                if "headers" in before:    # a deleted column takes its header with it
+                    keys = {c["id"] for c in ds["columns"]}
+                    before["headers"] = {k: v for k, v in before["headers"].items() if k in keys}
+                if upload is not None or before != ds["workbook"]:
                     raise ValueError("The source does not match the previous workbook revision")
             else:
                 original = upload
             if not original or len(original) > MAX_SOURCE_BYTES or _sha(original) != src["sha256"]:
                 raise ValueError("Original workbook file is missing or its SHA-256 does not match")
             source_name = src["name"]
+            _check_source_headers(src, original, ds["workbook"].get("headers"))
         else:
             if upload is not None or source_dataset_id is not None:
                 raise ValueError("Missing workbook file identity")
@@ -440,6 +475,28 @@ def save_dataset(store, sample_id, *, request_id, title, kind, source_name=None,
             raise KeyConflict("This request ID was already used for a different save")
         key = prior["id"]
     return get_dataset(store, key)
+
+
+def source_grid(source, data):
+    """The cells an import step read, including sheets appended as "Name [1–10] + Next [11–20]"."""
+    try:
+        return read_sheet(source["name"], data, source["sheet"])["cells"]
+    except ValueError:
+        parts = list(_APPENDED.finditer(source["sheet"] or ""))
+        if not parts or "".join(p[0] for p in parts) != source["sheet"]:
+            raise
+        grids = [read_sheet(source["name"], data, p[1])["cells"] for p in parts]
+        return grids[0] + [row for p, g in zip(parts[1:], grids[1:]) for row in g[len(g)-(int(p[3])-int(p[2])+1):]]
+
+
+def _check_source_headers(source, data, headers):
+    """Recorded headers must be written in one column of the original file, so they cannot be renamed on the way."""
+    if not headers:
+        return
+    columns = [{_EDGES.sub("", c) for c in column} for column in zip(*source_grid(source, data))]
+    for cells in headers.values():
+        if not any({_EDGES.sub("", c) for c in cells} <= column for column in columns):
+            raise ValueError(f"The imported header {' / '.join(cells)[:80]} is not in the original file. Import the file again.")
 
 
 class KeyConflict(Exception):
@@ -552,6 +609,19 @@ def _decode_text(data: bytes):
         return decode_instrument_text(data, "windows-1252"), "Windows-1252 (the file is not UTF-8)"
 
 
+_PLAIN_NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?")
+
+
+def _number_row(line, delimiter):
+    fields = [f.strip() for f in line.split(delimiter)]
+    return len(fields) > 1 and sum(bool(f) for f in fields) > 1 and all(not f or _PLAIN_NUMBER.fullmatch(f) for f in fields)
+
+
+def _number_rows(lines, delimiter):
+    """Three rows of whole numbers around a delimiter show that a comma beside it is a decimal mark."""
+    return sum(_number_row(line, delimiter) for line in lines[:200]) >= 3
+
+
 def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
     """Read a CSV/TSV/TXT or XLSX/XLS file into a rectangular grid of cell text for the workbook.
 
@@ -574,13 +644,23 @@ def read_sheet(filename: str, data: bytes, sheet: str | None = None) -> dict:
             notes.append(f"Read as {encoding}.")
         lines = _lines(text.lstrip("\ufeff"))
         head = "\n".join(lines[:20])
-        delimiter = "\t" if suffix == ".tsv" or "\t" in head else ";" if head.count(";") > head.count(",") else ","
+        delimiter = "\t" if suffix == ".tsv" or "\t" in head else ";" if head.count(";") > head.count(",") or _number_rows(lines, ";") else ","
+        if delimiter == "," and _number_rows(lines, None):
+            notes.append("Columns separated by spaces.")
+            return {"sheets": [], "sheet": None, "notes": notes, "cells": _trim_grid(
+                [line.split() if _number_row(line, None) else re.split(r"\s{2,}", line.strip()) for line in lines])}
         if delimiter != ",":
             notes.append("Columns separated by " + ("tabs." if delimiter == "\t" else "semicolons."))
+        table = "\n".join(lines)
         try:
-            grid = list(csv.reader(io.StringIO("\n".join(lines)), delimiter=delimiter))
-        except csv.Error as exc:
-            raise ValueError(f"The text file could not be read as a table: {exc}") from None
+            # WB-IMPORT-01 preserves rectangular fields as text. The workbook
+            # also accepts ragged instrument headers and permissive CSV quoting.
+            grid = kpa_table_import.read_table(table, delimiter=delimiter, header_rows=0)["rows"]
+        except (kpa_table_import.ValidationError, csv.Error):
+            try:
+                grid = list(csv.reader(io.StringIO(table), delimiter=delimiter))
+            except csv.Error as exc:
+                raise ValueError(f"The text file could not be read as a table: {exc}") from None
         return {"sheets": [], "sheet": None, "cells": _trim_grid(grid), "notes": notes}
     if suffix == ".xlsx":
         from openpyxl import load_workbook

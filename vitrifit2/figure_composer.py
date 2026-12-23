@@ -16,12 +16,17 @@ from matplotlib.figure import Figure
 import matplotlib.ticker as ticker
 import numpy as np
 
+from vitrifit_dma.vendor.kpa_pub_figure import size_inches
+from vitrifit_dma.vendor.kpa_journal_preflight import preflight
 from can_relax.gui.exporting import MIME_TYPES, figure_bytes
 from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
 from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
+from .kinetic_provenance import publication_report
+from .advanced_relaxation import tts_unqualified
+from .qualification import label_axes, unqualified_runs
 from .publication_export import (_physical_size, _style_axes, _kinetics,
                                  _validated_number, V1_PALETTE, DOUBLE_COLUMN)
 
@@ -57,6 +62,11 @@ def normalize_design(design, *, template=False):
         source_style = design.get("style", {})
         style.update(pub_dpi=source_style.get("pub_dpi", 300),
                      pub_transparent=bool(source_style.get("pub_transparent", False)))
+        # Records who set the page size. Older designs without it stay unchanged.
+        if "pub_size_mode" in source_style:
+            if source_style["pub_size_mode"] not in ("auto", "chosen"):
+                raise ValueError("Page size must be automatic or chosen")
+            style["pub_size_mode"] = source_style["pub_size_mode"]
         if style["pub_dpi"] not in (300, 600, 1200):
             raise ValueError("Choose 300, 600 or 1200 DPI")
         if style["pub_relfont_family"] not in ("DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "Arial", "Times New Roman", "Courier New"):
@@ -140,12 +150,22 @@ def normalize_design(design, *, template=False):
         yscale = panel.get("material_yscale","auto")
         if yscale not in ("auto","linear","log"):
             raise ValueError("Unknown material Y axis scale")
+        unit = panel.get("time_unit", "s")
+        if unit not in ("s", "min", "h"):
+            raise ValueError("Select seconds, minutes or hours")
         normalized.append({"kind": kind, "run_ids": run_ids, "session_ids": session_ids,
+                           "time_unit": unit,
                            "measurement_analysis_ids":measurement_ids,"material_yscale":yscale,
                            "xscale": scale, "modulus": modulus,
                            "legend": bool(panel.get("legend", True)), "legend_position":position,
                            "kinetic_model": model, "arrhenius_policy": policy,
                            "windows": {} if template else panel.get("windows", {})})
+        if kind == "kinetics" and not template and panel.get("exploratory_run_ids"):
+            normalized[-1]["exploratory_run_ids"] = list(panel["exploratory_run_ids"])
+        if kind == "kinetics" and not template:
+            for field in ("comparison_id", "source_figure_id", "source_panel", "kinetic_report"):
+                if panel.get(field) is not None:
+                    normalized[-1][field] = panel[field]
     return {"schema": "v2-publication-composition-1", "columns": columns, "panels": normalized,
             "style": style}
 
@@ -245,7 +265,7 @@ def _advanced_compatibility(kind, sessions):
 
 def _prepare(store, design):
     """Resolve only selected sources once, bound artist count before rendering."""
-    run_cache, session_cache, measurement_cache = {}, {}, {}
+    run_cache, session_cache, measurement_cache, unit_cache = {}, {}, {}, {}
     prepared, provenance = [], []
     points = 0
     for i,panel in enumerate(design["panels"]):
@@ -253,6 +273,11 @@ def _prepare(store, design):
         if kind == "snapshot":
             data, metadata, size = prepare_snapshot(panel["snapshot"], i, MAX_POINTS-points)
             points += size
+            if store is not None:
+                from .unit_evidence import figure_notices
+                metadata["unit_evidence"], notices = figure_notices(store, [t for t, *_ in data], unit_cache)
+                metadata["disclosures"] += notices[:4] + ([f"{len(notices)-4} more source(s) without a verified "
+                                                            "frequency unit."] if len(notices) > 4 else [])
             provenance.append(metadata)
             prepared.append(data)
         elif kind in FIT_KINDS:
@@ -268,6 +293,11 @@ def _prepare(store, design):
                       "temperature_c","source_curve_id","original_filename","model","tau_definition")} for r in runs]
             provenance.append({"panel":chr(97+i),"kind":kind,"sources":sources,
                                "run_ids":panel["run_ids"],"session_ids":[]})
+            if kind == "kinetics":
+                panel["kinetic_report"] = publication_report(store, runs, panel)
+                for field in ("source_figure_id", "source_panel"):
+                    panel.pop(field, None)
+                provenance[-1]["comparison_id"] = panel.get("comparison_id")
             prepared.append(runs)
         elif kind in MATERIAL_KINDS:
             selected=[]
@@ -312,6 +342,9 @@ def _draw(ax,panel,sources,style):
     kind=panel["kind"]
     if kind == "snapshot":
         axes = panel["snapshot"]["axes"]
+        kinetics = panel["snapshot"].get("kinetics")
+        if kinetics and unqualified_runs(kinetics["report"]):
+            label_axes(ax)
         right = None
         if any(t["axis"] == "y2" for t, _, _ in sources):
             right = ax.twinx()
@@ -346,24 +379,29 @@ def _draw(ax,panel,sources,style):
     if kind=="kinetics":
         # Use the same authoritative renderer and exact policy. No new fit method.
         display_sources = [{**s,"sample_name":name} for s,name in zip(sources,_sample_labels(sources))]
-        result = _kinetics(ax,display_sources,style,panel["kinetic_model"],panel["windows"],panel["arrhenius_policy"])
+        result = _kinetics(ax,display_sources,style,panel["kinetic_model"],panel["windows"],panel["arrhenius_policy"],
+                           report=panel["kinetic_report"])
         label = panel["kinetic_model"]
         if label=="Arrhenius":
             label += " · mean ln(τ) per T" if panel["arrhenius_policy"]==MEAN_POLICY else " · all observations"
         ax.set_title(label,fontsize=_validated_number(style,"pub_rel_num_sz",8,4,30),loc="right")
         return result
+    unit = panel["time_unit"]
+    factor = {"s": 1, "min": 60, "h": 3600}[unit]
     if kind=="relaxation":
         xs=[]
         for i,(r,label) in enumerate(zip(sources,_labels(sources))):
-            t,g=r["time_s"],r["modulus_mpa"]
+            t,g=r["time_s"]/factor,r["modulus_mpa"]
             y=g/g[0] if panel["modulus"]=="observed" else g
             xs.append(t)
             _series(ax,t,y,label,i,style)
         _time_axis(ax,xs,panel["xscale"])
-        ax.set_xlabel("Elapsed time (s)")
+        ax.set_xlabel(f"Elapsed time ({unit})")
         ax.set_ylabel(r"$G(t)/G_{\mathrm{ref}}$" if panel["modulus"]=="observed" else "Modulus (MPa)")
     elif kind in ("tts","shift_factors"):
         reports=[s["report"] for s in sources]
+        if any(tts_unqualified(r) for r in reports):
+            label_axes(ax, "lower left")
         xs=[]
         i=0
         names=_labels([item for r in reports for item in r["sources"]])
@@ -371,7 +409,7 @@ def _draw(ax,panel,sources,style):
         for s,r,group_name in zip(sources,reports,group_names):
             if kind=="tts":
                 for c in r["curves"]:
-                    x=c["shifted_time_s"]; xs.append(x)
+                    x=np.asarray(c["shifted_time_s"])/factor; xs.append(x)
                     _series(ax,x,c["modulus"],names[i],i,style)
                     i+=1
             else:
@@ -382,7 +420,7 @@ def _draw(ax,panel,sources,style):
         ref=reports[0]["settings"]["reference_temperature_c"]
         if kind=="tts":
             _time_axis(ax,xs,panel["xscale"])
-            ax.set_xlabel(r"Reduced time, $t/a_T$ (s)")
+            ax.set_xlabel(rf"Reduced time, $t/a_T$ ({unit})")
             ax.set_ylabel(r"$G(t)/G_{\mathrm{ref}}$" if reports[0]["settings"]["normalization"]=="observed" else "Modulus (MPa)")
         else:
             ax.set_xlabel("Temperature (°C)")
@@ -397,7 +435,7 @@ def _draw(ax,panel,sources,style):
         for i,(s,label) in enumerate(zip(sources,names)):
             r=s["report"]
             if kind=="spectrum":
-                t=np.asarray(r["tau_s"]); w=np.asarray(r["modal_weights_mpa"])
+                t=np.asarray(r["tau_s"])/factor; w=np.asarray(r["modal_weights_mpa"])
                 inside=np.asarray(r["within_observed_time_window"],dtype=bool)
                 if np.any(inside):
                     _series(ax,t[inside],w[inside],label,i,style)
@@ -407,10 +445,10 @@ def _draw(ax,panel,sources,style):
                             label="_nolegend_")
                     outside=True
                 xs.append(t)
-                ax.set_xlabel(r"Relaxation time, $\tau$ (s)")
+                ax.set_xlabel(rf"Relaxation time, $\tau$ ({unit})")
                 ax.set_ylabel("Discrete modal weight (MPa)")
             else:
-                t=r["time_s"];xs.append(t)
+                t=np.asarray(r["time_s"])/factor;xs.append(t)
                 _series(ax,t,r["observed_mpa"],label+" (measured)",i,style)
                 cfg=r["settings"]
                 solver_note = ", NNLS" if cfg.get("solver") == "scipy_nnls_augmented_v1" else ""
@@ -418,7 +456,7 @@ def _draw(ax,panel,sources,style):
                 # A marker-only reconstruction respects retained gaps.
                 ax.plot(t,r["reconstructed_mpa"],"+",color=V1_PALETTE[i%len(V1_PALETTE)],
                         label=recon_label,markersize=_validated_number(style,"pub_rel_ms",3,1,15))
-                ax.set_xlabel("Elapsed time (s)")
+                ax.set_xlabel(f"Elapsed time ({unit})")
                 ax.set_ylabel("Modulus (MPa)")
         _time_axis(ax,xs,panel["xscale"])
         if kind=="reconstruction":
@@ -433,7 +471,7 @@ def _draw(ax,panel,sources,style):
     return None
 
 
-def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
+def render_composition(store, design, fmt="png", dpi=300, *, preview=False, preview_checks=None):
     """Return serialized artwork plus manifest; no saved data are mutated."""
     design=normalize_design(design)
     if fmt not in MIME_TYPES or type(dpi) is not int or dpi not in (300,600,1200):
@@ -444,6 +482,10 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
     if (preview or style["pub_colorspace"].startswith("CMYK") or fmt not in ("pdf","svg")) and width/2.54*height/2.54*dpi*dpi>40_000_000:
         raise ValueError("Export exceeds 40 megapixels. Reduce figure dimensions or DPI.")
     frozen = design["panels"][0]["kind"] == "snapshot"
+    relaxation = any(p["kind"] in ("relaxation", "kinetics", "tts", "shift_factors", "spectrum", "reconstruction")
+                     or p.get("snapshot", {}).get("kind") in ("relaxation", "Arrhenius", "VFT")
+                     for p in design["panels"])
+    dimensions = size_inches(width*10, height*10) if relaxation else (width/2.54, height/2.54)
     transparent = style.get("pub_transparent", False)
     if transparent and (fmt not in ("svg","png","pdf") or style["pub_colorspace"] != "RGB"):
         raise ValueError("Choose RGB PNG, SVG or PDF for transparent output")
@@ -451,8 +493,13 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
     with _RENDER_LOCK, mpl.rc_context({"font.family":style["pub_relfont_family"],
             "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
             "text.usetex":False,"axes.unicode_minus":False}):
-        fig=Figure(figsize=(width/2.54,height/2.54),facecolor="white",layout="constrained")
+        fig=Figure(figsize=dimensions,facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
+        rheology = frozen and any(t["role"] == "rheology" for panel in design["panels"]
+                                  for t in panel["snapshot"]["traces"])
+        if rheology:
+            from vitrifit_dma.vendor import kpa_pub_figure
+            fig.set_size_inches(*kpa_pub_figure.size_inches(width * 10, height * 10))
         axes=fig.subplots(rows,columns,squeeze=False).ravel()
         for i,(panel,src,ax) in enumerate(zip(design["panels"],panels,axes)):
             ps={**style,"pub_relleg":panel["legend"],"pub_kinleg":False,
@@ -491,7 +538,27 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
         for ax in axes[len(panels):]:
             ax.set_visible(False)
-        fig.canvas.draw()
+        # The artwork leaves the app without its notices, so a frequency scale the source contradicts or cannot
+        # establish is marked on it.
+        from .unit_evidence import AMBIGUOUS, FREQUENCY_UNITS
+        doubted, scale = [], False
+        for p in provenance:
+            for e in p.get("unit_evidence", []):
+                if e["status"] == "contradictory" and e["original_header"]:
+                    doubted.append(f"({p['panel']}) '{e['original_header'][:30]}'")
+                elif AMBIGUOUS in e["message"]:
+                    doubted.append(f"({p['panel']}) several possible columns")
+                else:
+                    continue
+                scale = scale or e["unit"] in FREQUENCY_UNITS
+        if doubted:
+            fig.supxlabel(("Frequency scale" if scale else "Source unit") + " not verified. Source header: "
+                          + ", ".join(list(dict.fromkeys(doubted))[:2]), fontsize=6, wrap=True).set_parse_math(False)
+        if rheology:
+            from .rheology_snapshot import publication_advisory
+            advisory = publication_advisory(fig, width)
+        else:
+            fig.canvas.draw()
         # Reject collapsed or clipped layout instead of exporting unreadable art.
         renderer=fig.canvas.get_renderer()
         for ax,panel in zip(axes[:len(panels)],design["panels"]):
@@ -508,6 +575,12 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
                     or tight.y0 < -1 or tight.x1 > fig.bbox.width+1 or tight.y1 > fig.bbox.height+1):
                 raise ValueError("Panel layout is too crowded. Enlarge figure, reduce font/legend or use fewer panels.")
         fig.set_layout_engine(None)
+        if relaxation and preview and preview_checks is not None:
+            # One illustrative manuscript profile, separate from the design.
+            # Only inspect the live figure. The preview raster has screen DPI.
+            column = "single" if width <= 8.5 else "double"
+            preview_checks.update(column=column, checks=preflight(
+                fig, "acs-ami", column, stage="manuscript"))
         if frozen and not preview and fmt in ("png", "tiff", "jpg", "jpeg"):
             # Round physical dimensions to the nearest pixel instead of truncating.
             pixels = np.rint(fig.get_size_inches()*dpi)
@@ -524,4 +597,6 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False):
                     "panels":provenance,"run_ids":sorted({r for p in provenance for r in p["run_ids"]}),
                     "session_ids":sorted({s for p in provenance for s in p["session_ids"]}),
                     "measurement_analysis_ids":sorted({a for p in provenance for a in p.get("measurement_analysis_ids",[])})})
+    if rheology:
+        manifest["publication_preflight"] = advisory
     return content,MIME_TYPES[fmt],design,manifest

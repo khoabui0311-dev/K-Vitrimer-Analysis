@@ -16,8 +16,10 @@ import re
 import numpy as np
 
 from .persistence import _id, _json, _now
+from .rheology_history import analysis_unit_evidence
 from .rheology_workflow import _ensure_analysis_schema
 from .sample_manifest import export_sample_analysis_manifest
+from .unit_evidence import BLOCKING
 
 SCHEMA = "vitrifit2-network-density-v1"
 R = 8.31446261815324  # J mol^-1 K^-1
@@ -124,9 +126,17 @@ def _load(store, analysis_id):
     return source, provenance, kind, axis, factor, x, storage, loss
 
 
+def _unit_evidence(store, source, kind):
+    """The window is selected in Hz, so its unit must agree with the original frequency column."""
+    if kind == "E":
+        return None
+    return analysis_unit_evidence(store, {**source, "file_id": source["source_file_id"]})
+
+
 def network_trace(store, analysis_id):
     source, provenance, kind, axis, factor, x, storage, loss = _load(store, analysis_id)
-    return {"source": provenance, "modulus_kind": kind, "axis": axis,
+    return {"unit_evidence": _unit_evidence(store, source, kind),
+            "source": provenance, "modulus_kind": kind, "axis": axis,
             "x": x.tolist(), "storage_modulus_pa": storage.tolist(), "loss_modulus_pa": loss.tolist(),
             "observed_tan_delta_peak_temperature_c": source["results"].get("tan_delta_peak_temperature_c") if kind == "E" else None,
             "minimum_points": MIN_POINTS}
@@ -157,6 +167,11 @@ def median_storage(modulus):
 def build_network_estimate(store, analysis_id, lower, upper, *,
                            isothermal_temperature_c=None, density_g_cm3=None):
     source, provenance, kind, axis, factor, x, storage, loss = _load(store, analysis_id)
+    units = _unit_evidence(store, source, kind)
+    if units:
+        if units["status"] in BLOCKING:
+            raise ValueError(f"This frequency sweep cannot support a new estimate: {units['message']}")
+        provenance["unit_evidence"] = units
     if not _finite(lower) or not _finite(upper) or not lower < upper:
         raise ValueError("Select a finite increasing window")
     # Bounds must lie in the measured domain; no interpolation or extrapolation.
@@ -303,6 +318,15 @@ def get_network_estimate(store, estimate_id):
     return report
 
 
+def estimate_unit_notice(store, report):
+    """Notice for an estimate saved before the frequency header was checked. The estimate is unchanged."""
+    source, _, kind, *_ = _load(store, report["source"]["analysis_id"])
+    units = _unit_evidence(store, source, kind)
+    if units and units["status"] in BLOCKING:
+        return f"The frequency window of this saved estimate is not verified. {units['message']}"
+    return None
+
+
 def network_estimate_csv(report):
     """One measured point per row, with frozen summary and assumptions."""
     source, settings, summary = report["source"], report["settings"], report["summary"]
@@ -320,7 +344,8 @@ def network_estimate_csv(report):
               report["modulus_kind"],report["axis"],settings["factor"],settings["R_j_mol_k"],settings["density_g_cm3"],
               settings["temperature_origin"],settings["lower"],settings["upper"],summary["median_nu_mol_m3"],
               summary["median_mc_g_mol"],report["screen"]["relative_nu_span"],_json(source["measurement_conditions"]),
-              _json(source["config"]),_json(summary),_json(report["screen"]),_json(report["confirmation"]),_json(report["limitations"])]
+              _json(source["config"]),_json(summary),_json(report["screen"]),_json(report["confirmation"]),
+              _json([*report["limitations"], *([report["unit_notice"]] if report.get("unit_notice") else [])])]
     def safe(v):
         return "'"+v if isinstance(v,str) and v and (v.lstrip().startswith(("=","+","-","@")) or v[0] in "\t\r\n") else v
     for row in report["points"]:

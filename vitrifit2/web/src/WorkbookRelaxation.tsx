@@ -1,3 +1,4 @@
+import {ExploratoryChoice,unqualifiedReason,unqualifiedRuns} from "./Qualification";
 import {useEffect, useMemo, useState} from "react";
 import {api, apiBlob, errorMessage} from "./api";
 import {newKey, type WbDataset} from "./workbookModel";
@@ -47,8 +48,11 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
   const current = rows.find(r=>r.d.key===focus) ?? rows.find(r=>r.d.key===active) ?? rows[0];
   const d = current?.d, p = current?.prep;
   const storedId = d?.dirty ? null : d?.saved?.id;
-  const selectionKey = (ids:string[],m=model,pol=policy) => JSON.stringify([m,pol,ids.slice().sort()]);
-  const key = selectionKey(series.map(r=>r.fit.run_id ?? r.token!));
+  const selectionKey = (ids:string[],used:string[],m=model,pol=policy) => JSON.stringify([m,pol,ids.slice().sort(),used.slice().sort()]);
+  // Sheets whose unqualified times the researcher chose to use.
+  const [exploratory,setExploratory]=useState<string[]>([]);
+  const uses=series.map(r=>exploratory.includes(r.d.key) && !!unqualifiedReason(r.fit.mapping.model,r.fit.results));
+  const key = selectionKey(series.map(r=>r.fit.run_id ?? r.token!),series.filter((_,i)=>uses[i]).map(r=>r.fit.run_id ?? r.token!));
   const shown = result?.key===key && chosen.length===series.length ? result.data : null;
   const problem = new Set(series.map(r=>r.fit.tau_definition)).size>1 ? "Choose fits with one model and time definition." :
     new Set(series.map(r=>r.fit.mapping.plateau_mode)).size>1 ? "Choose a consistent plateau policy." :
@@ -125,7 +129,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
           next[row.d.key]={rev:row.rev,prep:row.prep,request:row.body.mapping,token:newKey("fit"),fit};
         } catch(e) {throw new Error(row.d.title+" · "+errorMessage(e)+" No batch results were replaced.");}
       }
-      setEntries(old=>({...old,...next})); setFocus(inputs[0].d.key); setStep(1); setNormalized(true);
+      setEntries(old=>({...old,...next})); setFocus(inputs[0].d.key); setStep(1);
     });
   }
   async function persist() {
@@ -167,7 +171,9 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
       setFocus(sheets[0].key); setSelected(sheets.map(s=>s.key));
       const m=data.report.kinetic_model, pol=data.report.arrhenius_policy ?? MEANS;
       setModel(m);setPolicy(pol);setName(data.name);setStep(2);
-      setResult({key:selectionKey(data.run_ids,m,pol),data});
+      const used=unqualifiedRuns(data.report);
+      setExploratory(sheets.filter((_,i)=>used.includes(data.run_ids[i])).map(s=>s.key));
+      setResult({key:selectionKey(data.run_ids,used,m,pol),data});
       setNotice("Reopened the saved regression and its original fit revisions. No fits were recalculated.");
     });
   }
@@ -182,10 +188,11 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
       const previews=ids?undefined:series.map(({d,fit:f})=>({
         workbook_id:f.workbook_id, title:d.title, model:f.mapping.model, component:f.mapping.component,
         plateau_mode:f.mapping.plateau_mode,temperature_c:f.mapping.temperature_c,tau_s:f.results.tau_s,
-        flags:f.results.flags,flag_codes:f.results.flag_codes,r2:f.results.r2}));
+        flags:f.results.flags,flag_codes:f.results.flag_codes,mode_resolution:f.results.mode_resolution??null,r2:f.results.r2}));
       const data=await api<Regression>(ROOT+"/relaxation/kinetics","POST",
-        {kinetic_model:model,arrhenius_policy:policy,run_ids:ids,previews,name:save?(name.trim()||model+" series"):undefined});
-      setResult({key:ids?selectionKey(ids):key,data});
+        {kinetic_model:model,arrhenius_policy:policy,run_ids:ids,previews,exploratory_run_ids:(ids??series.map(r=>r.fit.workbook_id)).filter((_,i)=>uses[i]),capture:!save,preview_id:save?shown?.report.preview_id:undefined,
+         name:save?(name.trim()||model+" series"):undefined});
+      setResult({key:ids?selectionKey(ids,ids.filter((_,i)=>uses[i])):key,data});
       if(save) setNotice("Saved “"+data.name+"” with "+data.run_ids.length+" fit revisions in the library.");
     });
   }
@@ -318,6 +325,8 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
             <p className="hint">VFT weights individual observations. At least four distinct temperatures are required.</p>}
           <button className="primary" disabled={!!problem||series.length<2||chosen.length!==series.length} onClick={()=>calculate()}>Calculate {model}</button>
         </div>
+        <ExploratoryChoice chosen={exploratory} onChange={setExploratory}
+          items={series.map(r=>({id:r.d.key,label:r.d.title+" · "+r.fit.mapping.temperature_c+" °C",reason:unqualifiedReason(r.fit.mapping.model,r.fit.results)}))}/>
         {chosen.length!==series.length && <p className="warning">Fit or deselect the unanalysed datasets.</p>}
         {problem && <p className="warning">{problem}</p>}
         {!problem && series.length>0 && <p className="sr-meta">{modelLabel(series[0].fit.mapping.model)} · {series[0].fit.mapping.component??"characteristic"} τ · {series[0].fit.mapping.plateau_mode} plateau · {series.length} selected · one sample per series</p>}

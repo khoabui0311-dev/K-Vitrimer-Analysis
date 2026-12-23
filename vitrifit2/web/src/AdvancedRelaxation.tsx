@@ -1,16 +1,18 @@
+import {useTimeAxis} from "./useTimeAxis";
 import {useEffect, useState} from "react";
 import Plot from "react-plotly.js";
 import type {Data} from "plotly.js";
 import {api, errorMessage} from "./api";
+import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason} from "./Qualification";
 
 type Run = {id:string; curve_id:string; sample_id:string; sample_name:string; project_name:string;
   temperature_c:number; model:string; tau_definition:string; is_current:boolean;
-  original_filename:string; source_curve_id:string; results:{tau_s?:number; flags?:string[]}};
+  original_filename:string; source_curve_id:string; results:{tau_s?:number; flags?:string[]; flag_codes?:string[]}};
 type Summary = {id:string; name:string; kind:"tts"|"spectrum"; created_at:string};
 type Source = {run_id:string; curve_id:string; revision_id:string; temperature_c:number;
   sample_name:string; project_name:string; original_filename:string; source_curve_id:string;
   retained_points:number; reference_modulus_mpa:number; reference_time_s:number;
-  fit_flags:string[]; tau_s?:number; model:string; tau_definition:string};
+  fit_flags:string[]; row_identity?:string; tau_s?:number; model:string; tau_definition:string; unqualified_reason?:string|null};
 type TTSCurve = {run_id:string; temperature_c:number; shift_factor:number; log10_shift_factor:number;
   time_s:number[]; shifted_time_s:number[]; modulus:number[]; retained_row_indices:number[]};
 type Pair = {run_a:string; run_b:string; overlap_decades:number; grid_points:number;
@@ -27,6 +29,17 @@ type Spectrum = Base & {schema:"v2-spectrum-1"; settings:{alpha:number;modes:num
   time_s:number[]; observed_mpa:number[]; reconstructed_mpa:number[]; residual_mpa:number[];
   retained_row_indices:number[]; estimated_plateau_mpa:number; relative_rmse:number;
   total_modal_weight_mpa:number; weighted_geometric_tau_s:number|null};
+// Sessions saved before row identities were recorded stay unchanged and are labelled.
+const ROWS:Record<string,string>={
+  workbook_row:"Row indices are zero-based workbook rows. Excluded rows count as gaps.",
+  imported_curve_position:"Row indices are zero-based positions in the imported curve. File line numbers were not recorded.",
+  unverified_position:"Original rows were not recorded. Indices are positions among stored rows, so earlier exclusions cannot be detected as gaps.",
+  not_recorded:"This historical session did not record row identities. Exclusions made in a workbook may be missing as gaps, so overlap can be overstated. Save a new analysis to check.",
+};
+function RowIdentity({sources}:{sources:Source[]}) {
+  return <>{[...new Set(sources.map(s=>s.row_identity??"not_recorded"))].map(k=>
+    <p key={k} className={k==="workbook_row"||k==="imported_curve_position"?"hint":"warning"}>{ROWS[k]??k}</p>)}</>;
+}
 type Session = Summary & {stale_run_ids:string[];report:TTS|Spectrum};
 
 const colors=["#285bb1","#c05b32","#16816c","#8453a3","#c18b20","#397f9d","#9a475d"];
@@ -43,10 +56,11 @@ function plot(data:Data[],x:string,y:string,log=true) {
 }
 
 function TTSResult({r}:{r:TTS}) {
+  const clock=useTimeAxis();
   const [shifted,setShifted]=useState(true);
   const points = r.curves.map((c,i)=>{
     const src=r.sources.find(s=>s.run_id===c.run_id)!;
-    return {x:shifted?c.shifted_time_s:c.time_s,y:c.modulus,type:"scattergl",mode:"markers",
+    return {x:clock.values(shifted?c.shifted_time_s:c.time_s),y:c.modulus,type:"scattergl",mode:"markers",
       name:c.temperature_c+" °C · "+src.source_curve_id+" · "+c.run_id.slice(0,6),
       marker:{color:colors[i%colors.length],size:4}} as Data;
   });
@@ -54,13 +68,15 @@ function TTSResult({r}:{r:TTS}) {
   const zero=r.curves.some(c=>c.time_s.includes(0));
   const name=(id:string)=>{const s=r.sources.find(v=>v.run_id===id);return s?s.temperature_c+" °C · "+s.source_curve_id+" · "+id.slice(0,6):id;};
   return <>
+    <UnqualifiedNote show={r.sources.some(s=>s.unqualified_reason||s.model==="Dual_KWW")}/>
     <div className="stats"><div><strong>{r.settings.reference_temperature_c} °C</strong><small>Reference temperature</small></div>
       <div><strong>{fmt(r.settings.reference_tau_s)} s</strong><small>Reference fitted τ</small></div>
       <div><strong>{r.curves.length}</strong><small>Individual retained curves</small></div></div>
     <div className="controls"><button className={shifted?"primary":"subtle"} onClick={()=>setShifted(true)}>Shifted master curve candidate</button>
       <button className={!shifted?"primary":"subtle"} onClick={()=>setShifted(false)}>Unshifted observations</button></div>
     {zero&&<p className="hint">Linear time axis preserves measured zero-time observations.</p>}
-    {plot(points,shifted?"Reduced time t / aT (s)":"Elapsed time (s)",y,!zero)}
+    {clock.selector}
+    {plot(points,clock.label(shifted?"Reduced time t / aT":"Elapsed time"),y,!zero)}
     <h3>Temperature shift factors</h3>
     {plot([{x:r.curves.map(c=>c.temperature_c),y:r.curves.map(c=>c.log10_shift_factor),
       type:"scatter",mode:"markers",name:"Individual shifts",marker:{size:9,color:"#285bb1"},
@@ -77,6 +93,7 @@ function TTSResult({r}:{r:TTS}) {
   </>;
 }
 function SpectrumResult({r}:{r:Spectrum}) {
+  const clock=useTimeAxis();
   return <>
     <div className="stats"><div><strong>{pct(r.relative_rmse)}</strong><small>RMSE / first observed modulus</small></div>
       <div><strong>{fmt(r.weighted_geometric_tau_s)} s</strong><small>Modal-weighted geometric τ</small></div>
@@ -90,16 +107,17 @@ function SpectrumResult({r}:{r:Spectrum}) {
     <p className="warning">A zero applied offset does not establish complete relaxation or finite zero-shear viscosity. Do not infer Tv from this spectrum.</p>
     {r.solver_diagnostics?<p className="hint">Solver: augmented nonnegative least squares · relative numerical optimality violation {fmt(r.solver_diagnostics.relative_kkt_violation)} (limit {fmt(r.solver_diagnostics.kkt_tolerance)}). This checks optimization, not physical model validity.</p>:<p className="hint">Historical saved spectrum (legacy solver; numerical optimality diagnostics were not recorded). Reopen without recalculating, or save a new analysis to compare.</p>}
     <h3>Discrete relaxation spectrum</h3>
-    {plot([{x:r.tau_s,y:r.modal_weights_mpa,type:"bar",name:"Modal weights",
-      marker:{color:r.within_observed_time_window.map(v=>v?"#285bb1":"#c5cdd9")}}],"Relaxation time τ (s)","Modal weight (MPa)")}
+    {clock.selector}
+    {plot([{x:clock.values(r.tau_s),y:r.modal_weights_mpa,type:"bar",name:"Modal weights",
+      marker:{color:r.within_observed_time_window.map(v=>v?"#285bb1":"#c5cdd9")}}],clock.label("Relaxation time τ"),"Modal weight (MPa)")}
     <p className="hint">Grey bins are outside the measured positive-time window. These are discrete weights, not a continuous spectral density.</p>
     <h3>Measured modulus and reconstructed response</h3>
-    {plot([{x:r.time_s,y:r.observed_mpa,type:"scattergl",mode:"markers",name:"Retained measured",marker:{size:4,color:"#285bb1"}},
-      {x:r.time_s,y:r.reconstructed_mpa,type:"scattergl",mode:"markers",name:"Reconstructed",marker:{size:4,color:"#c05b32"}}],
-      "Elapsed time (s)","Modulus (MPa)",!r.time_s.includes(0))}
+    {plot([{x:clock.values(r.time_s),y:r.observed_mpa,type:"scattergl",mode:"markers",name:"Retained measured",marker:{size:4,color:"#285bb1"}},
+      {x:clock.values(r.time_s),y:r.reconstructed_mpa,type:"scattergl",mode:"markers",name:"Reconstructed",marker:{size:4,color:"#c05b32"}}],
+      clock.label("Elapsed time"),"Modulus (MPa)",!r.time_s.includes(0))}
     <h3>Reconstruction residuals</h3>
-    {plot([{x:r.time_s,y:r.residual_mpa,type:"scattergl",mode:"markers",name:"Observed − reconstructed",marker:{size:4,color:"#285bb1"}}],
-      "Elapsed time (s)","Residual (MPa)",!r.time_s.includes(0))}
+    {plot([{x:clock.values(r.time_s),y:r.residual_mpa,type:"scattergl",mode:"markers",name:"Observed − reconstructed",marker:{size:4,color:"#285bb1"}}],
+      clock.label("Elapsed time"),"Residual (MPa)",!r.time_s.includes(0))}
   </>;
 }
 
@@ -108,6 +126,7 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
   const [name,setName]=useState("");
   const [sample,setSample]=useState("");
   const [selected,setSelected]=useState<string[]>([]);
+  const [exploratory,setExploratory]=useState<string[]>([]);
   const [reference,setReference]=useState("");
   const [normalization,setNormalization]=useState("observed");
   const [modes,setModes]=useState(50);
@@ -126,7 +145,7 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
   async function create(){
     setBusy(true);setError("");
     try{
-      const body=kind==="tts"?{name,run_ids:selected,reference_run_id:reference,normalization}:
+      const body=kind==="tts"?{name,run_ids:selected,reference_run_id:reference,normalization,exploratory_run_ids:exploratory.filter(id=>selected.includes(id))}:
         {name,run_id:selected[0],modes,alpha,subtract_tail:tail};
       const result=await api<Session>("/advanced-relaxation/"+kind,"POST",body);
       setSession(result);setSessions(old=>[result,...old]);setName("");
@@ -168,6 +187,8 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
         <p className="hint">Select one fit per measured curve, one sample, ≥2 distinct temperatures, and the same model, component and plateau policy. Replicates are retained. Historical fits use their original masks. Maximum 100,000 retained points across a new TTS session; no automatic downsampling.</p>
         <div style={{maxHeight:260,overflow:"auto"}}>{available.map(r=><label className="profile-analysis-row" key={r.id} style={{padding:"9px",fontSize:12}}>
           <input type="checkbox" checked={selected.includes(r.id)} disabled={busy||(!selected.includes(r.id)&&selected.length>=40)} onChange={e=>choose(r.id,e.target.checked)}/>{label(r)}</label>)}</div>
+        <ExploratoryChoice disabled={busy} chosen={exploratory} onChange={setExploratory}
+          items={selectedRuns.map(r=>({id:r.id,label:label(r),reason:unqualifiedReason(r.model,r.results)}))}/>
         <div className="controls"><label className="field">Reference fit<select value={reference} disabled={busy} onChange={e=>setReference(e.target.value)}>
           <option value="">Choose reference</option>{selectedRuns.map(r=><option key={r.id} value={r.id}>{label(r)}</option>)}</select></label>
           <label className="field">Modulus axis<select value={normalization} disabled={busy} onChange={e=>setNormalization(e.target.value)}>
@@ -195,6 +216,7 @@ export default function AdvancedRelaxation({runs}:{runs:Run[]}) {
         {session.report.schema==="v2-tts-1"?<TTSResult key={session.id} r={session.report}/>:<SpectrumResult key={session.id} r={session.report}/>}
         <details><summary>Source revision and fit warnings</summary>
           {session.report.sources.map(s=><p key={s.run_id} className="hint" style={{overflowWrap:"anywhere"}}>{s.temperature_c} °C · {s.original_filename} · {s.source_curve_id} · {s.retained_points} retained points<br/>Run {s.run_id} · revision {s.revision_id}<br/>Fit warnings: {s.fit_flags.join("; ")||"None recorded"}</p>)}</details>
+        <RowIdentity sources={session.report.sources}/>
         <ul className="hint">{session.report.limitations.map(v=><li key={v}>{v}</li>)}</ul>
         <div className="controls"><button className="subtle" onClick={download}>Download full JSON</button>
           <a href={"/api/advanced-relaxation/"+session.id+"/csv?section=points"} download>Measured points CSV</a>

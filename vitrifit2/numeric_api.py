@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -286,15 +286,20 @@ class QuickTime(BaseModel):
     r2: StrictFloat
     flags: list[StrictStr]
     flag_codes: list[StrictStr]
+    mode_resolution: dict | None = None
 
 
 class SeriesSelection(BaseModel):
+    capture: bool = False
+    preview_id: StrictStr | None = None
     model_config = ConfigDict(extra="forbid")
     kinetic_model: Literal["Arrhenius", "VFT"]
     arrhenius_policy: StrictStr = "equal_temperature_mean_ln_tau_v1"
     run_ids: list[StrictStr] = Field(default_factory=list)
     previews: list[QuickTime] = Field(default_factory=list)
     name: StrictStr | None = Field(default=None, min_length=1, max_length=200)
+    # Saved run IDs, or workbook IDs for previews, that the researcher includes although unqualified.
+    exploratory_run_ids: list[StrictStr] = Field(default_factory=list)
 
 
 @router.post("/relaxation/kinetics")
@@ -315,18 +320,35 @@ def workbook_series(sample_id: str, store: VitriFitStore = Depends(store_depende
     return numeric_kinetics.list_saved(store, sample_id)
 
 # TH-01. The workbook payload and dataset read path are shared with relaxation.
+class LocalQuadratic(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    order: int
+    window_c: float
+
+
+class Smoothing(LocalQuadratic):
+    method: Literal["local_quadratic"]
+
+
 class ThermalMapping(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     method: str
     columns: dict[str, str]
+    reversal_tolerance_c: float | None = None
+    cycle_rule: dict[str, float] | None = None
 
 
 class ThermalSelection(ThermalMapping):
     first: int
     last: int
-    direction: Literal["heating", "cooling"]
+    direction: Literal["heating", "cooling", "cycles"]
     a: list[int] | None = None
     b: list[int] | None = None
+    c: list[int] | None = None
+    windows: list[list[int]] | None = Field(default=None, min_length=2, max_length=6)
+    specific: bool | None = None
+    inflection: LocalQuadratic | None = None
+    passes_confirmed: bool | None = None
     target_c: float | None = None
     picked_row: int | None = None
     rate: dict | None = None
@@ -337,9 +359,64 @@ class ThermalSelection(ThermalMapping):
     baseline: str | None = None
 
 
+class TgaSelection(ThermalMapping):
+    method: Literal["mass", "steps", "dtg", "tangent", "maxdtg", "supplied"]
+    first: int
+    last: int
+    direction: Literal["heating"]
+    gas: str = Field(min_length=1, max_length=80)
+    reference_row: int | None = None
+    mass: dict | None = None
+    normalize: bool | None = None
+    picked_row: int | None = None
+    thresholds: list[float] | None = Field(default=None, min_length=1, max_length=10)
+    residue_at_c: list[float] | None = Field(default=None, min_length=1, max_length=10)
+    excluded_rows: list[int] | None = Field(default=None, min_length=1, max_length=5000)
+    windows: list[list[int]] | None = Field(default=None, min_length=1, max_length=50)
+    a: list[int] | None = None
+    b: list[int] | None = None
+    derivative: Literal["temperature", "time", "signed", "loss_positive"] | None = None
+    tolerance: float | None = None
+    smoothing: Smoothing | None = None
+
+
+Wavenumbers = Annotated[list[Annotated[str, Field(max_length=40)]], Field(min_length=2, max_length=2)]
+
+
+class FtirMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    method: Literal["spectrum"]
+    columns: dict[str, str]
+    convert: Literal["absorbance", "transmittance_percent"] | None = None
+
+
+class FtirBandSelection(BaseModel):
+    """Baseline anchors and integration limits in cm⁻¹, as decimal text."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    anchors: Wavenumbers
+    band: Wavenumbers
+    peak: str | None = Field(default=None, max_length=40)
+    name: str | None = Field(default=None, max_length=40)
+
+
+class FtirSelection(FtirMapping):
+    bands: list[FtirBandSelection] = Field(min_length=1, max_length=12)
+    range: Wavenumbers | None = None
+    polarity: Literal["peak", "dip"] | None = None
+    reference: int | None = None
+    normalize: Literal["height", "area"] | None = None
+    tolerance: str = Field(max_length=40)
+
+
+class FtirChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    before: dict
+    after: list[dict] = Field(min_length=1, max_length=8)
+
+
 class ThermalSave(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    config: ThermalSelection
+    config: FtirSelection | TgaSelection | ThermalSelection
     digest: str
     specimen_id: str
 
@@ -347,13 +424,31 @@ class ThermalSave(BaseModel):
 @router.post("/thermal/trace")
 def thermal_trace(dataset: dict, config: ThermalMapping):
     from .numeric_thermal import trace
-    return trace(dataset, config.method, config.columns)
+    return trace(dataset, config.method, config.columns, config.reversal_tolerance_c, config.cycle_rule)
 
 
 @router.post("/thermal/analyze")
-def thermal_preview(dataset: dict, config: ThermalSelection):
+def thermal_preview(dataset: dict, config: TgaSelection | ThermalSelection):
     from .numeric_thermal import analyze
     return analyze(dataset, config.model_dump(exclude_none=True))
+
+
+@router.post("/ftir/trace")
+def ftir_trace(dataset: dict, config: FtirMapping):
+    from .numeric_ftir import trace
+    return trace(dataset, config.columns, config.convert)
+
+
+@router.post("/ftir/analyze")
+def ftir_preview(dataset: dict, config: FtirSelection):
+    from .numeric_ftir import analyze
+    return analyze(dataset, config.model_dump(exclude_none=True))
+
+
+@router.post("/ftir/compare")
+def ftir_change(req: FtirChange):
+    from .numeric_ftir import compare
+    return compare(req.before, req.after)
 
 
 @router.post("/datasets/{dataset_id}/thermal", status_code=201)

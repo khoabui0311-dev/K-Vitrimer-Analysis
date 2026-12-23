@@ -1,8 +1,7 @@
 """Read-only forecasts using the exact selection of a saved kinetic comparison.
 
-The comparison regression is recalculated by the existing engine from its
-saved fit/revision IDs and settings. Forecasts are not measurements, and a
-Maxwell-equivalent viscosity threshold is not integral viscosity.
+Forecasts require a pinned regression. An older selection without a stored
+result requires an explicit calculation and save before forecasting.
 """
 from __future__ import annotations
 
@@ -15,15 +14,16 @@ import sys
 from scipy.stats import t as student_t
 
 from .arrhenius_policy import MEAN_POLICY
-from .comparison import compare_runs
+from .comparison import compare_runs as compare_runs  # historical module export
 from .comparison_points import _safe_cell
+from .qualification import NOTE, UNQUALIFIED, sample_status, unqualified_runs
 
 VERSION = "saved-kinetic-prediction-v2"
 MAX_TEMPERATURES = 100
 MAX_RUNS = 500
 THRESHOLD_PA_S = 1e12
 LIMITATIONS = [
-    "Recalculated from the saved selection and current regression engine, not a frozen regression snapshot; saved relaxation fits are not changed.",
+    "Forecast uses the original pinned regression. Saved fits remain unchanged.",
     "Predictions are model estimates of the selected tau definition, not new measurements or a time to complete relaxation. Extrapolation can fail across glass transition, degradation or mechanism changes.",
     "Arrhenius intervals are conditional 95% confidence intervals for the fitted mean log-time at equal-weight temperature means; they omit individual fit uncertainty, replicate variance and model-selection uncertainty. They are not prediction intervals for new specimens.",
     "VFT and legacy-policy intervals and Tv uncertainty are not implemented. Two-temperature or numerically exact/near-exact Arrhenius lines have no estimated interval; a zero residual is not certainty.",
@@ -57,10 +57,12 @@ def _reopen(store, comparison_id):
     if len(session["run_ids"]) > MAX_RUNS:
         raise ValueError("Prediction supports at most 500 saved source fits; select fewer")
     settings = session["settings"]
-    report = compare_runs(store, session["run_ids"], "kinetics",
-                          kinetic_model=settings.get("kinetic_model", "Arrhenius"),
-                          windows=settings.get("windows") or {},
-                          arrhenius_policy=settings.get("arrhenius_policy", MEAN_POLICY))
+    from .kinetic_provenance import check_report
+    report = check_report(settings.get("project_report", settings.get("workbook_report")),
+                          session["run_ids"], settings)
+    current = {row["id"] for row in store.list_analysis_runs() if row["is_current"]}
+    if not current.issuperset(session["run_ids"]):
+        raise ValueError("A selected fit is stale after trimming; re-fit or explicitly restore its revision")
     return session, report
 
 
@@ -174,6 +176,7 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
         raise ValueError("Duplicate forecast temperatures")
     tv_result = _tv_input(tv)
     session, report = _reopen(store, comparison_id)
+    limitations = LIMITATIONS
     sample = next((s for s in report["samples"] if s["sample_id"]==sample_id),None)
     if sample is None or not sample["fit_available"]:
         raise ValueError("Selected sample has no available kinetic regression in this saved comparison")
@@ -197,7 +200,9 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
         if not run["is_current"]:
             raise ValueError("A selected fit is stale after trimming")
         source.append({**observation,"revision_id":run["revision_id"],"plateau_status":_plateau_source(run)})
-    warnings = list(filter(None,[sample.get("warning"),ci_reason]))
+    unqualified = unqualified_runs(report)
+    qualification = sample_status(sample, unqualified)
+    warnings = list(filter(None,[NOTE if qualification==UNQUALIFIED else None,sample.get("warning"),ci_reason]))
     if model=="Arrhenius" and slope<=0:
         warnings.append("Nonpositive Arrhenius slope; slowing on cooling is not established.")
     if model=="Arrhenius" and len(sample["temperature_means"])==3:
@@ -251,11 +256,13 @@ def predict_saved_kinetics(store, comparison_id, sample_id, temperatures_c, allo
             "settings":session["settings"],"sample_id":sample_id,"sample_name":sample["sample"],
             "project_name":sample["project"],"kinetic_model":model,"arrhenius_policy":report["arrhenius_policy"],
             "tau_definition":report["tau_definition"],"parameters":params,
+            "qualification":qualification,
+            "unqualified":[{"run_id":r["run_id"],"reason":unqualified[r["run_id"]]} for r in source if r["run_id"] in unqualified],
             "retained_temperature_range_c":measured_range,"allow_extrapolation":allow_extrapolation,
             "n_distinct_temperatures":sample["n_distinct_temperatures"],"sources":source,
             "excluded": [e for e in report["eligibility"]["excluded"] if e["sample_id"]==sample_id],
             "eligibility_warnings":[e for e in report["eligibility"]["warnings"] if e["sample_id"]==sample_id],
-            "predictions":points,"tv":tv_result,"warnings":warnings,"limitations":LIMITATIONS}
+            "predictions":points,"tv":tv_result,"warnings":warnings,"limitations":limitations}
 
 
 def prediction_csv(report):
@@ -265,7 +272,7 @@ def prediction_csv(report):
     """
     common = {k: report[k] for k in ("version", "comparison_id", "comparison_name", "sample_id",
                 "sample_name", "project_name", "kinetic_model", "arrhenius_policy", "tau_definition",
-                "allow_extrapolation", "n_distinct_temperatures")}
+                "allow_extrapolation", "n_distinct_temperatures", "qualification")}
     common.update(window_min_c=report["retained_temperature_range_c"][0],
                   window_max_c=report["retained_temperature_range_c"][1],
                   parameters_json=json.dumps(report["parameters"],sort_keys=True),

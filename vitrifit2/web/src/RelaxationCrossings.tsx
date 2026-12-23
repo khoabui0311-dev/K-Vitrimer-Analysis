@@ -1,3 +1,4 @@
+import {useTimeAxis} from "./useTimeAxis";
 import {useState} from "react";
 import Plot from "react-plotly.js";
 import type {Data} from "plotly.js";
@@ -22,6 +23,7 @@ function download(blob:Blob,name:string){
 }
 function CrossPlot({report,inverse,log,showIntrinsic}:{report:Report;inverse:boolean;log:boolean;showIntrinsic:boolean}){
   const samples=Array.from(new Set(report.rows.map(r=>r.sample_id)));
+  const clock=useTimeAxis();
   const traces:Data[]=[];
   for(const [i,sample] of samples.entries()){
     const rows=report.rows.filter(r=>r.sample_id===sample);
@@ -31,9 +33,9 @@ function CrossPlot({report,inverse,log,showIntrinsic}:{report:Report;inverse:boo
       const values=rows.flatMap(r=>{const value=pick(r);return value!==null&&value>0?[{r,value}]:[];});
       if(!values.length)return;
       traces.push({type:"scatter",mode:"markers",name:name+" · "+label,
-        x:values.map(({r})=>inverse?r.x_1000_per_k:r.temperature_c),y:values.map(({value})=>value),
+        x:values.map(({r})=>inverse?r.x_1000_per_k:r.temperature_c),y:values.map(({value})=>clock.display(value)),
         customdata:values.map(({r})=>[r.temperature_c,r.run_id,r.revision_id,r.reference_time_s,r.fit_plateau_mode??"not verified"]),
-        hovertemplate:"%{customdata[0]} °C<br>%{y:.6g} s<br>Run %{customdata[1]}<br>Revision %{customdata[2]}<br>Reference %{customdata[3]} s<br>Fit plateau %{customdata[4]}<extra></extra>",
+        hovertemplate:"%{customdata[0]} °C<br>%{y:.6g} "+clock.unit+"<br>Run %{customdata[1]}<br>Revision %{customdata[2]}<br>Reference %{customdata[3]} s<br>Fit plateau %{customdata[4]}<extra></extra>",
         marker:{symbol,color,size:9}} as Data);
     };
     add("observed interpolation","circle",r=>r.observed.elapsed_interval_s);
@@ -43,10 +45,10 @@ function CrossPlot({report,inverse,log,showIntrinsic}:{report:Report;inverse:boo
     if(showIntrinsic)add("intrinsic fitted τ (different definition)","triangle-up-open",r=>r.intrinsic_tau_s);
   }
   if(!traces.length)return <p className="warning">No plottable crossing or observation-window markers for this selection.</p>;
-  return <Plot data={traces} layout={{autosize:true,height:440,margin:{l:80,r:20,t:25,b:130},
+  return <>{clock.selector}<Plot data={traces} layout={{autosize:true,height:440,margin:{l:80,r:20,t:25,b:130},
     xaxis:{title:{text:inverse?"1000/T (K⁻¹)":"Temperature (°C)"}},
-    yaxis:{title:{text:"Threshold interval / selected time (s)"},type:log?"log":"linear"},
-    legend:{orientation:"h",y:-.3}}} config={{responsive:true,displaylogo:false}} useResizeHandler style={{width:"100%"}}/>;
+    yaxis:{title:{text:clock.label("Threshold interval / selected time")},type:log?"log":"linear"},
+    legend:{orientation:"h",y:-.3}}} config={{responsive:true,displaylogo:false}} useResizeHandler style={{width:"100%"}}/></>;
 }
 function Outcome({cross}:{cross:Crossing}){
   return <><strong>{fmt(cross.elapsed_interval_s)}</strong><div>{status(cross.status)}</div>

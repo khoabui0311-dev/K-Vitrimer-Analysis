@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 
-from .rheology_history import _analysis_context
+from .rheology_history import _analysis_context, analysis_unit_evidence
 from .sample_profile import get_measurement_file
 
 
@@ -36,6 +36,7 @@ def build_rheology_manifest(store, analysis_ids, *, include_results=True):
             "measurement_conditions": context["conditions"],
             "algorithm_version": a["algorithm_version"],
             "analysis_configuration": a["config"],
+            "unit_evidence": analysis_unit_evidence(store, a),
             "raw_file_id": a["file_id"],
             "raw_file_sha256": a["source_sha256"],
             "raw_file_byte_count": len(original),
