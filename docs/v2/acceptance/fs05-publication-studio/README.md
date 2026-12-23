@@ -146,3 +146,39 @@ Values measured in the exported SVG with its own ticks: curves 0.0 pt from the s
 ![Export notes](evidence/cp5-exports.png)
 
 Tests: `tests/test_fs05_exports.py`, `validation/fs05_studio_browser.py exports` and `calculated_library`.
+
+## CP6 · Regression, performance, proposals
+
+App code is the CP5 head `43878ab`. CP6 changes two older browser scripts, adds the renderer comparison and documents.
+
+| Check | Result |
+|---|---|
+| All Python tests, run here | 2651 passed, 3 skipped, 4 failed. The 4 are Streamlit tests that ran out of time |
+| The same 4, one at a time | 2 pass, 2 time out again. The accepted `e2e6506` gives the same result on this machine |
+| GitHub CI on `43878ab` | All jobs passed: Linux and Windows with Python 3.11 and 3.13, browser build, Windows desktop |
+| Browser logic, types | 65 passed, no type error |
+| Chromium | 25 checks passed: FS-01 to FS-05, Studio shell, DMA & Tensile Studio, guided publication, FTIR, thermal |
+| 48 comparison lines | 47 identical, 1 changed as described in CP5 |
+
+**Two older Chromium checks failed first.** Both were left behind by CP4, and the app was right.
+- `fs01`: the style section has a second fold-out, and the save button reads “Save copy” while a saved figure is open.
+- `fs03 sizes`: a copy with an unchanged name is now called “Film (copy)”.
+
+The scripts now use the new names. Their other assertions are unchanged.
+
+**Speed.** Median of 5, four panels, seconds:
+
+| | Points | Preview | SVG | PDF |
+|---|---|---|---|---|
+| Accepted | 3,815 | 0.67 | 0.60 | 0.78 |
+| Now | 3,815 | 0.65 | 0.55 | 0.89 |
+| Accepted | 96,017 | 0.93 | 0.86 | 1.12 |
+| Now | 96,017 | 0.94 | 0.98 | 1.03 |
+
+Single values vary by about 0.1 s between runs, in both directions.
+
+**Proposals, not implemented:** [one figure renderer](RENDERER_PLAN.md) (P2-15) and [browser checks in CI](CI_PROPOSAL.md) (P2-14).
+
+## State of the backlog
+
+P2-1 to P2-13 are closed by the checkpoints above, or were already done in #52 as listed in CP0. P2-14 and P2-15 are proposals that wait for a decision.
