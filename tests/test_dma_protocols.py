@@ -473,26 +473,32 @@ def test_saved_batch_stays_current_after_a_browser_json_round_trip():
 BASE = __import__("pathlib").Path(__file__).parent / "fixtures" / "dma_protocols_baseline"
 
 
-# Fields returned by the pinned ANA-OLS-01 fit_xy (scipy.stats.linregress) or computed directly from its slope.
-# Their last bits depend on the scipy/numpy/OpenBLAS build: #45 code itself gives a relative difference of up to
-# 4.2e-14 between numpy 2.5.5/scipy 1.18.1 (fixture) and numpy 2.4.6/scipy 1.17.1 (Python 3.11 CI). The tolerance is
-# ~25x that and far below any reported digit; every other float, and every non-float leaf, must match exactly.
+# Fields returned by the pinned ANA-OLS-01 fit_xy (scipy.stats.linregress) or computed directly from its result.
+# Their last bits depend on the scipy/numpy/OpenBLAS build and on the CPU the BLAS kernels dispatch to: #45 code
+# itself differs from the fixture by up to 4.2e-14 relative on numpy 2.4.6/scipy 1.17.1 (Python 3.11 CI), and one
+# windows-latest 3.13 runner gave a 1-ulp different tensile modulus with the same versions and runner image. The
+# tolerance is ~25x the largest observed and far below any reported digit; every other float, and every non-float
+# leaf (structure, key order, types, strings, hashes, row ids, counts), must match exactly.
 OLS_DERIVED_KEYS = {"slope_log10_per_c", "intercept_log10", "slope_se", "r_squared", "slope_pa_per_c",
                     "relative_change"}
+# Young's modulus is stored as "value": only inside items of this definition is it (and its fit) an OLS output.
+OLS_ITEM_KEYS = {"tensile_modulus_ols_window_v1": {"value", "intercept_pa", "slope_se_pa", "r_squared", "toe_strain"}}
 OLS_RTOL = 1e-12
 
 
-def _assert_same_analysis(got, want, path="", parent=""):
+def _assert_same_analysis(got, want, path="", ols=False):
     assert type(got) is type(want), f"{path}: type {type(got).__name__} != {type(want).__name__}"
     if isinstance(want, dict):
         assert list(got) == list(want), f"{path}: keys differ"
+        item_keys = OLS_ITEM_KEYS.get(want.get("definition_id"), set())
         for k in want:
-            _assert_same_analysis(got[k], want[k], f"{path}/{k}", k)
+            fit_key = k in OLS_DERIVED_KEYS or k in item_keys or (k == "value" and path.endswith("/heating_rate"))
+            _assert_same_analysis(got[k], want[k], f"{path}/{k}", fit_key)
     elif isinstance(want, list):
         assert len(got) == len(want), f"{path}: length differs"
         for i, (g, w) in enumerate(zip(got, want)):
-            _assert_same_analysis(g, w, f"{path}[{i}]", parent)
-    elif isinstance(want, float) and (parent in OLS_DERIVED_KEYS or path.endswith("/heating_rate/value")):
+            _assert_same_analysis(g, w, f"{path}[{i}]", ols)
+    elif isinstance(want, float) and ols:
         assert math.isclose(got, want, rel_tol=OLS_RTOL, abs_tol=0.0), f"{path}: {got!r} != {want!r}"
     else:
         assert got == want, f"{path}: {got!r} != {want!r}"
@@ -504,6 +510,11 @@ def test_analysis_comparison_is_exact_outside_ols_fields():
     _assert_same_analysis(json.loads(json.dumps(want)), want)
     _assert_same_analysis({"items": [{"value": 87.88, "slope_se": 1e-5 * (1 + 1e-14), "row_id": "line-3", "n": 61}],
                            "heating_rate": {"value": 3.0 * (1 + 1e-14)}}, want)
+    modulus = {"definition_id": "tensile_modulus_ols_window_v1", "value": 1.7e8, "toe_strain": -5e-4, "n": 8}
+    _assert_same_analysis({**modulus, "value": 1.7e8 * (1 + 2e-16), "toe_strain": -5e-4 * (1 + 1e-14)}, modulus)
+    for bad in ({**modulus, "value": 1.7e8 * (1 + 1e-9)}, {**modulus, "definition_id": "other", "value": 1.7e8 * (1 + 2e-16)}):
+        with pytest.raises(AssertionError):
+            _assert_same_analysis(bad, modulus if bad["definition_id"] != "other" else {**modulus, "definition_id": "other"})
     for bad in ({"items": [{"value": 87.88 * (1 + 1e-15), "slope_se": 1e-5, "row_id": "line-3", "n": 61}]},
                 {"items": [{"value": 87.88, "slope_se": 1e-5 * (1 + 1e-9), "row_id": "line-3", "n": 61}]},
                 {"items": [{"value": 87.88, "slope_se": 1e-5, "row_id": "line-4", "n": 61}]},
@@ -526,12 +537,12 @@ def test_historical_vdma_from_45_reopens_with_identical_ordinary_results():
     assert all(r["data_identical"] for r in report)
     assert ws.results_csv() == (BASE / "baseline_45_results.csv").read_bytes().decode("utf-8")
     from vitrifit_dma.workspace import dumps
-    analysis = json.loads(dumps(ws.analysis_json()))
-    _assert_same_analysis(analysis, json.loads((BASE / "baseline_45_results.json").read_bytes()))
     again = ws.to_project()
     again["saved_at"] = obj["saved_at"]
     assert dumps(again) == raw.decode("utf-8")              # same layout: no protocols key added
     assert hashlib.sha256((BASE / "baseline_45.vdma").read_bytes()).hexdigest() == before
+    analysis = json.loads(dumps(ws.analysis_json()))
+    _assert_same_analysis(analysis, json.loads((BASE / "baseline_45_results.json").read_bytes()))
 
 
 def test_embedded_asgi_mount_serves_protocol_routes():
