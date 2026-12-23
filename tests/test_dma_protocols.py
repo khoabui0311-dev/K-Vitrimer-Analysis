@@ -1,0 +1,455 @@
+"""DMA Studio protocol workflows (CP1–CP4): closed-form synthetic expectations, no measured data."""
+import base64
+import hashlib
+import json
+import math
+import threading
+import urllib.error
+import urllib.request
+
+import numpy as np
+import pytest
+
+from vitrifit_dma import engine, protocols as P, synthetic
+from vitrifit_dma.protocol_workspace import ProtocolSet
+from vitrifit_dma.server import make_server
+from vitrifit_dma.workspace import Workspace
+
+R = 8.314462618
+TEXT = {"encoding": "utf-8", "delimiter": ",", "decimal": ".", "skip_lines": 0, "header_rows": 1}
+
+
+def table(header, rows):
+    lines = [",".join(header)] + [",".join("" if v is None else repr(float(v)) for v in r) for r in rows]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def ramp_csv(segments):
+    """segments: list of (temperatures, tm, ta): E′ sigmoid centred at tm, tan δ Gaussian at ta (MPa)."""
+    rows, t_min = [], 0.0
+    for temps, tm, ta in segments:
+        for tc in temps:
+            e1 = 8 + (2500 - 8) / (1 + math.exp((tc - tm) / 6))
+            tan = 0.015 + 0.9 * math.exp(-((tc - ta) / 9) ** 2)
+            rows.append((t_min, tc, e1, tan * e1, tan))
+            t_min += 0.5
+    return table(["Time (min)", "Temperature (°C)", "Storage modulus E' (MPa)", "Loss modulus E'' (MPa)",
+                  "Tan delta"], rows)
+
+
+def add_ramp(ws, label, raw):
+    return ws.add_sample(raw, filename=f"{label}.csv", label=label,
+                         mapping={"time": 0, "temperature": 1, "storage": 2, "loss": 3, "tan_delta": 4},
+                         units={"temperature": "°C", "modulus": "MPa", "time": "min"}, options=TEXT)
+
+
+# ================================================================== CP1 isothermal hold
+
+HOLD_HEADER = ["Time (min)", "Temperature (°C)", "Storage modulus E' (MPa)", "Loss modulus E'' (kPa)"]
+HOLD_MAP = {"time": 0, "temperature": 1, "storage": 2, "loss": 3}
+HOLD_UNITS = {"time": "min", "temperature": "°C", "storage": "MPa", "loss": "kPa"}
+
+
+def hold_rows(times_min, *, e0=1500.0, k_per_min=2e-3, t0=160.0, drift=0.0, missing=()):
+    rows = []
+    for i, t in enumerate(times_min):
+        e = e0 * (1 - k_per_min * t)
+        rows.append((t, t0 + drift * t, None if i in missing else e, e * 1000 * 0.04))
+    return rows
+
+
+def hold_set(rows, **kw):
+    ps = ProtocolSet()
+    raw = table(HOLD_HEADER, rows)
+    d = ps.add_dataset(raw, filename="hold.csv", label="Hold", mapping=HOLD_MAP, units=HOLD_UNITS, options=TEXT,
+                       modulus_kind=kw.get("kind", "tensile"))
+    return ps, d, raw
+
+
+def test_hold_known_answers_nonuniform_independent_units_and_source_hash():
+    times = [0, 1, 2.5, 5, 9, 14, 20, 30, 45, 60]
+    ps, d, raw = hold_set(hold_rows(times))
+    data = d["data"]
+    assert data["declared_units"] == {"time": "min", "temperature": "°C", "storage": "MPa", "loss": "kPa"}
+    assert data["source"]["original_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert data["row_ids"][0] == "line-2" and data["symbols"]["storage"] == "E′"
+    res = P.analyze_hold(data, {"signal": "storage", "start": 0, "duration": 60, "reference_time": 0,
+                                "method": "linear_consecutive", "max_step": 15, "evaluation_times": [12, 52.5],
+                                "slope_interval": [5, 60]})
+    e = lambda t: 1500e6 * (1 - 2e-3 * t)
+    assert res["reference"]["value"] == pytest.approx(e(0))
+    ev12, ev52 = res["evaluations"]
+    assert ev12["value"] == pytest.approx(e(12)) and ev12["source_rows"] == ["line-6", "line-7"]
+    assert ev52["retention_percent"] == pytest.approx(100 * (1 - 2e-3 * 52.5))
+    assert res["end_of_hold"]["relative_change"] == pytest.approx(-0.12)
+    assert res["slope"]["value"] == pytest.approx(-1500e6 * 2e-3 / 60) and res["slope"]["unit"] == "Pa/s"
+    assert res["slope"]["percent_of_reference_per_h"] == pytest.approx(-100 * 2e-3 * 60)
+    assert res["series"][4]["loss"] == pytest.approx(e(9) * 0.04)        # kPa column converted on its own unit
+    assert res["data_sha256"] == data["data_sha256"] and res["original_sha256"] == hashlib.sha256(raw).hexdigest()
+    rows = P.hold_summary_rows(res)
+    assert {r["quantity"] for r in rows} >= {"reference_value", "retention_percent", "observed_slope"}
+    assert res["warnings"] == ["No temperature column mapped: thermal drift during the hold was not checked"] or \
+        res["temperature_drift"]["valid"]
+
+
+def test_hold_missing_gap_duplicate_drift_and_explicit_choices():
+    times = [0, 1, 1, 2, 3, 10, 11, 12]
+    ps, d, _ = hold_set(hold_rows(times, drift=0.05, missing=(3,)))
+    data = d["data"]
+    assert data["missing"] == {"storage": ["line-5"]}
+    res = P.analyze_hold(data, {"signal": "storage", "start": 0, "duration": 12, "reference_time": 0,
+                                "method": "linear_consecutive", "max_step": 2, "evaluation_times": [2.5, 6, 1],
+                                "temperature_setpoint": 160, "drift_limit": 0.5})
+    ev25, ev6, ev1 = res["evaluations"]
+    assert not ev25["valid"] and "missing value" in ev25["reason"]
+    assert not ev6["valid"] and "largest step" in ev6["reason"]
+    assert not ev1["valid"] and "share x" in ev1["reason"]
+    assert [r["row_id"] for r in res["series"]] == data["row_ids"]
+    assert res["temperature_drift"]["max_abs_deviation_c"] == pytest.approx(0.6)
+    assert any("Thermal drift" in w for w in res["warnings"])
+    assert res["diagnostics"]["repeated_times"] == [["line-3", "line-4"]]
+    for missing in ("signal", "start", "duration", "reference_time", "method"):
+        recipe = {"signal": "storage", "start": 0, "duration": 12, "reference_time": 0, "method": "exact_row"}
+        recipe.pop(missing)
+        with pytest.raises(P.ProtocolError, match="Choose"):
+            P.analyze_hold(data, recipe)
+    with pytest.raises(P.ProtocolError, match="Unknown hold settings"):
+        P.analyze_hold(data, {"signal": "storage", "start": 0, "duration": 12, "reference_time": 0,
+                              "method": "exact_row", "extrapolate": True})
+
+
+def test_hold_import_refuses_conflicting_or_missing_units_and_labels_shear():
+    rows = hold_rows([0, 1, 2, 3])
+    ps = ProtocolSet()
+    with pytest.raises(ValueError, match="declares MPa"):
+        ps.add_dataset(table(HOLD_HEADER, rows), filename="h.csv", label="h", mapping=HOLD_MAP,
+                       units={**HOLD_UNITS, "storage": "kPa"}, options=TEXT, modulus_kind="tensile")
+    with pytest.raises(P.ProtocolError, match="Declare the unit"):
+        ps.add_dataset(table(HOLD_HEADER, rows), filename="h.csv", label="h", mapping=HOLD_MAP,
+                       units={"time": "min", "storage": "MPa", "loss": "kPa"}, options=TEXT, modulus_kind="tensile")
+    with pytest.raises(P.ProtocolError, match="Declare the modulus"):
+        ps.add_dataset(table(HOLD_HEADER, rows), filename="h.csv", label="h", mapping=HOLD_MAP, units=HOLD_UNITS,
+                       options=TEXT, modulus_kind=None)
+    _, d, _ = hold_set(rows, kind="shear")
+    res = P.analyze_hold(d["data"], {"signal": "storage", "start": 0, "duration": 3, "reference_time": 0,
+                                     "method": "exact_row"})
+    assert res["signal_symbol"] == "G′" and res["modulus_kind"] == "shear"
+
+
+# ================================================================== CP2 cycles
+
+GRID_UP = [float(v) for v in range(30, 181)]                       # 1 °C steps
+GRID_DOWN = [180.0 - v for v in np.cumsum([0] + [1.5, 0.5, 2.0, 1.0] * 37)][:-1]   # irregular, descending
+
+
+def cycles_ws(shift=5.0, gap=False):
+    down = [t for t in GRID_DOWN if t >= 30]
+    if gap:
+        down = [t for t in down if not 55 < t < 65]
+    ws = Workspace()
+    add_ramp(ws, "Cyc", ramp_csv([(GRID_UP, 95, 105), (down, 90, 100), (GRID_UP[1:], 95 + shift, 105 + shift)]))
+    return ws
+
+
+def cycle_spec(**kw):
+    spec = {"reversal_threshold_c": 2, "entries": [{"sample_id": "Cyc", "segment_index": i, "role": r}
+                                                   for i, r in ((0, "before hold"), (1, ""), (2, "after hold"))],
+            "references": {"heating": 0}, "common_temperatures_c": [60.0, 60.25], "method": "linear_consecutive",
+            "max_step_c": 2.5, "transitions": [{"kind": "tan_delta_peak", "label": "Tα", "t_low": 80, "t_high": 135}]}
+    spec.update(kw)
+    return spec
+
+
+def e_storage(tc, tm):
+    return 1e6 * (8 + (2500 - 8) / (1 + math.exp((tc - tm) / 6)))
+
+
+def test_cycles_labels_descending_irregular_and_common_temperature_known_answers():
+    ws = cycles_ws()
+    segs = P.cycle_segments(ws.samples["Cyc"]["trace"], 2)
+    assert [(s["cycle_label"], s["direction"]) for s in segs] == [("H1", "heating"), ("C1", "cooling"),
+                                                                 ("H2", "heating")]
+    assert segs[1]["largest_step_c"] == pytest.approx(2.0)
+    res = P.compare_cycles({"Cyc": ws.samples["Cyc"]["trace"]}, cycle_spec())
+    h1, c1, h2 = res["rows"]
+    assert h1["metrics"]["storage@60"]["value"] == pytest.approx(e_storage(60, 95))          # measured row
+    chord = e_storage(60, 95) + 0.25 * (e_storage(61, 95) - e_storage(60, 95))
+    assert h1["metrics"]["storage@60.25"]["value"] == pytest.approx(chord)                 # chord, not curve
+    assert h1["metrics"]["Tα"]["value"] == 105 and h2["metrics"]["Tα"]["value"] == 110
+    assert c1["metrics"]["Tα"]["value"] == pytest.approx(100, abs=1.0)
+    assert h2["differences"]["Tα"]["value"] == 5
+    assert h2["differences"]["storage@60"]["value"] == pytest.approx(e_storage(60, 100) - e_storage(60, 95))
+    assert c1["differences"] == {} and c1["reference_entry"] is None
+    assert any("No cooling reference" in w for w in res["warnings"])
+    table_rows = P.cycles_table(res)
+    assert {"original_sha256", "data_sha256", "row_id_start", "cycle_label", "definition_id"} <= set(table_rows[0])
+
+
+def test_cycles_never_mix_directions_and_never_bridge_gaps():
+    ws = cycles_ws(gap=True)
+    tr = {"Cyc": ws.samples["Cyc"]["trace"]}
+    with pytest.raises(P.ProtocolError, match="never compared"):
+        P.compare_cycles(tr, cycle_spec(references={"heating": 1}))
+    res = P.compare_cycles(tr, cycle_spec(references={"heating": 0, "cooling": 1}))
+    c1 = res["rows"][1]
+    assert not c1["metrics"]["storage@60"]["valid"] and "largest step" in c1["metrics"]["storage@60"]["reason"]
+    out = P.compare_cycles(tr, cycle_spec(common_temperatures_c=[20.0]))
+    assert "no extrapolation" in out["rows"][0]["metrics"]["storage@20"]["reason"]
+    with pytest.raises(P.ProtocolError, match="largest temperature step"):
+        P.compare_cycles(tr, cycle_spec(max_step_c=None))
+    bad = P.compare_cycles(tr, cycle_spec(entries=[{"sample_id": "Cyc", "segment_index": 7}], references={}))
+    assert not bad["rows"][0]["valid"] and "does not exist" in bad["rows"][0]["reason"]
+
+
+# ================================================================== CP3 multifrequency
+
+TP = {0.1: 96.0, 1.0: 104.0, 10.0: 113.0}          # observed peak temperatures on the 1 °C grid
+
+
+def multi_csv(missing_at=None, amp=None):
+    rows = []
+    for i, tc in enumerate(GRID_UP):
+        for f, tp in TP.items():
+            e1 = 8 + 2492 / (1 + math.exp((tc - tp + 10) / 6))
+            tan = 0.015 + 0.9 * math.exp(-((tc - tp) / 9) ** 2)
+            a = (amp or {}).get(f, 0.05)
+            row = [i * 0.33, tc, f, a, e1, tan * e1, tan]
+            if missing_at and missing_at == (f, tc):
+                row[4] = None
+            rows.append(row)
+    return table(["Time (min)", "Temperature (°C)", "Frequency (Hz)", "Strain (%)", "Storage modulus E' (MPa)",
+                  "Loss modulus E'' (MPa)", "Tan delta"], rows)
+
+
+MULTI_MAP = {"time": 0, "temperature": 1, "frequency": 2, "amplitude": 3, "storage": 4, "loss": 5, "tan_delta": 6}
+MULTI_UNITS = {"time": "min", "temperature": "°C", "frequency": "Hz", "amplitude": "%", "storage": "MPa",
+               "loss": "MPa"}
+
+
+def multi_spec(**kw):
+    spec = {"reversal_threshold_c": 2, "segment_index": 0,
+            "definitions": [{"kind": "tan_delta_peak", "label": "Tα", "t_low": 70, "t_high": 150},
+                            {"kind": "loss_peak", "label": "E″ peak", "t_low": 60, "t_high": 150}]}
+    spec.update(kw)
+    return spec
+
+
+def closed_form_ea(points):
+    x = np.array([1 / (t + 273.15) for _, t in points])
+    y = np.array([math.log(f) for f, _ in points])
+    slope = ((x - x.mean()) * (y - y.mean())).sum() / ((x - x.mean()) ** 2).sum()
+    return -R * slope
+
+
+def test_multifrequency_groups_definitions_and_explicit_arrhenius():
+    ps = ProtocolSet()
+    d = ps.add_dataset(multi_csv(), filename="m.csv", label="M", mapping=MULTI_MAP, units=MULTI_UNITS, options=TEXT,
+                       modulus_kind="tensile")["data"]
+    groups = P.frequency_groups(d)
+    assert [(g["frequency"], g["n_rows"], g["interleaved"]) for g in groups] == [(0.1, 151, True), (1.0, 151, True),
+                                                                                 (10.0, 151, True)]
+    res = P.analyze_multifrequency(P.frequency_sources(d), multi_spec(), modulus_kind="tensile")
+    assert [r["metrics"]["Tα"]["value"] for r in res["rows"]] == [96, 104, 113]
+    assert res["arrhenius"] is None                                   # nothing fitted unless chosen
+    keys = [g["key"] for g in groups]
+    deferred = P.analyze_multifrequency(P.frequency_sources(d), multi_spec(arrhenius={"definition": "Tα",
+                                                                                      "points": keys}), modulus_kind="tensile")
+    assert deferred["arrhenius"]["deferred"] and "model" in deferred["arrhenius"]["reason"]
+    fit = P.analyze_multifrequency(P.frequency_sources(d), multi_spec(arrhenius={
+        "model": "arrhenius_ln_f_inverse_t", "definition": "Tα", "points": keys}), modulus_kind="tensile")["arrhenius"]
+    assert fit["valid"] and fit["value"] == pytest.approx(closed_form_ea(list(TP.items())), rel=1e-10)
+    assert len(fit["residual_ln_hz"]) == 3 and fit["ea_ci95_j_mol"][0] < fit["value"] < fit["ea_ci95_j_mol"][1]
+    assert "both parameters free" in fit["model_text"]
+    excl = P.analyze_multifrequency(P.frequency_sources(d), multi_spec(excluded=[keys[0]], arrhenius={
+        "model": "arrhenius_ln_f_inverse_t", "definition": "Tα", "points": keys}), modulus_kind="tensile")["arrhenius"]
+    assert excl["deferred"] and "excluded by the researcher" in excl["reason"]
+    two = P.analyze_multifrequency(P.frequency_sources(d), multi_spec(excluded=[keys[0]], arrhenius={
+        "model": "arrhenius_ln_f_inverse_t", "definition": "Tα", "points": keys[1:]}), modulus_kind="tensile")["arrhenius"]
+    assert two["deferred"] and "at least three" in two["reason"]
+
+
+def test_multifrequency_missing_rows_amplitude_overrides_and_shear():
+    ps = ProtocolSet()
+    d = ps.add_dataset(multi_csv(missing_at=(1.0, 100.0), amp={10.0: 0.1}), filename="m.csv", label="M",
+                       mapping=MULTI_MAP, units=MULTI_UNITS, options=TEXT, modulus_kind="shear")["data"]
+    keys = [g["key"] for g in P.frequency_groups(d)]
+    res = P.analyze_multifrequency(P.frequency_sources(d), multi_spec(overrides={keys[2]: {"Tα": {"t_low": 100,
+                                                                                                    "t_high": 130}}}),
+                                   modulus_kind="shear")
+    r01, r1, r10 = res["rows"]
+    assert r01["valid"] and not r1["valid"] and "missing" in r1["reason"]
+    assert r10["windows"][0]["adjusted"] and r10["metrics"]["Tα"]["value"] == 113
+    assert any("amplitude differs" in w for w in res["warnings"]) and res["symbols"]["storage"] == "G′"
+    fit = P._arrhenius(res["rows"], {"model": "arrhenius_ln_f_inverse_t", "definition": "Tα", "points": keys}, ["Tα"])
+    assert fit["deferred"] and "missing" in fit["reason"]
+
+
+def test_multifrequency_from_studio_samples_with_declared_frequencies():
+    ws = Workspace()
+    for f, tp in TP.items():
+        add_ramp(ws, f"F{f:g}", ramp_csv([(GRID_UP, tp - 10, tp)]))
+    ws.protocols.save(ws, "multifrequency", {"studio_sources": [{"sample_id": f"F{f:g}", "frequency": f * 2 * math.pi,
+                                                                 "frequency_unit": "rad/s"} for f in TP],
+                                             **multi_spec(arrhenius={"model": "arrhenius_ln_f_inverse_t",
+                                                                     "definition": "Tα",
+                                                                     "points": [f"F{f:g}" for f in TP]})}, "studio")
+    v = ws.protocols.view(ws, "P1")
+    assert v["result"]["arrhenius"]["value"] == pytest.approx(closed_form_ea(list(TP.items())), rel=1e-10)
+
+
+# ================================================================== CP4 batch
+
+def batch_ws():
+    ws = Workspace()
+    for label, ta in (("R1", 104), ("R2", 106), ("R3", 108)):
+        add_ramp(ws, label, ramp_csv([(GRID_UP, ta - 10, ta)]))
+    add_ramp(ws, "Cool first", ramp_csv([([180.0 - v for v in range(0, 151)], 95, 105), (GRID_UP[1:], 95, 107)]))
+    return ws
+
+
+BATCH = {"kind": "ramp", "sample_ids": ["R1", "R2", "R3", "Cool first"], "expected_direction": "heating",
+         "recipe": {"segment": 0, "reversal_threshold_c": 2, "peaks": [{"label": "Tα", "t_low": 80, "t_high": 135}]}}
+
+
+def test_batch_preview_isolates_invalid_samples_and_keeps_n_sd_semantics():
+    ws = batch_ws()
+    before = json.dumps(ws.samples["R1"]["recipe"], sort_keys=True)
+    rep = ws.protocols.batch_preview(ws, BATCH)
+    status = {r["sample_id"]: r for r in rep["rows"]}
+    assert status["Cool first"]["status"] == "invalid"
+    assert "adjust this sample to segment 1" in status["Cool first"]["reasons"][0]
+    assert all(status[s]["status"] == "valid" for s in ("R1", "R2", "R3"))
+    assert status["R1"]["windows"][0]["row_id_start"] == "line-52"     # 80 °C, first window row
+    ta = next(s for s in rep["summaries"] if s["label"] == "Tα")
+    assert ta["n"] == 3 and ta["mean"] == 106 and ta["sd"] == pytest.approx(2.0)        # sample SD (n−1)
+    assert [i["value"] for i in ta["individual"]] == [104, 106, 108]
+    assert json.dumps(ws.samples["R1"]["recipe"], sort_keys=True) == before          # preview commits nothing
+    adj = ws.protocols.batch_preview(ws, {**BATCH, "overrides": {"Cool first": {"segment": 1}}})
+    ta = next(s for s in adj["summaries"] if s["label"] == "Tα")
+    assert ta["n"] == 4 and ta["mean"] == pytest.approx(106.25)
+    exc = ws.protocols.batch_preview(ws, {**BATCH, "excluded": {"R3": "cracked specimen"}})
+    ta = next(s for s in exc["summaries"] if s["label"] == "Tα")
+    assert ta["n"] == 2 and ta["samples"] == ["R1", "R2"] and exc["counts"]["excluded"] == 1
+    with pytest.raises(P.ProtocolError, match="expected segment direction"):
+        ws.protocols.batch_preview(ws, {**BATCH, "expected_direction": None})
+
+
+def test_batch_apply_commits_only_valid_and_refuses_stale_preview():
+    ws = batch_ws()
+    rep = ws.protocols.batch_preview(ws, BATCH)
+    ws.set_recipe("R2", {"segment": 0, "reversal_threshold_c": 3})               # changes after the preview
+    with pytest.raises(P.ProtocolError, match="out of date"):
+        ws.protocols.batch_apply(ws, BATCH, rep["preview_sha256"], "B")
+    rep = ws.protocols.batch_preview(ws, BATCH)
+    out = ws.protocols.batch_apply(ws, BATCH, rep["preview_sha256"], "B")
+    assert out["applied"] == ["R1", "R2", "R3"]
+    assert ws.samples["Cool first"]["recipe"]["peaks"] == []
+    assert ws.samples["R1"]["recipe"]["peaks"][0]["t_low"] == 80
+    aid = out["analysis_id"]
+    assert ws.protocols.view(ws, aid)["stale"] is False
+    ws.set_recipe("R1", {**ws.samples["R1"]["recipe"], "peaks": []})
+    v = ws.protocols.view(ws, aid)
+    assert v["stale"] and v["result"] is None and "R1 changed" in v["stale_reason"]
+    with pytest.raises(P.ProtocolError, match="withheld"):
+        ws.protocols.export(ws, aid, "csv")
+
+
+def test_batch_hold_across_datasets():
+    ws = Workspace()
+    for name, k in (("H1", 1e-3), ("H2", 2e-3), ("H3", 3e-3)):
+        ws.protocols.add_dataset(table(HOLD_HEADER, hold_rows([0, 5, 10, 20, 30], k_per_min=k)), filename=f"{name}.csv",
+                                 label=name, mapping=HOLD_MAP, units=HOLD_UNITS, options=TEXT, modulus_kind="tensile")
+    spec = {"kind": "hold", "sample_ids": ["H1", "H2", "H3"],
+            "recipe": {"signal": "storage", "start": 0, "duration": 30, "reference_time": 0, "method": "exact_row",
+                       "evaluation_times": [30]}}
+    rep = ws.protocols.batch_preview(ws, spec)
+    ret = next(s for s in rep["summaries"] if s["label"] == "retention at t = 30 min")
+    assert [i["value"] for i in ret["individual"]] == pytest.approx([97, 94, 91]) and ret["sd"] == pytest.approx(3)
+    out = ws.protocols.batch_apply(ws, spec, rep["preview_sha256"], "Hold batch")
+    assert len(out["applied"]) == 3 and len(ws.protocols.analysis_order) == 4
+    csv_text = ws.protocols.export(ws, out["analysis_id"], "csv")[0].decode("utf-8-sig")
+    assert "# settings" in csv_text and "retention at t = 30 min" in csv_text and "summary_label" in csv_text
+
+
+# ================================================================== persistence, stale results and HTTP
+
+def full_ws():
+    ws = cycles_ws()
+    ws.protocols.load_demo(ws)
+    hid = ws.protocols.order[0]
+    ws.protocols.save(ws, "hold", {"dataset_id": hid, "recipe": {"signal": "storage", "start": 0, "duration": 3600,
+                                                                 "reference_time": 0, "method": "linear_consecutive",
+                                                                 "max_step": 130, "evaluation_times": [1800]}}, "hold")
+    ws.protocols.save(ws, "cycles", cycle_spec(), "cycles")
+    return ws
+
+
+def test_project_roundtrip_recomputes_identically_and_old_projects_are_unchanged():
+    ws = full_ws()
+    proj = json.loads(json.dumps(ws.to_project()))
+    views = [ws.protocols.view(ws, a)["result"] for a in ws.protocols.analysis_order]
+    new = Workspace()
+    report = new.load_project(proj)
+    assert all(r["data_identical"] for r in report)
+    assert [new.protocols.view(new, a)["result"] for a in new.protocols.analysis_order] == views
+    plain = Workspace()
+    plain.load_demo()
+    assert "protocols" not in plain.to_project()            # ordinary projects keep their layout
+    old = plain.to_project()
+    again = Workspace()
+    again.load_project(old)
+    assert again.protocols.empty()
+    assert again.results_csv() == plain.results_csv()
+
+
+def test_removed_or_changed_source_makes_saved_analysis_stale():
+    ws = full_ws()
+    ws.remove("Cyc")
+    view = ws.protocols.view(ws, "P2")
+    assert view["stale"] and "was removed" in view["stale_reason"] and view["result"] is None
+    with pytest.raises(P.ProtocolError):
+        ws.protocols.save(ws, "cycles", view["analysis"]["spec"], "cycles", "P2")
+    proj = ws.to_project()
+    proj["protocols"]["datasets"][0]["file"]["data_base64"] = base64.b64encode(b"tampered").decode()
+    with pytest.raises(P.ProtocolError, match="SHA-256"):
+        Workspace().load_project(proj)
+
+
+@pytest.fixture()
+def server():
+    httpd = make_server(0)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def call(base, path, body=None, method=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(base + "/api/" + path, data=data, method=method or ("GET" if body is None else "POST"),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as r:
+        raw = r.read()
+        return json.loads(raw) if not r.headers.get("Content-Disposition") else (raw, dict(r.headers))
+
+
+def test_http_routes_import_preview_save_export_and_errors(server):
+    raw = table(HOLD_HEADER, hold_rows([0, 1, 2, 4, 8]))
+    r = call(server, "protocols/import", {"filename": "h.csv", "label": "Hold A", "mapping": HOLD_MAP,
+                                          "units": HOLD_UNITS, "options": TEXT, "modulus_kind": "tensile",
+                                          "data_base64": base64.b64encode(raw).decode()})
+    assert r["dataset_id"] == "Hold A"
+    spec = {"dataset_id": "Hold A", "recipe": {"signal": "storage", "start": 0, "duration": 8, "reference_time": 0,
+                                               "method": "exact_row", "evaluation_times": [4]}}
+    prev = call(server, "protocols/hold/preview", {"spec": spec})
+    assert prev["evaluations"][0]["retention_percent"] == pytest.approx(100 * (1 - 8e-3))
+    saved = call(server, "protocols/analysis", {"kind": "hold", "name": "A", "spec": spec})
+    aid = saved["analysis"]["id"]
+    data, headers = call(server, f"protocols/analysis/{aid}/csv")
+    assert "attachment" in headers["Content-Disposition"] and b"retention" in data
+    with pytest.raises(urllib.error.HTTPError) as err:
+        call(server, "protocols/hold/preview", {"spec": {"dataset_id": "Hold A", "recipe": {"signal": "storage"}}})
+    assert "Choose the hold start" in json.loads(err.value.read())["error"]
+    proj, _ = call(server, "project")
+    assert json.loads(proj)["protocols"]["analyses"][0]["id"] == aid
