@@ -57,7 +57,7 @@ Panels: DMA ramp, tensile curves, strength (bars, n = 3), Tα (points, n = 3 and
 ### How it behaves
 - **Transfer.** The studio sends its stored values in °C, Pa and fractions. Each curve carries the project, sample, file, dataset and analysis hashes and a hash of the sent coordinates. The renderer refuses changed numbers.
 - **Annotations.** Each one states its coordinates: data values with units and Y axis, or fractions of the plot area. They are stored beside the plot, never in it. They do not move axis limits. One that falls outside the limits is not drawn, and a warning says so.
-- **Text.** `_{sub}`, `^{super}` and `<i>italic</i>`. All other characters print as typed. A design without the new setting keeps literal text, so older figures do not change. Each character is checked with the parser that draws it, in its place (plain, script, italic) and weight. If it cannot be drawn there, the figure stops and names fonts that can. Plain characters beside markup have no second font, so they stop sooner than plain labels.
+- **Text.** `_{sub}`, `^{super}` and `<i>italic</i>`. All other characters print as typed. A design without the new setting keeps literal text, so older figures do not change. Each character is checked with the parser that draws it, in its place (plain, script, italic) and weight. If it cannot be drawn and stored correctly there, the figure stops and names fonts that can. Plain characters beside markup have no second font, so they stop sooner than plain labels.
 - **Fonts.** DejaVu and STIX come with Matplotlib under free licences. Arial, Helvetica, Times New Roman, Courier New and Liberation appear only when the computer has them. VitriFit does not ship any font.
 - **Preflight.** It reports page size, text and line size, clipping, overlapping labels, units, titles, characters, resolution and source warnings. It advises and does not certify acceptance.
 
@@ -86,6 +86,15 @@ The pinned Library tool PUB-PREFLIGHT-01 links ACS Macro Letters with `coden=amc
 | STIXGeneral draws ⋒ and ⋓ swapped | Refused with DejaVu Sans as the alternative. Of 1140 symbols that DejaVu Sans and STIXGeneral share, no other pair is swapped. Tests check the drawn shape |
 | Bars at n = 1 had SD caps | Caps only where an SD is defined. A measured SD of 0 keeps its cap |
 | Older figures exported with an empty box | They open, preview and save as before. Export of missing characters is refused in all formats |
+
+### Review of `9479fce`
+| Finding | Change |
+|---|---|
+| SVG and copied PDF text held ⋓ for ⋒ where mathtext took STIX as second font | A symbol is refused if its glyph or its stored character is not the one typed. Of 5458 characters in five fonts, only this pair was exchanged |
+| Names that the figure does not print blocked export | The check runs on the finished figure and reads drawn text only |
+| Bold STIXGeneral was refused, although only its regular face is swapped | Accepted, except in italic |
+
+`validation/fs04_glyph_shapes.py` covers 144 cases in six fonts: 50 are drawn and stored as typed in PNG, TIFF, PDF and SVG (Chromium), 94 are refused in all four.
 
 ### Reproduce
 ```

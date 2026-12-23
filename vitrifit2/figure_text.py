@@ -12,8 +12,9 @@ from matplotlib.ft2font import FT2Font
 from matplotlib.mathtext import MathTextParser
 
 FALLBACK = "DejaVu Sans"
-# STIXGeneral holds these two glyphs swapped. Mathtext corrects this only when STIX is its second font.
-SWAPPED = {"STIXGeneral": frozenset("\u22d2\u22d3")}
+# The regular STIXGeneral face holds these two glyphs swapped. Mathtext corrects the picture when STIX is its second
+# font, but by exchanging the characters, so that SVG and copied PDF text then hold the opposite symbol.
+SWAPPED = {("STIXGeneral", "Regular"): frozenset({0x22d2, 0x22d3})}
 DUMMY = "\u00a4"  # what mathtext draws instead of a missing glyph
 # Only fonts shipped with Matplotlib (free licences) or already installed are offered. None is copied into VitriFit.
 BUNDLED = ("DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "STIXGeneral")
@@ -59,6 +60,7 @@ def write(artist, text, scientific):
     marked = scientific and has_markup(text)
     artist.set_text(mathtext(text) if marked else text)
     artist.set_parse_math(marked)
+    artist.typed_text = text
 
 
 def installed(family):
@@ -74,10 +76,10 @@ def fonts():
 
 
 @lru_cache(maxsize=32)
-def _characters(family, style="normal", weight="normal"):
-    path = font_manager.findfont(font_manager.FontProperties(family=family, style=style, weight=weight),
-                                 fallback_to_default=False)
-    return frozenset(FT2Font(path).get_charmap()) - {ord(c) for c in SWAPPED.get(family, ())}
+def _characters(family, weight="normal"):
+    """(characters of the face that is drawn, those of them with the wrong glyph)"""
+    face = FT2Font(font_manager.findfont(font_manager.FontProperties(family=family, weight=weight)))
+    return frozenset(face.get_charmap()), SWAPPED.get((face.family_name, face.style_name), frozenset())
 
 
 def settings(family, scientific):
@@ -102,11 +104,25 @@ def _drawn(c, role, family, bold):
     with rc_context(settings(family, True)):
         prop = font_manager.FontProperties(family=[family, FALLBACK], weight=weight)
         glyphs = MathTextParser("path").parse(text if "$" in text else text + "$\\ $", 72, prop).glyphs
-    if c != DUMMY and any(g[2] == ord(DUMMY) for g in glyphs):
+    if _wrong(c, glyphs):
         return "missing"
-    if any(g[2] == ord(c) and c in SWAPPED.get(g[0].family_name, ()) for g in glyphs):
-        return "missing"  # the font would draw the opposite symbol
     return "own" if all(g[0].family_name == family for g in glyphs) else "replaced"
+
+
+def _wrong(c, glyphs):
+    """Whether a typed character became the placeholder, another character or a glyph of another shape."""
+    if c != DUMMY and any(g[2] == ord(DUMMY) for g in glyphs):
+        return True
+    return not c.isascii() and (ord(c) not in {g[2] for g in glyphs} or any(
+        g[2] in SWAPPED.get((g[0].family_name, g[0].style_name), ()) for g in glyphs))
+
+
+@lru_cache(maxsize=4096)
+def _wrong_in_formula(c, inside, family, bold):
+    """The same for Matplotlib's own $ $ text, which calculated panels and logarithmic ticks use."""
+    with rc_context(settings(family, False)):
+        prop = font_manager.FontProperties(family=family, weight="bold" if bold else "normal")
+        return _wrong(c, MathTextParser("path").parse(f"${c}$" if inside else c + "$\\ $", 72, prop).glyphs)
 
 
 def _spans(text):
@@ -122,19 +138,29 @@ def _spans(text):
 
 
 def check_glyphs(texts, family, scientific):
-    """(characters drawn with another font, characters that cannot be drawn) for (text, bold) pairs."""
+    """(characters drawn with another font, characters that cannot be drawn correctly).
+
+    Each text is (text, bold), or (text, bold, True) for Matplotlib's own $ $ text.
+    """
     replaced, missing = set(), set()
-    for text, bold in texts:
+    for text, bold, *formula in texts:
         weight = "bold" if bold else "normal"
+        if any(formula):
+            for i, part in enumerate(re.split(r"(?<!\\)\$", text)):
+                missing |= {c for c in part if not c.isascii() and not c.isspace() and _wrong_in_formula(c, i % 2 == 1, family, bold)}
+            continue
         if scientific and has_markup(text):
             for c, role in _spans(text):
                 state = "own" if c.isspace() else _drawn(c, role, family, bold)
                 {"own": set(), "replaced": replaced, "missing": missing}[state].add(c)
             continue
-        second = _characters(FALLBACK, weight=weight) if scientific else frozenset()
-        for c in {c for c in text if not c.isspace() and ord(c) not in _characters(family, weight=weight)}:
-            # A swapped glyph is there, so the second font is never asked for it.
-            (replaced if ord(c) in second and c not in SWAPPED.get(family, ()) else missing).add(c)
+        own, swapped = _characters(family, weight)
+        second = _characters(FALLBACK, weight)[0] if scientific else frozenset()
+        for c in {c for c in text if not c.isspace()}:
+            if ord(c) in swapped:  # The glyph is there, so the second font is never asked for it.
+                missing.add(c)
+            elif ord(c) not in own:
+                (replaced if ord(c) in second else missing).add(c)
     return sorted(replaced), sorted(missing)
 
 

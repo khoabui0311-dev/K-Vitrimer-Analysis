@@ -494,7 +494,6 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
     with _RENDER_LOCK, mpl.rc_context({**figure_text.settings(style["pub_relfont_family"], scientific),
             "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
             "text.usetex":False}):
-        text_notes = figure_layout.glyphs(design, final=not preview) if frozen else []
         fig=Figure(figsize=dimensions,facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
         rheology = frozen and any(t["role"] == "rheology" for panel in design["panels"]
@@ -556,6 +555,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             advisory = publication_advisory(fig, width)
         else:
             fig.canvas.draw()
+        text_notes = figure_layout.glyphs(fig, style, final=not preview) if frozen else []
         # Reject collapsed or clipped layout instead of exporting unreadable art.
         renderer=fig.canvas.get_renderer()
         for ax,panel in zip(axes[:len(panels)],design["panels"]):
@@ -574,8 +574,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
         fig.set_layout_engine(None)
         if scientific:
             figure_text.refuse_dummies(figure_layout.drawn_texts(fig))
-        if frozen and text_notes:
-            provenance[0]["disclosures"] += text_notes
+        if text_notes:
+            provenance[0].setdefault("disclosures", []).extend(text_notes)
         if studio is not None:
             studio.update(geometry=figure_layout.geometry(fig, axes, twins, design["panels"]),
                           checks=figure_layout.preflight(fig, design, width*10, height*10, text_notes))

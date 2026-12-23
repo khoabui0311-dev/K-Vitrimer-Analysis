@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 
 from matplotlib import ticker
+from matplotlib.cbook import is_math_text
+from matplotlib.font_manager import weight_dict
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
 
@@ -154,29 +156,32 @@ def drawn_texts(fig):
             yield t
 
 
-def user_texts(design):
-    """(text, bold) of everything a person can write on the figure."""
-    for p in design["panels"]:
-        for name, axis in p["snapshot"]["axes"].items():
-            yield axis["title"] + axis["unit"], False
-        yield from ((t["label"], False) for t in p["snapshot"]["traces"] if t["visible"])
-        yield from ((a["text"], a["bold"]) for a in p.get("annotations", []))
+def typed_texts(fig):
+    """(text as typed, bold, whether it is Matplotlib's own $ $ text) of everything drawn on the finished figure."""
+    out = set()
+    for t in drawn_texts(fig):
+        weight = t.get_fontweight()
+        bold = (weight_dict.get(weight, 400) if isinstance(weight, str) else weight) >= 600
+        typed = getattr(t, "typed_text", None)
+        out.add((t.get_text() if typed is None else typed, bold,
+                 bool(typed is None and t.get_parse_math() and is_math_text(t.get_text()))))
+    return sorted(out)
 
 
-def glyphs(design, final=True):
+def glyphs(fig, style, final=True):
     """Notice for replaced characters. A character that cannot be drawn stops a scientific figure and every final export.
 
-    Older figures can still be previewed, edited and saved with it, so that nobody loses a draft.
+    Call after drawing. Only text on the figure counts, not the label of a curve that the legend leaves out. Older figures can still be previewed, edited and saved with it, so that nobody loses a draft.
     """
-    style = design["style"]
     family, scientific = style["pub_relfont_family"], style.get("pub_text_mode") == "scientific"
-    replaced, missing = check_glyphs(user_texts(design), family, scientific)
+    texts = typed_texts(fig)
+    replaced, missing = check_glyphs(texts, family, scientific)
     if missing and (scientific or final):
-        able = [f["family"] for f in fonts() if not check_glyphs(user_texts(design), f["family"], scientific)[1]]
-        raise ValueError(f"{family} cannot draw {' '.join(missing)} in this text. " + (
+        able = [f["family"] for f in fonts() if not check_glyphs(texts, f["family"], scientific)[1]]
+        raise ValueError(f"{family} cannot draw {' '.join(missing)} correctly in this text. " + (
             f"Choose {' or '.join(able[:3])}." if able else "No available font can. Use another character."))
     return ([f"Drawn with another font because {family} lacks it: {' '.join(replaced)}"] if replaced else []) + (
-        [f"{family} cannot draw {' '.join(missing)}. The preview shows a wrong sign or an empty box, and export is refused."] if missing else [])
+        [f"{family} cannot draw {' '.join(missing)} correctly. The preview shows a wrong sign or an empty box, and export is refused."] if missing else [])
 
 
 def preflight(fig, design, width_mm, height_mm, notes):

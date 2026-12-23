@@ -294,7 +294,7 @@ def layout(u, fixture):
     assert u.p.locator(".fs-canvas img").count() and u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Strain 漢"
     u.shot_error = u.p.screenshot(path=fs02.OUT / "cp5-invalid-keeps-draft.png")
     title.fill("Cure ᵃ x_{2}")  # drawn alone, but not beside markup
-    alert = u.p.locator(".fs-preview [role=alert]").filter(has_text="cannot draw ᵃ in this text. Choose DejaVu Sans")
+    alert = u.p.locator(".fs-preview [role=alert]").filter(has_text="cannot draw ᵃ correctly in this text. Choose DejaVu Sans")
     alert.wait_for()
     assert u.b("Export figure").is_disabled() and u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Cure ᵃ x_{2}"
     # A figure with literal text, as older ones have, still shows and keeps the draft. Its export is refused.
@@ -305,10 +305,27 @@ def layout(u, fixture):
     with u.p.expect_response(lambda r: "export" in r.url and r.request.method == "POST") as reply:
         u.b("Export figure").click()
     assert reply.value.status == 422, reply.value.status
-    u.p.get_by_role("alert").filter(has_text="cannot draw 漢 in this text").first.wait_for()
+    u.p.get_by_role("alert").filter(has_text="cannot draw 漢 correctly in this text").first.wait_for()
     assert u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Cure 漢"
-    u.p.get_by_role("checkbox", name="Scientific text").check()
+    # The name of a curve counts only where the legend prints it. Bars print it below the axis.
     title.fill("Specimen")
+    settle(u)
+    u.p.locator(".fs-tabs button").first.click()
+    name, legend = u.f("Curve label"), u.p.get_by_role("checkbox", name="Legend", exact=True)
+    first = name.input_value()
+    legend.uncheck()
+    name.fill("漢")
+    settle(u)
+    assert not u.p.get_by_text("export is refused", exact=False).count()
+    u.export("cp3-unlisted-name", "svg")
+    legend.check()
+    settle(u)
+    u.p.get_by_text("export is refused", exact=False).first.wait_for()
+    name.fill(first)
+    legend.uncheck()
+    settle(u)
+    u.p.locator(".fs-tabs button").nth(1).click()
+    u.p.get_by_role("checkbox", name="Scientific text").check()
     settle(u)
     # Page: journal width, points, spacing.
     size = u.p.locator("select:has(option[value='macromolecules|double'])")

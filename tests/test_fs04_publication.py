@@ -172,7 +172,7 @@ def test_missing_glyphs_stop_a_scientific_figure_and_replaced_ones_are_reported(
     old = fig([p])
     del old["style"]["pub_text_mode"]
     for fmt in ("svg", "pdf", "png", "tiff"):
-        with pytest.raises(ValueError, match="cannot draw 漢 in this text. No available font can"):
+        with pytest.raises(ValueError, match="cannot draw 漢 correctly in this text. No available font can"):
             render(old, fmt)
     preview = render_composition(None, old, "png", preview=True)[3]
     assert any("export is refused" in d for d in preview["panels"][0]["disclosures"])
@@ -197,7 +197,7 @@ def test_plain_character_beside_markup_is_never_replaced_by_a_placeholder(panels
     symbol = next(c for c in text if c in "⨋⟂")
     p = panels[1]
     p["annotations"] = [{"id": "g", "type": "text", "space": "axes", "x": .5, "y": .5, "text": text}]
-    with pytest.raises(ValueError, match=f"DejaVu Sans cannot draw {symbol} in this text. Choose .*STIXGeneral"):
+    with pytest.raises(ValueError, match=f"DejaVu Sans cannot draw {symbol} correctly in this text. Choose .*STIXGeneral"):
         render(fig([p]), fmt)
     content, _, manifest = render(fig([p], pub_relfont_family="STIXGeneral"), fmt)
     assert not any("another font" in d for d in manifest["panels"][0]["disclosures"])
@@ -244,38 +244,76 @@ def test_check_agrees_with_what_the_renderer_draws():
                             figure_text.refuse_dummies(figure.texts)
 
 
+def stored_symbols(content):
+    """⋒ and ⋓ as text in an SVG, or as copied text (ToUnicode) in a PDF."""
+    if content.startswith(b"%PDF"):
+        streams = [zlib.decompressobj().decompress(s) for s in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", content, re.S) if s[:1] == b"x"]
+        found = b" ".join(s for s in streams if b"beginbfrange" in s or b"beginbfchar" in s).lower()
+        return {c for c in "⋒⋓" if b"%04x" % ord(c) in found}
+    drawn = re.sub(r"<metadata>.*?</metadata>|<!--.*?-->", "", content.decode(), flags=re.S)
+    return set(re.findall("[⋒⋓]", drawn))
+
+
 @pytest.mark.parametrize("form", ["%s", "%s x_{2}", "x_{%s}", "<i>%s</i>"])
 @pytest.mark.parametrize("scientific", [True, False])
 def test_double_union_and_intersection_have_the_right_shape_or_are_refused(panels, form, scientific):
     if not scientific and form != "%s":
         pytest.skip("literal text has one form")
     outcomes = {}
-    for family in figure_text.BUNDLED:
+    for family, bold in [(f, False) for f in figure_text.BUNDLED] + [("STIXGeneral", True)]:
         for symbol, arch in (("⋒", True), ("⋓", False)):
             def picture(c, fmt):
                 panels[1]["annotations"] = [{"id": "g", "type": "text", "space": "axes", "x": .5, "y": .3, "size": 30,
-                                             "text": form % c}] if c else []
+                                             "bold": bold, "text": form % c}] if c else []
                 design = fig([panels[1]], pub_relfont_family=family)
                 if not scientific:
                     del design["style"]["pub_text_mode"]
-                return Image.open(io.BytesIO(render(design, fmt)[0])).convert("RGB")
+                content = render(design, fmt)[0]
+                return Image.open(io.BytesIO(content)).convert("RGB") if fmt in ("png", "tiff") else content
             try:
                 shown = picture(symbol, "png")
             except ValueError as error:
                 assert f"cannot draw {symbol}" in str(error) and "DejaVu Sans" in str(error).split("Choose")[1]
-                outcomes[family] = "refused"
+                outcomes[family, bold] = "refused"
+                for fmt in ("svg", "pdf", "tiff"):
+                    with pytest.raises(ValueError, match=f"cannot draw {symbol}"):
+                        picture(symbol, fmt)
                 continue
+            assert stored_symbols(picture(symbol, "svg")) == stored_symbols(picture(symbol, "pdf")) == {symbol}, (family, bold)
             assert ImageChops.difference(shown, picture(symbol, "tiff")).getbbox() is None
             # The outer edge of an arch sits low in the glyph, that of a cup sits high.
             ink = ImageChops.difference(shown, picture(None, "png")).convert("L").point(lambda v: 255 * (v > 60))
             left, top, right, bottom = ink.getbbox()
             side = (lambda n: (right - n, top, right, bottom)) if form == "x_{%s}" else (lambda n: (left, top, left + n, bottom))
             (_, t0, _, b0), (_, t1, _, b1) = ink.crop(side(25)).getbbox(), ink.crop(side(3)).getbbox()
-            assert (t1 + b1 > t0 + b0) == arch, (family, symbol)
-            outcomes[family] = "drawn"
-    # The italic STIX face lacks both symbols, so mathtext takes its corrected second font there.
-    assert outcomes.get("DejaVu Sans", "drawn") == "drawn"
-    assert outcomes.get("STIXGeneral", "refused") == ("drawn" if form == "<i>%s</i>" and scientific else "refused")
+            assert (t1 + b1 > t0 + b0) == arch, (family, bold, symbol)
+            outcomes[family, bold] = "drawn"
+    # Only the regular STIX face is swapped. Wherever mathtext takes it, as chosen or second font, the symbol is refused.
+    assert outcomes["DejaVu Sans", False] == "drawn" and outcomes["STIXGeneral", False] == "refused"
+    assert outcomes["STIXGeneral", True] == ("refused" if form == "<i>%s</i>" else "drawn")
+
+
+@pytest.mark.parametrize("scientific", [True, False])
+@pytest.mark.parametrize("where", ["no legend", "not listed", "hidden curve", "outside", "no right axis"])
+def test_text_that_is_not_drawn_does_not_stop_export(panels, where, scientific):
+    p = panels[1]
+    p["legend"] = where != "no legend"
+    curve = p["snapshot"]["traces"][0]
+    if where == "outside":
+        p["annotations"] = [note("text", x=1e6, y=1, text="漢")]
+    elif where == "no right axis":
+        p["snapshot"]["axes"]["y2"] = {**p["snapshot"]["axes"]["y1"], "title": "漢"}
+    else:
+        curve.update({"label": "漢", "visible": where != "hidden curve", "inLegend": where != "not listed"})
+    design = fig([p])
+    if not scientific:
+        del design["style"]["pub_text_mode"]
+    for fmt in ("svg", "pdf", "png", "tiff"):
+        assert not any("cannot draw" in d for d in render(design, fmt)[2]["panels"][0]["disclosures"])
+    if where in ("no legend", "not listed", "hidden curve"):  # the same label on the figure is refused
+        p["legend"], curve["visible"], curve["inLegend"] = True, True, True
+        with pytest.raises(ValueError, match="cannot draw 漢"):
+            render(design)
 
 
 def test_bars_draw_a_whisker_for_every_defined_sd_only(panels):
