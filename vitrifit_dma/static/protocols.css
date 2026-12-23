@@ -21,3 +21,4 @@
 .proto-datasets summary{cursor:pointer;font-weight:600}
 button.small{padding:3px 8px;font-size:12px}
 .proto-summary{margin:6px 0;padding-left:20px}
+.proto-disabled{opacity:.55}

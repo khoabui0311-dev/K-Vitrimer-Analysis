@@ -272,8 +272,16 @@ class ProtocolSet:
             text = P.table_csv([], note) + P.batch_csv(res)
         return text.encode("utf-8-sig"), "text/csv", f"{safe}.csv"
 
+    def sources_revision(self, ws):
+        """Digest of every input a protocol result can depend on: protocol datasets, studio traces and recipes.
+
+        The Protocols tab compares it with the revision a draft preview was computed from, so an edit in the DMA ramp
+        tab marks the draft out of date instead of leaving an old result on screen as if it were current."""
+        return P.digest({"datasets": {did: self.datasets[did]["data"]["data_sha256"] for did in self.order},
+                         "samples": {sid: [s["trace"]["data_sha256"], s.get("recipe")] for sid, s in ws.samples.items()}})
+
     def state(self, ws):
-        return {"datasets": [{"dataset_id": did, "label": d["data"]["label"], "filename": d["filename"],
+        return {"sources_revision": self.sources_revision(ws), "datasets": [{"dataset_id": did, "label": d["data"]["label"], "filename": d["filename"],
                               "n_rows": len(d["data"]["row_ids"]), "columns": list(d["data"]["columns"]),
                               "declared_units": d["data"]["declared_units"], "modulus_kind": d["data"]["modulus_kind"],
                               "symbols": d["data"]["symbols"], "missing": {k: len(v) for k, v in d["data"]["missing"].items()},
@@ -399,7 +407,8 @@ def route(ws, method, parts, body):
         return ("json", {"sample_id": sid, "segments": P.cycle_segments(ws.samples[sid]["trace"],
                                                                          body.get("reversal_threshold_c"))})
     if len(parts) == 2 and parts[1] == "preview" and parts[0] in KINDS:
-        return ("json", ps.compute(ws, parts[0], body.get("spec")))
+        # The response says which sources it was computed from, so the client can tell later edits apart.
+        return ("json", {**ps.compute(ws, parts[0], body.get("spec")), "sources_revision": ps.sources_revision(ws)})
     if parts == ["batch", "apply"]:
         return ("json", {**ps.batch_apply(ws, body.get("spec") or {}, body.get("expected_preview_sha256"),
                                           body.get("name")), "state": ps.state(ws)})

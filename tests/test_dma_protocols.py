@@ -152,8 +152,16 @@ def cycles_ws(shift=5.0, gap=False):
     return ws
 
 
-def cycle_spec(**kw):
-    spec = {"reversal_threshold_c": 2, "entries": [{"sample_id": "Cyc", "segment_index": i, "role": r}
+def _rows(trace, thr, i):
+    seg = P.cycle_segments(trace, thr)[i]
+    return {"row_id_start": seg["row_id_start"], "row_id_end": seg["row_id_end"]}
+
+
+def cycle_spec(gap=False, **kw):
+    """Entries carry the rows confirmed when the cycles were proposed at a 2 °C threshold."""
+    tr = cycles_ws(gap=gap).samples["Cyc"]["trace"]
+    spec = {"reversal_threshold_c": 2, "entries": [{"sample_id": "Cyc", "segment_index": i, "role": r,
+                                                    **_rows(tr, 2, i)}
                                                    for i, r in ((0, "before hold"), (1, ""), (2, "after hold"))],
             "references": {"heating": 0}, "common_temperatures_c": [60.0, 60.25], "method": "linear_consecutive",
             "max_step_c": 2.5, "transitions": [{"kind": "tan_delta_peak", "label": "Tα", "t_low": 80, "t_high": 135}]}
@@ -190,16 +198,52 @@ def test_cycles_never_mix_directions_and_never_bridge_gaps():
     ws = cycles_ws(gap=True)
     tr = {"Cyc": ws.samples["Cyc"]["trace"]}
     with pytest.raises(P.ProtocolError, match="never compared"):
-        P.compare_cycles(tr, cycle_spec(references={"heating": 1}))
-    res = P.compare_cycles(tr, cycle_spec(references={"heating": 0, "cooling": 1}))
+        P.compare_cycles(tr, cycle_spec(True, references={"heating": 1}))
+    res = P.compare_cycles(tr, cycle_spec(True, references={"heating": 0, "cooling": 1}))
     c1 = res["rows"][1]
     assert not c1["metrics"]["storage@60"]["valid"] and "largest step" in c1["metrics"]["storage@60"]["reason"]
-    out = P.compare_cycles(tr, cycle_spec(common_temperatures_c=[20.0]))
+    out = P.compare_cycles(tr, cycle_spec(True, common_temperatures_c=[20.0]))
     assert "no extrapolation" in out["rows"][0]["metrics"]["storage@20"]["reason"]
     with pytest.raises(P.ProtocolError, match="largest temperature step"):
-        P.compare_cycles(tr, cycle_spec(max_step_c=None))
-    bad = P.compare_cycles(tr, cycle_spec(entries=[{"sample_id": "Cyc", "segment_index": 7}], references={}))
+        P.compare_cycles(tr, cycle_spec(True, max_step_c=None))
+    bad = P.compare_cycles(tr, cycle_spec(True, entries=[{"sample_id": "Cyc", "segment_index": 7}], references={}))
     assert not bad["rows"][0]["valid"] and "does not exist" in bad["rows"][0]["reason"]
+
+
+def small_reversal_ws():
+    """Heat 30→42 °C, reverse to 40 °C, heat to 180 °C, cool to 30 °C, heat to 180 °C (1 °C steps)."""
+    up1 = [float(t) for t in range(30, 43)]
+    back = [41.0, 40.0]
+    up2 = [float(t) for t in range(41, 181)]
+    down = [float(t) for t in range(179, 29, -1)]
+    up3 = [float(t) for t in range(31, 181)]
+    ws = Workspace()
+    add_ramp(ws, "Rev", ramp_csv([(up1, 95, 105), (back, 95, 105), (up2, 95, 105), (down, 90, 100),
+                                  (up3, 100, 110)]))
+    return ws
+
+
+def test_cycle_selection_is_bound_to_its_proposed_rows():
+    """Regression (review F2): a new threshold must not silently turn the selected H2 into another segment."""
+    ws = small_reversal_ws()
+    tr = ws.samples["Rev"]["trace"]
+    fine, coarse = P.cycle_segments(tr, 1.5), P.cycle_segments(tr, 5)
+    assert [s["cycle_label"] for s in fine][:3] == ["H1", "C1", "H2"] and fine[2]["temperature_min_c"] < 42
+    assert coarse[2]["cycle_label"] == "H2" and coarse[2]["row_id_start"] != fine[2]["row_id_start"]
+    chosen = {"sample_id": "Rev", "segment_index": 2, "role": "before hold", **_rows(tr, 1.5, 2)}
+    spec = {"reversal_threshold_c": 1.5, "entries": [chosen], "references": {},
+            "transitions": [{"kind": "tan_delta_peak", "label": "Tα", "t_low": 80, "t_high": 135}]}
+    ok = P.compare_cycles({"Rev": tr}, spec)["rows"][0]
+    assert ok["valid"] and (ok["segment"]["row_id_start"], ok["segment"]["row_id_end"]) == (
+        fine[2]["row_id_start"], fine[2]["row_id_end"])
+    moved = P.compare_cycles({"Rev": tr}, {**spec, "reversal_threshold_c": 5})["rows"][0]
+    assert not moved["valid"] and "metrics" not in moved
+    assert fine[2]["row_id_start"] in moved["reason"] and coarse[2]["row_id_start"] in moved["reason"]
+    assert "propose" in moved["reason"].lower()
+    with pytest.raises(P.ProtocolError, match="rows"):
+        P.compare_cycles({"Rev": tr}, {**spec, "entries": [{"sample_id": "Rev", "segment_index": 2}]})
+    table = P.cycles_table(P.compare_cycles({"Rev": tr}, spec))
+    assert {(r["row_id_start"], r["row_id_end"]) for r in table} == {(fine[2]["row_id_start"], fine[2]["row_id_end"])}
 
 
 # ================================================================== CP3 multifrequency
@@ -370,6 +414,94 @@ def test_batch_hold_across_datasets():
     assert len(out["applied"]) == 3 and len(ws.protocols.analysis_order) == 4
     csv_text = ws.protocols.export(ws, out["analysis_id"], "csv")[0].decode("utf-8-sig")
     assert "# settings" in csv_text and "retention at t = 30 min" in csv_text and "summary_label" in csv_text
+
+
+def _hold_ds(ws, name, *, time_unit="min", temp_unit="°C", k_per_min=6e-3):
+    """Known answer: E′ = 2000 MPa (1 − k t), t on a 1 min grid 0–60 min, T = 150 °C (or 423.15 K)."""
+    scale = 1 if time_unit == "min" else 60
+    temp = 150.0 if temp_unit == "°C" else 423.15
+    rows = [(m * scale, temp, 2000 * (1 - k_per_min * m)) for m in range(61)]
+    header = [f"Time ({time_unit})", f"Temperature ({temp_unit})", "Storage modulus E' (MPa)"]
+    ws.protocols.add_dataset(table(header, rows), filename=f"{name}.csv", label=name, dataset_id=name,
+                             mapping={"time": 0, "temperature": 1, "storage": 2},
+                             units={"time": time_unit, "temperature": temp_unit, "storage": "MPa"}, options=TEXT,
+                             modulus_kind="tensile")
+
+
+HOLD60 = {"signal": "storage", "start": 0, "duration": 60, "reference_time": 0, "method": "exact_row"}
+
+
+def _summary(rep, label):
+    return next(s for s in rep["summaries"] if s["label"] == label)
+
+
+def _csv_summary(text, label):
+    import csv
+    import io
+    rows = list(csv.reader(io.StringIO(text)))
+    head = next(i for i, r in enumerate(rows) if r and r[0] == "summary_label")
+    return next(dict(zip(rows[head], r)) for r in rows[head + 1:] if r and r[0] == label)
+
+
+@pytest.mark.parametrize("units2,override,differs", [
+    ({}, {"duration": 10}, "hold end"),                                  # same unit, different end time
+    ({}, {"reference_time": 10}, "reference time"),                      # same unit, different reference
+    ({"time_unit": "s"}, {}, "hold end"),                                 # "60" means 60 min and 60 s
+    ({}, {"start": 5, "duration": 55, "reference_time": 10}, "hold start"),   # same end and reference, other start
+])
+def test_batch_hold_refuses_mean_sd_across_different_physical_conditions(units2, override, differs):
+    """Regression (review F1): a summary pools only samples with the same start, end and reference in seconds."""
+    ws = Workspace()
+    _hold_ds(ws, "R1")
+    _hold_ds(ws, "R2", **units2)
+    recipe = {**HOLD60, "reference_time": 10} if differs == "hold start" else HOLD60
+    spec = {"kind": "hold", "sample_ids": ["R1", "R2"], "recipe": recipe, "overrides": {"R2": override}}
+    rep = ws.protocols.batch_preview(ws, spec)
+    assert rep["counts"] == {"valid": 2, "invalid": 0, "excluded": 0}          # both samples keep their results
+    for s in rep["summaries"]:
+        assert s["valid"] is False and s["mean"] is None and s["sd"] is None, s["label"]
+        assert differs in s["reason"] and "R1" in s["reason"] and "R2" in s["reason"]
+        assert [i["sample_id"] for i in s["individual"]] == ["R1", "R2"]       # individual values retained
+    end = next(s for s in rep["summaries"] if s["label"].startswith("retention at end of hold"))
+    one = {r["sample_id"]: r for r in rep["rows"]}
+    want = {x["label"]: x["value"] for x in one["R2"]["results"]}
+    assert [i["value"] for i in end["individual"]][1] == want["retention at end of hold"]
+    row = _csv_summary(P.batch_csv(rep), "retention at end of hold")
+    assert row["mean"] == "" and row["sd"] == "" and row["valid"] == "False" and differs in row["reason"]
+
+
+def test_batch_hold_refuses_set_points_that_differ_in_celsius():
+    ws = Workspace()
+    _hold_ds(ws, "R1")
+    _hold_ds(ws, "R2", temp_unit="K")
+    spec = {"kind": "hold", "sample_ids": ["R1", "R2"], "recipe": {**HOLD60, "temperature_setpoint": 150}}
+    rep = ws.protocols.batch_preview(ws, spec)                       # 150 °C vs 150 K = −123.15 °C
+    dev = _summary(rep, "largest deviation from set point")
+    assert [i["value"] for i in dev["individual"]] == pytest.approx([0.0, 273.15])
+    assert dev["valid"] is False and dev["mean"] is None and "set point" in dev["reason"]
+    assert _summary(rep, "retention at end of hold")["valid"] is False
+
+
+def test_batch_hold_pools_equivalent_mixed_unit_settings():
+    """Positive control: 60 min = 3600 s and 150 °C = 423.15 K pool, with the canonical conditions reported."""
+    ws = Workspace()
+    _hold_ds(ws, "R1")
+    _hold_ds(ws, "R2", time_unit="s", temp_unit="K")
+    _hold_ds(ws, "R3")
+    recipe = {**HOLD60, "temperature_setpoint": 150, "evaluation_times": [30]}
+    spec = {"kind": "hold", "sample_ids": ["R1", "R2", "R3"], "recipe": recipe,
+            "overrides": {"R2": {"duration": 3600, "evaluation_times": [1800], "temperature_setpoint": 423.15}}}
+    rep = ws.protocols.batch_preview(ws, spec)
+    end = _summary(rep, "retention at end of hold")
+    assert end["valid"] and end["n"] == 3 and end["mean"] == pytest.approx(64) and end["sd"] == pytest.approx(0)
+    assert end["conditions"] == {"start_s": 0.0, "end_s": 3600.0, "reference_s": 0.0, "setpoint_c": 150.0}
+    at = _summary(rep, "retention at t = 1800 s")                     # labels differ (30 min / 1800 s): canonical
+    assert at["valid"] and at["n"] == 3 and at["mean"] == pytest.approx(82)
+    assert _summary(rep, "largest deviation from set point")["valid"]
+    row = _csv_summary(P.batch_csv(rep), "retention at end of hold")
+    assert float(row["mean"]) == pytest.approx(64) and row["n"] == "3" and row["valid"] == "True"
+    assert json.loads(row["conditions"]) == end["conditions"]
+    assert _csv_summary(P.batch_csv(rep), "retention at t = 1800 s")["n"] == "3"
 
 
 # ================================================================== persistence, stale results and HTTP

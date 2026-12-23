@@ -331,7 +331,8 @@ def _value_of(m):
 
 
 def compare_cycles(traces, spec):
-    """traces: {sample_id: trace}. spec: reversal_threshold_c, entries [{sample_id, segment_index, role}],
+    """traces: {sample_id: trace}. spec: reversal_threshold_c, entries [{sample_id, segment_index, row_id_start,
+    row_id_end, role}] (the rows confirmed when the cycle was selected; a segment that now spans other rows is refused),
     references {heating: entry_no, cooling: entry_no} (optional), common_temperatures_c, method, max_step_c,
     transitions [{kind, label, t_low, t_high | glassy, transition}]."""
     thr = _num(_need(spec, "reversal_threshold_c", "the reversal threshold"), "Reversal threshold (°C)")
@@ -359,6 +360,17 @@ def compare_cycles(traces, spec):
             rows.append({**base, "valid": False, "reason": f"Segment {segi} does not exist ({len(segs)} proposed)"})
             continue
         seg = segs[segi]
+        want = (e.get("row_id_start"), e.get("row_id_end"))
+        if None in want:
+            raise ProtocolError(f"Confirm the rows of cycle {k + 1} ({sid} segment {segi}): propose segments and "
+                                "select the cycle so its rows are recorded with the selection")
+        if want != (seg["row_id_start"], seg["row_id_end"]):
+            rows.append({**base, "valid": False, "selected_rows": list(want),
+                         "reason": f"Segment {segi} of {sid} was selected as rows {want[0]}–{want[1]}, but with a "
+                                   f"{thr:g} °C reversal threshold it is {seg['cycle_label'] or 'undetermined'} rows "
+                                   f"{seg['row_id_start']}–{seg['row_id_end']}. Propose segments again and re-confirm "
+                                   "the cycle; a selection is never moved to other rows."})
+            continue
         if seg["direction"] not in ("heating", "cooling"):
             rows.append({**base, "valid": False, "reason": "Undetermined segment: no heating/cooling direction"})
             continue
@@ -758,7 +770,7 @@ def batch_preview_hold(datasets, recipe, dataset_ids, *, overrides=None, exclude
             rows.append({"sample_id": did, "status": "invalid", "reasons": [str(exc)], "recipe": full,
                          "declared_units": d["declared_units"]})
             continue
-        summary = hold_summary_rows(res)
+        summary = _hold_pool_keys(res, hold_summary_rows(res))
         reasons = [f"{r['label']}: {r['reason']}" for r in summary if not r["valid"]]
         rows.append({"sample_id": did, "label": d["label"], "status": "invalid" if reasons else "valid",
                      "reasons": reasons, "recipe": full, "adjusted": did in overrides,
@@ -774,26 +786,109 @@ def batch_preview_hold(datasets, recipe, dataset_ids, *, overrides=None, exclude
     return _batch_report("hold", recipe, None, rows, overrides, excluded, warnings)
 
 
+# Physical conditions a hold value depends on, in canonical units. Two samples are pooled only when all match.
+HOLD_CONDITIONS = {"start_s": ("hold start", "s"), "end_s": ("hold end", "s"), "reference_s": ("reference time", "s"),
+                   "setpoint_c": ("temperature set point", "°C")}
+# Canonical-unit comparison tolerance: absorbs only conversion roundoff (e.g. 423.15 K − 273.15 = 149.99999999999997).
+CONDITION_RTOL = CONDITION_ATOL = 1e-9
+_EVAL_PREFIX = {"value_at_time", "retention_percent", "absolute_change", "relative_change"}
+
+
+def _hold_pool_keys(res, summary):
+    """Attach to each hold result the key it is pooled by and the canonical conditions it depends on.
+
+    The key is the physical role (reference, value at a time given in seconds, end of hold, slope, drift), never the
+    label text, which is written in each dataset's own time unit."""
+    drift = res.get("temperature_drift") or {}
+    base = {"start_s": res["hold"]["start_s"], "end_s": res["hold"]["end_s"],
+            "reference_s": res["reference"]["time_s"], "setpoint_c": drift.get("setpoint_c")}
+    out = []
+    for x in summary:
+        cond = dict(base)
+        label = x["label"]
+        if x["quantity"] in _EVAL_PREFIX and not label.endswith("end of hold"):
+            role = ("at", round(float(x["time_s"]), 9))
+            cond["time_s"] = x["time_s"]
+            canonical = label.rsplit(" at ", 1)[0] + f" at t = {x['time_s']:g} s"
+        elif label.endswith("end of hold"):
+            role, canonical = ("end",), label
+        else:
+            role, canonical = ("fixed",), label
+        if x["quantity"].startswith("observed_slope"):
+            iv = (res.get("slope") or {}).get("interval_s")
+            cond["slope_interval_s"] = list(iv) if iv else None
+        out.append({**x, "pool_key": [x["quantity"], x["definition_id"], x["unit"], res["signal"], *role],
+                    "pool_label": canonical, "conditions": cond})
+    return out
+
+
+def _same(a, b):
+    if a is None or b is None:
+        return a is b
+    if isinstance(a, list):
+        return isinstance(b, list) and len(a) == len(b) and all(_same(p, q) for p, q in zip(a, b))
+    return math.isclose(a, b, rel_tol=CONDITION_RTOL, abs_tol=CONDITION_ATOL)
+
+
+def _condition_mismatch(vals):
+    """Reason why values taken under different physical conditions must not be averaged, or None."""
+    names = {**{k: v for k, v in HOLD_CONDITIONS.items()}, "time_s": ("evaluation time", "s"),
+             "slope_interval_s": ("slope interval", "s")}
+    first = vals[0][1]["conditions"]
+    parts = []
+    for key in first:
+        if all(_same(x["conditions"].get(key), first[key]) for _, x in vals[1:]):
+            continue
+        what, unit = names[key]
+
+        def show(v):
+            if v is None:
+                return "none"
+            return "–".join(f"{p:g}" for p in v) + f" {unit}" if isinstance(v, list) else f"{v:g} {unit}"
+        parts.append(f"{what} differs (" + ", ".join(f"{sid} {show(x['conditions'].get(key))}" for sid, x in vals)
+                     + ")")
+    if not parts:
+        return None
+    return ("Mean and SD withheld: values taken under different physical conditions are not replicates; "
+            + "; ".join(parts) + ". Individual values are kept; align the settings (in canonical s and °C) to pool.")
+
+
 def _batch_report(kind, recipe, direction, rows, overrides, excluded, warnings):
-    """Individual values and mean ± SD (n−1) per result label over valid, not excluded samples."""
+    """Individual values and mean ± SD (n−1) per result over valid, not excluded samples.
+
+    Ramp results pool by label and unit. Hold results pool by physical role and only when start, end, reference
+    (and evaluation time, slope interval) in s and the set point in °C match; otherwise the mean and SD are
+    withheld with the reason and the individual values are kept."""
     per = {}
     for r in rows:
         if r["status"] != "valid":
             continue
         for x in r["results"]:
-            per.setdefault((x["label"], x["unit"]), []).append((r["sample_id"], x))
+            key = tuple(x["pool_key"]) if "pool_key" in x else (x["label"], x["unit"])
+            per.setdefault(key, []).append((r["sample_id"], x))
     summaries = []
     mixed = kind == "hold" and len({r.get("modulus_kind") for r in rows if r["status"] == "valid"}) > 1
-    for (label, unit), vals in per.items():
+    for key, vals in per.items():
+        unit = vals[0][1]["unit"]
+        labels = {x["label"] for _, x in vals}
+        label = labels.pop() if len(labels) == 1 else vals[0][1].get("pool_label", vals[0][1]["label"])
+        mismatch = _condition_mismatch(vals) if "conditions" in vals[0][1] else None
         if mixed:
             s = {"valid": False, "reason": "Tensile and shear moduli mixed", "n": 0, "samples": [], "skipped": []}
+        elif mismatch:
+            s = {"valid": False, "reason": mismatch, "n": None, "samples": [], "skipped": []}
         else:
             s = engine.replicate_summary(vals)
-        summaries.append({"label": label, "unit": unit, "mean": s.get("mean"), "sd": s.get("sd"), "n": s.get("n"),
-                          "valid": s["valid"], "reason": s.get("reason"), "samples": s.get("samples"),
-                          "skipped": s.get("skipped"), "individual": [{"sample_id": sid, "value": x["value"],
-                                                                        "valid": x["valid"]} for sid, x in vals],
-                          "definition_id": "dma_replicate_summary_v1"})
+        entry = {"label": label, "unit": unit, "mean": s.get("mean"), "sd": s.get("sd"), "n": s.get("n"),
+                 "valid": s["valid"], "reason": s.get("reason"), "samples": s.get("samples"),
+                 "skipped": s.get("skipped"), "individual": [{"sample_id": sid, "value": x["value"],
+                                                               "valid": x["valid"], **({"conditions": x["conditions"]}
+                                                                                       if "conditions" in x else {})}
+                                                              for sid, x in vals],
+                 "definition_id": "dma_replicate_summary_v1"}
+        if "conditions" in vals[0][1]:
+            entry["conditions"] = None if mismatch else vals[0][1]["conditions"]
+        summaries.append(entry)
     settings = {"kind": kind, "recipe": recipe, "expected_direction": direction, "overrides": overrides,
                 "excluded": excluded}
     report = {"schema": "vitrifit-dma-batch-1", "protocol_version": PROTOCOL_VERSION,
@@ -828,11 +923,15 @@ def batch_csv(report):
                         "" if x["value"] is None else repr(x["value"]), x["unit"], x["valid"], x.get("reason") or "",
                         x["definition_id"], r.get("data_sha256", ""), " | ".join(r["reasons"])])
     w.writerow([])
-    w.writerow(["summary_label", "mean", "sd", "n", "unit", "samples", "skipped", "valid", "reason", "definition_id"])
+    hold = report["settings"]["kind"] == "hold"
+    w.writerow(["summary_label", "mean", "sd", "n", "unit", "samples", "skipped", "valid", "reason", "definition_id"]
+               + (["conditions", "individual"] if hold else []))
     for s in report["summaries"]:
         w.writerow([s["label"], "" if s["mean"] is None else repr(s["mean"]), "" if s["sd"] is None else repr(s["sd"]),
-                    s["n"], s["unit"], " | ".join(s["samples"] or []), " | ".join(s["skipped"] or []), s["valid"],
-                    s.get("reason") or "", s["definition_id"]])
+                    "" if s["n"] is None else s["n"], s["unit"], " | ".join(s["samples"] or []),
+                    " | ".join(s["skipped"] or []), s["valid"], s.get("reason") or "", s["definition_id"]]
+                   + ([json.dumps(s.get("conditions"), sort_keys=True),
+                       json.dumps(s["individual"], sort_keys=True, ensure_ascii=False)] if hold else []))
     return buf.getvalue()
 
 

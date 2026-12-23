@@ -6,7 +6,7 @@ import {dataToImagePoint} from './vendor/kpa_plot_geometry.mjs';
 
 const PS = {sub: 'hold', state: null, data: {}, traces: {},
   hold: {form: {}, result: null, dirty: false},
-  cyc: {form: {entries: {}, refs: {}}, segments: {}, result: null, dirty: false},
+  cyc: {form: {entries: {}, refs: {}}, segments: {}, proposedThr: null, result: null, dirty: false},
   mf: {form: {excluded: {}, points: {}, overrides: {}, studio: {}}, result: null, dirty: false},
   batch: {form: {kind: 'ramp', ids: {}, excluded: {}, overrides: {}}, result: null, dirty: false},
   saved: {open: null}};
@@ -41,8 +41,17 @@ function tableOf(headers, rows, cls = 'data-table') {
 const box = (title, kids, cls = 'proto-card') => C.el('section', {class: cls}, [h('h3', title), ...kids.filter(Boolean)]);
 const notes = (items, cls = 'proto-warn') => items && items.length ? C.el('ul', {class: cls}, items.map(w => C.el('li', {text: w}))) : null;
 const valid = (m, f = C.fmt) => m == null ? '—' : m.valid ? f(m.value) : `withheld: ${m.reason}`;
-const stale = (st, what) => st.dirty && st.result ? C.el('p', {class: 'proto-stale', role: 'alert', text: `Settings changed since this ${what} was computed: the result below is out of date — preview again.`}) : null;
-const markDirty = st => () => { if (st.result) { st.dirty = true; rerender(); } };
+// The out-of-date banner is built with the result and only shown or hidden afterwards: marking a result stale
+// must never rebuild the form, or the field being typed in loses focus and keeps only its first keystroke.
+// A draft result remembers the source revision (protocol datasets, studio traces and recipes) it was computed from.
+const setResult = (st, r, rev = r.sources_revision) => { st.result = r; st.dirty = false; st.dataChanged = false; st.rev = rev ?? null; };
+const stale = (st, what) => { if (!st.result) return null;
+  const why = st.dataChanged ? `The studio data or recipes changed since this ${what} was computed` : `Settings changed since this ${what} was computed`;
+  const p = C.el('p', {class: 'proto-stale', role: 'alert', text: `${why}: the result below is out of date — preview again.`});
+  p.hidden = !st.dirty; st.staleEl = p; return p; };
+const markDirty = st => () => { if (!st.result || st.dirty) return; st.dirty = true;
+  if (st.staleEl) st.staleEl.hidden = false;
+  document.querySelectorAll('[data-needs-fresh]').forEach(b => { b.disabled = true; }); };
 let rerender = () => {};
 
 async function loadState() { PS.state = await C.api('protocols/state'); return PS.state; }
@@ -87,7 +96,12 @@ function plot(series, {xlabel, ylabel, logY = false, points = false, line = null
 export async function renderProtocols(main, ctx) {
   C = ctx;
   rerender = () => renderProtocols(main, ctx);
-  if (!PS.state) { try { await loadState(); } catch (e) { C.status(e.message, true); return; } }
+  // Always reload: the DMA ramp tab (or a project change) may have edited sources since the last visit. Draft
+  // inputs live in PS and are kept; results computed from older sources are marked out of date, never shown as current.
+  try { await loadState(); } catch (e) { C.status(e.message, true); return; }
+  if (PS.seenRev !== PS.state.sources_revision) { PS.traces = {}; PS.data = {}; PS.seenRev = PS.state.sources_revision; }   // plot caches follow the sources
+  for (const st of [PS.hold, PS.cyc, PS.mf, PS.batch]) if (st.result && st.rev !== PS.state.sources_revision) { st.dirty = true; st.dataChanged = true; }
+  if (PS.sub === 'saved' && PS.saved.open) { try { PS.saved.open = await C.api('protocols/analysis/' + encodeURIComponent(PS.saved.open.analysis.id)); } catch (e) { PS.saved.open = null; } }
   const head = C.el('div', {class: 'proto-head'}, [
     C.el('nav', {class: 'proto-subtabs', role: 'tablist', 'aria-label': 'Protocol workflows'}, SUBS.map(([k, l]) =>
       C.el('button', {role: 'tab', text: l, 'aria-selected': String(PS.sub === k), 'data-sub': k, onclick: () => { PS.sub = k; rerender(); }}))),
@@ -212,8 +226,8 @@ async function holdView(body) {
     slope_interval: F.slope_from !== undefined && F.slope_from !== '' && F.slope_to !== undefined && F.slope_to !== '' ? [num(F.slope_from), num(F.slope_to)] : null,
     temperature_setpoint: num(F.temperature_setpoint), drift_limit: num(F.drift_limit)}});
   body.append(box('Isothermal hold / time sweep', [h('p', 'Choose the hold, the reference and how a value at a chosen time is read. No value is extrapolated, no gap is bridged and no change is attributed to chemistry.', {class: 'subtle'}), form,
-    C.el('div', {class: 'row'}, [C.btn('Preview', async () => { const r = await C.guard(() => C.api('protocols/hold/preview', {spec: spec()}), 'Hold metrics computed from the measured rows.'); if (r) { st.result = r; st.dirty = false; rerender(); } }, 'primary', {id: 'holdPreview'}),
-      C.btn('Save analysis', () => saveAnalysis('hold', spec(), `Hold ${d?.label || ''}`), 'outline', {id: 'holdSave', disabled: !st.result || st.dirty})])]));
+    C.el('div', {class: 'row'}, [C.btn('Preview', async () => { const r = await C.guard(() => C.api('protocols/hold/preview', {spec: spec()}), 'Hold metrics computed from the measured rows.'); if (r) { setResult(st, r); rerender(); } }, 'primary', {id: 'holdPreview'}),
+      C.btn('Save analysis', () => saveAnalysis('hold', spec(), `Hold ${d?.label || ''}`), 'outline', {id: 'holdSave', 'data-needs-fresh': 'true', disabled: !st.result || st.dirty})])]));
   const r = st.result; if (!r) return;
   body.append(stale(st, 'hold'));
   const u = r.signal_unit === 'Pa' ? 'MPa' : '', sc = r.signal_unit === 'Pa' ? 1e-6 : 1, f = v => C.fmt(v == null ? null : v * sc);
@@ -236,7 +250,7 @@ async function cyclesView(body) {
   const st = PS.cyc, F = st.form, samples = C.state().samples, dirty = markDirty(st);
   if (!samples.length) { body.append(h('p', 'Cycles are compared on DMA ramp samples. Import a ramp with repeated heating/cooling in the DMA ramp tab, or load the protocol demo.', {class: 'subtle'})); return; }
   const form = C.el('div', {class: 'proto-form'}, [
-    C.field('Reversal threshold (°C)', input(F, 'threshold', {type: 'number', id: 'cycThr'}, dirty)),
+    C.field('Reversal threshold (°C)', input(F, 'threshold', {type: 'number', id: 'cycThr'}, () => { dirty(); proposalCheck(); })),
     C.field('Common temperatures (°C, comma-separated)', input(F, 'common', {id: 'cycCommon'}, dirty)),
     C.field('Value at a temperature', select(F, 'method', [['exact_row', 'Measured row only'], ['linear_consecutive', 'Linear between adjacent rows']], {id: 'cycMethod'}, dirty)),
     C.field('Largest temperature step (°C)', input(F, 'max_step', {type: 'number', id: 'cycStep'}, dirty)),
@@ -246,43 +260,57 @@ async function cyclesView(body) {
   const segBox = C.el('div', {id: 'cycSegments'});
   const propose = async () => {
     if (F.threshold === undefined || F.threshold === '') { C.status('Choose the reversal threshold first', true); return; }
-    st.segments = {};
-    for (const s of samples) { const r = await C.guard(() => C.api('protocols/segments', {sample_id: s.sample_id, reversal_threshold_c: num(F.threshold)})); if (r) st.segments[s.sample_id] = r.segments; }
+    st.segments = {}; st.proposedThr = num(F.threshold);
+    for (const s of samples) { const r = await C.guard(() => C.api('protocols/segments', {sample_id: s.sample_id, reversal_threshold_c: st.proposedThr})); if (r) st.segments[s.sample_id] = r.segments; }
     rerender();
   };
+  // A selection is keyed by sample, segment number and its proposed rows: after a new proposal only segments with
+  // the same rows stay selected, so a different segment can never inherit a tick, role or reference.
+  const segKey = (sid, g) => `${sid}#${g.segment_index}#${g.row_id_start}#${g.row_id_end}`;
+  const current = new Map();
+  for (const [sid, segs] of Object.entries(st.segments)) for (const g of segs) current.set(segKey(sid, g), {sid, g});
+  const proposalStale = () => Object.keys(st.segments).length > 0 && st.proposedThr !== num(F.threshold);
   const rows = [];
-  for (const [sid, segs] of Object.entries(st.segments)) for (const g of segs) {
-    const key = `${sid}#${g.segment_index}`, e = F.entries[key] || (F.entries[key] = {on: false, role: ''});
-    const chk = C.el('input', {type: 'checkbox', checked: e.on, disabled: !g.cycle_label, 'aria-label': `Use ${sid} ${g.cycle_label || 'segment ' + g.segment_index}`});
+  for (const [key, {sid, g}] of current) {
+    const e = F.entries[key] || (F.entries[key] = {on: false, role: ''});
+    const chk = C.el('input', {type: 'checkbox', checked: e.on, disabled: !g.cycle_label, 'data-undetermined': g.cycle_label ? '0' : '1', 'aria-label': `Use ${sid} ${g.cycle_label || 'segment ' + g.segment_index}`});
     chk.onchange = () => { e.on = chk.checked; dirty(); };
-    const ref = C.el('input', {type: 'radio', name: `ref-${g.direction}`, checked: F.refs[g.direction] === key, disabled: !g.cycle_label, 'aria-label': `Reference ${g.direction}: ${sid} ${g.cycle_label}`});
+    const ref = C.el('input', {type: 'radio', name: `ref-${g.direction}`, checked: F.refs[g.direction] === key, disabled: !g.cycle_label, 'data-undetermined': g.cycle_label ? '0' : '1', 'aria-label': `Reference ${g.direction}: ${sid} ${g.cycle_label}`});
     ref.onchange = () => { F.refs[g.direction] = key; dirty(); };
     rows.push([chk, sid, g.cycle_label || 'undetermined', g.direction, `${g.row_id_start}–${g.row_id_end} (${g.n_points})`,
       `${C.fmt(g.temperature_start_c)} → ${C.fmt(g.temperature_end_c)} °C`, C.fmt(g.largest_step_c), input(e, 'role', {placeholder: 'e.g. before hold', 'aria-label': `Role of ${sid} ${g.cycle_label}`}, dirty), ref]);
   }
-  if (rows.length) segBox.append(tableOf(['Use', 'Sample', 'Cycle', 'Direction', 'Rows', 'Temperature', 'Largest step (°C)', 'Role', 'Reference (same direction)'], rows));
+  const segAlert = C.el('p', {class: 'proto-stale', role: 'alert', id: 'cycProposalStale', text: 'The reversal threshold changed since these segments were proposed: propose segments again and re-confirm the cycles. The selection is not carried over to other rows.'});
+  const segTable = rows.length ? tableOf(['Use', 'Sample', 'Cycle', 'Direction', 'Rows', 'Temperature', 'Largest step (°C)', 'Role', 'Reference (same direction)'], rows) : null;
+  if (segTable) segBox.append(segAlert, segTable);
+  let compareBtn = null;
+  const proposalCheck = () => { const bad = proposalStale(); segAlert.hidden = !bad;
+    if (segTable) { segTable.classList.toggle('proto-disabled', bad); segTable.querySelectorAll('input').forEach(i => { i.disabled = bad || (i.type !== 'text' && i.dataset.undetermined === '1'); }); }
+    if (compareBtn) compareBtn.disabled = bad || !rows.length; };
   const spec = () => {
-    const chosen = Object.entries(F.entries).filter(([, e]) => e.on).map(([k, e]) => { const [sid, i] = k.split(/#(?=\d+$)/); return {key: k, sample_id: sid, segment_index: Number(i), role: e.role}; });
+    if (proposalStale()) throw Error(`The reversal threshold is ${F.threshold} °C but the segments were proposed at ${st.proposedThr} °C: propose segments again and re-confirm the cycles`);
+    const chosen = [...current].filter(([k]) => F.entries[k]?.on).map(([k, {sid, g}]) => ({key: k, sample_id: sid, segment_index: g.segment_index, row_id_start: g.row_id_start, row_id_end: g.row_id_end, role: F.entries[k].role}));
     const refs = {}; for (const [d, k] of Object.entries(F.refs)) { const i = chosen.findIndex(c => c.key === k); if (i >= 0) refs[d] = i; }
     const tr = [];
     if (F.ta_lo !== undefined && F.ta_lo !== '' && F.ta_hi !== undefined && F.ta_hi !== '') tr.push({kind: 'tan_delta_peak', label: 'Tα', t_low: num(F.ta_lo), t_high: num(F.ta_hi)});
     if (F.el_lo !== undefined && F.el_lo !== '' && F.el_hi !== undefined && F.el_hi !== '') tr.push({kind: 'loss_peak', label: 'E″ peak', t_low: num(F.el_lo), t_high: num(F.el_hi)});
     if (F.on_g && F.on_t) tr.push({kind: 'onset', label: 'E′ onset', glassy: list(F.on_g), transition: list(F.on_t)});
-    return {reversal_threshold_c: num(F.threshold), entries: chosen.map(({key, ...c}) => c), references: refs,
+    return {reversal_threshold_c: st.proposedThr, entries: chosen.map(({key, ...c}) => c), references: refs,
       common_temperatures_c: list(F.common), method: F.method || null, max_step_c: num(F.max_step), transitions: tr};
   };
   body.append(box('Repeated heating/cooling cycles', [h('p', 'Segments are proposed by the studio rule on your threshold and labelled H1, C1, H2 … Choose the cycles, one reference per direction (heating is never compared with cooling) and the definitions; every cycle uses the same windows.', {class: 'subtle'}), form,
     C.el('div', {class: 'row'}, [C.btn('Propose segments', propose, 'outline', {id: 'cycPropose'})]), segBox,
-    C.el('div', {class: 'row'}, [C.btn('Compare cycles', async () => { const r = await C.guard(() => C.api('protocols/cycles/preview', {spec: spec()}), 'Cycles compared on their own measured rows.'); if (r) { st.result = r; st.dirty = false; rerender(); } }, 'primary', {id: 'cycCompare', disabled: !rows.length}),
-      C.btn('Save analysis', () => saveAnalysis('cycles', spec(), 'Cycle comparison'), 'outline', {id: 'cycSave', disabled: !st.result || st.dirty})])]));
+    C.el('div', {class: 'row'}, [compareBtn = C.btn('Compare cycles', async () => { const r = await C.guard(() => C.api('protocols/cycles/preview', {spec: spec()}), 'Cycles compared on their own measured rows.'); if (r) { setResult(st, r); rerender(); } }, 'primary', {id: 'cycCompare', disabled: !rows.length}),
+      C.btn('Save analysis', () => saveAnalysis('cycles', spec(), 'Cycle comparison'), 'outline', {id: 'cycSave', 'data-needs-fresh': 'true', disabled: !st.result || st.dirty})])]));
+  proposalCheck();
   const r = st.result; if (!r) return;
   body.append(stale(st, 'comparison'));
   const names = [...new Set(r.rows.flatMap(x => Object.keys(x.metrics || {})))];
   const fmtM = (n, m) => m == null ? '—' : !m.valid ? `withheld: ${m.reason}` : n.startsWith('storage@') || n.startsWith('loss@') ? `${C.fmt(m.value / 1e6)} MPa` : n.startsWith('tan_delta@') ? C.fmt(m.value) : `${C.fmt(m.value)} °C`;
   const fmtD = (n, d) => !d ? '' : !d.valid ? ' (Δ —)' : ` (Δ ${n.includes('@') && !n.startsWith('tan') ? C.fmt(d.value / 1e6) + ' MPa' : C.fmt(d.value)}${d.relative != null ? `, ${C.fmt(100 * d.relative)} %` : ''})`;
   body.append(box('Comparison', [
-    tableOf(['Cycle', 'Sample', 'Role', 'Direction', 'Rate (°C/min)', ...names], r.rows.map(x => x.valid ? [x.cycle_label, x.sample_id, x.role || '—', x.direction, C.fmt(x.rate?.value),
-      ...names.map(n => fmtM(n, x.metrics[n]) + fmtD(n, x.differences?.[n]))] : ['—', x.sample_id, x.role || '—', '—', '—', ...names.map(() => `invalid: ${x.reason}`)]), 'data-table proto-results'),
+    tableOf(['Cycle', 'Sample', 'Rows used', 'Role', 'Direction', 'Rate (°C/min)', ...names], r.rows.map(x => x.valid ? [x.cycle_label, x.sample_id, `${x.segment.row_id_start}–${x.segment.row_id_end}`, x.role || '—', x.direction, C.fmt(x.rate?.value),
+      ...names.map(n => fmtM(n, x.metrics[n]) + fmtD(n, x.differences?.[n]))] : ['—', x.sample_id, x.selected_rows ? `selected ${x.selected_rows.join('–')}` : '—', x.role || '—', '—', '—', ...names.map(() => `invalid: ${x.reason}`)]), 'data-table proto-results'),
     notes(r.warnings)]));
   const series = [];
   for (const [k, x] of r.rows.entries()) { if (!x.valid) continue; const t = await trace(x.sample_id), s = x.segment, idx = [];
@@ -337,8 +365,8 @@ async function multiView(body) {
     rows.length ? tableOf(['Frequency', 'Rows', ...(isStudio ? ['Declared frequency'] : []), 'Tα window for this frequency (optional)', 'Exclude', 'Arrhenius point'], rows) : null,
     h('h4', 'Arrhenius-style analysis (only on your choice of model, definition and points)'), arrBox,
     h('p', PS.state.limits.arrhenius, {class: 'proto-limits'}),
-    C.el('div', {class: 'row'}, [C.btn('Compare frequencies', async () => { const r = await C.guard(() => C.api('protocols/multifrequency/preview', {spec: spec()}), 'Frequencies compared.'); if (r) { st.result = r; st.dirty = false; rerender(); } }, 'primary', {id: 'mfCompare', disabled: !rows.length}),
-      C.btn('Save analysis', () => saveAnalysis('multifrequency', spec(), 'Multifrequency'), 'outline', {id: 'mfSave', disabled: !st.result || st.dirty})])]));
+    C.el('div', {class: 'row'}, [C.btn('Compare frequencies', async () => { const r = await C.guard(() => C.api('protocols/multifrequency/preview', {spec: spec()}), 'Frequencies compared.'); if (r) { setResult(st, r); rerender(); } }, 'primary', {id: 'mfCompare', disabled: !rows.length}),
+      C.btn('Save analysis', () => saveAnalysis('multifrequency', spec(), 'Multifrequency'), 'outline', {id: 'mfSave', 'data-needs-fresh': 'true', disabled: !st.result || st.dirty})])]));
   const r = st.result; if (!r) return;
   body.append(stale(st, 'comparison'));
   const labels = (r.spec.definitions || []).map(d => d.label);
@@ -403,17 +431,19 @@ async function batchView(body) {
     C.el('div', {class: 'proto-form'}, [C.field('Batch of', kindSel), C.field('Recipe from', select(F, 'from', fromOpts, {id: 'batchFrom'}, dirty)),
       F.kind === 'ramp' ? C.field('Expected segment direction', select(F, 'direction', [['heating', 'heating'], ['cooling', 'cooling']], {id: 'batchDir'}, dirty)) : null]),
     items.length ? tableOf(['Use', 'Sample', 'Data', F.kind === 'ramp' ? 'Segment for this sample' : 'Adjust this dataset', 'Exclude', 'Reason'], rows) : h('p', 'No compatible samples.', {class: 'subtle'}),
-    C.el('div', {class: 'row'}, [C.btn('Preview batch', async () => { const r = await C.guard(async () => C.api('protocols/batch/preview', {spec: await spec()}), r => `Preview: ${r.counts.valid} valid, ${r.counts.invalid} invalid, ${r.counts.excluded} excluded · nothing applied yet.`); if (r) { st.result = r; st.spec = await spec(); st.dirty = false; rerender(); } }, 'primary', {id: 'batchPreview'}),
+    C.el('div', {class: 'row'}, [C.btn('Preview batch', async () => { const r = await C.guard(async () => C.api('protocols/batch/preview', {spec: await spec()}), r => `Preview: ${r.counts.valid} valid, ${r.counts.invalid} invalid, ${r.counts.excluded} excluded · nothing applied yet.`); if (r) { setResult(st, r); st.spec = await spec(); rerender(); } }, 'primary', {id: 'batchPreview'}),
       C.btn('Apply to valid samples', async () => { const name = prompt('Name for this batch record', 'Batch'); if (name === null) return;
         const r = await C.guard(() => C.api('protocols/batch/apply', {spec: st.spec, expected_preview_sha256: st.result.preview_sha256, name}), r => `Applied to ${r.applied.length} sample(s): ${r.applied.join(', ') || 'none'} · saved as ${r.analysis_id}.`);
-        if (r) { PS.state = r.state; st.result = r.preview; await C.refreshStudio(); } }, 'outline', {id: 'batchApply', disabled: !st.result || st.dirty})])]));
+        if (r) { PS.state = r.state; setResult(st, r.preview, r.state.sources_revision); await C.refreshStudio(); } }, 'outline', {id: 'batchApply', 'data-needs-fresh': 'true', disabled: !st.result || st.dirty})])]));
   const r = st.result; if (!r) return;
   body.append(stale(st, 'preview'));
   body.append(box('Per-sample preview', [tableOf(['Sample', 'Status', 'Segment / hold', 'Windows (rows)', 'Declared units', 'Reasons'], r.rows.map(x => [x.sample_id + (x.adjusted ? ' (adjusted)' : ''), x.status,
     x.segment ? `${x.segment.segment_index}: ${x.segment.direction}, ${C.fmt(x.segment.temperature_min_c)}–${C.fmt(x.segment.temperature_max_c)} °C` : x.hold ? `${x.hold.row_start}–${x.hold.row_end} (${x.hold.n_rows} rows)` : '—',
     (x.windows || []).map(w => w.valid ? `${w.label}: ${w.row_id_start}–${w.row_id_end} (${w.n_rows})` : `${w.label}: ${w.reason}`).join('; ') || '—',
     x.declared_units ? Object.entries(x.declared_units).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') : '—', (x.reasons || []).join('; ') || '—']), 'data-table proto-results'), notes(r.warnings)]));
-  body.append(box('Replicate summary', [tableOf(['Result', 'Mean', 'SD (n−1)', 'n', 'Unit', 'Individual values', 'Not used'], r.summaries.map(s => [s.label, s.valid ? C.fmt(s.mean) : `withheld: ${s.reason}`, s.sd == null ? '—' : C.fmt(s.sd), String(s.n ?? 0), s.unit,
+  const hold = r.settings.kind === 'hold';
+  body.append(box('Replicate summary', [tableOf(['Result', 'Mean', 'SD (n−1)', 'n', 'Unit', ...(hold ? ['Pooled conditions (s, °C)'] : []), 'Individual values', 'Not used'], r.summaries.map(s => [s.label, s.valid ? C.fmt(s.mean) : `withheld: ${s.reason}`, s.sd == null ? '—' : C.fmt(s.sd), s.n == null ? '—' : String(s.n), s.unit,
+    ...(hold ? [conditionText(s.conditions)] : []),
     s.individual.map(i => `${i.sample_id}: ${i.valid ? C.fmt(i.value) : 'invalid'}`).join('; '), (s.skipped || []).join(', ') || '—']), 'data-table proto-results'),
     h('p', `Preview ${short(r.preview_sha256)} · ${r.definition}`, {class: 'proto-limits'})]));
 }
@@ -438,12 +468,18 @@ async function savedView(body) {
   body.append(box(`Saved analysis ${v.analysis.name}`, kids));
 }
 
+const COND_NAMES = {start_s: 'start', end_s: 'end', reference_s: 'reference', time_s: 'at', setpoint_c: 'set point', slope_interval_s: 'slope'};
+function conditionText(c) {
+  if (!c) return 'not pooled — see reason';
+  return Object.entries(c).map(([k, v]) => `${COND_NAMES[k] || k} ${v == null ? 'none' : Array.isArray(v) ? v.map(C.fmt).join('–') + ' s' : C.fmt(v) + (k === 'setpoint_c' ? ' °C' : ' s')}`).join(', ');
+}
+
 function savedSummary(kind, r) {
   if (kind === 'hold') return [...r.evaluations, r.end_of_hold].map(e => `${r.signal_symbol} at ${e.label}: ${e.valid ? `retention ${C.fmt(e.retention_percent)} %` : 'withheld — ' + e.reason}`);
   if (kind === 'cycles') return r.rows.map(x => x.valid ? `${x.sample_id} ${x.cycle_label} (${x.direction}${x.role ? ', ' + x.role : ''})` : `${x.sample_id}: ${x.reason}`);
   if (kind === 'multifrequency') return [...r.rows.map(x => `${x.label}: ${x.valid ? Object.entries(x.metrics).map(([k, m]) => `${k} ${valid(m)}`).join(', ') : x.reason}`),
     r.arrhenius ? (r.arrhenius.valid ? `Apparent Ea ${C.fmt(r.arrhenius.ea_kj_mol)} kJ/mol (95 % ${C.fmt(r.arrhenius.ea_ci95_j_mol[0] / 1000)}–${C.fmt(r.arrhenius.ea_ci95_j_mol[1] / 1000)})` : r.arrhenius.reason) : 'No Arrhenius fit requested'];
-  return [`${r.counts.valid} valid, ${r.counts.invalid} invalid, ${r.counts.excluded} excluded`, ...r.summaries.map(x => `${x.label}: ${x.valid ? `${C.fmt(x.mean)} ± ${x.sd == null ? '—' : C.fmt(x.sd)} ${x.unit} (n = ${x.n})` : x.reason}`)];
+  return [`${r.counts.valid} valid, ${r.counts.invalid} invalid, ${r.counts.excluded} excluded`, ...r.summaries.map(x => `${x.label}: ${x.valid ? `${C.fmt(x.mean)} ± ${x.sd == null ? '—' : C.fmt(x.sd)} ${x.unit} (n = ${x.n})` : 'withheld — ' + x.reason}`)];
 }
 
-export function resetProtocols() { PS.state = null; PS.data = {}; PS.traces = {}; for (const k of ['hold', 'cyc', 'mf', 'batch']) { PS[k].result = null; PS[k].dirty = false; } PS.cyc.segments = {}; PS.saved.open = null; }
+export function resetProtocols() { PS.state = null; PS.data = {}; PS.traces = {}; for (const k of ['hold', 'cyc', 'mf', 'batch']) { PS[k].result = null; PS[k].dirty = false; } PS.cyc.segments = {}; PS.cyc.proposedThr = null; PS.saved.open = null; }
