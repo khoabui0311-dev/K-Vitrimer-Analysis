@@ -46,8 +46,8 @@ export function AnnotationEditor({panel,geometry,annotations,selected,tool,setTo
       <div className="fs-row"><label className="field fs-grow">Position in<select aria-label="Annotation coordinates" value={a.space} disabled={!geometry}
         onChange={e=>geometry&&change(annotations.map(v=>v===a?convert(a,{space:e.target.value as Annotation["space"]},geometry):v))}>
         <option value="data">Data values (moves with the axes)</option><option value="axes">Plot area, 0 to 1 (stays in place)</option></select></label>
-        {hasY(a.type)&&a.space==="data"&&geometry?.y2&&<label className="field">Y axis<select aria-label="Annotation Y axis" value={a.axis}
-          onChange={e=>change(annotations.map(v=>v===a?convert(a,{axis:e.target.value as "y1"|"y2"},geometry):v))}><option value="y1">Left</option><option value="y2">Right</option></select></label>}</div>
+        {hasY(a.type)&&a.space==="data"&&(geometry?.y2||geometry?.y3)&&<label className="field">Y axis<select aria-label="Annotation Y axis" value={a.axis}
+          onChange={e=>change(annotations.map(v=>v===a?convert(a,{axis:e.target.value as Annotation["axis"]},geometry):v))}><option value="y1">Left</option>{geometry.y2&&<option value="y2">Right</option>}{geometry.y3&&<option value="y3">Third</option>}</select></label>}</div>
       <div className="fs-row fs-coordinates">{hasX(a.type)&&number("x",a.type==="arrow"?"Tail X":"X")}{hasY(a.type)&&number("y",a.type==="arrow"?"Tail Y":"Y")}
         {a.type==="arrow"&&<>{number("x2","Head X")}{number("y2","Head Y")}</>}</div>
       <div className="fs-row"><label className="field fs-color">Color<input type="color" aria-label="Annotation color" value={a.color} onChange={e=>edit({color:e.target.value})}/></label>

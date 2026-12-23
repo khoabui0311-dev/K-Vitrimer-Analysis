@@ -13,6 +13,7 @@ import numpy as np
 from matplotlib import ticker
 from matplotlib.collections import PathCollection
 from matplotlib.markers import MarkerStyle
+from matplotlib.transforms import Bbox
 
 from .figure_text import write
 from .snapshot_panel import DASHES, MARKERS, _factor, _number, _text
@@ -236,8 +237,8 @@ def regions(fig, ax, twin, panel):
         return [round(float(v), 5) for v in (b.x0 / width, 1 - b.y1 / height, b.x1 / width, 1 - b.y0 / height)]
 
     out = {"axes": {}, "curves": []}
-    for name, axis in (("x", ax.xaxis), ("y1", ax.yaxis), ("y2", twin.yaxis if twin is not None else None)):
-        tight = axis.get_tightbbox(renderer) if axis is not None and axis.get_visible() else None
+    for name, axis in (("x", ax.xaxis), ("y1", ax.yaxis), *((k, t.yaxis) for k, t in twin.items())):
+        tight = axis.get_tightbbox(renderer) if axis.get_visible() else None
         if tight is not None:
             out["axes"][name] = box(tight)
     legend = ax.get_legend()
@@ -253,12 +254,18 @@ def regions(fig, ax, twin, panel):
             out["curves"].append({"index": i, "box": [round(float(v), 5) for v in (x0, 1 - area.y1 / height, x1, 1 - area.y0 / height)]})
         return out
     if panel["kind"] == "snapshot":
-        found = [(a.curve, a, None) for a in [*ax.lines, *(twin.lines if twin is not None else [])] if hasattr(a, "curve")]
+        found = [(a.curve, a, None) for each in (ax, *twin.values()) for a in each.lines if hasattr(a, "curve")]
+        for bars in (c for each in (ax, *twin.values()) for c in each.containers if hasattr(c, "curve")):
+            for patch in bars.patches:
+                b = Bbox.intersection(patch.get_window_extent(renderer), area)
+                if b is not None:
+                    out["curves"].append({"index": bars.curve, "box": box(b)})
     else:
         found = [(i, a, a.get_label()) for i, a in enumerate(curves(ax))]
     for i, artist, name in found:
         with np.errstate(all="ignore"):
-            at = artist.axes.transData.transform(_points(artist)) / (width, height)
+            stepped = not isinstance(artist, PathCollection) and artist.get_drawstyle() != "default"
+            at = artist.axes.transData.transform(artist.get_path().vertices if stepped else _points(artist)) / (width, height)
         at[~((at[:, 0] >= area.x0 / width - STEP) & (at[:, 0] <= area.x1 / width + STEP)
              & (at[:, 1] >= area.y0 / height - STEP) & (at[:, 1] <= area.y1 / height + STEP))] = np.nan
         cell = np.where(np.isnan(at), -1, np.round(at / STEP))

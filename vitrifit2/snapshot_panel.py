@@ -125,6 +125,10 @@ def verify_sources(store, design, caches=None):
                     checked_fit(key, source)
         for trace in snap["traces"]:
             pin = trace["pin"]
+            if snap["kind"] == "plot":
+                from .generic_panel import verify
+                verify(store, trace, datasets)
+                continue
             if snap["kind"] in mechanical_panel.KINDS:
                 mechanical_panel.check_trace(snap, trace)
                 continue
@@ -247,14 +251,20 @@ def record_sources(store, design, manifest):
     for panel, entry in zip(design["panels"], manifest["panels"]):
         if panel["kind"] != "snapshot":
             continue
-        snap, differs, missing = panel["snapshot"], [], []
+        snap, differs, missing, later = panel["snapshot"], [], [], {}
+        generic = snap["kind"] == "plot"
         for trace, source in zip(snap["traces"], entry["sources"], strict=True):
             source["coordinates_sha256"] = hashlib.sha256(nd.canonical(
-                {k: trace[k] for k in ("x", "y", "rows", "xUnit", "yUnit")}).encode()).hexdigest()
+                {k: trace[k] for k in ("x", "y", "rows", "xUnit", "yUnit", *(("categories", "errors") if generic else ())) if k in trace}
+                ).encode()).hexdigest()
             name = str(trace["pin"].get("title") or trace["label"])
             try:
                 verify_sources(store, {"panels": [{"kind": "snapshot", "snapshot": {**snap, "traces": [trace]}}]}, caches)
                 source["verification"] = "not_saved" if _unsaved(snap, trace) else "matches_library"
+                if generic and trace["pin"].get("dataset_id"):
+                    from .generic_panel import newer_version
+                    if (at := newer_version(store, trace["pin"])):
+                        source["newer_version"] = later[name] = at
             except KeyError:
                 source["verification"] = "not_found"
                 missing.append(name)
@@ -266,10 +276,16 @@ def record_sources(store, design, manifest):
         if missing:
             entry["disclosures"].append("Saved source not found in this library: " + _names(missing)
                                         + ". Coordinates cannot be verified.")
+        if later:
+            entry["disclosures"].append("A later version of the sheet is in the library: " + _names([f"{n} ({at[:10]})" for n, at in later.items()])
+                                        + ". This plot shows the earlier one.")
     return manifest
 
 
 def prepare_snapshot(snap, index, remaining):
+    if isinstance(snap, dict) and snap.get("kind") == "plot":
+        from .generic_panel import prepare
+        return prepare(snap, index, remaining)
     if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", *THERMAL, *mechanical_panel.KINDS):
         raise ValueError("Missing plot snapshot")
     axes, traces = snap.get("axes"), snap.get("traces")

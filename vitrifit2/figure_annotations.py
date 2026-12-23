@@ -65,11 +65,11 @@ def normalize(items, axes):
 def draw(ax, twin, panel, axes, factor, scientific, letter="a"):
     """Draw the annotations of one panel. Axis limits and the layout do not react. Returns notes."""
     notes, drawn = [], []
-    host = twin or ax
+    host = [ax, *twin.values()][-1]
     limits = [(a, a.get_xlim(), a.get_ylim()) for a in {ax, host}]
     first = -1 if panel.get("snapshot", {}).get("kind") == "Statistics" else 0  # category 1 is drawn at position 0
     for a in panel.get("annotations", []):
-        target = twin if a["axis"] == "y2" and twin else ax
+        target = twin.get(a["axis"], ax)
         label = f"{NAMES[a['type']]} “{a['text'][:40]}”" if a["text"] else NAMES[a["type"]]
         if a["space"] == "data":
             try:

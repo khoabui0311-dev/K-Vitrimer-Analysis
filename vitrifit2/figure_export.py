@@ -17,7 +17,7 @@ COMMON = ("Arial", "Helvetica", "Times New Roman", "Courier New")
 def _data_lines(ax):
     """Curves in data coordinates. Reference lines and annotations use mixed coordinates or carry an ID."""
     for line in ax.get_lines():
-        if line.get_visible() and line.get_transform() == ax.transData and not str(line.get_gid() or "").startswith("annotation-"):
+        if line.get_visible() and line.get_transform() == ax.transData and not str(line.get_gid() or "").startswith(("annotation-", "error-")):
             yield line
 
 
@@ -65,8 +65,8 @@ def export_checks(fig, axes, design):
         out.append({"rule": rule, "status": status, "detail": detail})
 
     outside, thinned, count = [], [], 0
-    for i, pair in enumerate(axes):
-        for ax in filter(None, pair):
+    for i, (host, twin) in enumerate(axes):
+        for ax in (host, *twin.values()):
             for line in _data_lines(ax):
                 hidden, total = _outside(ax, *line.get_data(orig=False))
                 if hidden:

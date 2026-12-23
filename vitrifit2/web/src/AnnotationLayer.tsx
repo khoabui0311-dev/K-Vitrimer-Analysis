@@ -79,7 +79,7 @@ export function AnnotationLayer({geometry,annotations,active,tool,picked,pick,mo
     const [x,y]=legendCorner(g,g.legend[0],g.legend[1]);
     moveLegend(panel,[Number((x+by[e.key][0]).toFixed(4)),Number((y+by[e.key][1]).toFixed(4))]);
   };
-  const course=picked?.kind==="curve"?geometry[picked.panel]?.curves?.find(c=>c.index===picked.index):undefined;
+  const parts=picked?.kind==="curve"?geometry[picked.panel]?.curves?.filter(c=>c.index===picked.index)??[]:[], course=parts.find(c=>c.points); // bars have one box each
   const side=picked?.kind==="axis"?geometry[picked.panel]?.axes?.[picked.side]:undefined;
   const frame=(b:readonly number[])=>({left:b[0]*100+"%",top:b[1]*100+"%",width:(b[2]-b[0])*100+"%",height:(b[3]-b[1])*100+"%"});
   const strokes=(list:([number,number]|null)[])=>list.reduce((d,p,i)=>d+(p?(i&&list[i-1]?"L":"M")+p[0]+" "+p[1]:""),"");
@@ -89,7 +89,7 @@ export function AnnotationLayer({geometry,annotations,active,tool,picked,pick,mo
     {geometry.length>1&&geometry[active]&&<div className="fs-active-panel" style={{...percent({x:geometry[active].box[0],y:geometry[active].box[1]}),
       width:(geometry[active].box[2]-geometry[active].box[0])*100+"%",height:(geometry[active].box[3]-geometry[active].box[1])*100+"%"}}/>}
     {side&&<div className="fs-picked" style={frame(side)}/>}
-    {course?.box&&<div className="fs-picked" style={frame(course.box)}/>}
+    {parts.map((c,i)=>c.box&&<div key={i} className="fs-picked" style={frame(c.box)}/>)}
     {course?.points&&(course.line?<svg className="fs-ghost picked" viewBox="0 0 1 1" preserveAspectRatio="none"><path d={strokes(course.points)}/></svg>:
       course.points.map((p,i)=>p&&<i key={i} className="fs-dot" style={percent({x:p[0],y:p[1]})}/>))}
     {geometry.map((g,panel)=>{

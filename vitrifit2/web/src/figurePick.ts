@@ -1,7 +1,7 @@
 import type {PanelGeometry,Point} from "./figureAnnotations";
+import type {AxisSide} from "./figureTransfer";
 
 // What a person picked on the figure. The preview reports where the drawn parts lie.
-export type AxisSide="x"|"y1"|"y2";
 export type Pick={panel:number;kind:"annotation"|"legend"}&{id?:string}|{panel:number;kind:"curve";index:number}|{panel:number;kind:"axis";side:AxisSide};
 export const REACH=6; // screen pixels around a curve that still count as the curve
 
@@ -39,7 +39,7 @@ export function pickAt(geometry:PanelGeometry[],p:Point,w:number,h:number):Pick|
   }
   for(let panel=0;panel<geometry.length;panel++) {
     const g=geometry[panel];
-    for(const side of ["x","y1","y2"] as const)
+    for(const side of ["x","y1","y2","y3"] as const)
       if(!inside(g.box,p)&&inside(g.axes?.[side],p,3/w,3/h))return {panel,kind:"axis",side};
   }
   return null;

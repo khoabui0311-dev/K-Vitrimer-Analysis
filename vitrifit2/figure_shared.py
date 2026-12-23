@@ -5,6 +5,7 @@ import numpy as np
 from matplotlib import ticker
 from matplotlib.collections import PathCollection
 from matplotlib.colors import to_hex
+from matplotlib.container import BarContainer
 from matplotlib.lines import Line2D
 from matplotlib.transforms import Bbox
 
@@ -23,6 +24,9 @@ def _look(handle):
     if isinstance(handle, PathCollection):
         return ("points", *(np.round(v, 6).tobytes() for v in (handle.get_facecolor(), handle.get_edgecolor(), handle.get_sizes())),
                 *(p.vertices.tobytes() for p in handle.get_paths()))
+    if isinstance(handle, BarContainer) and handle.patches:
+        p = handle.patches[0]
+        return ("bars", p.get_facecolor(), p.get_edgecolor(), p.get_linewidth(), p.get_hatch())
     return ("other", id(handle))
 
 
@@ -102,7 +106,7 @@ def exact_plot_areas(fig, pairs, style):
         ax.set_position([b.x0, b.y1 - h, w, h])  # its right axis follows
     fig.canvas.draw()  # shorter axes can choose other tick labels, so the block is measured again
     renderer = fig.canvas.get_renderer()
-    block = Bbox.union([ax.get_tightbbox(renderer) for pair in pairs for ax in pair if ax is not None]).transformed(fig.transFigure.inverted())
+    block = Bbox.union([ax.get_tightbbox(renderer) for host, twin in pairs for ax in (host, *twin.values())]).transformed(fig.transFigure.inverted())
     dx, dy = rect[0] + rect[2] / 2 - (block.x0 + block.x1) / 2, rect[1] + rect[3] / 2 - (block.y0 + block.y1) / 2
     for ax, _ in pairs:
         x, y, w, h = ax.get_position().bounds
@@ -111,7 +115,7 @@ def exact_plot_areas(fig, pairs, style):
 
 def ticks(ax, twin, style, categories):
     """Tick direction, length and minor ticks of one panel."""
-    for each in filter(None, (ax, twin)):
+    for each in (ax, *twin.values()):
         for which in ("x", "y"):
             if which == "x" and categories:
                 continue

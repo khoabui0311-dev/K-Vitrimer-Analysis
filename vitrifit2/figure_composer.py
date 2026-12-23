@@ -23,6 +23,7 @@ from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
 from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS, _factor
 from .mechanical_panel import draw_statistics
+from . import generic_panel
 from . import figure_annotations, figure_edit, figure_export, figure_layout, figure_shared, figure_text
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
@@ -350,6 +351,8 @@ def _draw(ax,panel,sources,style):
     if kind == "snapshot":
         axes = panel["snapshot"]["axes"]
         right = None
+        if panel["snapshot"]["kind"] == generic_panel.KIND:
+            return generic_panel.draw(ax, panel["snapshot"], sources, style, style["panel_letter"], _series, _style_axes)
         if panel["snapshot"]["kind"] == "Statistics":
             draw_statistics(ax, panel["snapshot"], sources, _factor, style)
             apply_axis(ax, "y", axes["y1"])
@@ -522,11 +525,15 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                 "pub_kinlegfont":style["pub_rellegfont"],"pl_1":"","pl_2":""}
             # Clear inherited v1 custom axis limits for new independent panels.
             ps["pub_kin_cust_lims"]=False
-            ps["panel_mm"]=width*10/columns
+            ps.update(panel_mm=width*10/columns, panel_letter=chr(97+i))
             labels=_style_axes(ax,ps,"kinetics" if panel["kind"]=="kinetics" else "relaxation")
             before = len(fig.axes)
             eligibility=_draw(ax,panel,src,ps)
-            twin = fig.axes[-1] if len(fig.axes)>before else None
+            # Additional Y axes by name. Only plots of workbook columns have more than one.
+            generic = frozen and panel["snapshot"]["kind"] == generic_panel.KIND
+            twin = eligibility if generic else {"y2": fig.axes[-1]} if len(fig.axes)>before else {}
+            if generic:
+                eligibility = None
             twins.append(twin)
             if eligibility is not None:
                 provenance[i]["eligibility"]=eligibility
@@ -541,10 +548,12 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             info.append(axes_info)
             if panel["legend"]:
                 handles, names = ax.get_legend_handles_labels()
-                if twin is not None:
-                    extra, extra_names = twin.get_legend_handles_labels()
+                for other in twin.values():
+                    extra, extra_names = other.get_legend_handles_labels()
                     handles.extend(extra)
                     names.extend(extra_names)
+                if generic:
+                    handles, names = generic_panel.legend_order(handles, names)
                 if panel["kind"]=="kinetics":
                     names=[n.replace("\nMean ln(τ) per T","").replace("\nAll observations (legacy)","") for n in names]
                 if "pub_shared_legend" in style:
@@ -566,7 +575,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             ax.xaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
             figure_layout.finish(ax, twin, style, frozen)
-            figure_shared.ticks(ax, twin, style, panel.get("snapshot", {}).get("kind") == "Statistics")
+            figure_shared.ticks(ax, twin, style, generic_panel.category_axis(panel.get("snapshot", {})))
             if frozen or panel.get("annotations"):
                 outside = figure_annotations.draw(ax, twin, panel, axes_info, _factor, scientific, chr(97+i))
                 if frozen or outside:
@@ -576,6 +585,9 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
         for ax in axes[len(panels):]:
             ax.set_visible(False)
         common = figure_shared.draw_legend(fig, shared, style) if shared else None
+        placed = [(i, (ax, twin, axes_info)) for i, (ax, twin, axes_info, panel) in enumerate(zip(axes, twins, info, design["panels"]))
+                  if frozen and panel["snapshot"]["kind"] == generic_panel.KIND]
+        generic_panel.separate(fig, [p for _, p in placed])
         figure_shared.exact_plot_areas(fig, list(zip(axes, twins)), style)
         if rheology:
             from .rheology_snapshot import publication_advisory
@@ -583,8 +595,17 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
         else:
             fig.canvas.draw()
         text_notes = figure_layout.glyphs(fig, style, final=not preview)
-        # Reject collapsed or clipped layout instead of exporting unreadable art.
+        for i, parts in placed:
+            if design["panels"][i]["legend_position"] == "best":
+                generic_panel.free_legend(fig, *parts[:2])
         renderer=fig.canvas.get_renderer()
+        for i, parts in placed:
+            provenance[i]["disclosures"].extend(generic_panel.collisions(fig, *parts))
+            for other in parts[1].values():
+                reach = other.get_tightbbox(renderer)
+                if reach.x0 < -1 or reach.x1 > fig.bbox.width+1:
+                    raise ValueError("The Y axes do not fit on the page. Enlarge the figure, reduce the font or the distance of an axis.")
+        # Reject collapsed or clipped layout instead of exporting unreadable art.
         for ax,panel in zip(axes[:len(panels)],design["panels"]):
             box=ax.get_window_extent(renderer)
             tight=ax.get_tightbbox(renderer)
