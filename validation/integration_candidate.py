@@ -127,7 +127,10 @@ def panel(name, r):
 def reopen(http, records):
     for name, saved in records.items():
         for key in ("dataset", "revision"):
-            assert ok(http.get(saved[key])) == saved[key + "_json"], f"{name} {key} changed on reopening"
+            found, expected = ok(http.get(saved[key])), saved[key + "_json"]
+            if name == "Rheology" and key == "revision":    # unit evidence is derived on reading and is not stored
+                found, expected = ({k: v for k, v in r.items() if k != "unit_evidence"} for r in (found, expected))
+            assert found == expected, f"{name} {key} changed on reopening"
 
 
 def check(http, store, state, folder):
