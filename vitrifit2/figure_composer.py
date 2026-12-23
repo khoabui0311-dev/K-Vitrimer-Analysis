@@ -23,7 +23,7 @@ from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
 from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS, _factor
 from .mechanical_panel import draw_statistics
-from . import figure_annotations, figure_edit, figure_layout, figure_shared, figure_text
+from . import figure_annotations, figure_edit, figure_export, figure_layout, figure_shared, figure_text
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
 from .kinetic_provenance import publication_report
@@ -501,7 +501,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
     columns=design["columns"]; rows=math.ceil(len(panels)/columns)
     scientific = style.get("pub_text_mode") == "scientific"
     with _RENDER_LOCK, mpl.rc_context({**figure_text.settings(style["pub_relfont_family"], scientific),
-            "svg.fonttype":"none","pdf.fonttype":42, "savefig.transparent":transparent,
+            "svg.fonttype":"path" if style.get("pub_svg_outlines") else "none","pdf.fonttype":42, "savefig.transparent":transparent,
             "text.usetex":False, **({"path.simplify":False} if style.get("pub_all_vertices") and not preview else {})}):
         fig=Figure(figsize=dimensions,facecolor="white",layout="constrained")
         FigureCanvasAgg(fig)
@@ -607,7 +607,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             provenance[0].setdefault("disclosures", []).extend(text_notes)
         if studio is not None:
             studio.update(geometry=figure_layout.geometry(fig, axes, twins, design["panels"], info),
-                          checks=figure_layout.preflight(fig, design, info, width*10, height*10, text_notes))
+                          checks=figure_layout.preflight(fig, design, info, width*10, height*10, text_notes)
+                                 + figure_export.export_checks(fig, list(zip(axes, twins)), design))
         if relaxation and preview and preview_checks is not None:
             # One illustrative manuscript profile, separate from the design.
             # Only inspect the live figure. The preview raster has screen DPI.
@@ -619,6 +620,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             pixels = np.rint(fig.get_size_inches()*dpi)
             fig.set_size_inches(np.nextafter(pixels/dpi, np.inf))
         content=figure_bytes(fig,fmt,dpi=200 if studio is not None else 110 if frozen and preview else dpi,colorspace="RGB" if preview else style["pub_colorspace"])
+        if scientific and fmt == "svg" and not preview:
+            content = figure_export.readable_text(content)
         # Detach twins before clearing shared logarithmic axes. Otherwise Matplotlib
         # tries to reset one side of the still-linked X axis to a zero lower limit.
         if frozen:

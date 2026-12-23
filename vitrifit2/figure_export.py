@@ -1,0 +1,145 @@
+"""What an exported file contains: visible data, group statistics, line vertices and text. Advice only."""
+from __future__ import annotations
+
+import re
+from collections import Counter
+
+import matplotlib as mpl
+import numpy as np
+from matplotlib.collections import PathCollection
+
+from .figure_text import plain
+
+# Families that a reader's computer normally has. The bundled ones come with this app.
+COMMON = ("Arial", "Helvetica", "Times New Roman", "Courier New")
+
+
+def _data_lines(ax):
+    """Curves in data coordinates. Reference lines and annotations use mixed coordinates or carry an ID."""
+    for line in ax.get_lines():
+        if line.get_visible() and line.get_transform() == ax.transData and not str(line.get_gid() or "").startswith("annotation-"):
+            yield line
+
+
+def _outside(ax, x, y):
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    (x0, x1), (y0, y1) = sorted(ax.get_xlim()), sorted(ax.get_ylim())
+    ex, ey = 1e-9 * max(abs(x0), abs(x1)), 1e-9 * max(abs(y0), abs(y1))
+    known = np.isfinite(x) & np.isfinite(y)
+    return int(np.sum(known & ~((x >= x0 - ex) & (x <= x1 + ex) & (y >= y0 - ey) & (y <= y1 + ey)))), int(known.sum())
+
+
+def _vertices(fig, line):
+    """(vertices written, points) of a line in SVG and PDF, whose unit is 1/72 inch."""
+    transform = line.get_transform()
+    path = transform.transform_path_non_affine(line.get_path())  # a log axis is not affine
+    page = mpl.transforms.Affine2D().scale(72 / fig.dpi)
+    size = fig.get_size_inches() * 72
+    drawn = path.cleaned(transform=transform.get_affine() + page, clip=(0, 0, *size), simplify=path.should_simplify)
+    return int(np.sum((drawn.codes == path.MOVETO) | (drawn.codes == path.LINETO))), len(path.vertices)
+
+
+def _statistics(panels):
+    groups, alone, few = [], [], []
+    for i, panel in enumerate(panels):
+        snap = panel.get("snapshot", {})
+        if snap.get("kind") != "Statistics":
+            continue
+        for t in snap["traces"]:
+            if t["visible"] and t["role"] == "group":
+                n, name = t["stats"]["n"], f"({chr(97 + i)}) {plain(t['label'])}"
+                groups.append(f"{name} n = {n}")
+                (alone if n == 1 else few if n < 3 else []).append(name)
+            elif t["visible"] and t["role"] == "specimen":  # plotted without a mean
+                name = f"({chr(97 + i)}) {plain(t['label'])}"
+                groups.append(f"{name} n = {len(t['y'])}, no mean")
+                alone.append(name)
+    return groups, alone, few
+
+
+def export_checks(fig, axes, design):
+    """Rows for the preflight. INFO rows describe the file and need no action."""
+    style, out = design["style"], []
+
+    def add(rule, status, detail):
+        out.append({"rule": rule, "status": status, "detail": detail})
+
+    outside, thinned, count = [], [], 0
+    for i, pair in enumerate(axes):
+        for ax in filter(None, pair):
+            for line in _data_lines(ax):
+                hidden, total = _outside(ax, *line.get_data(orig=False))
+                if hidden:
+                    outside.append(f"({chr(97 + i)}) {hidden} of {total}")
+                if line.get_linestyle() not in ("None", "", " ") and total > 1:
+                    count += 1
+                    if not style.get("pub_all_vertices"):
+                        written, points = _vertices(fig, line)
+                        if written < points and not hidden:
+                            thinned.append(f"({chr(97 + i)}) {written:,} of {points:,}")
+            for cloud in ax.collections:
+                if isinstance(cloud, PathCollection) and cloud.get_visible():
+                    hidden, total = _outside(ax, *np.ma.filled(cloud.get_offsets(), np.nan).T)
+                    if hidden:
+                        outside.append(f"({chr(97 + i)}) {hidden} of {total}")
+    add("data inside the axes", "WARN" if outside else "PASS", "Points outside the axis limits: " + ", ".join(outside[:4])
+        + (f" and {len(outside) - 4} more curves" if len(outside) > 4 else "") if outside else "Every plotted point lies inside the axis limits")
+
+    groups, alone, few = _statistics(design["panels"])
+    if groups:
+        add("n and SD", "WARN" if alone or few else "PASS", "; ".join(groups) + ". Error bars are ± 1 sample SD."
+            + (f" Shown without SD: {', '.join(alone)}." if alone else "") + (f" Only 2 specimens: {', '.join(few)}." if few else "")
+            + " State n and the meaning of the error bars in the caption.")
+    if count:
+        add("line vertices", "INFO", "Points that would not change the printed line are left out of SVG and PDF: " + ", ".join(thinned[:4])
+            + (f" and {len(thinned) - 4} more" if len(thinned) > 4 else "") + " vertices are written. The saved data keep every point."
+            if thinned else "SVG and PDF contain a vertex for every point inside the axes")
+
+    family = style["pub_relfont_family"]
+    if style.get("pub_svg_outlines"):
+        text = "SVG text is written as shapes. It looks the same everywhere, but cannot be searched, copied or edited as text."
+    else:
+        text = f"SVG text stays editable and names the font {family}, which is not part of the file. Other programs can place it slightly differently." + (
+            "" if family in COMMON else f" Many computers do not have {family} and show another font.")
+    add("text in files", "INFO", text + ("" if style.get("pub_svg_outlines") else " Outlines avoid this.") + " PDF contains the characters that are used.")
+    return out
+
+
+
+
+_TEXT = re.compile(r"(<text[^>]*>)\s*((?:<tspan [^>]*>[^<]*</tspan>\s*)+)(</text>)")
+_SPAN = re.compile(r"<tspan ([^>]*)>([^<]*)</tspan>")
+
+
+def readable_text(svg: bytes) -> bytes:
+    """Formatted labels of an SVG in reading order, so that searching and copying give the words.
+
+    Matplotlib writes one element per character, sorted by style, with line breaks between them. Every element keeps
+    its position and look. Only the order, the breaks and the fixed spaces (now normal ones) change.
+    """
+    def one(match):
+        spans = []
+        for attributes, char in _SPAN.findall(match[2]):
+            at = {k: float(v) for k, v in re.findall(r'\b(x|y)="(-?[\d.eE+-]+)"', attributes)}
+            size = re.search(r"font-size: ([\d.]+)|(?<!\S)font: [^;\"]*?([\d.]+)px", attributes)
+            if len(at) != 2 or not size:
+                return match[0]  # an unknown form stays as it is
+            spans.append((at["x"], at["y"], float(size[1] or size[2]), f"<tspan {attributes}>{char.replace(chr(160), chr(32))}</tspan>"))
+        spans.sort(key=lambda s: s[0])
+        largest = max(s[2] for s in spans)
+        line = Counter(s[1] for s in spans if s[2] == largest).most_common(1)[0][0]
+        out, scripts = [], []
+
+        def flush():
+            for y in dict.fromkeys(s[1] for s in scripts):  # a sub- and a superscript can stand above each other
+                out.extend(s[3] for s in scripts if s[1] == y)
+            scripts.clear()
+        for span in spans:
+            if span[1] == line:
+                flush()
+                out.append(span[3])
+            else:
+                scripts.append(span)
+        flush()
+        return match[1] + "".join(out) + match[3]
+    return _TEXT.sub(one, svg.decode("utf-8")).encode("utf-8")

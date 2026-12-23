@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation import fs02_figure_stability_browser as fs02  # noqa: E402
+from validation import fs04_publication_browser as fs04  # noqa: E402
 from validation.fs04_publication_browser import Mechanical, answered, drawn, settle, watch  # noqa: E402
 from validation.fs05_backlog_browser import choice, seed_fits, visible_part  # noqa: E402
 
@@ -337,6 +338,93 @@ def zoom(u, fixture):
     print("Source zoom: offered, used as limits, counted in a warning, undone", flush=True)
 
 
+def picture_of(tool, path, out):
+    """One page of an SVG or PDF as another program draws it. None when that program is not installed."""
+    import shutil
+    from PIL import Image
+    program = {"LibreOffice": "soffice", "Poppler": "pdftocairo"}.get(tool)
+    if program and not shutil.which(program):
+        return None
+    if tool == "MuPDF":
+        try:
+            import pymupdf
+        except ImportError:
+            return None
+        shot = pymupdf.open(path)[0].get_pixmap(dpi=300)
+        return Image.frombytes("RGB", (shot.width, shot.height), shot.samples)
+    target = out / f"{path.stem}-{path.suffix[1:]}-{tool}"
+    if tool == "Poppler":
+        subprocess.run([program, "-png", "-r", "300", "-singlefile", path, target], check=True, capture_output=True, timeout=60)
+        return Image.open(f"{target}.png").convert("RGB")
+    # LibreOffice reads the SVG as a drawing. Its PDF of that drawing is rendered at the same resolution.
+    subprocess.run([program, "--headless", f"-env:UserInstallation=file://{out}/office", "--convert-to", "pdf", "--outdir", target, path],
+                   check=True, capture_output=True, timeout=90)
+    return picture_of("MuPDF", next(target.glob("*.pdf")), out) or picture_of("Poppler", next(target.glob("*.pdf")), out)
+
+
+def alone(a, b, reach):
+    """Dark pixels of each picture without anything drawn within some pixels in the other."""
+    from PIL import ImageChops, ImageFilter
+    b = b.resize(a.size)
+    out = []
+    for one, two in ((a, b), (b, a)):
+        ink = one.convert("L").point(lambda v: 255 * (v < 110))
+        near = two.convert("L").filter(ImageFilter.MinFilter(2 * reach + 1)).point(lambda v: 255 * (v >= 190))
+        out.append(ImageChops.multiply(ink, near).histogram()[255])
+    return out
+
+
+def exports(u, fixture):
+    """The four-panel figure of FS-04 in other programs: same drawing, same text, stated file details."""
+    from PIL import Image
+    fs04.publication(u, fixture)
+    out = fs02.OUT
+    rows = {c["rule"]: c for c in u.checks}
+    assert rows["data inside the axes"]["status"] == "PASS" and rows["text in files"]["status"] == "INFO"
+    assert "n = 3" in rows["n and SD"]["detail"] and rows["n and SD"]["status"] == "WARN", rows["n and SD"]  # one group has a single specimen
+    u.f("Export format").select_option("svg")
+    note = u.p.locator(".fs-export-notes")
+    assert rows["line vertices"]["detail"] in note.inner_text() and "not part of the file" in note.inner_text()
+    note.scroll_into_view_if_needed()
+    u.p.evaluate("window.scrollBy(0,320)")
+    u.p.screenshot(path=out / "exports.png")
+    u.p.get_by_text("SVG text as outlines").click()
+    settle(u)
+    outlined = u.export("outlined", "svg")
+    settle(u)
+    assert "written as shapes" in note.inner_text()
+    u.f("Export format").select_option("pdf")
+    assert "Fonts are part of the PDF" in note.inner_text()
+    u.b("Undo").click()
+    settle(u)
+
+    png = Image.open(out / "cp6-figure.png").convert("RGB")
+    # Dark pixels at 300 dpi without a counterpart within 6 px (0.5 mm). LibreOffice moves editable SVG text a little: 10 px.
+    report = {}
+    for tool, path in (("Poppler", out / "cp6-figure.pdf"), ("MuPDF", out / "cp6-figure.pdf"), ("LibreOffice", out / "cp6-figure.svg"), ("LibreOffice", outlined)):
+        shot = picture_of(tool, path, out)
+        name = f"{tool} {path.name}"
+        report[name] = "not installed" if shot is None else dict(zip(("ink_only_in_png", "ink_only_there"), alone(png, shot, 6 if tool != "LibreOffice" or path == outlined else 10)))
+    page = u.p.context.browser.new_context().new_page()
+    page.goto((out / "cp6-figure.svg").as_uri())
+    copied = page.evaluate("()=>{const s=getSelection();return [...document.querySelectorAll('text')].map(t=>{s.removeAllRanges();const r=document.createRange();r.selectNodeContents(t);s.addRange(r);return s.toString();});}")
+    page.goto(outlined.as_uri())
+    assert page.locator("text").count() == 0 and page.locator("path").count() > 100
+    page.close()
+    wanted = ["Temperature (°C)", "E′ (MPa)", "tan δ", "Stress (MPa)", "Strain (%)", "Blend B-1", "n = 3 per group", "Tα"]
+    report["copied from the SVG in Chromium"] = {w: w in copied for w in wanted}
+    try:
+        import pymupdf
+        words = pymupdf.open(out / "cp6-figure.pdf")[0].get_text()
+        report["copied from the PDF"] = {w: w in words for w in wanted}
+    except ImportError:
+        pass
+    (out / "exports-report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+    print("Viewers:", json.dumps(report, ensure_ascii=False), flush=True)
+    for name, row in report.items():
+        assert row == "not installed" or all(v is True or v is not False and v < 60 for v in row.values()), (name, row)
+
+
 def versioned(u, button, status=201):
     with u.p.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/versions")) as reply:
         button.click()
@@ -448,6 +536,18 @@ def calculated_library(u, fixture):
     u.b("Apply layout").click()
     u.p.wait_for_function("()=>!document.querySelectorAll('.composer-source input:checked').length")
     assert stored(u, first["id"])["design"] == first["design"]
+    # The saved calculated figure in other programs.
+    from PIL import Image
+    paths = {}
+    for fmt in ("png", "pdf", "svg"):
+        paths[fmt] = fs02.OUT / f"calculated.{fmt}"
+        paths[fmt].write_bytes(fs02.urlopen(f"{u.base}/api/figure-compositions/{first['id']}/export?fmt={fmt}&dpi=300").read())
+    png = Image.open(paths["png"]).convert("RGB")
+    for tool, fmt, reach in (("Poppler", "pdf", 6), ("MuPDF", "pdf", 6), ("LibreOffice", "svg", 18)):  # it moved this axis title by 15 px
+        shot = picture_of(tool, paths[fmt], fs02.OUT)
+        found = "not installed" if shot is None else alone(png, shot, reach)
+        print(f"Calculated {fmt} in {tool}: stray dark pixels {found}", flush=True)
+        assert found == "not installed" or max(found) < 60
     print("Calculated figure: versions kept, layout renamed and used again without sources", flush=True)
 
 
@@ -479,7 +579,7 @@ def calculated(u, fixture):
 
 PARTS = {"calculated": (calculated, 5173), "editing": (editing, 5173), "calculated_editing": (calculated_editing, 8000),
          "layout": (layout, 5173), "zoom": (zoom, 8000),
-         "library": (library, 5173), "calculated_library": (calculated_library, 8000)}
+         "exports": (exports, 5173), "library": (library, 5173), "calculated_library": (calculated_library, 8000)}
 fs02.seed = seed_fits
 for part, (work, port) in PARTS.items():
     setattr(fs02, part, work)

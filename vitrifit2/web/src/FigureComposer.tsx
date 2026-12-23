@@ -11,7 +11,7 @@ import type {Pick} from "./figurePick";
 import {FigureLibrary} from "./FigureLibrary";
 import {AnnotationEditor,NumberField} from "./AnnotationEditor";
 import {plain,type Annotation,type AnnotationType,type PanelGeometry} from "./figureAnnotations";
-import {LayoutFields,Preflight,PT_PER_MM,SymbolBar,useLastInput,type Check,type StudioOptions} from "./FigureLayout";
+import {LayoutFields,Preflight,ExportNotes,PT_PER_MM,SymbolBar,useLastInput,type Check,type StudioOptions} from "./FigureLayout";
 import {record,redo,start,undo} from "./figureHistory";
 import {api,figureExport,studioPreview,errorMessage} from "./api";
 
@@ -62,7 +62,7 @@ const initial:Design={columns:2,panels:[fresh(),fresh("kinetics")],style:{
   pub_preset:double,pub_w:17,pub_h:14,pub_relfont_family:"DejaVu Sans",
   pub_rel_lbl_sz:9,pub_rel_num_sz:8,pub_rel_ms:3,pub_rel_lw:1.2,pub_rellegfont:7,pub_colorspace:"RGB"}};
 const styleKeys=Object.keys(initial.style).concat("pub_rel_mirror","pub_dpi","pub_transparent","pub_text_mode","pub_panel_label","pub_panel_sz","pub_panel_bold","pub_axis_lw","pub_margin_mm","pub_gap_x_mm","pub_gap_y_mm",
-  "pub_shared_legend","pub_legend_cols","pub_tick_dir","pub_tick_len","pub_minor_ticks","pub_plot_w_mm","pub_plot_h_mm","pub_all_vertices");
+  "pub_shared_legend","pub_legend_cols","pub_tick_dir","pub_tick_len","pub_minor_ticks","pub_plot_w_mm","pub_plot_h_mm","pub_all_vertices","pub_svg_outlines");
 function rasterTooLarge(style:Record<string,unknown>,fmt:string,dpi:number) {
   const cmyk=String(style.pub_colorspace||"RGB").startsWith("CMYK");
   if(!cmyk&&["pdf","svg"].includes(fmt))return false;
@@ -536,6 +536,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
               <button className="primary" disabled={!valid||blocked} onClick={sendDraft}>Export figure</button>
               <button className="subtle" onClick={()=>void dataFile()}>Data JSON</button>
             </div>
+            <ExportNotes fmt={fmt} checks={valid?preview.checks:undefined} outlines={Boolean(design.style.pub_svg_outlines)}/>
             {valid && preview.notices.length>0 && <p className="fs-gap">⚠ {preview.notices.length} warning(s) above are not printed on the artwork. Data JSON records them with the sources. No save is needed.</p>}
             {exported?.key===fingerprint && <p className="fs-status" role="status">Exported {exported.artwork.file}{exported.artwork.warnings?" with "+exported.artwork.warnings.length+" warning(s), kept in its record":""}.{" "}
               <button className="link-button" onClick={()=>void dataFile(exported.artwork)}>Download its provenance record</button></p>}
@@ -693,6 +694,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
         <label className="field">Resolution<select value={dpi} onChange={e=>setDpi(Number(e.target.value))}>{[300,600,1200].map(v=><option key={v} value={v} disabled={rasterTooLarge(saved.design.style,fmt,v)}>{v} DPI{rasterTooLarge(saved.design.style,fmt,v)?" (over 40 MP)":""}</option>)}</select></label>
         <button className="primary" disabled={overLimit||(cmyk&&["svg","png"].includes(fmt))} onClick={exportFile}>Export saved figure</button>
         <button className="subtle" onClick={downloadManifest}>Download provenance JSON</button></div></fieldset>
+      {!cmyk&&<ExportNotes fmt={fmt} checks={valid&&!dirty?preview.checks:undefined} outlines={Boolean(saved.design.style.pub_svg_outlines)}/>}
       {savedNotices?.id===saved.id&&savedNotices.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
       {overLimit&&<p className="warning">The saved dimensions exceed 40 megapixels at this resolution. Choose a lower DPI or RGB vector output.</p>}
       {cmyk&&<p className="hint">CMYK uses TIFF/JPEG/PDF only. The preview is RGB; CMYK PDF is rasterized.</p>}
