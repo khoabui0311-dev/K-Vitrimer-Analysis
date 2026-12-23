@@ -1,12 +1,13 @@
 import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason,unqualifiedRuns} from "./Qualification";
 import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
 import {canOverlay,type Snapshot,type Transfer} from "./figureTransfer";
-import {autoSize,isAutoSize,overlayTraces} from "./figureDraft";
+import {autoSize,chosenSize,grownSize,overlayTraces,sharedNames,transferTraces} from "./figureDraft";
 import {UnsavedFigure} from "./UnsavedFigure";
-import {exportFileName,sendToDownloads,type ExportFormat} from "./figureExport";
+import {exportFileName,sendToDownloads,sha256,type ExportFormat} from "./figureExport";
 import {useEffect,useState} from "react";
 import {api,apiBlob,compositionPreview,errorMessage} from "./api";
 
+type Artwork={file:string;format:string;dpi?:number;sha256?:string};
 type Advisory = {column:string; checks:{rule:string;status:string;detail:string}[]};
 
 function PreviewChecks({report}:{report:Advisory|null}) {
@@ -175,7 +176,6 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const dirty=state(design,name)!==clean;
   const [leaving,setLeaving]=useState<{go:()=>void}|null>(null);
   const guard=(go:()=>void)=>{if(dirty)setLeaving({go});else go();};
-  const [sizeChosen,setSizeChosen]=useState(false);
   useEffect(()=>{
     if(!dirty)return;
     const stay=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};
@@ -235,7 +235,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     if(!id){setSaved(null);return;}
     await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);
       const next=editorDesign(result);
-      setDesign(next);setClean(state(next,result.name));setSizeChosen(!isAutoSize(next.style,next.panels.length));
+      setDesign(next);setClean(state(next,result.name));
       setName(result.name);setPreview(null);setActivePanel(0);setPending(null);setFeedback("");
       if(result.design.panels[0].snapshot)setFmt("svg");});
   }
@@ -286,20 +286,21 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const [presetName,setPresetName]=useState("");
   const [previewError,setPreviewError]=useState("");
   const [feedback,setFeedback]=useState("");
+  const [exported,setExported]=useState<{key:string;artwork:Artwork}|null>(null);
   const index=Math.min(activePanel,design.panels.length-1);
   const current=design.panels[index];
   const setStyle=(values:Record<string,unknown>)=>setDesign(d=>({...d,style:{...d.style,...values}}));
   const accept=(t:Transfer,append=false)=>{
-    const panel={...fresh("snapshot"),snapshot:t.plot};
+    const panel={...fresh("snapshot"),snapshot:{...t.plot,traces:transferTraces(t.plot)}};
     setError("");setPending(null);setFeedback("");setSaved(null);setPreview(null);
     if(append){
       const size=design.panels.length+1, columns=Math.min(2,size);
-      setDesign({...design,columns,panels:[...design.panels,panel],style:{...design.style,...(sizeChosen?{}:autoSize(size))}});
+      setDesign({...design,columns,panels:[...design.panels,panel],style:{...design.style,...grownSize(design.style,size)}});
       setActivePanel(size-1);
     }else{
       const next={columns:1,panels:[panel],style:{...initial.style,...autoSize(1),pub_dpi:300,pub_transparent:false}};
       const title=t.name.slice(0,200);
-      setDesign(next);setClean(state(next,title));setSizeChosen(false);setName(title);setFmt("svg");setActivePanel(0);
+      setDesign(next);setClean(state(next,title));setName(title);setFmt("svg");setActivePanel(0);
     }
   };
   useEffect(()=>{
@@ -321,7 +322,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   },[fingerprint,visible,transferred]);
   function saveStyle(){
     void action(async()=>{
-      const settings={...design.style,pub_curve_styles:current.snapshot!.traces.map(plotStyle)};
+      const {pub_size_mode,...look}=design.style;
+      const settings={...look,pub_curve_styles:current.snapshot!.traces.map(plotStyle)};
       const item=await api<{id:string}>("/figures/presets","POST",{name:presetName.trim(),settings});
       setNewPresets(old=>[{...item,name:presetName.trim(),settings},...old]);
       setPresetName("");setFeedback("Style saved without data or source labels.");
@@ -333,7 +335,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     if(!settings)return;
     const values=Object.fromEntries(Object.entries(settings).filter(([k,v])=>styleKeys.includes(k)&&k!=="pub_colorspace"&&v!=null));
     const curves=settings.pub_curve_styles;
-    if(["pub_preset","pub_w","pub_h"].some(k=>k in values))setSizeChosen(true);
+    if(["pub_preset","pub_w","pub_h"].some(k=>k in values))Object.assign(values,chosenSize);
     setDesign(d=>({...d,style:{...d.style,...values},panels:d.panels.map((p,i)=>{
       if(!p.snapshot || i!==index || !Array.isArray(curves)) return p;
       return {...p,snapshot:{...p.snapshot,traces:p.snapshot.traces.map((t,j)=>curves[j]?{...t,...plotStyle(curves[j])}:t)}};
@@ -349,15 +351,23 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     const transparent=Boolean(design.style.pub_transparent);
     const valid=preview?.key===fingerprint && !previewError;
     const blocked=rasterTooLarge(design.style,fmt,resolution)||(transparent&&fmt==="tiff");
-    const printDims=(side:"w"|"h",value:number)=>{setSizeChosen(true);setStyle({pub_preset:"Custom",pub_w:width/10,pub_h:height/10,["pub_"+side]:value/10});};
+    const printDims=(side:"w"|"h",value:number)=>{setStyle({...chosenSize,pub_preset:"Custom",pub_w:width/10,pub_h:height/10,["pub_"+side]:value/10});};
     const mm=(side:"w"|"h",label:string,value:number)=><label className="field">{label} (mm)
       <input type="number" step=".1" min="10" max="400" value={+value.toFixed(5)} onChange={e=>printDims(side,+e.target.value)}/></label>;
     const sendDraft=()=>action(async()=>{
       const blob=await apiBlob("/figure-compositions/export?fmt="+fmt+"&dpi="+resolution,"POST",design);
-      sendToDownloads(blob,exportFileName(name,fmt as ExportFormat));
+      const file=exportFileName(name,fmt as ExportFormat);
+      sendToDownloads(blob,file);
+      setExported({key:fingerprint,artwork:{file,format:fmt,...(["png","tiff"].includes(fmt)?{dpi:resolution}:{}),sha256:await sha256(blob)}});
     });
-    const dataFile=()=>{
-      const content={name,design, ...(saved&&JSON.stringify(saved.design)===fingerprint?{id:saved.id,provenance:saved.provenance}:{})};
+    // The record always describes the current draft. It is still written, without a check, if the draft cannot be rendered.
+    const dataFile=async(artwork?:Artwork)=>{
+      const unchanged=saved&&JSON.stringify(saved.design)===fingerprint?saved:null;
+      const now=await api<{provenance:unknown;warnings:string[]}>("/figure-compositions/provenance","POST",design)
+        .catch(e=>({provenance:null,warnings:["Sources were not checked: "+errorMessage(e)]}));
+      const content={schema:"vitrifit-figure-record-1",name,design,state:unchanged?"saved":"draft",
+        ...(unchanged?{id:unchanged.id,provenance:unchanged.provenance,current_provenance:now.provenance}:{provenance:now.provenance}),
+        warnings:now.warnings,...(artwork?{artwork}:{})};
       sendToDownloads(new Blob([JSON.stringify(content,null,2)],{type:"application/json"}),exportFileName(name,"svg").slice(0,-4)+".json");
     };
     return <section className="card fs-composer" aria-label="Figure Composer">
@@ -386,7 +396,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
         <div className="fs-layout">
           <div className="fs-artwork">
             <div className="fs-row fs-format">
-              <label className="field">Journal size<select aria-label="Journal size" value={String(design.style.pub_preset)} onChange={e=>{setSizeChosen(true);style("pub_preset",e.target.value);}}>
+              <label className="field">Journal size<select aria-label="Journal size" value={String(design.style.pub_preset)} onChange={e=>setStyle({...chosenSize,pub_preset:e.target.value})}>
                 <option value="Custom">Custom</option><option value={single}>Single column</option><option value={double}>Double column</option>
               </select></label>
               {mm("w","Width",width)}{mm("h","Height",height)}
@@ -414,8 +424,11 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
                 {[300,600,1200].map(v=><option value={v} key={v}>{v} DPI</option>)}</select></label>
               <label className="fs-check"><input type="checkbox" checked={transparent} onChange={e=>style("pub_transparent",e.target.checked)}/> Transparent</label>
               <button className="primary" disabled={!valid||blocked} onClick={sendDraft}>Export figure</button>
-              <button className="subtle" onClick={dataFile}>Data JSON</button>
+              <button className="subtle" onClick={()=>void dataFile()}>Data JSON</button>
             </div>
+            {valid && preview.notices.length>0 && <p className="fs-gap">⚠ {preview.notices.length} warning(s) above are not printed on the artwork. Data JSON records them with the sources. No save is needed.</p>}
+            {exported?.key===fingerprint && <p className="fs-status" role="status">Exported {exported.artwork.file}.{" "}
+              <button className="link-button" onClick={()=>void dataFile(exported.artwork)}>Download its provenance record</button></p>}
             {blocked && <p className="warning">{transparent&&fmt==="tiff"?"TIFF needs an opaque background.":"Reduce the dimensions or DPI to stay below 40 megapixels."}</p>}
             <p className="hint">The preview uses the print renderer at screen resolution. Export uses the current draft. {["png","tiff"].includes(fmt)?
               Math.round(width/25.4*resolution)+" × "+Math.round(height/25.4*resolution)+" pixels.":"RGB vector output preserves text."}</p>
@@ -438,6 +451,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
             </div>}
             <PlotProperties key={index+"-"+plot.kind} plot={plot} change={snapshot=>update(index,{snapshot})}
               legend={current.legend} position={current.legend_position} setLegend={(legend,legend_position)=>update(index,{legend,legend_position})}/>
+            {[...sharedNames(plot.traces)].map(n=><p className="fs-gap" key={n}>“{n}” names more than one dataset here. Default labels add part of each dataset ID, listed under Curve source and units.</p>)}
             <p className="hint">Send another plot to add a panel or overlay matching quantities. Figures use frozen coordinates. No scientific fit runs here.</p>
           </div>
         </div>

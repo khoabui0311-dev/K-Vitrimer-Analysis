@@ -632,6 +632,53 @@ def plotted_data_csv(samples, fmt=None, groups=None):
     return buf.getvalue()
 
 
+def caption_notes(samples, fmt=None, groups=None):
+    """What bars, points and error bars mean, for the caption. Read from the drawn values, never assumed.
+
+    Empty when the figure shows no group statistics.
+    """
+    f = validate_format(fmt)
+    t = f["template"]
+    if t == "T4":
+        q = f["bar_property"]
+        by_id = {s["sample_id"]: s for s in samples}
+        found = []
+        for g in groups or []:
+            members = [m for m in g["members"] if m in by_id]
+            n = sum(_t_item(by_id[m], q) is not None for m in members)
+            if n:
+                found.append((g["name"], n, len(members) - n))
+        parts = [(BAR_PROPERTIES[q].format(m=f["modulus_unit"], s=f["strain_unit"]), found)]
+        shown = "Bars show the mean of the valid specimens of each material."
+        points = "Points show individual specimens." if f["bar_points"] else ""
+    elif t in ("T2", "F4") and groups and f["summary_show_groups"]:
+        if t == "T2":
+            _, summaries = tensile_summary_table(samples, groups)
+            panels = [(q, label.format(m=f["modulus_unit"], s=f["strain_unit"])) for q, label in T2_PANELS]
+        else:
+            _, summaries = summary_table(samples, groups, f["summary_peak_label"])
+            panels = [("t_alpha", "Tα (°C)"), ("nu", "ν (mol m⁻³)")]
+        parts = [(label, [(g["name"], g[q]["n"], len(g[q]["skipped"])) for g in summaries if g[q]["valid"]])
+                 for q, label in panels]
+        shown = "Horizontal marks show the mean of the valid specimens of each group."
+        points = "Points show individual specimens."
+    else:
+        return []
+    parts = [(label, found) for label, found in parts if found]
+    if not parts:
+        return []
+    notes = [" ".join(filter(None, [shown, points]))]
+    if any(n > 1 for _, found in parts for _, n, _ in found):
+        notes.append("Error bars show ± 1 sample standard deviation (SD, n − 1 in the denominator).")
+    if any(n == 1 for _, found in parts for _, n, _ in found):
+        notes.append("With n = 1 no SD can be calculated and no error is shown.")
+    for label, found in parts:
+        notes.append(label + ": " + "; ".join(
+            f"{name}, n = {n}" + (f" ({skipped} without a valid value)" if skipped else "")
+            for name, n, skipped in found) + ".")
+    return notes
+
+
 def _column(width_mm):
     return "single" if width_mm <= 240 / 72 * 25.4 + 1e-9 else "double"
 

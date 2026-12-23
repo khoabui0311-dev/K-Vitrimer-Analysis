@@ -1072,8 +1072,29 @@ def list_figure_compositions(store: VitriFitStore = Depends(get_store)):
     return store.list_figure_compositions()
 
 
+def _panel_notes(manifest, *fields):
+    return [f"({p['panel']}) {note}" for p in manifest["panels"] for k in fields for note in p.get(k) or []]
+
+
+@app.post("/api/figure-compositions/provenance")
+def draft_provenance(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+    """Current sources, checks and warnings of an unsaved plot. Nothing is stored."""
+    from .snapshot_panel import record_sources
+
+    if any(p.kind != "snapshot" for p in req.panels):
+        raise ValueError("Save a computed composition to download its provenance")
+    try:
+        _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    record_sources(store, design, manifest)
+    return {"provenance": manifest, "warnings": _panel_notes(manifest, "disclosures", "limitations")}
+
+
 @app.post("/api/figure-compositions/preview")
 def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+    from .snapshot_panel import record_sources
+
     advisory = {}
     try:
         content, mime, _, manifest = render_composition(store, req.model_dump(), "png", 300,
@@ -1083,11 +1104,12 @@ def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(ge
     headers = {"Cache-Control": "no-store"}
     if advisory:
         headers["X-VitriFit-Preflight"] = json.dumps(advisory, ensure_ascii=True)
+    record_sources(store, req.model_dump(), manifest)
     return Response(content, media_type=mime, headers={**headers, **_figure_notices(manifest)})
 
 
 def _figure_notices(manifest):
-    notices = [f"({p['panel']}) {note}" for p in manifest["panels"] for note in p.get("disclosures", [])]
+    notices = _panel_notes(manifest, "disclosures")
     return {"X-VitriFit-Notices": json.dumps(notices, ensure_ascii=True)} if notices else {}
 
 
@@ -1109,11 +1131,12 @@ def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300):
 @app.post("/api/figure-compositions", status_code=201)
 def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
     # Validate the full render before storing anything; save frozen design and provenance.
-    from .snapshot_panel import verify_sources
+    from .snapshot_panel import record_sources, verify_sources
 
     try:
         _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
         verify_sources(store, design)
+        record_sources(store, design, manifest)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return store.save_figure_composition(req.name, design, manifest)

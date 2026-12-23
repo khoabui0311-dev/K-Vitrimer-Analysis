@@ -62,6 +62,11 @@ def normalize_design(design, *, template=False):
         source_style = design.get("style", {})
         style.update(pub_dpi=source_style.get("pub_dpi", 300),
                      pub_transparent=bool(source_style.get("pub_transparent", False)))
+        # Records who set the page size. Older designs without it stay unchanged.
+        if "pub_size_mode" in source_style:
+            if source_style["pub_size_mode"] not in ("auto", "chosen"):
+                raise ValueError("Page size must be automatic or chosen")
+            style["pub_size_mode"] = source_style["pub_size_mode"]
         if style["pub_dpi"] not in (300, 600, 1200):
             raise ValueError("Choose 300, 600 or 1200 DPI")
         if style["pub_relfont_family"] not in ("DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "Arial", "Times New Roman", "Courier New"):
