@@ -2,12 +2,12 @@ import {useEffect,useState} from "react";
 import {convert,create,hasX,hasY,plain,typeNames,type Annotation,type AnnotationType,type PanelGeometry} from "./figureAnnotations";
 
 /** A number that is written to the figure only when it is complete, so that "-" or "1e" does not break the draft. */
-export function NumberField({label,value,change,suffix="",min,max,optional=false}:{label:string;value:number|undefined;suffix?:string;
+export function NumberField({label,text:shown,value,change,suffix="",min,max,optional=false}:{label:string;text?:string;value:number|undefined;suffix?:string;
   change:(v:number|undefined)=>void;min?:number;max?:number;optional?:boolean}) {
   const [text,setText]=useState(value==null?"":String(value));
   useEffect(()=>{setText(old=>old.trim()!==""&&Number(old)===value?old:value==null?"":String(value));},[value]);
   const bad=text.trim()===""?!optional:!Number.isFinite(Number(text))||(min!=null&&Number(text)<min)||(max!=null&&Number(text)>max);
-  return <label className="field">{label}{suffix&&" ("+suffix+")"}<input type="text" inputMode="decimal" aria-label={label} aria-invalid={bad} value={text}
+  return <label className="field">{shown??label}{suffix&&" ("+suffix+")"}<input type="text" inputMode="decimal" aria-label={label} aria-invalid={bad} value={text}
     title={min!=null&&max!=null?min+" to "+max:undefined} placeholder={optional?"Auto":undefined}
     onBlur={()=>{if(bad)setText(value==null?"":String(value));}}
     onChange={e=>{

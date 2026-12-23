@@ -11,6 +11,7 @@ from matplotlib.text import Text
 
 from vitrifit_dma.vendor.kpa_journal_preflight import PROFILES
 
+from .figure_edit import regions
 from .figure_text import FALLBACK, FAMILIES, check_glyphs, fonts, has_markup, refuse_dummies, write
 
 PT = 25.4 / 72
@@ -99,8 +100,11 @@ def space(fig, style, columns, rows):
                                 hspace=style.get("pub_gap_y_mm", 2.1) / h * rows)
 
 
-def finish(ax, twin, style):
-    """Scientific labels, tick minus signs and axis line width of one panel."""
+def finish(ax, twin, style, frozen=True):
+    """Scientific labels, tick minus signs and axis line width of one panel.
+
+    Automatic texts of calculated panels are Matplotlib formulas already. Only what a person typed is written as markup.
+    """
     scientific = style.get("pub_text_mode") == "scientific"
     for each in filter(None, (ax, twin)):
         if scientific:
@@ -108,11 +112,12 @@ def finish(ax, twin, style):
             for text in each.findobj(Text):
                 text.set_fontfamily([style["pub_relfont_family"], FALLBACK])
             for axis in (each.xaxis, each.yaxis):
-                write(axis.label, axis.label.get_text(), True)
+                if frozen or hasattr(axis.label, "typed"):
+                    write(axis.label, axis.label.get_text(), True)
                 if isinstance(axis.get_major_formatter(), ticker.FormatStrFormatter):
                     axis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:g}".replace("-", "\u2212")))
             legend = each.get_legend()
-            for text in legend.get_texts() if legend else []:
+            for text in legend.get_texts() if legend and frozen else []:
                 write(text, text.get_text(), True)
         if "pub_axis_lw" in style:
             width = style["pub_axis_lw"]
@@ -122,12 +127,12 @@ def finish(ax, twin, style):
             each.tick_params(which="minor", width=width * .8)
 
 
-def geometry(fig, axes, twins, panels):
-    """Where each plot area lies on the page (fractions, Y down) and which values its edges have."""
+def geometry(fig, axes, twins, panels, info):
+    """Where each plot area and its parts lie on the page (fractions, Y down) and which values its edges have."""
     out = []
-    for ax, twin, panel in zip(axes, twins, panels):
-        box, settings = ax.get_position(), panel["snapshot"]["axes"]
-        shift = 1 if panel["snapshot"]["kind"] == "Statistics" else 0
+    for ax, twin, panel, settings in zip(axes, twins, panels, info):
+        box = ax.get_position()
+        shift = 1 if panel.get("snapshot", {}).get("kind") == "Statistics" else 0
 
         def span(axes_, which, name):
             lo, hi = getattr(axes_, f"get_{which}lim")()
@@ -135,7 +140,8 @@ def geometry(fig, axes, twins, panels):
                     "scale": settings[name]["scale"], "unit": settings[name]["unit"]}
 
         out.append({"box": [float(v) for v in (box.x0, 1 - box.y1, box.x1, 1 - box.y0)], "x": span(ax, "x", "x"), "y1": span(ax, "y", "y1"),
-                    **({"y2": span(twin, "y", "y2")} if twin is not None else {})})
+                    **({"y2": span(twin, "y", "y2")} if twin is not None else {}),
+                    "titles": {k: a["title"] for k, a in settings.items()}, **regions(fig, ax, twin, panel)})
     return out
 
 
@@ -184,7 +190,7 @@ def glyphs(fig, style, final=True):
         [f"{family} cannot draw {' '.join(missing)} correctly. The preview shows a wrong sign or an empty box, and export is refused."] if missing else [])
 
 
-def preflight(fig, design, width_mm, height_mm, notes):
+def preflight(fig, design, info, width_mm, height_mm, notes):
     """Findings about the drawn figure. Call after the layout is final."""
     checks, style, renderer = [], design["style"], fig.canvas.get_renderer()
 
@@ -259,8 +265,8 @@ def preflight(fig, design, width_mm, height_mm, notes):
     # Units and titles
     unitless, untitled = [], []
     for i, p in enumerate(design["panels"]):
-        for name, axis in p["snapshot"]["axes"].items():
-            if name == "x" and p["snapshot"]["kind"] == "Statistics":
+        for name, axis in info[i].items():
+            if name == "x" and p.get("snapshot", {}).get("kind") == "Statistics":
                 continue
             where = f"({chr(97 + i)}) {'X' if name == 'x' else 'left Y' if name == 'y1' else 'right Y'}"
             if axis["unit"] in ("", "unit not set"):

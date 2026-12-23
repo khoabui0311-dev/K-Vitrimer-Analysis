@@ -590,7 +590,8 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 }
 .fs-row input[type=number] {max-width:67px}
 .fs-inspector .fs-row .field:has(input[type=number]) {width:62px}
-.fs-inspector .fs-row .field:has(select) {flex:1}
+.fs-inspector .fs-row .field:has(select) {flex:1 1 74px}
+.fs-inspector .fs-row:not(.fs-coordinates) .field:has(input[inputmode=decimal]) {flex:0 1 78px;width:78px}
 .fs-inspector .fs-row select {width:auto}
 .fs-row input[type=color] {width:48px;padding:2px}
 .fs-grow {flex:1}
@@ -602,7 +603,20 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-preview {display:grid;place-items:center;min-height:145px;border:1px solid #dde5e8;background:white}
 .fs-preview.transparent {background:repeating-conic-gradient(#eee 0 25%,white 0 50%) 0 0/16px 16px}
 .fs-preview img {display:block;width:100%;height:100%;object-fit:contain}
-.fs-canvas {position:relative;max-width:100%}
+.saved-figure-preview .fs-canvas img {width:100%;height:100%;max-height:none;margin:0;border:0}
+/* The preview stays in view while the controls beside it scroll. */
+.fs-artwork {position:sticky;top:10px;align-self:start;max-height:calc(100vh - 20px);overflow:auto}
+.fs-canvas {position:relative;width:min(100%,max(300px,calc((100vh - 215px) * var(--ratio,1))));margin:auto}
+.fs-section {margin:18px 0 0;font-size:14px;border-top:1px solid #d4e2e4;padding-top:12px}
+.fs-part {border-radius:6px;scroll-margin:12px}
+.fs-chosen {outline:2px solid #7fb4b1;outline-offset:3px}
+.fs-picked {position:absolute;outline:2px solid #12666499;outline-offset:1px;border-radius:2px;pointer-events:none}
+.fs-ghost.picked path {fill:none;stroke:#12666455;stroke-width:7px;vector-effect:non-scaling-stroke}
+.fs-dot {position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:#12666440;pointer-events:none}
+.fs-legend {position:absolute;padding:0;border:0;background:none;cursor:grab;border-radius:2px}
+.fs-legend:hover,.fs-legend.picked,.fs-legend:focus-visible {outline:1.5px dashed #126664;outline-offset:2px;background:#12666412}
+.fs-legend.live {background:#12666430;cursor:grabbing}
+.placing .fs-legend {pointer-events:none}
 .fs-layer {position:absolute;inset:0;touch-action:none;user-select:none}
 .fs-layer.placing {cursor:crosshair}
 .fs-active-panel {position:absolute;outline:1px dashed #7fb4b1;outline-offset:3px;pointer-events:none}
@@ -657,7 +671,7 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-axis-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding-top:8px}
 .fs-axis-fields .field {min-width:0;font-size:12px}
 .fs-source,.fs-type,.fs-spacing {font-size:12px;border-top:1px solid #d4e2e4;margin-top:14px;padding-top:10px;overflow-wrap:anywhere}
-@container(max-width:850px) {.fs-layout {grid-template-columns:1fr}.fs-grow {flex-basis:130px}}
+@container(max-width:850px) {.fs-layout {grid-template-columns:1fr}.fs-artwork {position:static;max-height:none}.fs-grow {flex-basis:130px}}
 
 /* TH-01 uses the workbook and relaxation controls. */
 .th-work .sr-title {align-items:end;gap:14px;margin-bottom:16px}

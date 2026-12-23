@@ -1,15 +1,19 @@
 import {useEffect,useRef,useState,type PointerEvent as Pointer,type KeyboardEvent as Keys} from "react";
+import {legendCorner,pickAt,type Pick} from "./figurePick";
 import {create,moved,panelAt,plain,points,toPage,toPanel,typeNames,type Annotation,type AnnotationType,type PanelGeometry,type Point} from "./figureAnnotations";
 
-type Drag={panel:number;id:string;point:number;start:Point;now:Point;moving:boolean};
-/** Handles over the rendered preview. The picture itself always comes from the publication renderer. */
-export function AnnotationLayer({geometry,annotations,active,selected,tool,select,choosePanel,change,remove,add,endTool}:{
-  geometry:PanelGeometry[];annotations:Annotation[][];active:number;selected:string|null;tool:AnnotationType|null;
-  select:(panel:number,id:string|null)=>void;choosePanel:(panel:number)=>void;change:(panel:number,next:Annotation)=>void;
+type Drag={panel:number;id:string;point:number;start:Point;now:Point;moving:boolean}; // point -1 is the legend
+const LEGEND=-1;
+/** Handles over the rendered preview. A click picks the part under it and changes nothing. The picture itself always comes from the publication renderer. */
+export function AnnotationLayer({geometry,annotations,active,tool,picked,pick,moveLegend,change,remove,add,endTool}:{
+  geometry:PanelGeometry[];annotations:Annotation[][];active:number;picked:Pick|null;tool:AnnotationType|null;
+  pick:(p:Pick|null,panel:number)=>void;moveLegend:(panel:number,at:[number,number])=>void;change:(panel:number,next:Annotation)=>void;
   remove:(panel:number,id:string)=>void;add:(panel:number,a:Annotation)=>void;endTool:()=>void}) {
   const layer=useRef<HTMLDivElement>(null);
   const [drag,setDrag]=useState<Drag|null>(null);
   const [draft,setDraft]=useState<{panel:number;from:Point;to:Point}|null>(null);
+  const selected=picked?.kind==="annotation"?picked.id:null;
+  const select=(panel:number,id:string)=>pick({panel,kind:"annotation",id},panel);
   const page=(e:{clientX:number;clientY:number}):Point=>{
     const r=layer.current!.getBoundingClientRect();
     return {x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};
@@ -27,8 +31,8 @@ export function AnnotationLayer({geometry,annotations,active,selected,tool,selec
       e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
       setDraft({panel,from:at,to:at});
     }else if(e.target===e.currentTarget||(e.target as Element).tagName==="svg"){
-      if(panel>=0&&panel!==active)choosePanel(panel);
-      select(panel>=0?panel:active,null);
+      const r=layer.current!.getBoundingClientRect(), part=pickAt(geometry,at,r.width,r.height);
+      pick(part,part?.panel??(panel>=0?panel:active));
     }
   };
   const move=(e:Pointer<HTMLDivElement>)=>{
@@ -45,9 +49,13 @@ export function AnnotationLayer({geometry,annotations,active,selected,tool,selec
       const next=create(tool,g,from,tool==="arrow"&&drawn?to:undefined,annotations[draft.panel].map(a=>a.id));
       setDraft(null);endTool();add(draft.panel,next);
     }else if(drag){
-      const a=annotations[drag.panel].find(v=>v.id===drag.id);
+      const a=annotations[drag.panel]?.find(v=>v.id===drag.id), r=layer.current!.getBoundingClientRect();
+      const moving=drag.moving&&Math.hypot((drag.now.x-drag.start.x)*r.width,(drag.now.y-drag.start.y)*r.height)>=1; // back at the start: nothing moved
       setDrag(null);
-      if(a&&drag.moving)change(drag.panel,moved(a,geometry[drag.panel],drag.point,target(drag)));
+      if(drag.point===LEGEND){
+        const g=geometry[drag.panel];
+        if(moving&&g?.legend)moveLegend(drag.panel,legendCorner(g,g.legend[0]+drag.now.x-drag.start.x,g.legend[1]+drag.now.y-drag.start.y));
+      }else if(a&&moving)change(drag.panel,moved(a,geometry[drag.panel],drag.point,target(drag)));
     }
   };
   /** A handle keeps its distance to the pointer while it is dragged. */
@@ -64,11 +72,40 @@ export function AnnotationLayer({geometry,annotations,active,selected,tool,selec
       change(panel,moved(a,geometry[panel],point,{x:at.x+by[e.key].x,y:at.y+by[e.key].y}));
     }
   };
+  const legendKeys=(e:Keys,panel:number)=>{
+    const g=geometry[panel], step=e.shiftKey?.05:.005, by:Record<string,[number,number]>={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,step],ArrowDown:[0,-step]};
+    if(!by[e.key]||!g.legend)return;
+    e.preventDefault();
+    const [x,y]=legendCorner(g,g.legend[0],g.legend[1]);
+    moveLegend(panel,[Number((x+by[e.key][0]).toFixed(4)),Number((y+by[e.key][1]).toFixed(4))]);
+  };
+  const course=picked?.kind==="curve"?geometry[picked.panel]?.curves?.find(c=>c.index===picked.index):undefined;
+  const side=picked?.kind==="axis"?geometry[picked.panel]?.axes?.[picked.side]:undefined;
+  const frame=(b:readonly number[])=>({left:b[0]*100+"%",top:b[1]*100+"%",width:(b[2]-b[0])*100+"%",height:(b[3]-b[1])*100+"%"});
+  const strokes=(list:([number,number]|null)[])=>list.reduce((d,p,i)=>d+(p?(i&&list[i-1]?"L":"M")+p[0]+" "+p[1]:""),"");
   const percent=(p:Point)=>({left:p.x*100+"%",top:p.y*100+"%"});
   return <div ref={layer} className={"fs-layer"+(tool?" placing":"")} aria-label="Annotation layer"
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={()=>{setDrag(null);setDraft(null);}}>
     {geometry.length>1&&geometry[active]&&<div className="fs-active-panel" style={{...percent({x:geometry[active].box[0],y:geometry[active].box[1]}),
       width:(geometry[active].box[2]-geometry[active].box[0])*100+"%",height:(geometry[active].box[3]-geometry[active].box[1])*100+"%"}}/>}
+    {side&&<div className="fs-picked" style={frame(side)}/>}
+    {course?.box&&<div className="fs-picked" style={frame(course.box)}/>}
+    {course?.points&&(course.line?<svg className="fs-ghost picked" viewBox="0 0 1 1" preserveAspectRatio="none"><path d={strokes(course.points)}/></svg>:
+      course.points.map((p,i)=>p&&<i key={i} className="fs-dot" style={percent({x:p[0],y:p[1]})}/>))}
+    {geometry.map((g,panel)=>{
+      if(!g.legend)return null;
+      const live=drag?.panel===panel&&drag.point===LEGEND&&drag.moving?drag:null, chosen=picked?.kind==="legend"&&picked.panel===panel;
+      const [l,t,r,b]=g.legend, dx=live?live.now.x-live.start.x:0, dy=live?live.now.y-live.start.y:0;
+      return <button key={"legend"+panel} type="button" className={"fs-legend"+(chosen?" picked":"")+(live?" live":"")} style={frame([l+dx,t+dy,r+dx,b+dy])}
+        aria-label={"Move legend in panel "+String.fromCharCode(97+panel)} onKeyDown={e=>legendKeys(e,panel)}
+        onFocus={()=>{if(!chosen)pick({panel,kind:"legend"},panel);}}
+        onPointerDown={e=>{
+          if(tool||e.button!==0)return;
+          e.stopPropagation();layer.current!.setPointerCapture(e.pointerId);
+          const now=page(e);setDrag({panel,id:"",point:LEGEND,start:now,now,moving:false});
+          pick({panel,kind:"legend"},panel);
+        }}/>;
+    })}
     {geometry.map((g,panel)=>(annotations[panel]??[]).map(a=>{
       const at=points(a,g);
       if(!at)return null;
@@ -76,20 +113,19 @@ export function AnnotationLayer({geometry,annotations,active,selected,tool,selec
       const place=at.map((p,i)=>toPage(g,live?.point===i?target(live):p));
       const [l,t,r,b]=g.box, line=a.type==="hline"?{left:l*100+"%",top:place[0].y*100+"%",width:(r-l)*100+"%"}:
         a.type==="vline"?{top:t*100+"%",left:place[0].x*100+"%",height:(b-t)*100+"%"}:null;
-      const picked=panel===active&&a.id===selected;
+      const chosen=picked?.panel===panel&&a.id===selected;
       const grab=(point:number)=>(e:Pointer<HTMLElement>)=>{
         if(tool||e.button!==0)return;
         e.stopPropagation();layer.current!.setPointerCapture(e.pointerId);
         const now=page(e);setDrag({panel,id:a.id,point,start:now,now,moving:false});
-        if(panel!==active)choosePanel(panel);
         select(panel,a.id);
       };
       return <div key={panel+a.id}>
         {line&&<div className={"fs-line "+a.type+(live?" live":"")} style={line} onPointerDown={grab(0)}/>}
         {live&&a.type==="arrow"&&<svg className="fs-ghost" viewBox="0 0 1 1" preserveAspectRatio="none"><line x1={place[0].x} y1={place[0].y} x2={place[1].x} y2={place[1].y}/></svg>}
-        {place.map((p,i)=><button key={i} type="button" className={"fs-handle"+(picked?" picked":"")+(a.type==="text"&&a.align!=="center"?" beside-"+a.align:a.type==="text"?" above":"")} style={percent(p)}
+        {place.map((p,i)=><button key={i} type="button" className={"fs-handle"+(chosen?" picked":"")+(a.type==="text"&&a.align!=="center"?" beside-"+a.align:a.type==="text"?" above":"")} style={percent(p)}
           aria-label={"Move "+typeNames[a.type].toLowerCase()+" "+(plain(a.text)||a.id)+(i?" head":a.type==="arrow"?" tail":"")+" in panel "+String.fromCharCode(97+panel)}
-          onPointerDown={grab(i)} onFocus={()=>{if(!picked){if(panel!==active)choosePanel(panel);select(panel,a.id);}}} onKeyDown={e=>keys(e,panel,a,i)}>
+          onPointerDown={grab(i)} onFocus={()=>{if(!chosen)select(panel,a.id);}} onKeyDown={e=>keys(e,panel,a,i)}>
           {live?.point===i&&a.text?<span>{plain(a.text)}</span>:null}</button>)}
       </div>;
     }))}

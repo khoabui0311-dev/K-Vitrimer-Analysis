@@ -3,13 +3,15 @@ import {canOverlay,transferPlots,type Snapshot,type Transfer} from "./figureTran
 import {autoSize,chosenSize,grownSize,overlayTraces,sharedNames,transferTraces} from "./figureDraft";
 import {UnsavedFigure} from "./UnsavedFigure";
 import {exportFileName,sendToDownloads,sha256,type ExportFormat} from "./figureExport";
-import {useEffect,useState} from "react";
-import {AnnotationLayer} from "./AnnotationLayer";
-import {AnnotationEditor} from "./AnnotationEditor";
+import {useEffect,useRef,useState} from "react";
+import {FigureCanvas} from "./FigureCanvas";
+import {CalculatedInspector,type Look} from "./CalculatedInspector";
+import type {Pick} from "./figurePick";
+import {AnnotationEditor,NumberField} from "./AnnotationEditor";
 import {plain,type Annotation,type AnnotationType,type PanelGeometry} from "./figureAnnotations";
 import {LayoutFields,Preflight,PT_PER_MM,SymbolBar,useLastInput,type Check,type StudioOptions} from "./FigureLayout";
 import {record,redo,start,undo} from "./figureHistory";
-import {api,figureExport,compositionPreview,studioPreview,errorMessage} from "./api";
+import {api,figureExport,studioPreview,errorMessage} from "./api";
 
 type Artwork={file:string;format:string;dpi?:number;sha256?:string;warnings?:string[]};
 type Advisory = {column:string; checks:{rule:string;status:string;detail:string}[]};
@@ -34,8 +36,8 @@ type Kind = "snapshot"|"relaxation"|"kinetics"|"tts"|"shift_factors"|"spectrum"|
   "dma_storage"|"dma_loss"|"dma_tan_delta"|"dsc_heat_flow"|"tensile_engineering"|"tensile_true";
 type Regression = {id:string;name:string;mode:string};
 type Panel = {kind:Kind;comparison_id?:string;source_figure_id?:string;source_panel?:number;kinetic_report?:unknown;time_unit?:string;snapshot?:Snapshot;run_ids:string[];session_ids:string[];measurement_analysis_ids?:string[];material_yscale?:string;xscale:"auto"|"linear"|"log";
-  modulus:"observed"|"absolute";legend:boolean;legend_position:string;annotations?:Annotation[];kinetic_model:"Arrhenius"|"VFT";arrhenius_policy:string;
-  windows:Record<string,number[]>};
+  modulus:"observed"|"absolute";annotations?:Annotation[];kinetic_model:"Arrhenius"|"VFT";arrhenius_policy:string;
+  windows:Record<string,number[]>}&Look;
 type Design = {columns:number;panels:Panel[];style:Record<string,unknown>};
 type Project = {id:string;name:string;created_at:string};
 type Template = Project & {design:Design};
@@ -227,8 +229,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     })};
   }
   async function render(){await action(async()=>{
-    setPreview(null);const {blob,...checks}=await compositionPreview(design);
-    setPreview({key:fingerprint,url:URL.createObjectURL(blob),caption:[],...checks});
+    setPreview(null);setLive(true);setPreviewError("");
+    setPreview({key:fingerprint,...await studioPreview(design)});
   });}
   async function save(){return action(async()=>{
     const result=await api<Saved>("/figure-compositions","POST",{...design,name});
@@ -241,7 +243,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);
       const next=editorDesign(result);
       openDesign(next);setClean(state(next,result.name));
-      setName(result.name);setPreview(null);setActivePanel(0);pick(null);setPending(null);setFeedback("");
+      setName(result.name);setPreview(null);setLive(false);activate(0);setPending(null);setFeedback("");
       if(result.design.panels[0].snapshot)setFmt("svg");});
   }
   async function saveTemplate(){
@@ -255,7 +257,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     if(design.panels.some(p=>sourceIds(p).length)&&!window.confirm("Apply layout and clear current draft source selections? Saved figures are unchanged."))return;
     await action(async()=>{
       const template=await api<Template>("/figure-templates/"+templateId);
-      openDesign(template.design);setSaved(null);setName("");setPreview(null);
+      openDesign(template.design);setSaved(null);setName("");setPreview(null);setLive(false);
     });
   }
   async function importTemplate(file:File){
@@ -282,13 +284,16 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       setTimeout(()=>URL.revokeObjectURL(url),1000);
     });
   }
-  const number=(key:string,text:string,min:number,max:number,step:number)=><label className="field">{text}
-    <input type="number" min={min} max={max} step={step} value={Number(design.style[key])} onChange={e=>style(key,Number(e.target.value))}/></label>;
+  const number=(key:string,text:string,min:number,max:number)=><NumberField label={text} min={min} max={max} value={Number(design.style[key])} change={v=>style(key,v)}/>;
   const cmyk=String(saved?.design.style.pub_colorspace||"RGB").startsWith("CMYK");
   const overLimit=Boolean(saved&&rasterTooLarge(saved.design.style,fmt,dpi));
   // Transfers stay in the same composer and use the same persistence and render endpoints.
   const [pending,setPending]=useState<Transfer|null>(null);
   const [activePanel,setActivePanel]=useState(0);
+  const [arrived,setArrived]=useState(0), studio=useRef<HTMLElement>(null);
+  // A plot that has just been sent is shown together with its controls, below the page title.
+  useEffect(()=>{if(arrived)studio.current?.scrollIntoView({block:"start"});},[arrived]);
+  const [live,setLive]=useState(false); // calculated figure: keep the preview up to date after the first rendering
   const [newPresets,setNewPresets]=useState<Preset[]>([]);
   const [presetName,setPresetName]=useState("");
   const [previewError,setPreviewError]=useState("");
@@ -296,14 +301,25 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   const [exported,setExported]=useState<{key:string;artwork:Artwork}|null>(null);
   const index=Math.min(activePanel,design.panels.length-1);
   const current=design.panels[index];
-  const [selected,pick]=useState<string|null>(null);
+  // What is picked on the preview. Picking never changes the design.
+  const [picked,setPicked]=useState<Pick|null>(null);
+  const [curve,pickCurve]=useState(0);
+  const pick=(p:Pick|null,panel=index)=>{
+    if(panel!==index){setActivePanel(panel);pickCurve(0);}
+    setPicked(p);
+    if(p?.kind==="curve")pickCurve(p.index);
+  };
+  const selected=picked?.kind==="annotation"&&picked.panel===index?picked.id??null:null;
+  const pickNote=(id:string|null)=>setPicked(id?{panel:index,kind:"annotation",id}:null);
   const [tool,setTool]=useState<AnnotationType|null>(null);
   const [options,setOptions]=useState<StudioOptions|null>(null);
   const [unit,setUnit]=useState<"mm"|"pt">("mm");
   const lastInput=useLastInput();
-  const activate=(i:number)=>{setActivePanel(i);pick(null);};
+  const activate=(i:number)=>{setActivePanel(i);setPicked(null);pickCurve(0);};
   const annotate=(panel:number,annotations:Annotation[])=>update(panel,{annotations});
-  const step=(change:typeof undo)=>{setHistory(h=>change(h));pick(null);setTool(null);};
+  const step=(change:typeof undo)=>{setHistory(h=>change(h));setPicked(null);setTool(null);};
+  const canvas={annotations:design.panels.map(p=>p.annotations??[]),active:index,picked,tool,pick,setTool,annotate,
+    place:(panel:number,at:[number,number])=>update(panel,{legend_position:"custom",legend_at:at})};
   const duplicate=()=>{
     const size=design.panels.length+1;
     setDesign(d=>({...d,columns:Math.max(d.columns,Math.min(2,size)),panels:[...d.panels.slice(0,index+1),structuredClone(d.panels[index]),...d.panels.slice(index+1)],
@@ -315,7 +331,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     api<StudioOptions>("/figure-studio/options").then(setOptions).catch(e=>setError(errorMessage(e)));
   },[visible,transferred]);
   useEffect(()=>{
-    if(!visible||!transferred)return;
+    if(!visible)return;
     // Text fields keep the browser's own undo.
     const keys=(e:KeyboardEvent)=>{
       const t=e.target as HTMLElement, key=e.key.toLowerCase();
@@ -325,6 +341,8 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     window.addEventListener("keydown",keys);
     return ()=>window.removeEventListener("keydown",keys);
   },[visible,transferred,busy,leaving]);
+  const valid=preview?.key===fingerprint && !previewError;
+  const geometry=preview?.geometry?.length===design.panels.length?preview.geometry:undefined;
   const setStyle=(values:Record<string,unknown>)=>setDesign(d=>({...d,style:{...d.style,...values}}));
   const accept=(t:Transfer,append=false)=>{
     // A figure with literal text gets plain titles, so that markup is never printed.
@@ -332,7 +350,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     const titled=(plot:Snapshot):Snapshot=>literal?{...plot,axes:Object.fromEntries(Object.entries(plot.axes).map(([k,a])=>[k,{...a,title:plain(a.title)}])) as Snapshot["axes"]}:plot;
     const added=transferPlots(t).map(plot=>({...fresh("snapshot"),legend:plot.kind!=="Statistics",
       snapshot:{...titled(plot),traces:transferTraces(plot)}}));
-    pick(null);setTool(null);
+    setPicked(null);pickCurve(0);setTool(null);setArrived(n=>n+1);
     setError("");setPending(null);setFeedback((t.notes??[]).join(" "));setSaved(null);setPreview(null);
     if(append){
       const size=design.panels.length+added.length, columns=Math.min(2,size);
@@ -350,9 +368,10 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     received();
   },[incoming]);
   useEffect(()=>{
-    if(!transferred || !visible) return;
-    const controller=new AbortController();
+    if(!(transferred||live&&ready) || !visible) return;
     setPreviewError("");
+    if(preview?.key===fingerprint)return;
+    const controller=new AbortController();
     const timer=setTimeout(async()=>{
       try{
         const next=await studioPreview(design,controller.signal);
@@ -360,7 +379,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       }catch(e){if(!controller.signal.aborted)setPreviewError(errorMessage(e));}
     },320);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[fingerprint,visible,transferred]);
+  },[fingerprint,visible,transferred,live,ready]);
   function saveStyle(){
     void action(async()=>{
       const {pub_size_mode,...look}=design.style;
@@ -388,7 +407,6 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
   if(transferred && current.snapshot){
     const plot=current.snapshot;
     const [width,height]=dimensions(design.style);
-    const geometry=preview?.geometry?.length===design.panels.length?preview.geometry:undefined;
     const journal=options?.journals.find(j=>j.id===design.style.pub_journal);
     const page=(value:string)=>{
       const [id,column]=value.split("|") as [string,"single"|"double"|undefined];
@@ -404,7 +422,6 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
     const resolution=Number(design.style.pub_dpi);
     const transparent=Boolean(design.style.pub_transparent);
     const incomingPanels=pending?transferPlots(pending).length:0;
-    const valid=preview?.key===fingerprint && !previewError;
     const blocked=rasterTooLarge(design.style,fmt,resolution)||(transparent&&fmt==="tiff");
     const printDims=(side:"w"|"h",value:number)=>{setStyle({...chosenSize,pub_preset:"Custom",pub_w:width/10,pub_h:height/10,["pub_"+side]:value/10});};
     const k=unit==="pt"?PT_PER_MM:1;
@@ -426,7 +443,7 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
         warnings:now.warnings,...(artwork?{artwork}:{})};
       sendToDownloads(new Blob([JSON.stringify(content,null,2)],{type:"application/json"}),exportFileName(name,"svg").slice(0,-4)+".json");
     };
-    return <section className="card fs-composer" aria-label="Figure Composer" onFocus={lastInput.onFocus}>
+    return <section className="card fs-composer" aria-label="Figure Composer" ref={studio} onFocus={lastInput.onFocus}>
       {unsaved}
       <fieldset className="composer-fields" disabled={busy}>
         {pending && <div className="fs-row fs-offer"><strong>{pending.name}</strong>
@@ -453,39 +470,13 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
         {error && <p role="alert" className="warning">{error}</p>}
         <div className="fs-layout">
           <div className="fs-artwork">
-            <div className="fs-row fs-format">
-              <label className="field">Journal size<select aria-label="Journal size" value={journal?journal.id+"|"+design.style.pub_journal_column:String(design.style.pub_preset)} onChange={e=>page(e.target.value)}>
-                <option value="Custom">Custom</option><option value={single}>Single column</option><option value={double}>Double column</option>
-                {options?.journals.map(j=><optgroup key={j.id} label={j.name+(j.verified?"":" · limits not verified")}>{(["single","double"] as const).map(c=>
-                  <option key={c} value={j.id+"|"+c}>{j.name} · {c} · {j.suggest[c]} mm</option>)}</optgroup>)}
-              </select></label>
-              {mm("w","Width",width)}{mm("h","Height",height)}
-              <label className="field">Unit<select aria-label="Size unit" value={unit} onChange={e=>setUnit(e.target.value as "mm"|"pt")}><option>mm</option><option>pt</option></select></label>
-              <label className="field">Columns<select aria-label="Columns" value={design.columns} onChange={e=>setDesign({...design,columns:+e.target.value})}>
-                {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n}>{n}</option>)}</select></label>
-              <label className="field fs-grow">Style preset<select aria-label="Style preset" value="" onChange={e=>applyStyle(e.target.value)}>
-                <option value="">Apply style…</option>{styles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-            </div>
             <div className="fs-row fs-preview-title"><strong>Publication preview</strong>
               <span>{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":previewError?"Correct settings":"Rendering…"}</span></div>
             <div className={"fs-preview"+(transparent?" transparent":"")}>
               {previewError&&<p className="warning" role="alert">{preview?previewError.replace(/[.\s]*$/,". ")+"The last valid preview is shown. Your draft is kept.":previewError}</p>}
-              {preview?<div className="fs-canvas" style={{aspectRatio:width+"/"+height,width:"min(100%, "+Math.round(620*width/height)+"px)"}}>
-                <img style={{opacity:valid?1:.35}} alt="Publication rendering" src={preview.url} draggable={false}/>
-                {geometry&&<AnnotationLayer geometry={geometry} annotations={design.panels.map(p=>p.annotations??[])} active={index} selected={selected} tool={tool}
-                  select={(i,id)=>{setActivePanel(i);pick(id);}} choosePanel={activate} endTool={()=>setTool(null)}
-                  change={(i,next)=>annotate(i,(design.panels[i].annotations??[]).map(a=>a.id===next.id?next:a))}
-                  remove={(i,id)=>{annotate(i,(design.panels[i].annotations??[]).filter(a=>a.id!==id));pick(null);}}
-                  add={(i,a)=>{annotate(i,[...(design.panels[i].annotations??[]),a]);setActivePanel(i);pick(a.id);}}/>}
-              </div>:!previewError&&<span>Preparing the print layout…</span>}
+              {preview?<FigureCanvas url={preview.url} alt="Publication rendering" valid={valid} width={width} height={height} geometry={geometry} {...canvas}/>:!previewError&&<span>Preparing the print layout…</span>}
             </div>
-            {valid && preview.checks && <Preflight checks={preview.checks} journal={journal}/>}
             {valid && preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
-            {valid && !journal && <PreviewChecks report={preview.advisory}/>}
-            {valid && preview.caption.length>0 && <details className="fs-caption" open><summary>For the caption (not printed on the artwork)</summary>
-              {preview.caption.map(n=><p key={n}>{n}</p>)}
-              <button className="link-button" onClick={()=>void navigator.clipboard.writeText(preview.caption.join("\n")).then(()=>setFeedback("Caption text copied."),()=>setFeedback("Copying was refused. Select the text instead."))}>Copy caption text</button>
-            </details>}
             {design.panels.map((p,i)=>{
               const {missing,log}=gaps(p.snapshot!);
               return (missing+log)>0?<p className="fs-gap" key={i}>{letter(i)} {log} nonpositive point(s) hidden on log axes · {missing} missing point(s). Original rows remain in JSON.</p>:null;
@@ -503,13 +494,41 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
             {exported?.key===fingerprint && <p className="fs-status" role="status">Exported {exported.artwork.file}{exported.artwork.warnings?" with "+exported.artwork.warnings.length+" warning(s), kept in its record":""}.{" "}
               <button className="link-button" onClick={()=>void dataFile(exported.artwork)}>Download its provenance record</button></p>}
             {blocked && <p className="warning">{transparent&&fmt==="tiff"?"TIFF needs an opaque background.":"Reduce the dimensions or DPI to stay below 40 megapixels."}</p>}
-            <p className="hint">The preview uses the print renderer at screen resolution. Export uses the current draft. {["png","tiff"].includes(fmt)?
-              Math.round(width/25.4*resolution)+" × "+Math.round(height/25.4*resolution)+" pixels.":"RGB vector output preserves text."}</p>
+          </div>
+          <div>
+            <div className="fs-row fs-tabs">{design.panels.map((p,i)=><button key={i} className="subtle" aria-pressed={i===index} onClick={()=>activate(i)}>
+              {letter(i)} {p.snapshot?.kind}<small aria-hidden="true">{describe(p)}</small></button>)}</div>
+            <div className="fs-row fs-order">
+              <button className="link-button" disabled={design.panels.length>=6} onClick={duplicate}>Duplicate panel</button>
+              {design.panels.length>1 && <>
+              <button className="link-button" disabled={!index} onClick={()=>{move(index,-1);setActivePanel(index-1);}}>Move earlier</button>
+              <button className="link-button" disabled={index===design.panels.length-1} onClick={()=>{move(index,1);setActivePanel(index+1);}}>Move later</button>
+              <button className="link-button" onClick={()=>{remove(index);activate(0);}}>Remove panel</button></>}
+            </div>
+            <AnnotationEditor panel={letter(index)} geometry={geometry?.[index]} annotations={current.annotations??[]} selected={selected} tool={tool} setTool={setTool} select={pickNote}
+              statistics={plot.kind==="Statistics"} change={annotations=>annotate(index,annotations)}/>
+            <PlotProperties key={index+"-"+plot.kind} plot={plot} view={geometry?.[index]} change={snapshot=>update(index,{snapshot})}
+              legend={current} setLegend={p=>update(index,p)} picked={picked?.panel===index?picked:null} curve={curve} pickCurve={pickCurve}/>
+            {[...sharedNames(plot.traces)].map(n=><p className="fs-gap" key={n}>“{n}” names more than one dataset here. Default labels add part of each dataset ID, listed under Curve source and units.</p>)}
+            <h3 className="fs-section">Page</h3>
+            <div className="fs-row fs-format">
+              <label className="field">Journal size<select aria-label="Journal size" value={journal?journal.id+"|"+design.style.pub_journal_column:String(design.style.pub_preset)} onChange={e=>page(e.target.value)}>
+                <option value="Custom">Custom</option><option value={single}>Single column</option><option value={double}>Double column</option>
+                {options?.journals.map(j=><optgroup key={j.id} label={j.name+(j.verified?"":" · limits not verified")}>{(["single","double"] as const).map(c=>
+                  <option key={c} value={j.id+"|"+c}>{j.name} · {c} · {j.suggest[c]} mm</option>)}</optgroup>)}
+              </select></label>
+              {mm("w","Width",width)}{mm("h","Height",height)}
+              <label className="field">Unit<select aria-label="Size unit" value={unit} onChange={e=>setUnit(e.target.value as "mm"|"pt")}><option>mm</option><option>pt</option></select></label>
+              <label className="field">Columns<select aria-label="Columns" value={design.columns} onChange={e=>setDesign({...design,columns:+e.target.value})}>
+                {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n}>{n}</option>)}</select></label>
+              <label className="field fs-grow">Style preset<select aria-label="Style preset" value="" onChange={e=>applyStyle(e.target.value)}>
+                <option value="">Apply style…</option>{styles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+            </div>
             <LayoutFields style={design.style} set={setStyle}/>
             <details className="fs-type"><summary>Typography and reusable style</summary>
               <div className="fs-row"><label className="field">Font<select aria-label="Font" value={family} onChange={e=>style("pub_relfont_family",e.target.value)}>
                 {Array.from(new Set([...(options?.fonts.map(f=>f.family)??fonts),family])).map(f=><option key={f}>{f}</option>)}</select></label>
-                {number("pub_rel_lbl_sz","Axis labels (pt)",4,30,1)}{number("pub_rel_num_sz","Ticks (pt)",4,30,1)}{number("pub_rellegfont","Legend (pt)",4,16,1)}</div>
+                {number("pub_rel_lbl_sz","Axis labels (pt)",4,30)}{number("pub_rel_num_sz","Ticks (pt)",4,30)}{number("pub_rellegfont","Legend (pt)",4,16)}</div>
               <div className="fs-row"><label className="fs-check"><input type="checkbox" checked={design.style.pub_text_mode==="scientific"}
                 onChange={e=>style("pub_text_mode",e.target.checked?"scientific":undefined)}/> Scientific text</label>
                 <button className="subtle" onClick={()=>{const size=Number(design.style.pub_rel_lbl_sz);setDesign(d=>({...d,style:{...d.style,pub_rel_num_sz:size,pub_rellegfont:Math.min(16,size),pub_panel_sz:size},
@@ -522,22 +541,14 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
                 <button className="subtle" disabled={!presetName.trim()} onClick={saveStyle}>Save style</button></div>
               <p className="hint">Sizing and type apply to the whole figure. Curve styles apply by order in the active panel.</p>
             </details>
-          </div>
-          <div>
-            <div className="fs-row fs-tabs">{design.panels.map((p,i)=><button key={i} className="subtle" aria-pressed={i===index} onClick={()=>activate(i)}>
-              {letter(i)} {p.snapshot?.kind}<small aria-hidden="true">{describe(p)}</small></button>)}</div>
-            <div className="fs-row fs-order">
-              <button className="link-button" disabled={design.panels.length>=6} onClick={duplicate}>Duplicate panel</button>
-              {design.panels.length>1 && <>
-              <button className="link-button" disabled={!index} onClick={()=>{move(index,-1);setActivePanel(index-1);}}>Move earlier</button>
-              <button className="link-button" disabled={index===design.panels.length-1} onClick={()=>{move(index,1);setActivePanel(index+1);}}>Move later</button>
-              <button className="link-button" onClick={()=>{remove(index);activate(0);}}>Remove panel</button></>}
-            </div>
-            <AnnotationEditor panel={letter(index)} geometry={geometry?.[index]} annotations={current.annotations??[]} selected={selected} tool={tool} setTool={setTool} select={pick}
-              statistics={plot.kind==="Statistics"} change={annotations=>annotate(index,annotations)}/>
-            <PlotProperties key={index+"-"+plot.kind} plot={plot} view={geometry?.[index]} change={snapshot=>update(index,{snapshot})}
-              legend={current.legend} position={current.legend_position} setLegend={(legend,legend_position)=>update(index,{legend,legend_position})}/>
-            {[...sharedNames(plot.traces)].map(n=><p className="fs-gap" key={n}>“{n}” names more than one dataset here. Default labels add part of each dataset ID, listed under Curve source and units.</p>)}
+            {valid && preview.checks && <Preflight checks={preview.checks} journal={journal}/>}
+            {valid && !journal && <PreviewChecks report={preview.advisory}/>}
+            {valid && preview.caption.length>0 && <details className="fs-caption" open><summary>For the caption (not printed on the artwork)</summary>
+              {preview.caption.map(n=><p key={n}>{n}</p>)}
+              <button className="link-button" onClick={()=>void navigator.clipboard.writeText(preview.caption.join("\n")).then(()=>setFeedback("Caption text copied."),()=>setFeedback("Copying was refused. Select the text instead."))}>Copy caption text</button>
+            </details>}
+            <p className="hint">The preview uses the print renderer at screen resolution. Export uses the current draft. {["png","tiff"].includes(fmt)?
+              Math.round(width/25.4*resolution)+" × "+Math.round(height/25.4*resolution)+" pixels.":"RGB vector output preserves text."}</p>
             <p className="hint">Send another plot to add a panel or overlay matching quantities. Figures use frozen coordinates. No scientific fit runs here.</p>
           </div>
         </div>
@@ -573,14 +584,14 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
           }}><option value="">Apply compatible style values</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <label className="field">Journal dimensions<select value={String(design.style.pub_preset)} onChange={e=>style("pub_preset",e.target.value)}>
             <option>{single}</option><option>{double}</option><option>Custom</option></select></label>
-          {design.style.pub_preset==="Custom"&&<>{number("pub_w","Width (cm)",1,40,.1)}{number("pub_h","Height (cm)",1,40,.1)}</>}
+          {design.style.pub_preset==="Custom"&&<>{number("pub_w","Width (cm)",1,40)}{number("pub_h","Height (cm)",1,40)}</>}
           <label className="field">Columns<select value={design.columns} onChange={e=>setDesign(d=>({...d,columns:Number(e.target.value)}))}>
             {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
           <label className="field">Font<select value={String(design.style.pub_relfont_family)} onChange={e=>style("pub_relfont_family",e.target.value)}>
             {Array.from(new Set(["DejaVu Sans","Arial","Times New Roman","Courier New",String(design.style.pub_relfont_family)])).map(v=><option key={v}>{v}</option>)}</select></label>
           </div>
-          <div className="controls">{number("pub_rel_lbl_sz","Axis labels (pt)",4,30,1)}{number("pub_rel_num_sz","Ticks (pt)",4,30,1)}
-            {number("pub_rel_ms","Marker (pt)",1,15,.5)}{number("pub_rel_lw","Line (pt)",.5,6,.1)}{number("pub_rellegfont","Legend (pt)",4,16,1)}
+          <div className="controls">{number("pub_rel_lbl_sz","Axis labels (pt)",4,30)}{number("pub_rel_num_sz","Ticks (pt)",4,30)}
+            {number("pub_rel_ms","Marker (pt)",1,15)}{number("pub_rel_lw","Line (pt)",.5,6)}{number("pub_rellegfont","Legend (pt)",4,16)}
             <label className="field">Color space<select value={String(design.style.pub_colorspace)} onChange={e=>style("pub_colorspace",e.target.value)}>
               <option>RGB</option><option>CMYK (for Print/Publication)</option>{design.style.pub_colorspace==="CMYK"&&<option>CMYK</option>}</select></label></div>
         </div>
@@ -597,9 +608,23 @@ export default function FigureComposer({runs,presets,incoming,received,back,visi
       {busy&&<p className="loading">Rendering / loading…</p>}
       {error&&<p className="warning" role="alert">{error}</p>}
       {preview&&<div className="saved-figure-preview"><h3>Current draft (RGB)</h3>
-        {preview.key===fingerprint?<><img src={preview.url} alt="Rendered multi-panel figure preview"/>
-          {preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
-          <PreviewChecks report={preview.advisory}/></>:<p className="hint">Draft changed. Render a new preview.</p>}</div>}
+        <div className="fs-row"><button className="subtle" title="Ctrl+Z" disabled={!history.past.length} onClick={()=>step(undo)}>Undo</button>
+          <button className="subtle" title="Ctrl+Shift+Z" disabled={!history.future.length} onClick={()=>step(redo)}>Redo</button>
+          <div className="fs-row fs-tabs">{design.panels.map((p,i)=><button key={i} className="subtle" aria-pressed={i===index} onClick={()=>activate(i)}>{letter(i)} {kinds[p.kind]}</button>)}</div></div>
+        {previewError&&<p className="warning" role="alert">{previewError.replace(/[.\s]*$/,". ")}The last valid preview is shown. Your draft is kept.</p>}
+        <div className="fs-composer"><div className="fs-layout"><div className="fs-artwork">
+          <FigureCanvas url={preview.url} alt="Rendered multi-panel figure preview" valid={valid} width={dimensions(design.style)[0]} height={dimensions(design.style)[1]} geometry={geometry} {...canvas}/>
+          {!valid&&!previewError&&<p className="hint">{ready?"Rendering…":"Choose sources for every panel."}</p>}
+          {valid&&preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}</div>
+        <div onFocus={lastInput.onFocus}><AnnotationEditor panel={letter(index)} geometry={geometry?.[index]} annotations={current.annotations??[]} selected={selected} tool={tool} setTool={setTool} select={pickNote}
+            statistics={false} change={annotations=>annotate(index,annotations)}/>
+          {geometry?.[index]&&<CalculatedInspector key={index+current.kind} panel={current} view={geometry[index]} sources={sourceIds(current)} change={p=>update(index,p)}
+            picked={picked?.panel===index?picked:null} curve={curve} pickCurve={pickCurve}/>}
+          <label className="fs-check"><input type="checkbox" checked={design.style.pub_text_mode==="scientific"} onChange={e=>style("pub_text_mode",e.target.checked?"scientific":undefined)}/> Scientific text in typed labels</label>
+          {design.style.pub_text_mode==="scientific"&&<SymbolBar last={lastInput.last}/>}
+          <LayoutFields style={design.style} set={setStyle}/>
+          {valid&&preview.checks&&<Preflight checks={preview.checks}/>}
+          {valid&&<PreviewChecks report={preview.advisory}/>}</div></div></div></div>}
     </section>
     {saved&&<section className="card"><div className="card-head"><h2>Saved publication project</h2><span className="tag">{saved.name}</span></div>
       <p className="hint">Exports below use the frozen saved design, not unsaved draft changes.</p>
