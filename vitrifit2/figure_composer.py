@@ -256,7 +256,7 @@ def _advanced_compatibility(kind, sessions):
 
 def _prepare(store, design):
     """Resolve only selected sources once, bound artist count before rendering."""
-    run_cache, session_cache, measurement_cache = {}, {}, {}
+    run_cache, session_cache, measurement_cache, unit_cache = {}, {}, {}, {}
     prepared, provenance = [], []
     points = 0
     for i,panel in enumerate(design["panels"]):
@@ -264,6 +264,11 @@ def _prepare(store, design):
         if kind == "snapshot":
             data, metadata, size = prepare_snapshot(panel["snapshot"], i, MAX_POINTS-points)
             points += size
+            if store is not None:
+                from .unit_evidence import figure_notices
+                metadata["unit_evidence"], notices = figure_notices(store, [t for t, *_ in data], unit_cache)
+                metadata["disclosures"] += notices[:4] + ([f"{len(notices)-4} more source(s) without a verified "
+                                                            "frequency unit."] if len(notices) > 4 else [])
             provenance.append(metadata)
             prepared.append(data)
         elif kind in FIT_KINDS:
@@ -519,6 +524,12 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
         for ax in axes[len(panels):]:
             ax.set_visible(False)
+        # The artwork leaves the app without its notices, so a contradicted frequency scale is marked on it.
+        doubted = [f"({p['panel']}) '{e['original_header'][:30]}'" for p in provenance for e in p.get("unit_evidence", [])
+                   if e["status"] == "contradictory" and e["original_header"]]
+        if doubted:
+            fig.supxlabel("Frequency scale not verified. Source header: " + ", ".join(list(dict.fromkeys(doubted))[:2]),
+                          fontsize=6, wrap=True).set_parse_math(False)
         if rheology:
             from .rheology_snapshot import publication_advisory
             advisory = publication_advisory(fig, width)

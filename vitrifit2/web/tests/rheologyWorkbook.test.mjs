@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {config,draft,modeOf,selection,trace} from "../src/rheologyWorkbook.ts";
-import {contractDataset,datasetFromGrid,datasetFromSaved} from "../src/workbookModel.ts";
+import {contractDataset,datasetFromGrid,datasetFromSaved,insertColumn} from "../src/workbookModel.ts";
 
 function sweep(axis="Strain",unit="%") {
   const d=datasetFromGrid([
@@ -103,4 +103,33 @@ test("the web guard agrees with the server on every shared frequency header",()=
     assert.throws(attempt(h,u),undefined,h+" as "+u);
   for(const [h,u] of [...both(cases.accepted_for_both_units),...one(cases.accepted_for_hz,"Hz"),...one(cases.accepted_for_rad_s,"rad/s")])
     assert.doesNotThrow(attempt(h,u),undefined,h+" as "+u);
+});
+
+test("the imported header stays with its column and refuses a renamed or reassigned unit",()=>{
+  const rows=[["1","2","3"],["2","2","3"],["4","2","3"]];
+  const load=(head,layout)=>{
+    const d=datasetFromGrid([...head,...rows],{namesRow:0,unitsRow:null,dataRow:head.length,splitUnits:false,...layout},"A","Test grid");
+    // What the researcher can edit: display names, quantities and units.
+    d.columns.forEach((c,i)=>Object.assign(c,{name:["Frequency","G′","G″"][i],quantity:["Frequency","Storage modulus","Loss modulus"][i],unit:["Hz","kPa","kPa"][i]}));
+    return d;
+  };
+  const names=["f (pHz)","G′","G″"];
+  for(const d of [load([names]),load([names],{splitUnits:true}),load([names],{namesRow:null}),
+    load([["f","G′","G″"],["pHz","kPa","kPa"]],{unitsRow:1}),load([["f","G′","G″"],["pHz","kPa","kPa"]]),
+    load([["f","G′","G″"],["[pHz]","[kPa]","[kPa]"]],{namesRow:null})]) {
+    assert.throws(()=>mapped(d,"frequency"),/pHz/i);
+    // Reopening a saved copy keeps the evidence too.
+    const saved=datasetFromSaved({id:"d",sample_id:"s",title:"A",dataset:contractDataset(d,undefined,"workbook")});
+    assert.deepEqual(saved.headers,d.headers);
+    assert.throws(()=>mapped(saved,"frequency"),/pHz/i);
+  }
+  for(const d of [load([["f (Hz)","G′","G″"]]),load([["Frequency","G′","G″"],["[Hz]","[kPa]","[kPa]"]],{unitsRow:1}),
+    load([["Frequency","G′","G″"]]),load([],{namesRow:null})]) assert.doesNotThrow(()=>mapped(d,"frequency"));
+  // A converted copy belongs in a new column. It has no instrument header, and the original keeps its own.
+  const d=insertColumn(load([names]),3), key=d.columns[3].key;
+  Object.assign(d.columns[3],{name:"Frequency 2",quantity:"Frequency",unit:"Hz"});
+  d.cells.forEach(r=>{r[3]=r[0]+"e-12";});
+  const p={...draft(d,"frequency"),x:key};
+  assert.doesNotThrow(()=>mapped(d,"frequency",p));
+  assert.equal(contractDataset(d,undefined,"workbook").workbook.headers[key],undefined);
 });

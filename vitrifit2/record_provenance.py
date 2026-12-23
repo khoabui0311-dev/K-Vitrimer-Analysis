@@ -12,7 +12,8 @@ Rules:
 
 Recorded markers used (each is always written by the current importer or analysis):
 * stress relaxation import: ``unit_assumptions`` (CL-62B) or ``curve_quality[*].assumed_units`` (CL-52);
-* rheology analyses: ``declared_header_units`` (CX-69 explicit unit selection);
+* rheology analyses: ``declared_header_units`` (CX-69 explicit unit selection), unless the recorded
+  frequency column name contradicts the recorded unit;
 * tensile analyses: ``unit_sources`` (CX-69 explicit force/displacement units);
 * DMA analyses: ``modulus_unit`` (empty means no modulus unit is recorded).
 """
@@ -72,6 +73,13 @@ def relaxation_import_provenance(metadata: dict | None) -> dict:
 def measurement_analysis_provenance(method: str, config: dict | None) -> dict:
     cfg = config if isinstance(config, dict) else {}
     if method in ("amplitude_sweep", "frequency_sweep"):
+        columns = cfg.get("columns")
+        if method == "frequency_sweep" and isinstance(columns, dict) and columns.get("frequency") and cfg.get("frequency_unit"):
+            from .unit_evidence import header_evidence
+            found = header_evidence(columns["frequency"], cfg["frequency_unit"], "axis")
+            if found["status"] == "contradictory":
+                return _result("contradictory", False, f"{found['message']} The result is shown as saved and is not "
+                               "recalculated. It cannot support a new verification or estimate.", basis="columns")
         if "declared_header_units" in cfg:
             return _result("selected", True, basis="declared_header_units")
         recorded = ", ".join(f"{k.removesuffix('_unit')}: {cfg[k]}" for k in

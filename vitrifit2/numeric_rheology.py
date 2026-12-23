@@ -20,6 +20,7 @@ from .rheology_vendor.kpa_rheology import (
     analyze_amplitude_sweep, analyze_frequency_sweep, screen_frequency_points,
 )
 from .sample_profile import ensure_sample_profile_schema
+from .unit_evidence import BLOCKING, result as unit_result, sweep_evidence
 
 router = APIRouter(prefix="/api/v2/numeric/rheology", tags=["Oscillatory shear"])
 TABLE = "v2_workbook_rheology"
@@ -153,9 +154,13 @@ def _mapped_sheet(ds, c):
 
 
 @router.post("/preview")
-def preview(req: Preview):
+def preview(req: Preview, store=Depends(store_dependency)):
     c = req.config
     book = _mapped_sheet(req.dataset, c)
+    # A display name can be edited. The unit is also checked against the header the instrument wrote.
+    evidence = sweep_evidence(store, req.dataset, c.model_dump())
+    if evidence["status"] == "contradictory":
+        raise ValueError(evidence["message"])
     columns = [column["values"] for column in book["columns"]]
     options = dict(source_rows=list(map(int, book["row_ids"])),
                    excluded_rows=list(map(int, book["excluded"])), modulus_unit=c.modulus_unit)
@@ -180,7 +185,7 @@ def preview(req: Preview):
     source = req.dataset["workbook"].get("source") or {}
     return dict(**analysis, digest=_digest(analysis), title=req.title, id=None, sample_id=None,
                 sample_name="", dataset_id=None, dataset_sha256=_digest(req.dataset),
-                source_sha256=source.get("sha256"))
+                source_sha256=source.get("sha256"), unit_evidence=evidence)
 
 
 def _schema(store):
@@ -208,14 +213,16 @@ def get_run(store, run_id):
 
 @router.get("/runs/{run_id}")
 def reopen(run_id: str, store=Depends(store_dependency)):
-    return get_run(store, run_id)
+    """The saved record as it was written. A record without unit evidence gets it in this reply only."""
+    report = get_run(store, run_id)
+    return report if "unit_evidence" in report else {**report, "unit_evidence": saved_unit_evidence(store, report)}
 
 
 @router.post("/save", status_code=201)
 def save(req: Save, store=Depends(store_dependency)):
     _schema(store)
     dataset = nd.get_dataset(store, req.dataset_id)
-    report = preview(Preview(config=req.config, title=req.title, dataset=dataset["dataset"]))
+    report = preview(Preview(config=req.config, title=req.title, dataset=dataset["dataset"]), store)
     if report["digest"] != req.digest:
         raise HTTPException(409, "Workbook data or settings changed. Preview the selected revision again.")
     sample = dataset["sample_id"]
@@ -257,19 +264,21 @@ def history(sample_id: str | None = None, store=Depends(store_dependency)):
             {where} ORDER BY r.created_at DESC,r.rowid DESC""", (sample_id,) if sample_id else ())]
 
 
-def _header_problem(store, report):
-    """Recheck a saved revision's own workbook with today's header rules. Nothing is rewritten."""
+def saved_unit_evidence(store, report):
+    """Recheck a saved revision's workbook and original file with today's rules. Nothing is rewritten."""
+    dataset, config = nd.get_dataset(store, report["dataset_id"])["dataset"], report["config"]
     try:
-        _mapped_sheet(nd.get_dataset(store, report["dataset_id"])["dataset"], Config(**report["config"]))
+        _mapped_sheet(dataset, Config(**config))
     except ValueError as exc:
-        return str(exc)
-    return None
+        name = next((c["name"] for c in dataset["columns"] if c["id"] == config["x"]), "")
+        return unit_result("contradictory", config["x_unit"], name, str(exc))
+    return sweep_evidence(store, dataset, config)
 
 
 @router.post("/compatibility")
 def compatibility(req: Comparison, store=Depends(store_dependency)):
     def resolve(ref, method):
-        report = get_run(store, ref.id) if isinstance(ref, Revision) else preview(ref)
+        report = get_run(store, ref.id) if isinstance(ref, Revision) else preview(ref, store)
         if report["config"]["method"] != method:
             raise ValueError("Select a frequency sweep and an amplitude sweep")
         return report
@@ -278,12 +287,16 @@ def compatibility(req: Comparison, store=Depends(store_dependency)):
     a = resolve(req.amplitude, "amplitude_sweep")
     result = screen_frequency_points(f["results"], a["results"], frequency_conditions=f["config"]["conditions"],
                                      amplitude_conditions=a["config"]["conditions"])
-    for label, ref, report in (("frequency sweep", req.frequency, f), ("amplitude sweep", req.amplitude, a)):
-        # An unsaved sweep has just passed the same rules in preview.
-        problem = _header_problem(store, report) if isinstance(ref, Revision) else None
-        if problem:
+    # An unsaved sweep has just been checked in preview. A saved one is always checked again.
+    result["unit_evidence"] = {
+        key: saved_unit_evidence(store, report) if isinstance(ref, Revision) else report["unit_evidence"]
+        for key, ref, report in (("frequency", req.frequency, f), ("amplitude", req.amplitude, a))}
+    for label, evidence in result["unit_evidence"].items():
+        if evidence["status"] in BLOCKING:
             for row in result["rows"]:
                 row.update(status="not_directly_verified",
-                           reason=f"The saved {label} cannot support verification: {problem}")
+                           reason=f"The saved {label} sweep cannot support verification: {evidence['message']}")
             break
+        if evidence["status"] != "stated":
+            result["warning"] += f" {label.capitalize()} sweep: {evidence['message']}"
     return result

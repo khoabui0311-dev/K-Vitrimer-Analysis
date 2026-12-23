@@ -80,8 +80,16 @@ function checkHeader(name:string, unit:string, signal:Signal) {
     throw Error("The header of "+name+" conflicts with the declared source unit.");
 }
 
+/** The imported name, then each cell below it read as the unit of that name. Mirrors unit_evidence.py. */
+export function originalTitles(cells?:string[]) {
+  if (!cells?.length) return [];
+  const [name,...below]=cells;
+  return [name,...below.map(c=>c.replace(/^\s*[[(]([\s\S]*)[\])]\s*$/,"$1").trim()).filter(c=>/[\p{L}\d_%°]/u.test(c)).map(c=>name+" ("+c+")")];
+}
+
 export function trace(ds:ContractDataset, mode:Mode, x:string, storage:string, loss:string):RheologyView {
   if (new Set([x,storage,loss]).size!==3) throw Error("Choose three distinct workbook columns.");
+  const headers=ds.workbook?.headers;
   function read(key:string, signal:Signal) {
     const i = ds.columns.findIndex(c=>c.id===key), col=ds.columns[i];
     if (!col || !matches(signal,col.quantity??"")) throw Error("Check the workbook quantity for "+signal.label+".");
@@ -89,6 +97,10 @@ export function trace(ds:ContractDataset, mode:Mode, x:string, storage:string, l
     if (col.unit==="Hz" && col.quantity?.trim().toLowerCase()==="angular frequency")
       throw Error("Angular frequency is measured in rad/s. Use the quantity Frequency for data in Hz.");
     checkHeader(col.name,col.unit,signal);
+    for (const title of originalTitles(headers?.[key])) {
+      try {checkHeader(title,col.unit,signal);}
+      catch (e) {throw Error("Original header: "+title+". "+(e as Error).message);}
+    }
     const values = ds.rows.map(row=>{
       const value=row[i];
       return typeof value==="number" && Number.isFinite(value) ? value : null;

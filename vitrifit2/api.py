@@ -43,7 +43,8 @@ from .material_matrix import (create_material_matrix, list_material_matrices,
                               get_material_matrix, material_matrix_csv)
 from .material_relaxation import relaxation_catalog
 from .network_density import (list_network_sources, network_trace, build_network_estimate,
-                              save_network_estimate, list_network_estimates, get_network_estimate, network_estimate_csv)
+                              save_network_estimate, list_network_estimates, get_network_estimate, network_estimate_csv,
+                              estimate_unit_notice)
 from .actuation import (
     MAX_BYTES as MAX_ACTUATION_BYTES, list_actuation_measurements, attach_actuation_source,
     inspect_actuation_source, actuation_workbook_layout, actuation_trace, propose_cycles, propose_sheet_pairs, build_actuation_report,
@@ -801,7 +802,9 @@ def network_estimates(store: VitriFitStore = Depends(get_store)):
 
 def _verified_network(store, estimate_id):
     try:
-        return get_network_estimate(store, estimate_id)
+        report = get_network_estimate(store, estimate_id)
+        notice = estimate_unit_notice(store, report)
+        return {**report, "unit_notice": notice} if notice else report
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -1075,19 +1078,27 @@ def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(ge
     headers = {"Cache-Control": "no-store"}
     if advisory:
         headers["X-VitriFit-Preflight"] = json.dumps(advisory, ensure_ascii=True)
+    return Response(content, media_type=mime, headers={**headers, **_figure_notices(manifest)})
+
+
+def _figure_notices(manifest):
     notices = [f"({p['panel']}) {note}" for p in manifest["panels"] for note in p.get("disclosures", [])]
-    if notices:
-        headers["X-VitriFit-Notices"] = json.dumps(notices, ensure_ascii=True)
-    return Response(content, media_type=mime, headers=headers)
+    return {"X-VitriFit-Notices": json.dumps(notices, ensure_ascii=True)} if notices else {}
 
 
 @app.post("/api/figure-compositions/export")
 def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300):
-    """Render a temporary plot without accessing a research library or recalculating a fit."""
+    """Render a temporary plot without recalculating a fit. A library is read only to check units of saved sources."""
     if any(p.kind != "snapshot" for p in req.panels):
         raise ValueError("Send a workbook or analysis plot to export an unsaved composition")
-    content, mime, _, _ = render_composition(None, req.model_dump(), fmt, dpi)
-    return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
+    design = req.model_dump()
+    saved = any(t.get("pin", {}).get("rheology_id") or t.get("pin", {}).get("dataset_id") for p in design["panels"]
+                for t in (p.get("snapshot") or {}).get("traces") or [] if isinstance(t, dict) and isinstance(t.get("pin", {}), dict))
+    try:
+        content, mime, _, manifest = render_composition(get_store() if saved else None, design, fmt, dpi)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(content, media_type=mime, headers={"Cache-Control": "no-store", **_figure_notices(manifest)})
 
 
 @app.post("/api/figure-compositions", status_code=201)
@@ -1118,12 +1129,12 @@ def export_composition(figure_id: str, fmt: str = "tiff", dpi: int = 300, inline
     if inline and fmt != "png":
         raise ValueError("Inline preview requires PNG")
     try:
-        content, mime, _, _ = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+        content, mime, _, manifest = render_composition(store, saved["design"], fmt, dpi, preview=inline)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     disposition = "inline" if inline else "attachment"
     return Response(content, media_type=mime,
-                    headers={"Cache-Control": "no-store", "Content-Disposition":
+                    headers={"Cache-Control": "no-store", **_figure_notices(manifest), "Content-Disposition":
                              f'{disposition}; filename="VitriFit_Composition_{figure_id[:8]}.{fmt}"'})
 
 
