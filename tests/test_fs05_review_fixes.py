@@ -3,6 +3,7 @@ import copy
 import io
 import json
 import re
+import zlib
 
 import numpy as np
 import pytest
@@ -115,6 +116,20 @@ def line(root, color):
             return re.findall(r"([ML]) (-?[\d.]+) (-?[\d.]+)", path.get("d")), [(float(u.get("x")), float(u.get("y"))) for u in g.iter(NS + "use")]
 
 
+def pdf_markers(content, height):
+    """Places of every marker series, read from the drawing commands. Each place is a step from the one before."""
+    out = []
+    for packed in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", content, re.S):
+        try:
+            text = zlib.decompress(packed).decode("latin-1")
+        except zlib.error:
+            continue
+        for series in re.findall(r"(?:1 0 0 1 -?[\d.]+ -?[\d.]+ cm\s+/M\d+ Do\s+)+", text):
+            places = np.cumsum([[float(a), float(b)] for a, b in re.findall(r"1 0 0 1 (\S+) (\S+) cm", series)], axis=0)
+            out.append([(x, height - y) for x, y in places])
+    return out
+
+
 SIGNAL = [None if row in (12, 14) else float(1e6 * (5 + 3 * np.sin(row / 4))) for row in range(1, 32)]
 
 
@@ -131,9 +146,8 @@ def test_a_point_between_gaps_keeps_its_marker_in_every_format(panels):  # noqa:
     for fmt in ("png", "tiff"):
         im = Image.open(io.BytesIO(render_composition(None, fig([p], **PAGE), fmt)[0])).convert("L")
         assert min(im.getpixel((x + i, y + j)) for i in range(-9, 10) for j in range(-9, 10)) < 200
-    import pymupdf
-    drawn = pymupdf.open("pdf", render_composition(None, fig([p], **PAGE), "pdf")[0])[0].get_drawings()
-    assert any(abs(d["rect"].x0 + d["rect"].x1 - 2 * all_marks[11][0]) < 1 and abs(d["rect"].y0 + d["rect"].y1 - 2 * all_marks[11][1]) < 1 for d in drawn)
+    in_pdf = pdf_markers(render_composition(None, fig([p], **PAGE), "pdf")[0], PAGE["pub_h"] / 2.54 * 72)
+    assert any(len(found) == len(marks) and np.allclose(found, marks, atol=.01) for found in in_pdf), in_pdf
     note, = [n for n in look(fig([p], **PAGE))[2][0]["limitations"] if "1 in 10" in n]
     assert "all points except 1 between gaps, which keeps a marker" in note
 
