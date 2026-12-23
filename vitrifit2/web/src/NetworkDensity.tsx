@@ -2,11 +2,12 @@ import {useEffect,useState} from "react";
 import Plot from "react-plotly.js";
 import type {Data,PlotSelectionEvent} from "plotly.js";
 import {api,apiBlob,errorMessage} from "./api";
+import {unitProblem,type UnitEvidence} from "./rheologyTypes";
 
 type Catalog={analysis_id:string;sample_name:string;project_name:string;specimen_label:string;
   technique:"DMA"|"Rheology";source_filename:string;created_at:string;measurement_conditions:Record<string,unknown>};
-type Provenance=Catalog&{source_sha256:string;source_digest:string;config:Record<string,unknown>;algorithm_version:string};
-type Trace={source:Provenance;modulus_kind:"E"|"G";axis:"temperature_c"|"frequency_hz";
+type Provenance=Catalog&{unit_evidence?:UnitEvidence;source_sha256:string;source_digest:string;config:Record<string,unknown>;algorithm_version:string};
+type Trace={source:Provenance;unit_evidence:UnitEvidence|null;modulus_kind:"E"|"G";axis:"temperature_c"|"frequency_hz";
   x:number[];storage_modulus_pa:number[];loss_modulus_pa:number[];observed_tan_delta_peak_temperature_c:number|null;minimum_points:number};
 type Draft={analysis_id:string;lower:number;upper:number;isothermal_temperature_c:number|null;density_g_cm3:number|null};
 type Screen={status:"candidate"|"review_required";blockers:string[];warnings:string[];
@@ -19,7 +20,7 @@ type Estimate={source:Provenance;modulus_kind:"E"|"G";axis:"temperature_c"|"freq
   points:{analysis_observation_index:number;axis_value:number;temperature_c:number;storage_modulus_pa:number;
     loss_modulus_pa:number;tan_delta:number;apparent_nu_mol_m3:number;apparent_mc_g_mol:number|null}[];
   limitations:string[]};
-type Saved=Estimate&{id:string;name:string;created_at:string};
+type Saved=Estimate&{unit_notice?:string;id:string;name:string;created_at:string};
 type Summary={id:string;name:string;created_at:string;analysis_id:string};
 const base="/network-estimates";
 const fmt=(v:number|null|undefined)=>typeof v==="number"&&Number.isFinite(v)?Number(v.toPrecision(7)).toString():"—";
@@ -43,6 +44,7 @@ function Result({report}:{report:Estimate}){
     <p className="hint">Pointwise range: {range(report.summary.nu_range_mol_m3)} mol/m³.
       {report.summary.mc_range_g_mol && " M₍c₎ range "+range(report.summary.mc_range_g_mol)+" g/mol."}
       Range describes window sensitivity, not statistical confidence.</p>
+    {report.source.unit_evidence&&<p className="hint">{report.source.unit_evidence.message}</p>}
     {report.screen.blockers.map(w=><p className="warning" key={w}>{w}</p>)}
     {report.screen.warnings.map(w=><p className="warning" key={w}>{w}</p>)}
     <details><summary>Selected observations ({report.points.length})</summary>
@@ -165,6 +167,8 @@ export default function NetworkDensity(){
       {trace&&<>
         <p className="hint">{trace.modulus_kind==="E"?"Assumes the reported DMA storage modulus is an extensional E′; G′ ≈ E′/3 under incompressible isotropic elasticity.":"Rheology shear G′; uses the actual isothermal test temperature."}
           {" "}The frequency-sweep index is the saved ordered-frequency analysis index, not the original CSV line.</p>
+        {trace.unit_evidence&&<p className={unitProblem(trace.unit_evidence)?"warning":"hint"}>{trace.unit_evidence.message}
+          {unitProblem(trace.unit_evidence)&&" The saved curve is shown, but it cannot support a new estimate."}</p>}
         <p className="hint">Recorded conditions: {Object.keys(trace.source.measurement_conditions).length?JSON.stringify(trace.source.measurement_conditions):"Not recorded"}</p>
         <Plot data={[
           {x:trace.x,y:trace.storage_modulus_pa.map(v=>v/1e6),type:"scattergl",mode:"lines+markers",name:trace.modulus_kind+"′"} as Data,
@@ -182,7 +186,7 @@ export default function NetworkDensity(){
           {trace.modulus_kind==="G"&&<label className="field">Isothermal temperature (°C)<input type="number" step="any"
             readOnly={measuredTemp!==undefined&&measuredTemp!==null} value={temp} onChange={e=>change(setTemp,e.target.value)}/></label>}
           <label className="field">Bulk density (g/cm³, optional)<input type="number" step="any" min="0" max="30" placeholder="Not assumed" value={density} onChange={e=>change(setDensity,e.target.value)}/></label>
-          <button className="subtle" disabled={selectedIndices.length<trace.minimum_points} onClick={build}>Preview numerical screen</button>
+          <button className="subtle" disabled={selectedIndices.length<trace.minimum_points||unitProblem(trace.unit_evidence)} onClick={build}>Preview numerical screen</button>
         </div>
         <p className="hint">{selectedIndices.length} observations selected. No interpolation, no assumed mass density. Fixed heuristic: tan δ &lt; 1 throughout and apparent ν range / median ≤ 20%; passing is not proof of a rubbery plateau.</p>
       </>}
@@ -218,7 +222,8 @@ export default function NetworkDensity(){
       <div className="matrix-scroll"><table className="results"><thead><tr>
         <th>Estimate / sample</th><th>Modulus / window</th><th>T (°C)</th><th>ν apparent (mol/m³)</th><th>Window range</th><th>M₍c₎ (g/mol)</th><th>Export</th>
       </tr></thead><tbody>{comparison.map(s=><tr key={s.id}>
-        <td><strong>{s.name}</strong><small style={{display:"block"}}>{s.source.project_name} · {s.source.sample_name} · {s.source.specimen_label}</small></td>
+        <td><strong>{s.name}</strong><small style={{display:"block"}}>{s.source.project_name} · {s.source.sample_name} · {s.source.specimen_label}</small>
+          {s.unit_notice&&<span className="warning">{s.unit_notice}</span>}</td>
         <td>{s.modulus_kind}′ · {range(s.summary.observed_axis_range)} {s.axis==="temperature_c"?"°C":"Hz"}</td>
         <td>{range(s.summary.temperature_range_c)}</td><td>{fmt(s.summary.median_nu_mol_m3)}</td>
         <td>{range(s.summary.nu_range_mol_m3)}</td><td>{fmt(s.summary.median_mc_g_mol)}</td>

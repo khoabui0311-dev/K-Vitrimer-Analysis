@@ -23,7 +23,12 @@ export type RheologyResults = {
   reference_trend?:{parameters:{slope:number;slope_se:number};slope_unit:string;warnings:string[]};
   warning:string;
 };
+/** What supports the source unit. "contradictory" and "unmatched" cannot support a new verification. */
+export type UnitEvidence = {status:"stated"|"declared"|"header_missing"|"unmatched"|"contradictory";
+  unit:string|null; original_header:string|null; message:string};
+export const unitProblem = (e?:UnitEvidence|null) => e?.status==="contradictory" || e?.status==="unmatched";
 export type RheologyRun = {
+  unit_evidence?:UnitEvidence;
   engine:Record<string,string>; selection_sha256:string;
   id:string|null; dataset_id:string|null; dataset_sha256:string|null; source_sha256:string|null;
   sample_id:string|null; sample_name:string; title:string; workbook_id:string;
@@ -36,4 +41,5 @@ export type RheologySummary = {
 export type RheologyCompatibility = {
   rows:{source_row:number;frequency_hz:number;status:string;reason:string}[];
   whole_frequency_sweep_verified:boolean; step_strain_verified:boolean; warning:string;
+  unit_evidence:Record<"frequency"|"amplitude",UnitEvidence>;
 };

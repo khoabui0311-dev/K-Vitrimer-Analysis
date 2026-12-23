@@ -3,7 +3,8 @@ import {api, errorMessage} from "./api";
 import {columnTitle, fmt} from "./relaxationSeries";
 import {config, draft, matches, methods, modeOf, selection, signals, trace, type Mode, type Signal} from "./rheologyWorkbook";
 import type {RheologyConfig, RheologyRun, RheologySummary} from "./rheologyTypes";
-import {Compatibility, Observations, RheologyReview, type Entry} from "./RheologyReview";
+import {unitProblem} from "./rheologyTypes";
+import {Compatibility, Observations, RheologyReview, UnitNote, type Entry} from "./RheologyReview";
 import {contractDataset, newKey, setColumn, type ContractDataset, type WbDataset} from "./workbookModel";
 import {RheologyPlot, RheologyPreview} from "./RheologyPlot";
 
@@ -21,6 +22,7 @@ function SignalMapping({signal, d, id, map, updateSheet}:{
 }) {
   const index = d.columns.findIndex(c=>c.key===id);
   const unit = d.columns[index]?.unit.trim() ?? "";
+  const header = d.headers?.[id]?.join(" · ");
   function select(key:string) {
     map(key);
     const i = d.columns.findIndex(c=>c.key===key);
@@ -42,6 +44,7 @@ function SignalMapping({signal, d, id, map, updateSheet}:{
         {signal.units.map(u=><option key={u}>{u}</option>)}
       </select>
     </label>
+    {header && header!==d.columns[index]?.name.trim()&&<p className="hint" style={{gridColumn:"1 / -1"}}>Original header: {header}</p>}
   </div>;
 }
 
@@ -297,6 +300,7 @@ export default function WorkbookRheology({visible,datasets,active,sampleId,setBu
           <strong>{r.sample_name||"Quick Analysis"} · {r.title}</strong>
           <span>{methods[modeOf(r.config)]} · {temperature(c.temperature_c)}
             {c.frequency_hz!=null&&" · "+fmt(c.frequency_hz)+" Hz"}{c.strain_percent!=null&&" · "+fmt(c.strain_percent)+" %"}</span>
+          {unitProblem(r.unit_evidence)&&<UnitNote evidence={r.unit_evidence}/>}
           <span>{c.specimen_id||"Unknown specimen"} · {c.geometry_id||"Unknown geometry"} · {c.material_state_id||"Unknown state"}</span>
           {report&&report.results.x_unit!==r.results.x_unit&&<span>Different axis · hidden</span>}
           <button className="link-button" onClick={()=>pin(pins.filter(other=>other!==p))}>Unpin</button>

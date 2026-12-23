@@ -377,6 +377,7 @@ export default function SampleProfile({sampleId,open,openRevision}:{sampleId:str
       {comparison&&<div className={comparison.status==="conditions_matched"?"muted":"warning"}>
         <strong>{comparison.status}</strong> · mismatched or missing keys:{" "}
         {(comparison.mismatched_or_missing_keys||[]).join(", ")||"none"}.
+        {(comparison.unit_problems||[]).map((p:{analysis_id:string;reason:string})=><p key={p.analysis_id}>{p.analysis_id.slice(0,8)} · {p.reason}</p>)}
         <details><summary>Comparison provenance</summary><pre className="profile-json">{JSON.stringify(comparison,null,2)}</pre></details>
       </div>}
       {active&&<div className="profile-analysis">

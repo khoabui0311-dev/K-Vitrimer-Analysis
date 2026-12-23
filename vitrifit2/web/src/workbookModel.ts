@@ -12,12 +12,14 @@ export type WbSaved = {id: string; title: string; sampleId: string; dataset_sha2
 export type WorkbookSource = {name: string; sheet: string | null; sha256: string};
 export type WbDataset = {key: string; title: string; columns: WbColumn[]; cells: string[][]; plot: WbPlot;
   datasetId?: string; file?: WorkbookSource; sourceBase64?: string;
+  /** Header cells as imported, by column key. Renaming a column or choosing a unit never changes them. */
+  headers?: Record<string, string[]>;
   logX?: boolean; logY?: boolean; overlays?: string[];
   source: string; saved: WbSaved | null; dirty: boolean; rev: number};
 export type Workbook = {datasets: WbDataset[]; active: string};
 export type ContractColumn = {id: string; name: string; unit: string; quantity?: string};
 export type ContractDataset = {format: string; columns: ContractColumn[]; rows: (number | null | string)[][];
-  workbook?: {id: string; source?: WorkbookSource}; display: {x: string; y1: string; y2: string | null}};
+  workbook?: {id: string; source?: WorkbookSource; headers?: Record<string, string[]>}; display: {x: string; y1: string; y2: string | null}};
 
 export const NO_UNIT = "unit not set";
 export const TEMPLATE_MAGIC = "#vitrifit-numeric-template";
@@ -137,6 +139,21 @@ export function appendSheets(parts: {sheet: string; grid: string[][]}[], layout:
   return {count: used.length, label, grid: used.flatMap((p, i) => i ? p.grid.slice(layout.dataRow) : p.grid)};
 }
 
+/** The header cells of each column: every text cell from the names row down to the data, also when its row was not
+ * chosen as units or has no other cell. Without a names row, the two rows above the data are read.
+ * Skipping a stated unit must not lose it. */
+function importedHeaders(grid: string[][], {namesRow, unitsRow, dataRow}: HeaderLayout, width: number): string[][] {
+  const first = namesRow ?? unitsRow ?? Math.max(0, dataRow - 2);
+  return Array.from({length: width}, (_, i) => {
+    const cells: string[] = [];
+    for (let r = first; r < Math.max(dataRow, (unitsRow ?? 0) + 1) && cells.length < 3; r++) {
+      const cell = (grid[r]?.[i] ?? "").trim();
+      if (r !== namesRow && r !== unitsRow && cellNumber(commaToPoint(cell)) !== null) break;   // observations left out of the import
+      if (cell) cells.push(cell);
+    }
+    return cells;
+  });
+}
 export function datasetFromGrid(grid: string[][], layout: HeaderLayout, title: string, source: string): WbDataset {
   const width = grid.reduce((w, row) => Math.max(w, row.length), 2);
   const pad = (r: string[] | undefined) => [...(r ?? []), ...Array(width)].slice(0, width).map(c => (c ?? "").trim());
@@ -146,10 +163,11 @@ export function datasetFromGrid(grid: string[][], layout: HeaderLayout, title: s
     const split = layout.splitUnits && !units[i] ? splitNameUnit(n) : null;
     return {key: newKey("k"), name: split ? split.name : n, quantity: "", unit: split ? split.unit : units[i]};
   });
+  const headers = Object.fromEntries(importedHeaders(grid, layout, width).flatMap((h, i) => h.length ? [[columns[i].key, h]] : []));
   const cells = pointGrid(grid.slice(layout.dataRow, layout.endRow), layout.decimalComma).map(r => pad(r));
   while (cells.length && cells[cells.length - 1].every(c => c === "")) cells.pop();
   if (!cells.length) cells.push(columns.map(() => ""));
-  return {key: newKey("d"), title, columns, cells, plot: {x: columns[0].key, y: [columns[1].key], y2: []}, source, saved: null, dirty: false, rev: 0};
+  return {key: newKey("d"), title, columns, headers, cells, plot: {x: columns[0].key, y: [columns[1].key], y2: []}, source, saved: null, dirty: false, rev: 0};
 }
 
 // ------------------------------------------------------------------ editing (immutable updates)
@@ -285,7 +303,8 @@ export function contractDataset(d: WbDataset, check = checkDataset(d), mode: "te
     ...(t.quantities[j] ? {quantity: t.quantities[j]} : {})}));
   const display = displayMapping(d, stable) ?? {x: columns[0].id, y1: columns[1].id, y2: null};
   return {format: "vitrifit-numeric-dataset-v1",
-    ...(stable ? {workbook: {id: d.datasetId ?? d.key, source: d.file}} : {}),
+    ...(stable ? {workbook: {id: d.datasetId ?? d.key, source: d.file, ...(d.headers ? {headers:
+      Object.fromEntries(d.columns.flatMap(c => d.headers![c.key] ? [[c.key, d.headers![c.key]]] : []))} : {})}} : {}),
     columns, rows: t.cells.map(r => r.map(v => v === "" ? null : cellNumber(v) ?? v)), display};
 }
 /** A dataset reopened from the library becomes a workbook sheet; cells are the stored numbers as text. */
@@ -293,7 +312,7 @@ export function datasetFromSaved(rec: {id: string; title: string; sample_id: str
   const columns = rec.dataset.columns.map(c => ({key: c.id, name: c.name, quantity: c.quantity ?? "", unit: c.unit}));
   const byId = (id: string | null) => id ? columns[rec.dataset.columns.findIndex(c => c.id === id)]?.key ?? null : null;
   const disp = rec.dataset.display;
-  return {key: newKey("d"), datasetId: rec.dataset.workbook?.id ?? rec.id, file: rec.dataset.workbook?.source,
+  return {key: newKey("d"), datasetId: rec.dataset.workbook?.id ?? rec.id, file: rec.dataset.workbook?.source, headers: rec.dataset.workbook?.headers,
     title: rec.title, columns, cells: rec.dataset.rows.map(r => r.map(v => v === null ? "" : String(v))),
     plot: {x: byId(disp.x), y: [byId(disp.y1)].filter((k): k is string => !!k), y2: [byId(disp.y2)].filter((k): k is string => !!k)},
     source: "Research library", saved: {id: rec.id, title: rec.title, sampleId: rec.sample_id, dataset_sha256: rec.dataset_sha256, created_at: rec.created_at},

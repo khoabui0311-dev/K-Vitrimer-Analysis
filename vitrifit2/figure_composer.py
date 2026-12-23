@@ -260,7 +260,7 @@ def _advanced_compatibility(kind, sessions):
 
 def _prepare(store, design):
     """Resolve only selected sources once, bound artist count before rendering."""
-    run_cache, session_cache, measurement_cache = {}, {}, {}
+    run_cache, session_cache, measurement_cache, unit_cache = {}, {}, {}, {}
     prepared, provenance = [], []
     points = 0
     for i,panel in enumerate(design["panels"]):
@@ -268,6 +268,11 @@ def _prepare(store, design):
         if kind == "snapshot":
             data, metadata, size = prepare_snapshot(panel["snapshot"], i, MAX_POINTS-points)
             points += size
+            if store is not None:
+                from .unit_evidence import figure_notices
+                metadata["unit_evidence"], notices = figure_notices(store, [t for t, *_ in data], unit_cache)
+                metadata["disclosures"] += notices[:4] + ([f"{len(notices)-4} more source(s) without a verified "
+                                                            "frequency unit."] if len(notices) > 4 else [])
             provenance.append(metadata)
             prepared.append(data)
         elif kind in FIT_KINDS:
@@ -528,6 +533,22 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
         for ax in axes[len(panels):]:
             ax.set_visible(False)
+        # The artwork leaves the app without its notices, so a frequency scale the source contradicts or cannot
+        # establish is marked on it.
+        from .unit_evidence import AMBIGUOUS, FREQUENCY_UNITS
+        doubted, scale = [], False
+        for p in provenance:
+            for e in p.get("unit_evidence", []):
+                if e["status"] == "contradictory" and e["original_header"]:
+                    doubted.append(f"({p['panel']}) '{e['original_header'][:30]}'")
+                elif AMBIGUOUS in e["message"]:
+                    doubted.append(f"({p['panel']}) several possible columns")
+                else:
+                    continue
+                scale = scale or e["unit"] in FREQUENCY_UNITS
+        if doubted:
+            fig.supxlabel(("Frequency scale" if scale else "Source unit") + " not verified. Source header: "
+                          + ", ".join(list(dict.fromkeys(doubted))[:2]), fontsize=6, wrap=True).set_parse_math(False)
         if rheology:
             from .rheology_snapshot import publication_advisory
             advisory = publication_advisory(fig, width)

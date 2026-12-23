@@ -1,5 +1,6 @@
 /** Workbook form and raw trace only. All calculations, including the plateau
  * candidate and condition matching, are performed by the same server tools. */
+import {checkFrequencyHeader} from "./frequencyHeader.ts";
 import {cellNumber, type WbDataset, type ContractDataset} from "./workbookModel.ts";
 import type {RheologyConfig} from "./rheologyTypes";
 import type {RheologyView} from "./RheologyPlot";
@@ -63,18 +64,6 @@ export function selection(p:Draft, n:number) {
   return {first_row:first,last_row:last,excluded_rows:excluded,plateau_start_row:start,plateau_end_row:end};
 }
 
-// Same rules as shear_header on the server. An explicit header can only veto.
-const RAD_S=/^rad(?:ians?)?(?:\/s(?:ec)?|s(?:ec)?\^?[-−⁻][1¹])$/i;
-const OTHER_FREQUENCY=/^(?:[mMGTnuµμ]Hz|(?:deg|°)(?:\/s|s[-⁻][1¹])|rev\/s|r\/s|(?:1|rev|r|cycles)\/min|min\^?[-−⁻][1¹])$/;
-function checkFrequency(name:string, unit:string) {
-  const match=/(?:[[(]\s*([^)\]]+?)\s*[)\]]|_([^\s_]+))\s*$/.exec(name);
-  const declared=(match?.[1]??match?.[2]??"").replace(/[\s·⋅.*]/g,"");
-  if (OTHER_FREQUENCY.test(declared)) throw Error("Unsupported source unit in "+name+". Convert the column to Hz or rad/s first.");
-  const angular=RAD_S.test(declared) ||
-    declared!=="Hz" && /angular[\s_-]*freq|(?:^|[^a-z])omega(?:[^a-z]|$)|[ωΩ]/i.test(name);
-  if (unit==="Hz" && angular) throw Error(name+" is an angular frequency. Choose rad/s or correct the column name.");
-}
-
 // A name can veto a conflicting declaration but cannot supply a missing one.
 function checkHeader(name:string, unit:string, signal:Signal) {
   const title=name.replace(/[′’]/g,"'").replace(/[″”"]/g,"''");
@@ -84,15 +73,23 @@ function checkHeader(name:string, unit:string, signal:Signal) {
   if ((signal===signals.storage && (prime==="''" || /\bloss\b/i.test(title))) ||
       (signal===signals.loss && (prime==="'" || /\bstorage\b/i.test(title))))
     throw Error("Check the G′ and G″ assignments against the column labels.");
-  if (signal===signals.frequency) checkFrequency(name,unit);
+  if (signal===signals.frequency) return checkFrequencyHeader(name,unit);
   const declared=/(?:[[(]\s*|_)(mPa|Pa|kPa|MPa|GPa|kHz|Hz|rad_s|rad\/s|%|fraction|pct|1)\s*[)\]]?$/.exec(name)?.[1];
   const canonical=(u:string)=>u==="1"?"fraction":u==="pct"?"%":u==="rad_s"?"rad/s":u;
   if (declared && canonical(declared)!==canonical(unit))
     throw Error("The header of "+name+" conflicts with the declared source unit.");
 }
 
+/** The imported name, then each cell below it read as the unit of that name. Mirrors unit_evidence.py. */
+export function originalTitles(cells?:string[]) {
+  if (!cells?.length) return [];
+  const [name,...below]=cells;
+  return [name,...below.map(c=>c.replace(/^\s*[[(]([\s\S]*)[\])]\s*$/,"$1").trim()).filter(c=>/[\p{L}\d_%°]/u.test(c)).map(c=>name+" ("+c+")")];
+}
+
 export function trace(ds:ContractDataset, mode:Mode, x:string, storage:string, loss:string):RheologyView {
   if (new Set([x,storage,loss]).size!==3) throw Error("Choose three distinct workbook columns.");
+  const headers=ds.workbook?.headers;
   function read(key:string, signal:Signal) {
     const i = ds.columns.findIndex(c=>c.id===key), col=ds.columns[i];
     if (!col || !matches(signal,col.quantity??"")) throw Error("Check the workbook quantity for "+signal.label+".");
@@ -100,6 +97,10 @@ export function trace(ds:ContractDataset, mode:Mode, x:string, storage:string, l
     if (col.unit==="Hz" && col.quantity?.trim().toLowerCase()==="angular frequency")
       throw Error("Angular frequency is measured in rad/s. Use the quantity Frequency for data in Hz.");
     checkHeader(col.name,col.unit,signal);
+    for (const title of originalTitles(headers?.[key])) {
+      try {checkHeader(title,col.unit,signal);}
+      catch (e) {throw Error("Original header: "+title+". "+(e as Error).message);}
+    }
     const values = ds.rows.map(row=>{
       const value=row[i];
       return typeof value==="number" && Number.isFinite(value) ? value : null;

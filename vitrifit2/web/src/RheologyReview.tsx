@@ -3,7 +3,7 @@ import {api} from "./api";
 import {fmt} from "./relaxationSeries";
 import {download} from "./RelaxationResults";
 import type {ContractDataset} from "./workbookModel";
-import type {RheologyCompatibility, RheologyConfig, RheologyRun, RheologySummary} from "./rheologyTypes";
+import {unitProblem, type RheologyCompatibility, type RheologyConfig, type RheologyRun, type RheologySummary, type UnitEvidence} from "./rheologyTypes";
 
 type Input={dataset:ContractDataset; config:RheologyConfig; title:string};
 export type Entry={report:RheologyRun; input?:Input; requestId?:string};
@@ -39,6 +39,11 @@ function Rows({headers,total,row}:{headers:string[]; total:number; row:(i:number
   </>;
 }
 
+export function UnitNote({evidence,label=""}:{evidence?:UnitEvidence; label?:string}) {
+  return evidence?<p className={evidence.status==="stated"||evidence.status==="declared"?"hint":"sr-warn"}
+    role={unitProblem(evidence)?"alert":undefined}>{label&&label+": "}{evidence.message}</p>:null;
+}
+
 export function RheologyReview({report,adjust,save,sampleId}:{
   report:RheologyRun; adjust:()=>void; save:()=>void; sampleId:string;
 }) {
@@ -52,6 +57,7 @@ export function RheologyReview({report,adjust,save,sampleId}:{
       {amplitude && cond.frequency_hz!=null&&" · "+value(cond.frequency_hz,"Hz")}
       {!amplitude && cond.strain_percent!=null&&" · "+value(cond.strain_percent,"% strain")}</p>
     <p className="hint">{r.source_rows.length} observations · rows {c.first_row}–{c.last_row} · {c.excluded_rows.length} excluded</p>
+    <UnitNote evidence={report.unit_evidence}/>
     {amplitude?<><h3>Oscillatory LVR screening</h3>
       <strong className={r.status==="indeterminate"?"sr-warn":"sr-meta"}>{label(r.status??"indeterminate")}</strong>
       {metric("Reference G′",value(r.plateau_modulus_pa,"Pa"))}
@@ -79,7 +85,7 @@ export function RheologyReview({report,adjust,save,sampleId}:{
     {r.warning&&<p className="sr-warn">{r.warning}</p>}
     <details><summary>Source, conditions and selection</summary>
       <pre>{JSON.stringify({dataset:report.dataset_id,workbook:report.workbook_id,source_sha256:report.source_sha256,
-        dataset_sha256:report.dataset_sha256,selection_sha256:report.selection_sha256,
+        dataset_sha256:report.dataset_sha256,selection_sha256:report.selection_sha256,unit_evidence:report.unit_evidence,
         engine:report.engine,result_digest:report.digest,config:c},null,2)}</pre>
     </details>
     <div className="sr-line">
@@ -143,6 +149,8 @@ export function Compatibility({entry,pins,saved,run}:{
     </div>
     {result&&choice?<><p className={result.whole_frequency_sweep_verified?"sr-meta":"sr-warn"}>
       {result.whole_frequency_sweep_verified?"All measured frequencies verified for oscillatory shear.":"Whole sweep not directly verified."}</p>
+      <UnitNote label="Frequency sweep" evidence={result.unit_evidence.frequency}/>
+      <UnitNote label="Amplitude sweep" evidence={result.unit_evidence.amplitude}/>
       <Rows headers={["Row","Hz","Status","Reason"]} total={result.rows.length} row={i=>{
         const row=result.rows[i];
         return [row.source_row,fmt(row.frequency_hz,6),label(row.status),row.reason];

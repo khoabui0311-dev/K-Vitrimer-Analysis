@@ -36,6 +36,8 @@ MAX_ROWS = 100_000
 MAX_SOURCE_BYTES = 10 * 1024 * 1024
 TABLE = "v2_generic_datasets"
 _NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_APPENDED = re.compile(r"(.+?) \[(\d+)–(\d+)\](?: \+ |$)")
+_EDGES = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
 _REQUEST = re.compile(r"[A-Za-z0-9_-]{8,64}")
 
 SCHEMA = f"""
@@ -231,7 +233,7 @@ def build_dataset(columns, rows, display=None):
 def _check_workbook(ds, cols):
     """Validate identity and shape without assigning scientific meaning to a table."""
     meta = ds["workbook"]
-    if (not isinstance(meta, dict) or set(meta) - {"id", "source"}
+    if (not isinstance(meta, dict) or set(meta) - {"id", "source", "headers"}
             or not isinstance(meta.get("id"), str) or not re.fullmatch(r"[\w-]{1,64}", meta["id"])):
         raise ValueError("Invalid workbook dataset identity")
     src = meta.get("source")
@@ -242,6 +244,12 @@ def _check_workbook(ds, cols):
                 or not isinstance(src["sha256"], str) or not re.fullmatch("[0-9a-f]{64}", src["sha256"])
                 or (src["sheet"] is not None and (not isinstance(src["sheet"], str) or len(src["sheet"]) > 255))):
             raise ValueError("Invalid workbook source identity")
+    # Column key -> header cells as imported (name, then unit). Display names may change later, these never do.
+    headers = meta.get("headers", {})
+    if (not isinstance(headers, dict) or set(headers) - {c["id"] for c in cols if isinstance(c["id"], str)}
+            or any(not isinstance(v, list) or not 1 <= len(v) <= 3
+                   or any(not isinstance(t, str) or not t.strip() or len(t) > 32767 for t in v) for v in headers.values())):
+        raise ValueError("Invalid imported column headers")
     if not 2 <= len(cols) <= MAX_COLUMNS:
         raise ValueError(f"A saved workbook needs 2 to {MAX_COLUMNS} columns")
     for c in cols:
@@ -418,13 +426,18 @@ def save_dataset(store, sample_id, *, request_id, title, kind, source_name=None,
         if src:
             if source_dataset_id is not None:
                 original, prior = get_source(store, source_dataset_id)
-                if upload is not None or prior["dataset"].get("workbook") != ds["workbook"]:
+                before = dict(prior["dataset"].get("workbook") or {})
+                if "headers" in before:    # a deleted column takes its header with it
+                    keys = {c["id"] for c in ds["columns"]}
+                    before["headers"] = {k: v for k, v in before["headers"].items() if k in keys}
+                if upload is not None or before != ds["workbook"]:
                     raise ValueError("The source does not match the previous workbook revision")
             else:
                 original = upload
             if not original or len(original) > MAX_SOURCE_BYTES or _sha(original) != src["sha256"]:
                 raise ValueError("Original workbook file is missing or its SHA-256 does not match")
             source_name = src["name"]
+            _check_source_headers(src, original, ds["workbook"].get("headers"))
         else:
             if upload is not None or source_dataset_id is not None:
                 raise ValueError("Missing workbook file identity")
@@ -462,6 +475,28 @@ def save_dataset(store, sample_id, *, request_id, title, kind, source_name=None,
             raise KeyConflict("This request ID was already used for a different save")
         key = prior["id"]
     return get_dataset(store, key)
+
+
+def source_grid(source, data):
+    """The cells an import step read, including sheets appended as "Name [1–10] + Next [11–20]"."""
+    try:
+        return read_sheet(source["name"], data, source["sheet"])["cells"]
+    except ValueError:
+        parts = list(_APPENDED.finditer(source["sheet"] or ""))
+        if not parts or "".join(p[0] for p in parts) != source["sheet"]:
+            raise
+        grids = [read_sheet(source["name"], data, p[1])["cells"] for p in parts]
+        return grids[0] + [row for p, g in zip(parts[1:], grids[1:]) for row in g[len(g)-(int(p[3])-int(p[2])+1):]]
+
+
+def _check_source_headers(source, data, headers):
+    """Recorded headers must be written in one column of the original file, so they cannot be renamed on the way."""
+    if not headers:
+        return
+    columns = [{_EDGES.sub("", c) for c in column} for column in zip(*source_grid(source, data))]
+    for cells in headers.values():
+        if not any({_EDGES.sub("", c) for c in cells} <= column for column in columns):
+            raise ValueError(f"The imported header {' / '.join(cells)[:80]} is not in the original file. Import the file again.")
 
 
 class KeyConflict(Exception):

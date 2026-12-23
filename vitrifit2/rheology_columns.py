@@ -1,25 +1,8 @@
 """Shear-specific header checks shared by the workbook and CSV adapters."""
 import re
 
+from .frequency_header import check_frequency_header
 from .header_units import check_declared
-
-_DECLARED = re.compile(r"(?:[\[(]\s*([^)\]]+?)\s*[)\]]|_([^\s_]+))\s*$")
-_RAD_S = re.compile(r"rad(?:ians?)?(?:/s(?:ec)?|s(?:ec)?\^?[-−⁻][1¹])", re.I)
-# Case-sensitive: mHz and MHz differ. Bare 1/s stays with the researcher's choice.
-_OTHER_FREQUENCY = re.compile(r"(?:[mMGTnuµμ]Hz|(?:deg|°)(?:/s|s[-⁻][1¹])|rev/s|r/s|(?:1|rev|r|cycles)/min|min\^?[-−⁻][1¹])")
-
-
-def _check_frequency(name, unit):
-    """Refuse an explicit header that contradicts Hz or rad/s. Never infer a unit."""
-    match = _DECLARED.search(name)
-    declared = re.sub(r"[\s·⋅.*]", "", (match[1] or match[2]) if match else "")
-    if _OTHER_FREQUENCY.fullmatch(declared):
-        raise ValueError(f"Unsupported source unit in {name}. Convert the column to Hz or rad/s first.")
-    angular = _RAD_S.fullmatch(declared) or (
-        declared != "Hz" and re.search(r"angular[\s_-]*freq|(?:^|[^a-z])omega(?:[^a-z]|$)|[ωΩ]", name, re.I))
-    if unit == "Hz" and angular:
-        raise ValueError(f"Column '{name}' is an angular frequency but the chosen unit is Hz; "
-                         "choose rad/s or correct the column name.")
 
 
 def reject_underflow(text, value):
@@ -47,5 +30,5 @@ def shear_header(name, unit, role):
                  name, re.I):
         raise ValueError(f"Unsupported source unit in {name}")
     if unit in ("Hz", "rad/s"):
-        _check_frequency(name, unit)
+        check_frequency_header(name, unit)
     return check_declared(name, unit, role)

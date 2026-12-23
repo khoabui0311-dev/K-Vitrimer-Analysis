@@ -12,11 +12,12 @@ from uuid import uuid4
 from .persistence import _json, _now
 from .rheology_workflow import (
     MODULUS_UNITS, STRAIN_UNITS, _amplitude_result, _ensure_analysis_schema, _parse_columns,
-    get_rheology_analysis,
+    get_rheology_analysis, resolve_units,
 )
 from .sample_profile import get_measurement_file
 from .rheology_vendor import ENGINE
 from .lvr_compatibility import assess_lvr_compatibility
+from .unit_evidence import BLOCKING, header_evidence, result as unit_result
 
 
 def list_rheology_analyses(store, measurement_id):
@@ -63,6 +64,9 @@ def reanalyze_rheology_file(store, analysis_id, *, plateau_points=None,
         config.update(strain_unit="%", strain_unit_source="legacy_percent_contract")
     if config["strain_unit"] not in STRAIN_UNITS:
         raise ValueError("Unsupported strain unit")
+    # A new result needs headers that pass today's rules. The previous record is unchanged.
+    resolve_units("amplitude_sweep", config["columns"], frequency_unit=None,
+                  modulus_unit=config["modulus_unit"], strain_unit=config["strain_unit"])
     config.update(engine=ENGINE, parent_analysis_id=analysis_id)
     results = _amplitude_result(data, lines, config)
     key = uuid4().hex
@@ -131,7 +135,12 @@ def compare_rheology_analyses(store, analysis_ids, *, required_condition_keys):
                 key not in c["conditions"] or not same_condition(c["conditions"][key], reference[key])
                 for c in contexts[1:]):
             mismatch.append(key)
-    return {"status": "conditions_matched" if not mismatch else "incompatible_conditions",
+    # Equal metadata cannot make up for a unit that the original column header contradicts.
+    evidence = {c["analysis"]["analysis_id"]: analysis_unit_evidence(store, c["analysis"]) for c in contexts}
+    problems = [{"analysis_id": key, "reason": e["message"]} for key, e in evidence.items() if e["status"] in BLOCKING]
+    return {"status": "incompatible_conditions" if mismatch else "units_not_established" if problems else "conditions_matched",
+            "unit_problems": problems,
+            "unit_evidence": evidence,
             "mismatched_or_missing_keys": mismatch,
             "required_condition_keys": keys,
             "method_minimum_condition_keys": list(METHOD_KEYS[method]),
@@ -144,6 +153,31 @@ def _unverified(reason):
     return {"status": "not_directly_verified", "reason": reason,
             "step_strain_verified": False, "supporting_oscillatory_evidence": False,
             "scope": "single_frequency_point_only", "whole_frequency_sweep_verified": False}
+
+
+def analysis_unit_evidence(store, analysis):
+    """Recheck the original file and the recorded units with today's header rules. Nothing is rewritten.
+
+    A record saved under older rules stays readable, but cannot support a new verification, estimate or
+    comparison on contradictory or missing evidence. A CSV mapping names the original columns themselves.
+    """
+    config, method = analysis["config"], analysis["method"]
+    columns = config.get("columns")
+    axis, key = ("frequency", "frequency_unit") if method == "frequency_sweep" else ("strain_percent", "strain_unit")
+    unit = config.get(key)
+    if not isinstance(columns, dict) or not {"storage_modulus", axis} <= set(columns):
+        return unit_result("unmatched", unit, "", "The original column names are not recorded.")
+    # Percent was assumed, not chosen, in records from before the strain-unit choice.
+    assumed = config.get("strain_unit_source") == "legacy_percent_contract"
+    try:
+        _parse_columns(get_measurement_file(store, analysis["file_id"]), columns)
+        resolve_units(method, columns, frequency_unit=config.get("frequency_unit"),
+                      modulus_unit=config.get("modulus_unit"),
+                      strain_unit=None if assumed else config.get("strain_unit"))
+    except ValueError as exc:
+        missing = config.get("modulus_unit") is None or unit is None or assumed
+        return unit_result("unmatched" if missing else "contradictory", unit, columns[axis], str(exc))
+    return header_evidence(columns[axis], unit or "%", "axis")
 
 
 def check_frequency_sweep_lvr(store, frequency_analysis_id, lvr_analysis_id,
@@ -160,6 +194,12 @@ def check_frequency_sweep_lvr(store, frequency_analysis_id, lvr_analysis_id,
     lvr = _analysis_context(store, lvr_analysis_id)
     if frequency["method"] != "frequency_sweep" or lvr["method"] != "amplitude_sweep":
         raise ValueError("Require frequency-sweep and amplitude-sweep analyses")
+    units = {"frequency": analysis_unit_evidence(store, frequency["analysis"]),
+             "amplitude": analysis_unit_evidence(store, lvr["analysis"])}
+    for label, found in units.items():
+        if found["status"] in BLOCKING:
+            return {**_unverified(f"The saved {label} sweep cannot support verification: {found['message']}"),
+                    "unit_evidence": units}
     fcond, lcond = frequency["conditions"], lvr["conditions"]
     required_f = ("temperature_c", "frequency_hz", "strain_percent",
                   "geometry_id", "material_state_id")
@@ -220,4 +260,7 @@ def check_frequency_sweep_lvr(store, frequency_analysis_id, lvr_analysis_id,
     evidence["warning"] = (
         "Only the explicitly specified frequency_hz is screened; an LVR "
         "amplitude sweep at one frequency cannot certify the full sweep.")
+    evidence["warning"] += "".join(f" {label.capitalize()} sweep: {e['message']}" for label, e in units.items()
+                                   if e["status"] != "stated")
+    evidence["unit_evidence"] = units
     return evidence
