@@ -23,7 +23,7 @@ from can_relax.version import VERSION
 from can_relax.io.analysis_report import plain
 from .snapshot_panel import prepare_snapshot, apply_axis, DASHES, MARKERS, _factor
 from .mechanical_panel import draw_statistics
-from . import figure_annotations, figure_layout, figure_text
+from . import figure_annotations, figure_edit, figure_layout, figure_text
 from .arrhenius_policy import MEAN_POLICY, LEGACY_POLICY
 from .material_publication import MATERIAL_KINDS, load_material_source, material_panel
 from .kinetic_provenance import publication_report
@@ -76,6 +76,9 @@ def normalize_design(design, *, template=False):
             mpl.font_manager.findfont(mpl.font_manager.FontProperties(family=style["pub_relfont_family"]), fallback_to_default=False)
         except ValueError as exc:
             raise ValueError("Font unavailable on this system. Choose an installed font.") from exc
+    else:
+        # Optional spacing, panel letters and text mode. Older calculated figures record none of them.
+        style.update(figure_layout.style_options(design.get("style", {})))
     if not isinstance(style["pub_relfont_family"], str) or not style["pub_relfont_family"].strip():
         raise ValueError("Choose a valid font family")
     for key, default, low, high in (
@@ -114,10 +117,8 @@ def normalize_design(design, *, template=False):
         if kind == "snapshot":
             if run_ids or session_ids or measurement_ids or not isinstance(panel.get("snapshot"), dict):
                 raise ValueError("Use only the references in the plot snapshot")
-            if panel.get("legend_position","best") not in ("best","upper left","upper right","lower left","lower right","below"):
-                raise ValueError("Unknown legend position")
             normalized.append({"kind":kind, "snapshot":panel["snapshot"], "legend":bool(panel.get("legend",True)),
-                               "legend_position":panel.get("legend_position","best")})
+                               **figure_edit.legend_place(panel)})
             if panel.get("annotations"):
                 axes = panel["snapshot"].get("axes")
                 if not isinstance(axes, dict) or not all(isinstance(axes.get(k), dict) and "unit" in axes[k] for k in ("x", "y1")):
@@ -150,9 +151,7 @@ def normalize_design(design, *, template=False):
         model = panel.get("kinetic_model", "Arrhenius")
         if model not in ("Arrhenius", "VFT") or policy not in (MEAN_POLICY, LEGACY_POLICY):
             raise ValueError("Unknown kinetic model or Arrhenius policy")
-        position = panel.get("legend_position","best")
-        if position not in ("best","upper left","upper right","lower left","lower right","below"):
-            raise ValueError("Unknown legend position")
+        place = figure_edit.legend_place(panel)
         yscale = panel.get("material_yscale","auto")
         if yscale not in ("auto","linear","log"):
             raise ValueError("Unknown material Y axis scale")
@@ -163,9 +162,14 @@ def normalize_design(design, *, template=False):
                            "time_unit": unit,
                            "measurement_analysis_ids":measurement_ids,"material_yscale":yscale,
                            "xscale": scale, "modulus": modulus,
-                           "legend": bool(panel.get("legend", True)), "legend_position":position,
+                           "legend": bool(panel.get("legend", True)), **place,
                            "kinetic_model": model, "arrhenius_policy": policy,
                            "windows": {} if template else panel.get("windows", {})})
+        if not template:
+            normalized[-1].update(figure_edit.normalize_look(panel, ids))
+            if panel.get("annotations"):
+                # Calculated panels state their units when they are drawn. Each annotation brings its own.
+                normalized[-1]["annotations"] = figure_annotations.normalize(panel["annotations"], {"x": {"unit": None}, "y1": {"unit": None}})
         if kind == "kinetics" and not template:
             for field in ("comparison_id", "source_figure_id", "source_panel", "kinetic_report"):
                 if panel.get(field) is not None:
@@ -212,12 +216,13 @@ def _series(ax, x, y, label, idx, style, *, line=False, trace=None):
     if trace is not None:
         # Validated snapshot gaps are intentional. Never connect missing values.
         measured = trace["role"] == "measured"
-        ax.plot(x, y, color=trace["color"], linestyle=DASHES[trace["dash"]],
+        line, = ax.plot(x, y, color=trace["color"], linestyle=DASHES[trace["dash"]],
                 markerfacecolor="none" if measured or trace["role"] == "means" else trace["color"],
                 alpha=.68 if measured else 1.,
                 marker=MARKERS[trace["marker"]], markersize=float(trace["size"]),
                 linewidth=float(trace["width"]), label=label,
                 markeredgewidth=float(trace["width"]) if trace["marker"] == "cross" and "sent_sha256" in trace["pin"] else .5)
+        line.curve = idx  # place in the curve list, for clicking on the preview
         return
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     if x.ndim != 1 or x.shape != y.shape or not len(x) or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
@@ -354,7 +359,9 @@ def _draw(ax,panel,sources,style):
             right.patch.set_visible(False)
             right.tick_params(axis="y", which="both", left=False, right=True)
             ax.tick_params(axis="y", which="both", right=False)
+        places = {id(t): i for i, t in enumerate(panel["snapshot"]["traces"])}
         for i, (trace, x, y) in enumerate(sources):
+            i = places.get(id(trace), i)
             target = ax if trace["axis"] == "y1" else right
             _series(target, x, y, trace["label"] if trace.get("inLegend", True) else "_nolegend_", i, style, trace=trace)
         apply_axis(ax, "x", axes["x"])
@@ -503,7 +510,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             fig.set_size_inches(*kpa_pub_figure.size_inches(width * 10, height * 10))
         axes=fig.subplots(rows,columns,squeeze=False).ravel()
         figure_layout.space(fig, style, columns, rows)
-        twins=[]
+        twins, info = [], []  # info: unit, scale and title of the axes of each panel
         for i,(panel,src,ax) in enumerate(zip(design["panels"],panels,axes)):
             ps={**style,"pub_relleg":panel["legend"],"pub_kinleg":False,
                 "pub_kinfont_family":style["pub_relfont_family"],
@@ -520,6 +527,15 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             twins.append(twin)
             if eligibility is not None:
                 provenance[i]["eligibility"]=eligibility
+            if frozen:
+                axes_info = panel["snapshot"]["axes"]
+                typed = {}
+            else:
+                axes_info = figure_edit.calculated_axes(panel, src, ax)
+                typed, look_notes = figure_edit.apply_look(ax, panel, axes_info)
+                if look_notes:
+                    provenance[i].setdefault("disclosures", []).extend(look_notes)
+            info.append(axes_info)
             if panel["legend"]:
                 handles, names = ax.get_legend_handles_labels()
                 if twin is not None:
@@ -528,24 +544,25 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                     names.extend(extra_names)
                 if panel["kind"]=="kinetics":
                     names=[n.replace("\nMean ln(τ) per T","").replace("\nAll observations (legacy)","") for n in names]
-                position=panel["legend_position"]
-                options={"loc":"upper center","bbox_to_anchor":(.5,-.24)} if position=="below" else {"loc":position}
                 if handles:
                     legend = ax.legend(handles,names,fontsize=style["pub_rellegfont"],frameon=False,
-                                       handletextpad=.4,columnspacing=.6,**options)
+                                       handletextpad=.4,columnspacing=.6,**figure_edit.legend_options(panel))
                     if frozen:
                         for label in legend.get_texts():
                             label.set_parse_math(False)
+                    else:
+                        figure_edit.label_legend(legend, handles, typed, scientific)
             if not frozen or len(panels)>1:
                 ax.set_title(figure_layout.panel_letter(style,i),loc="left",
                              fontweight="bold" if style.get("pub_panel_bold",True) else "normal",
                              fontsize=style.get("pub_panel_sz") or _validated_number(style,"pub_rel_lbl_sz",9,4,30))
             ax.xaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
             ax.yaxis.label.set_fontproperties(mpl.font_manager.FontProperties(**labels))
-            if frozen:
-                figure_layout.finish(ax, twin, style)
-                outside = figure_annotations.draw(ax, twin, panel, _factor, scientific, chr(97+i))
-                provenance[i]["disclosures"] += outside
+            figure_layout.finish(ax, twin, style, frozen)
+            if frozen or panel.get("annotations"):
+                outside = figure_annotations.draw(ax, twin, panel, axes_info, _factor, scientific, chr(97+i))
+                if frozen or outside:
+                    provenance[i].setdefault("disclosures", []).extend(outside)
                 if panel.get("annotations"):
                     provenance[i]["annotations"] = panel["annotations"]
         for ax in axes[len(panels):]:
@@ -565,7 +582,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             if legend is not None:
                 legend_box=legend.get_window_extent(renderer)
                 if (legend_box.width>box.width+1
-                        or (panel["legend_position"]!="below" and legend_box.height>box.height)
+                        or (panel["legend_position"] not in ("below", "custom") and legend_box.height>box.height)
                         or (panel["legend_position"]=="below" and legend_box.overlaps(ax.xaxis.label.get_window_extent(renderer)))):
                     raise ValueError("Panel legend does not fit. Reduce legend font, enlarge figure, reposition/hide legend or split sources into separate panels.")
             if (box.width<fig.dpi*.65 or box.height<fig.dpi*.55 or tight.x0 < -1
@@ -577,8 +594,8 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
         if text_notes:
             provenance[0].setdefault("disclosures", []).extend(text_notes)
         if studio is not None:
-            studio.update(geometry=figure_layout.geometry(fig, axes, twins, design["panels"]),
-                          checks=figure_layout.preflight(fig, design, width*10, height*10, text_notes))
+            studio.update(geometry=figure_layout.geometry(fig, axes, twins, design["panels"], info),
+                          checks=figure_layout.preflight(fig, design, info, width*10, height*10, text_notes))
         if relaxation and preview and preview_checks is not None:
             # One illustrative manuscript profile, separate from the design.
             # Only inspect the live figure. The preview raster has screen DPI.
@@ -589,7 +606,7 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
             # Round physical dimensions to the nearest pixel instead of truncating.
             pixels = np.rint(fig.get_size_inches()*dpi)
             fig.set_size_inches(np.nextafter(pixels/dpi, np.inf))
-        content=figure_bytes(fig,fmt,dpi=(200 if studio is not None else 110) if frozen and preview else dpi,colorspace="RGB" if preview else style["pub_colorspace"])
+        content=figure_bytes(fig,fmt,dpi=200 if studio is not None else 110 if frozen and preview else dpi,colorspace="RGB" if preview else style["pub_colorspace"])
         # Detach twins before clearing shared logarithmic axes. Otherwise Matplotlib
         # tries to reset one side of the still-linked X axis to a zero lower limit.
         if frozen:

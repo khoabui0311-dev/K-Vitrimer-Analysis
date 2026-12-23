@@ -1,6 +1,6 @@
-"""Text, arrows and reference lines drawn over a transferred panel.
+"""Text, arrows and reference lines drawn over a panel.
 
-They are presentation objects kept beside the frozen plot, never inside it. Each one states its
+They are presentation objects kept beside the plotted data, never inside it. Each one states its
 coordinate system: "data" (with the units it was placed in and, for Y, the axis) or "axes"
 (fractions of the plot area, 0 0 = lower left).
 """
@@ -62,17 +62,23 @@ def normalize(items, axes):
     return result
 
 
-def draw(ax, twin, panel, factor, scientific, letter="a"):
+def draw(ax, twin, panel, axes, factor, scientific, letter="a"):
     """Draw the annotations of one panel. Axis limits and the layout do not react. Returns notes."""
-    snap, notes, drawn = panel["snapshot"], [], []
+    notes, drawn = [], []
     host = twin or ax
     limits = [(a, a.get_xlim(), a.get_ylim()) for a in {ax, host}]
-    first = -1 if snap["kind"] == "Statistics" else 0  # category 1 is drawn at position 0
+    first = -1 if panel.get("snapshot", {}).get("kind") == "Statistics" else 0  # category 1 is drawn at position 0
     for a in panel.get("annotations", []):
         target = twin if a["axis"] == "y2" and twin else ax
         label = f"{NAMES[a['type']]} “{a['text'][:40]}”" if a["text"] else NAMES[a["type"]]
         if a["space"] == "data":
-            kx, ky = factor(a["xUnit"], snap["axes"]["x"]["unit"]), factor(a["yUnit"], snap["axes"][a["axis"]]["unit"])
+            try:
+                kx, ky = factor(a["xUnit"], axes["x"]["unit"]), factor(a["yUnit"], axes[a["axis"]]["unit"])
+            except ValueError:
+                if panel["kind"] == "snapshot":
+                    raise
+                notes.append(f"{label} was placed on an axis with another unit and is not drawn.")
+                continue
             points = [(a[x] * kx + first if x in a else None, a[y] * ky if y in a else None)
                       for x, y in (("x", "y"), ("x2", "y2")) if x in a or y in a]
             for which, values in (("x", [p[0] for p in points]), ("y", [p[1] for p in points])):

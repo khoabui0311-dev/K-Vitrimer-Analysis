@@ -208,6 +208,9 @@ class CompositionPanel(BaseModel):
     modulus: str = "observed"
     legend: bool = True
     legend_position: str = "best"
+    legend_at: list[float] | None = Field(default=None, max_length=2)
+    curve_styles: dict | None = None
+    axis_settings: dict | None = None
     annotations: list[dict] = Field(default_factory=list, max_length=40)
     kinetic_model: str = "Arrhenius"
     arrhenius_policy: str = MEAN_POLICY
@@ -1123,12 +1126,10 @@ def figure_options():
 
 @app.post("/api/figure-compositions/studio-preview")
 def preview_transferred(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
-    """Preview of transferred plots with everything the editor shows beside it. Nothing is stored."""
+    """Preview with everything the editor shows beside it. Nothing is stored."""
     from .figure_layout import source_check
     from .snapshot_panel import record_sources
 
-    if any(p.kind != "snapshot" for p in req.panels):
-        raise ValueError("Send a plot to Figure Studio first")
     advisory, studio = {}, {}
     try:
         content, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True,

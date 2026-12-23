@@ -3,13 +3,16 @@
     OUT=shots python validation/fs05_studio_browser.py              # all parts
     OUT=shots python validation/fs05_studio_browser.py calculated   # one part
 """
+import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation import fs02_figure_stability_browser as fs02  # noqa: E402
-from validation.fs05_backlog_browser import seed_fits  # noqa: E402
+from validation.fs04_publication_browser import Mechanical, answered, drawn, settle, watch  # noqa: E402
+from validation.fs05_backlog_browser import choice, seed_fits, visible_part  # noqa: E402
 
 
 def studio(u):
@@ -17,6 +20,229 @@ def studio(u):
     u.b("Figure Studio").first.click()
     u.b("Multi-panel Studio").click()
     u.p.get_by_label("Figure project name").wait_for()
+
+
+def canvas(u):
+    return u.p.locator(".fs-canvas img").bounding_box()
+
+
+def press(u, x, y, to=None):
+    """Click at a place given in fractions of the page, or drag from there."""
+    u.p.locator(".fs-canvas").scroll_into_view_if_needed()
+    b = canvas(u)
+    u.p.mouse.move(b["x"] + x * b["width"], b["y"] + y * b["height"])
+    u.p.mouse.down()
+    if to:
+        u.p.mouse.move(b["x"] + to[0] * b["width"], b["y"] + to[1] * b["height"], steps=8)
+    u.p.mouse.up()
+
+
+def rest(u):
+    """Wait for the preview of a calculated figure."""
+    answered(u, lambda: u.p.wait_for_function(
+        "()=>{const i=document.querySelector('.fs-canvas img');return i&&i.complete&&i.naturalWidth&&i.style.opacity=='1'}"))
+
+
+def middle(b):
+    return (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+
+
+def lonely(g, index):
+    """A drawn point of one curve that keeps clear of the other curves and the legend."""
+    others = [q for c in g["curves"] if c["index"] != index for q in c.get("points", []) if q]
+    box = g.get("legend") or [2, 2, 2, 2]
+    points = [q for c in g["curves"] if c["index"] == index for q in c["points"] if q]
+    return max((q for q in points if not (box[0] - .02 < q[0] < box[2] + .02 and box[1] - .02 < q[1] < box[3] + .02)),
+               key=lambda q: min([abs(q[0] - o[0]) + abs(q[1] - o[1]) for o in others] or [1]))
+
+
+def three_panels(u):
+    watch(u)
+    m = Mechanical(u)
+    m.open()
+    m.figure("DMA", "F1", only=["Film A-1"])
+    m.send()
+    m.back()
+    m.figure("Tensile", "T1", only=["Film A-1", "Blend B-1"])
+    m.send("Add as panel (b)")
+    m.back()
+    m.figure("Tensile", "T4", property="tensile_strength")
+    m.send("Add as panel (c)")
+    settle(u)
+    assert visible_part(u) >= .9, visible_part(u)  # as it opens
+
+
+def chosen(u, part):
+    return "fs-chosen" in u.p.locator(f"[data-part='{part}']").evaluate("e=>(e.closest('.fs-part')).className")
+
+
+def editing(u, fixture):
+    """Transferred panels: pick, drag, type, undo. Nothing changes until something is really edited."""
+    u.p.set_viewport_size({"width": 1366, "height": 768})
+    three_panels(u)
+    source, (a, b, c) = u.design()["design"], u.geometry
+    for g, index, name in ((a, 1, "tan δ"), (b, 2, "Blend B-1"), (a, 0, "E′")):
+        press(u, *lonely(g, index))
+        assert u.f("Curve label").input_value() == name and chosen(u, "curve"), name
+    press(u, *middle(c["curves"][1]["box"]))
+    assert u.f("Curve label").input_value() == "Blend B"
+    press(u, *middle(b["axes"]["x"]))
+    assert chosen(u, "axis-x") and u.f("X title").input_value() == "Strain" and u.p.locator("[data-part=axis-x] details[open]").count() == 1
+    press(u, *middle(a["axes"]["y2"]))
+    assert chosen(u, "axis-y2")
+    press(u, *middle(a["legend"]))
+    assert chosen(u, "legend")
+    press(u, a["legend"][0] + .01, a["legend"][1] + .01, (a["legend"][0] + .011, a["legend"][1] + .01))  # a shaking hand
+    press(u, *middle(a["legend"]), (middle(a["legend"])[0] + .1, .3))
+    u.b("Undo").click()
+    assert u.design()["design"] == source
+    u.p.mouse.move(0, 0)
+    press(u, .985, .985)
+    assert u.p.locator(".fs-chosen").count() == 0 and u.design()["design"] == source
+    print("Picking curves, bars, axes and legends by click changes nothing in the design", flush=True)
+
+    # Drag the legend. Its corner lands where it was dropped, on screen, in the record and in the SVG.
+    x, y = middle(a["legend"])
+    press(u, x, y, (x - .12, y + .17))
+    settle(u)
+    moved, g = u.design()["design"]["panels"][0], u.geometry[0]
+    assert moved["legend_position"] == "custom" and moved["snapshot"] == source["panels"][0]["snapshot"]
+    for k, d in ((0, -.12), (1, .17)):
+        assert abs(g["legend"][k] - a["legend"][k] - d) < .004, (g["legend"], a["legend"])
+    u.f("Legend left").fill("0.05")
+    u.f("Legend top").fill("0.6")
+    settle(u)
+    g = u.geometry[0]
+    (left, top, right, bottom), box = g["box"], g["legend"]
+    assert abs((box[0] - left) / (right - left) - .05) < .002 and abs((bottom - box[1]) / (bottom - top) - .6) < .002
+    u.f("Legend top").fill("7")
+    assert u.f("Legend top").get_attribute("aria-invalid") == "true"
+    u.f("Legend top").blur()
+    assert u.f("Legend top").input_value() == "0.6"
+    u.p.get_by_role("button", name="Move legend in panel a").focus()
+    u.p.keyboard.press("ArrowRight")
+    settle(u)
+    assert abs(u.design()["design"]["panels"][0]["legend_at"][0] - .055) < .0021
+    u.f("Line width").fill("")
+    u.f("Line width").blur()
+    assert float(u.f("Line width").input_value()) == u.design()["design"]["panels"][0]["snapshot"]["traces"][0]["width"]
+    u.shot("editing-legend")
+    print("Legend: dragged, typed and moved by keyboard; refused values stay out of the draft", flush=True)
+
+    # Manual limits keep the current view, also after the view has changed.
+    u.p.locator("[data-part=axis-y1] summary").click()
+    for _ in range(2):
+        before = u.geometry[0]
+        choice(u, "Left Y range").select_option("manual")
+        settle(u)
+        after = u.geometry[0]
+        assert all(abs(after["y1"][k] / before["y1"][k] - 1) < 1e-5 for k in ("min", "max")) and after["box"] == before["box"]
+        u.p.get_by_label("Left Y maximum (MPa)").fill("20000")
+        settle(u)
+        choice(u, "Left Y range").select_option("auto")
+        settle(u)
+        assert u.geometry[0]["y1"] == a["y1"]
+        u.f("Left Y logarithmic").click()
+        settle(u)
+        a = u.geometry[0]
+    print("Manual limits start from the drawn view on linear and logarithmic axes", flush=True)
+
+    # The preview stays in view, sharp and quick.
+    shares = []
+    u.p.locator(".fs-composer").evaluate("e=>e.scrollIntoView({block:'start'})")
+    for spot in u.p.locator(".fs-layout>div:last-child>*").all():
+        spot.scroll_into_view_if_needed()
+        shares.append(round(visible_part(u), 3))
+    assert min(shares) >= .9, shares
+    ratio = u.p.evaluate("()=>{const i=document.querySelector('.fs-canvas img');return i.naturalWidth/i.clientWidth}")
+    times = []
+    for width in ("1.4", "1.6", "1.8", "2", "2.2"):
+        with u.p.expect_response(lambda r: r.url.endswith("/studio-preview") and r.status == 200):
+            start = u.p.evaluate("()=>performance.now()")
+            u.f("Line width").fill(width)
+        u.ready()
+        times.append(u.p.evaluate("()=>performance.now()") - start)
+    report = {"least visible share of the preview at 1366 x 768": min(shares), "picture px per screen px": round(ratio, 2),
+              "ms from typing to the new preview": [round(t) for t in sorted(times)]}
+    (fs02.OUT / "editing-report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    assert ratio >= 1.5 and sorted(times)[2] < 1500, report
+    print(report, flush=True)
+
+    # The picture, the record and the file agree after saving and reopening.
+    path = u.export("editing", "svg")
+    assert drawn(path, "axes_1")
+    draft = u.design()["design"]
+    assert [t[k] for p in draft["panels"] for t in p["snapshot"]["traces"] for k in ("x", "y", "rows", "pin")] == \
+        [t[k] for p in source["panels"] for t in p["snapshot"]["traces"] for k in ("x", "y", "rows", "pin")]
+    record = u.save()
+    u.reopen(record)
+    settle(u)
+    strip = re.compile(r"<dc:date>.*?</dc:date>|(?<=[mp#])[0-9a-f]{10}")
+    assert strip.sub("", u.export("editing-reopened", "svg").read_text()) == strip.sub("", path.read_text())
+    print("Saved and reopened: same drawing, coordinates and sources unchanged", flush=True)
+
+
+def calculated_editing(u, fixture):
+    """The same on panels calculated from saved fits."""
+    watch(u)
+    studio(u)
+    panels = u.p.locator(".composer-panel")
+    for p in (panels.nth(0), panels.nth(1)):
+        rows = p.locator(".composer-source label")
+        for i in range(rows.count()):
+            if "Material A" in rows.nth(i).inner_text():
+                rows.nth(i).locator("input").check()
+    u.b("Preview composition").click()
+    rest(u)
+    a, k = u.geometry
+    press(u, *lonely(a, 2))
+    assert chosen(u, "curve") and "140" in u.p.get_by_label("Curve label").get_attribute("placeholder")
+    assert not u.b("Undo").is_disabled()  # choosing the sources can be undone too
+    u.f("Curve label").fill("Hot")
+    u.f("Curve color").fill("#aa0000")
+    u.f("Marker size").fill("5")
+    rest(u)
+    line = next(c for c in k["curves"] if c["line"])
+    press(u, *lonely(k, line["index"]))
+    assert u.f("Line style").input_value() == "dash"
+    u.f("Line style").select_option("solid")
+    rest(u)
+    g = u.geometry[1]
+    x, y = middle(g["legend"])
+    press(u, x, y, (x - .03, y + .05))
+    rest(u)
+    assert abs(u.geometry[1]["legend"][1] - g["legend"][1] - .05) < .004
+    press(u, *middle(u.geometry[0]["axes"]["x"]))
+    assert chosen(u, "axis-x")
+    before = u.geometry[0]["x"]
+    u.p.locator("[data-part=axis-x] label").filter(has_text="X range").locator("select").select_option("manual")
+    rest(u)
+    assert all(abs(u.geometry[0]["x"][e] / before[e] - 1) < 1e-5 for e in ("min", "max"))
+    u.f("X minimum").fill("1")
+    rest(u)
+    assert u.p.locator("p[role=status]").filter(has_text="outside the manual X limits").count()
+    u.b("+ Text").click()
+    box = u.geometry[0]["box"]
+    press(u, (box[0] + box[2]) / 2, box[1] + .1)
+    u.f("Annotation text").fill("onset")
+    rest(u)
+    u.p.screenshot(path=fs02.OUT / "calculated-editing.png", full_page=True)
+    u.p.get_by_label("Figure project name").fill("Calculated")
+    record = u.saving(u.b("Save new figure project"))
+    first, second = record["design"]["panels"]
+    assert {**first["curve_styles"]["items"][0], "name": ""} == {"index": 2, "name": "", "label": "Hot", "color": "#aa0000", "size": 5}
+    assert first["annotations"][0]["xUnit"] == "s" and first["axis_settings"]["x"]["min"] == 1 and second["legend_position"] == "custom"
+    u.p.get_by_label("Export format").select_option("svg")
+    with u.p.expect_download() as d:
+        u.b("Export saved figure").click()
+    path = fs02.OUT / "calculated-editing.svg"
+    d.value.save_as(path)
+    text = path.read_text()
+    assert ">Hot<" in text and 'id="annotation-a-text-1"' in text
+    rest(u)
+    u.b("Undo").click()
+    rest(u)
+    print("Calculated panels: curve, line, legend, axis and annotation edited on the figure, saved and exported", flush=True)
 
 
 def calculated(u, fixture):
@@ -45,7 +271,7 @@ def calculated(u, fixture):
     print("Calculated figure: warnings shown in the preview, sent with the export and shown again after it", flush=True)
 
 
-PARTS = {"calculated": (calculated, 5173)}
+PARTS = {"calculated": (calculated, 5173), "editing": (editing, 5173), "calculated_editing": (calculated_editing, 8000)}
 fs02.seed = seed_fits
 for part, (work, port) in PARTS.items():
     setattr(fs02, part, work)

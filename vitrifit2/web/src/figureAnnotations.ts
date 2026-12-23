@@ -7,7 +7,11 @@ export type Annotation={id:string;type:AnnotationType;space:"data"|"axes";axis:"
   xUnit?:string;yUnit?:string;text:string;size:number;color:string;bold:boolean;width:number;dash:string;align:"left"|"center"|"right"};
 export type Span={min:number;max:number;scale:"linear"|"log";unit:string};
 /** Drawn plot area of one panel: box in fractions of the page, Y down, and the value at each edge. */
-export type PanelGeometry={box:[number,number,number,number];x:Span;y1:Span;y2?:Span};
+type Box=[number,number,number,number];
+/** Course of a drawn curve on the page. Calculated panels add its automatic name and present look. */
+export type DrawnCurve={index:number;line?:boolean;box?:Box;points?:([number,number]|null)[];name?:string;text?:string;
+  color?:string;width?:number|null;size?:number|null;marker?:string|null;dash?:string};
+export type PanelGeometry={box:Box;x:Span;y1:Span;y2?:Span;legend?:Box;axes?:{x?:Box;y1?:Box;y2?:Box};curves?:DrawnCurve[];titles?:Record<string,string>};
 export type Point={x:number;y:number}; // fractions of the plot area, 0 0 = lower left
 export const typeNames:Record<AnnotationType,string>={text:"Text",arrow:"Arrow",hline:"Horizontal line",vline:"Vertical line"};
 
@@ -20,6 +24,13 @@ export function valueAt(f:number,span:Span):number {
   if(span.scale==="log")return Number(v.toPrecision(4));
   const step=10**Math.floor(Math.log10(Math.abs(span.max-span.min)/1000));
   return Number((Math.round(v/step)*step).toPrecision(12));
+}
+/** Both ends of a drawn axis, close enough that switching to manual limits does not move the view. */
+export function drawnLimits(span:Span):[string,string] {
+  const digits=(v:number)=>span.scale==="log"?Number(v.toPrecision(8)):Number((Math.round(v/fine)*fine).toPrecision(12));
+  const fine=10**(Math.floor(Math.log10(Math.abs(span.max-span.min)))-6);
+  const [low,high]=span.min<span.max?[span.min,span.max]:[span.max,span.min];
+  return [String(digits(low)),String(digits(high))];
 }
 export function panelAt(geometry:PanelGeometry[],page:Point) {
   return geometry.findIndex(({box:[l,t,r,b]})=>page.x>=l&&page.x<=r&&page.y>=t&&page.y<=b);

@@ -41,3 +41,30 @@ One writer: no other open pull request works on Figure Studio. #49 shares files 
 Unchanged: 16 control exports, 24 exports of calculated panels and 8 lines for two older figures, all byte for byte apart from dates and random IDs.
 
 Tests: `tests/test_fs05_integrity.py`, `validation/fs05_studio_browser.py calculated`.
+
+## CP2 · Editing on the figure
+
+The server reports where the drawn legend, axes and curves lie. The browser compares a click with that and never draws the figure itself.
+
+| Part | Behaviour | Checked by |
+|---|---|---|
+| Pick | Click a curve, bar, axis or legend and its controls open and are marked. Reach 6 screen pixels. Gaps in the data belong to no curve | `editing`, `figurePick.test.mjs` |
+| Clicks that do not move | No change, also with a hand that shakes by a pixel or a drag that returns | Design compared before and after |
+| Legend | Drag, arrow keys, or type its corner. Stored as `custom` with a fraction of the plot area | Dropped within 0.4 % of the page, typed within 0.2 % of the plot area |
+| Manual limits (P2-3) | Always start from the drawn view | View kept within 0.001 %, linear and log, twice in a row |
+| Numbers | An empty or impossible value stays out of the draft and the field shows the last valid one | `editing` |
+| Preview (P2-4, P2-9) | Stays beside the controls. Live after each edit | At 1366 × 768 at least 97 % visible at every control, 2.56 picture pixels per screen pixel, 0.85 s from typing to the new picture |
+| Undo, redo (P2-1) | Buttons and keys in both editors | `editing`, `calculated_editing` |
+
+**Panels calculated from saved analyses** now have the same preview, annotations, free legend and undo, plus curve names, colours, markers, axis titles, limits and ticks.
+These settings are stored beside the sources. Three rules protect the data:
+- Measured points cannot be joined by a line or hidden, because rows left out of the analysis would look measured.
+- A setting is used only for the curve and sources it was made for. Otherwise it is left out and the figure says so.
+- Points outside manual limits are counted in a warning.
+
+A figure without these settings is stored and drawn as before: the same 48 comparison lines as in CP1 are identical.
+
+![Legend moved by hand](evidence/cp2-editing.png)
+![Calculated panels](evidence/cp2-calculated.png)
+
+Tests: `tests/test_fs05_editing.py`, `vitrifit2/web/tests/figurePick.test.mjs`, `validation/fs05_studio_browser.py editing` and `calculated_editing`.

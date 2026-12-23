@@ -148,13 +148,19 @@ def drag(u, start, end, drop=True):
 
 
 def watch(u):
-    u.geometry, u.checks = [], []
+    u.geometry, u.checks, u.open = [], [], set()
 
-    def keep(r):
-        if r.url.endswith("/studio-preview") and r.status == 200:
-            body = r.json()
+    def mine(request): return request.url.endswith("/studio-preview")
+
+    def keep(request):
+        reply = request.response()
+        if mine(request) and reply and reply.status == 200:
+            body = reply.json()
             u.geometry, u.checks = body["geometry"], body["checks"]
-    u.p.on("response", keep)
+        u.open.discard(request)
+    u.p.on("request", lambda r: mine(r) and u.open.add(r))
+    u.p.on("requestfinished", keep)
+    u.p.on("requestfailed", lambda r: u.open.discard(r))  # replaced by a newer preview
 
 
 def notes(u, panel=0):
@@ -162,8 +168,18 @@ def notes(u, panel=0):
 
 
 def settle(u):
+    answered(u, u.ready)
+
+
+def answered(u, ready):
+    """Wait until the picture is current and the last reply has been read."""
     u.p.wait_for_timeout(500)
-    u.ready()
+    ready()
+    for _ in range(80):
+        if not u.open:
+            return
+        u.p.wait_for_timeout(50)
+    raise AssertionError("A preview request was never answered")
 
 
 def fraction(u, value, axis="x", panel=0):
