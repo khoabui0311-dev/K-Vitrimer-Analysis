@@ -246,6 +246,43 @@ def test_cycle_selection_is_bound_to_its_proposed_rows():
     assert {(r["row_id_start"], r["row_id_end"]) for r in table} == {(fine[2]["row_id_start"], fine[2]["row_id_end"])}
 
 
+
+def test_cycle_record_without_rows_is_withheld_and_reselected_in_place():
+    """Regression (review R1): a cycle analysis saved before row binding (#59 up to 035ebed) must not read as current
+    or exportable; it is re-selected in place by the researcher, and no rows are ever filled in for it."""
+    from vitrifit_dma.protocol_workspace import route
+    ws = cycles_ws()
+    spec = cycle_spec()
+    ws.protocols.save(ws, "cycles", spec, "Cycles A")
+    ws.protocols.save(ws, "cycles", spec, "Cycles B")
+    proj = json.loads(json.dumps(ws.to_project()))
+    for e in proj["protocols"]["analyses"][0]["spec"]["entries"]:       # as written before row binding
+        del e["row_id_start"], e["row_id_end"]
+    old = Workspace()
+    old.load_project(proj)
+    ps = old.protocols
+    st = {a["id"]: a for a in ps.state(old)["analyses"]}
+    assert st["P1"]["stale_reason"] is None and "Confirm the rows of cycle 1" in st["P1"]["withheld_reason"]
+    assert st["P2"]["stale_reason"] is None and st["P2"]["withheld_reason"] is None
+    with pytest.raises(P.ProtocolError, match="Confirm the rows"):
+        ps.export(old, "P1", "csv")
+    with pytest.raises(P.ProtocolError, match="Confirm the rows"):
+        route(old, "POST", ["analysis", "P1", "confirm"], {})
+    assert all("row_id_start" not in e for e in ps.get("P1")["spec"]["entries"])   # nothing guessed
+    with pytest.raises(P.ProtocolError, match="cannot be replaced by a hold"):
+        ps.save(old, "hold", spec, "x", "P1")
+    with pytest.raises(P.ProtocolError, match="Unknown protocol analysis"):
+        ps.save(old, "cycles", spec, "x", "P9")
+    with pytest.raises(P.ProtocolError, match="Confirm the rows"):         # re-saving the old spec is refused
+        ps.save(old, "cycles", ps.get("P1")["spec"], "Cycles A", "P1")
+    out = route(old, "POST", ["analysis"], {"kind": "cycles", "spec": spec, "name": "Cycles A", "analysis_id": "P1"})
+    assert out[1]["analysis"]["id"] == "P1" and ps.analysis_order == ["P1", "P2"]
+    st = {a["id"]: a for a in out[1]["state"]["analyses"]}
+    assert st["P1"]["withheld_reason"] is None and st["P1"]["stale_reason"] is None
+    assert ps.view(old, "P1")["result"] == ps.view(old, "P2")["result"]
+    assert ps.export(old, "P1", "csv")[0]
+
+
 # ================================================================== CP3 multifrequency
 
 TP = {0.1: 96.0, 1.0: 104.0, 10.0: 113.0}          # observed peak temperatures on the 1 °C grid

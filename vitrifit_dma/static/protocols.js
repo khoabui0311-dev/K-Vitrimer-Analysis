@@ -6,7 +6,7 @@ import {dataToImagePoint} from './vendor/kpa_plot_geometry.mjs';
 
 const PS = {sub: 'hold', state: null, data: {}, traces: {},
   hold: {form: {}, result: null, dirty: false},
-  cyc: {form: {entries: {}, refs: {}}, segments: {}, proposedThr: null, result: null, dirty: false},
+  cyc: {form: {entries: {}, refs: {}}, segments: {}, proposedThr: null, result: null, dirty: false, replace: null},
   mf: {form: {excluded: {}, points: {}, overrides: {}, studio: {}}, result: null, dirty: false},
   batch: {form: {kind: 'ramp', ids: {}, excluded: {}, overrides: {}}, result: null, dirty: false},
   saved: {open: null}};
@@ -124,11 +124,31 @@ function datasetsBox() {
       short(d.original_sha256), C.btn('Remove', async () => { const st = await C.guard(() => C.api('protocols/dataset/' + encodeURIComponent(d.dataset_id), undefined, 'DELETE'), 'Dataset removed · analyses that used it are now stale.'); if (st) { PS.state = st; delete PS.data[d.dataset_id]; rerender(); } }, 'outline small')]))]);
 }
 
-async function saveAnalysis(kind, spec, defName) {
-  const name = prompt('Name for this saved analysis', defName);
-  if (name === null) return;
-  const r = await C.guard(() => C.api('protocols/analysis', {kind, spec, name}), r => `Saved ${r.analysis.id} · export it from Saved analyses.`);
+async function saveAnalysis(kind, spec, defName, replace = null) {
+  const name = prompt(replace ? `Name for ${replace.id} (replaces the saved settings)` : 'Name for this saved analysis', replace ? replace.name : defName);
+  if (name === null) return null;
+  const r = await C.guard(() => C.api('protocols/analysis', {kind, spec, name, ...(replace ? {analysis_id: replace.id} : {})}),
+    r => replace ? `Saved ${r.analysis.id} again with its re-selected rows · export it from Saved analyses.` : `Saved ${r.analysis.id} · export it from Saved analyses.`);
   if (r) { PS.state = r.state; }
+  return r;
+}
+
+// Re-select the cycles of a saved comparison whose rows were not recorded (saved before row binding). The saved
+// settings are loaded; the earlier selection is only shown as text: nothing is ticked, and no rows are filled in,
+// until the researcher proposes segments and ticks each cycle again. Saving replaces the same analysis ID.
+async function reselectCycles(id) {
+  const v = await C.guard(() => C.api('protocols/analysis/' + encodeURIComponent(id)));
+  if (!v) return;
+  const sp = v.analysis.spec, tr = k => (sp.transitions || []).find(t => t.kind === k);
+  const ta = tr('tan_delta_peak'), el = tr('loss_peak'), on = tr('onset'), str = x => x == null ? '' : String(x);
+  const st = PS.cyc;
+  st.form = {entries: {}, refs: {}, threshold: str(sp.reversal_threshold_c), method: sp.method || '', max_step: str(sp.max_step_c),
+    common: (sp.common_temperatures_c || []).join(', '), ta_lo: str(ta?.t_low), ta_hi: str(ta?.t_high), el_lo: str(el?.t_low), el_hi: str(el?.t_high),
+    on_g: on ? on.glassy.join(', ') : '', on_t: on ? on.transition.join(', ') : ''};
+  st.segments = {}; st.proposedThr = null; st.result = null; st.dirty = false; st.dataChanged = false;
+  const refOf = Object.fromEntries(Object.entries(sp.references || {}).map(([d, i]) => [i, d]));
+  st.replace = {id, name: v.analysis.name, previous: (sp.entries || []).map((e, i) => `${e.sample_id} segment ${e.segment_index}${e.role ? ` (${e.role})` : ''}${refOf[i] ? `, ${refOf[i]} reference` : ''}`)};
+  PS.sub = 'cycles'; rerender();
 }
 
 // ------------------------------------------------------------------ import dialog (protocol columns, one unit per column)
@@ -298,10 +318,13 @@ async function cyclesView(body) {
     return {reversal_threshold_c: st.proposedThr, entries: chosen.map(({key, ...c}) => c), references: refs,
       common_temperatures_c: list(F.common), method: F.method || null, max_step_c: num(F.max_step), transitions: tr};
   };
+  if (st.replace) body.append(box(`Re-selecting the cycles of ${st.replace.id} · ${st.replace.name}`, [
+    h('p', `Its rows were not recorded when it was saved, so its results are withheld. Previously selected: ${st.replace.previous.join('; ') || 'none'}. These are not ticked for you: propose segments with the saved threshold, check each segment's rows, tick the cycles and references again and compare. Save replaces ${st.replace.id} (same ID).`, {role: 'note', id: 'cycReplaceNote'}),
+    C.el('div', {class: 'row'}, [C.btn('Cancel re-selection', () => { st.replace = null; rerender(); }, 'outline small', {id: 'cycReplaceCancel'})])]));
   body.append(box('Repeated heating/cooling cycles', [h('p', 'Segments are proposed by the studio rule on your threshold and labelled H1, C1, H2 … Choose the cycles, one reference per direction (heating is never compared with cooling) and the definitions; every cycle uses the same windows.', {class: 'subtle'}), form,
     C.el('div', {class: 'row'}, [C.btn('Propose segments', propose, 'outline', {id: 'cycPropose'})]), segBox,
     C.el('div', {class: 'row'}, [compareBtn = C.btn('Compare cycles', async () => { const r = await C.guard(() => C.api('protocols/cycles/preview', {spec: spec()}), 'Cycles compared on their own measured rows.'); if (r) { setResult(st, r); rerender(); } }, 'primary', {id: 'cycCompare', disabled: !rows.length}),
-      C.btn('Save analysis', () => saveAnalysis('cycles', spec(), 'Cycle comparison'), 'outline', {id: 'cycSave', 'data-needs-fresh': 'true', disabled: !st.result || st.dirty})])]));
+      C.btn(st.replace ? `Save as ${st.replace.id}` : 'Save analysis', async () => { const r = await saveAnalysis('cycles', spec(), 'Cycle comparison', st.replace); if (r && st.replace) { st.replace = null; rerender(); } }, 'outline', {id: 'cycSave', 'data-needs-fresh': 'true', disabled: !st.result || st.dirty})])]));
   proposalCheck();
   const r = st.result; if (!r) return;
   body.append(stale(st, 'comparison'));
@@ -453,12 +476,13 @@ async function savedView(body) {
   const an = PS.state.analyses;
   if (!an.length) { body.append(h('p', 'No saved protocol analyses. Preview an analysis and save it; it is stored in the .vdma project with its settings and source hashes.', {class: 'subtle'})); return; }
   body.append(box('Saved analyses', [tableOf(['ID', 'Kind', 'Name', 'Saved', 'Status', ''], an.map(a => [a.id, a.kind, a.name, a.saved_at,
-    a.stale_reason ? `stale: ${a.stale_reason}` : 'current',
+    a.stale_reason ? `stale: ${a.stale_reason}` : a.withheld_reason ? `withheld: ${a.withheld_reason}` : 'current',
     C.el('span', {class: 'row'}, [
       C.btn('Open', async () => { PS.saved.open = await C.guard(() => C.api('protocols/analysis/' + encodeURIComponent(a.id))); rerender(); }, 'outline small', {'aria-label': `Open ${a.id}`}),
       a.stale_reason ? C.btn('Review & confirm', async () => { const r = await C.guard(() => C.api(`protocols/analysis/${encodeURIComponent(a.id)}/confirm`, {}), `${a.id} confirmed on the current data.`); if (r) { PS.state = r.state; PS.saved.open = r.view; rerender(); } }, 'outline small', {'aria-label': `Confirm ${a.id}`}) : null,
-      C.btn('CSV', () => C.guard(() => C.download(`protocols/analysis/${encodeURIComponent(a.id)}/csv`), n => `Exported ${n}`), 'outline small', {disabled: !!a.stale_reason, 'aria-label': `Export ${a.id} CSV`}),
-      C.btn('JSON', () => C.guard(() => C.download(`protocols/analysis/${encodeURIComponent(a.id)}/json`), n => `Exported ${n}`), 'outline small', {disabled: !!a.stale_reason, 'aria-label': `Export ${a.id} JSON`}),
+      !a.stale_reason && a.withheld_reason && a.kind === 'cycles' ? C.btn('Re-select cycles', () => reselectCycles(a.id), 'outline small', {'aria-label': `Re-select cycles of ${a.id}`}) : null,
+      C.btn('CSV', () => C.guard(() => C.download(`protocols/analysis/${encodeURIComponent(a.id)}/csv`), n => `Exported ${n}`), 'outline small', {disabled: !!(a.stale_reason || a.withheld_reason), 'aria-label': `Export ${a.id} CSV`}),
+      C.btn('JSON', () => C.guard(() => C.download(`protocols/analysis/${encodeURIComponent(a.id)}/json`), n => `Exported ${n}`), 'outline small', {disabled: !!(a.stale_reason || a.withheld_reason), 'aria-label': `Export ${a.id} JSON`}),
       C.btn('Delete', async () => { const st = await C.guard(() => C.api('protocols/analysis/' + encodeURIComponent(a.id), undefined, 'DELETE'), `${a.id} deleted.`); if (st) { PS.state = st; PS.saved.open = null; rerender(); } }, 'outline small', {'aria-label': `Delete ${a.id}`})])]))]));
   const v = PS.saved.open; if (!v) return;
   const kids = [h('p', `${v.analysis.id} · ${v.analysis.kind} · settings ${JSON.stringify(v.analysis.spec)}`, {class: 'subtle'})];
@@ -482,4 +506,4 @@ function savedSummary(kind, r) {
   return [`${r.counts.valid} valid, ${r.counts.invalid} invalid, ${r.counts.excluded} excluded`, ...r.summaries.map(x => `${x.label}: ${x.valid ? `${C.fmt(x.mean)} ± ${x.sd == null ? '—' : C.fmt(x.sd)} ${x.unit} (n = ${x.n})` : 'withheld — ' + x.reason}`)];
 }
 
-export function resetProtocols() { PS.state = null; PS.data = {}; PS.traces = {}; for (const k of ['hold', 'cyc', 'mf', 'batch']) { PS[k].result = null; PS[k].dirty = false; } PS.cyc.segments = {}; PS.cyc.proposedThr = null; PS.saved.open = null; }
+export function resetProtocols() { PS.state = null; PS.data = {}; PS.traces = {}; for (const k of ['hold', 'cyc', 'mf', 'batch']) { PS[k].result = null; PS[k].dirty = false; } PS.cyc.segments = {}; PS.cyc.proposedThr = null; PS.cyc.replace = null; PS.saved.open = null; }

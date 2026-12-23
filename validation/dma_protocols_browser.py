@@ -323,6 +323,54 @@ def run(base, out_dir):
         expect(page.locator(".proto-summary")).to_contain_text("Apparent Ea 307.2 kJ/mol", timeout=10000)
         results.append("project: .vdma reopened, all four analyses current and recomputed")
 
+        # ---------------- R1: a cycle record saved before row binding is withheld and re-selected in place
+        old = json.loads(json.dumps(saved))
+        p2 = next(a for a in old["protocols"]["analyses"] if a["id"] == "P2")
+        for e in p2["spec"]["entries"]:
+            e.pop("row_id_start"), e.pop("row_id_end")
+        page.evaluate("""async t => { const r = await fetch('api/project', {method: 'POST', headers: {'Content-Type':
+            'application/json'}, body: t}); if (!r.ok) throw Error(await r.text()); }""", json.dumps(old))
+        page.reload(wait_until="networkidle")
+        page.get_by_role("tab", name="Protocols", exact=True).click()
+        page.locator('[data-sub="saved"]').click()
+        row = page.get_by_role("row").filter(has=page.get_by_role("button", name="Open P2"))
+        expect(row).to_contain_text("withheld: Confirm the rows of cycle 1", timeout=10000)
+        expect(row).not_to_contain_text("current")
+        expect(page.get_by_role("button", name="Export P2 CSV")).to_be_disabled()
+        expect(page.get_by_role("button", name="Export P2 JSON")).to_be_disabled()
+        expect(page.get_by_role("button", name="Confirm P2")).to_have_count(0)
+        expect(page.get_by_text("current", exact=True)).to_have_count(3)
+        page.get_by_role("button", name="Re-select cycles of P2").click()
+        expect(page.locator("#cycReplaceNote")).to_contain_text("Cycles segment 0 (before hold), heating reference")
+        expect(page.locator("#cycThr")).to_have_value("2")                       # saved settings loaded
+        expect(page.locator("#cycStep")).to_have_value("2")
+        expect(page.locator("#cycSegments input[type=checkbox]")).to_have_count(0)   # nothing selected for you
+        expect(page.locator("#cycSave")).to_be_disabled()
+        page.locator("#cycPropose").click()
+        expect(page.get_by_role("checkbox", name="Use Cycles H2")).to_be_visible(timeout=20000)
+        for cyc in ("H1", "C1", "H2"):
+            expect(page.get_by_role("checkbox", name=f"Use Cycles {cyc}")).not_to_be_checked()
+            page.get_by_role("checkbox", name=f"Use Cycles {cyc}").check()
+        type_in(page, page.get_by_role("textbox", name="Role of Cycles H1"), "before hold")
+        type_in(page, page.get_by_role("textbox", name="Role of Cycles H2"), "after hold")
+        page.get_by_role("radio", name="Reference heating: Cycles H1").check()
+        page.locator("#cycCompare").click()
+        expect(page.locator(".proto-results").first).to_contain_text("after hold", timeout=20000)
+        expect(page.locator("#cycSave")).to_have_text("Save as P2")
+        page.locator("#cycSave").click()
+        expect(status).to_have_text(re.compile("Saved P2 again with its re-selected rows"), timeout=10000)
+        expect(page.locator("#cycReplaceNote")).to_have_count(0)
+        page.locator('[data-sub="saved"]').click()
+        expect(page.get_by_text("current", exact=True)).to_have_count(4, timeout=10000)
+        expect(page.get_by_role("button", name=re.compile(r"^Open P\d+$"))).to_have_count(4)   # replaced, not added
+        expect(page.get_by_role("button", name="Export P2 CSV")).to_be_enabled()
+        st = page.evaluate("async () => (await (await fetch('api/protocols/analysis/P2')).json())")
+        assert all(e.get("row_id_start") for e in st["analysis"]["spec"]["entries"]) and st["result"], st["error"]
+        page.locator("#openFile").set_input_files(str(proj))                     # back to the saved project
+        expect(status).to_have_text(re.compile("all analyses recomputed"), timeout=20000)
+        results.append("R1: old cycle record withheld (not current), export disabled; re-selected by the researcher "
+                       "and saved in place as P2")
+
         # ---------------- invalid import
         bad = Path(out_dir) / "bad_units.csv"
         bad.write_text("Time (s),Storage modulus E' (MPa)\n0,1\n1,2\n2,3\n3,4\n", encoding="utf-8")

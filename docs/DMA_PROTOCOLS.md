@@ -94,9 +94,16 @@ The Protocols tab reloads its state whenever it is shown, and fetches the open a
 preview records the server's source revision: a digest of protocol datasets, studio traces and recipes. An edit
 in the DMA ramp tab therefore marks saved analyses stale (with *Review & confirm*) and marks draft results out of
 date. Draft inputs are kept. Marking a result out of date only shows the banner and disables Save/Apply; it never
-rebuilds the form, so typing keeps focus. (Review F3, F4.) A cycle analysis saved before row binding (#59 up to
-`035ebed`, never released) has no recorded rows. It opens with its result withheld and the reason *"Confirm the
-rows…"*; compare and save it again to restore it. Its file bytes and the other analyses are unaffected.
+rebuilds the form, so typing keeps focus. (Review F3, F4.)
+
+A saved analysis whose sources are unchanged but which cannot be recomputed is listed as *withheld* with its
+reason, never as *current*, and its export is disabled. The main case is a cycle analysis saved before row binding
+(#59 up to `035ebed`, never released), which has no recorded rows ("Confirm the rows…"). *Review & confirm*
+cannot restore it, because rows are never filled in for a stored selection. Instead *Re-select cycles* loads its
+saved settings into the cycles form and lists the earlier selection as text only, with nothing ticked. The
+researcher proposes segments, ticks the cycles and references again, compares, and *Save as P…* replaces the
+same analysis ID. Replacing is refused for an unknown ID or a different kind. The project's file bytes and the
+other analyses are unaffected. (Review R1.)
 
 ## Withheld on purpose (known limits)
 
@@ -139,10 +146,10 @@ N1–N3 change the Library file, so fixing them needs a new Library commit and a
 | Check | Result |
 |---|---|
 | Library `tests/test_dma_protocols.py` (9 closed-form tests) + `test_toolbox.py` and build guards | 82 passed (with toolbox tests); `build_toolbox.py --check` clean |
-| App `tests/test_dma_protocols.py` (25 tests: CP1–CP4 closed forms, F1 pooling mismatches and mixed-unit positive control, F2 row binding, stale, persistence, HTTP, ASGI, #45 parity and its comparison rule) | 25 passed on Python 3.11/numpy 2.4.6/scipy 1.17.1 and Python 3.13/numpy 2.5.5/scipy 1.18.1 |
+| App `tests/test_dma_protocols.py` (26 tests: CP1–CP4 closed forms, F1 pooling mismatches and mixed-unit positive control, F2 row binding, R1 withheld old cycle records and in-place re-selection, stale, persistence, HTTP, ASGI, #45 parity and its comparison rule) | 26 passed on Python 3.11/numpy 2.4.6/scipy 1.17.1 and Python 3.13/numpy 2.5.5/scipy 1.18.1 |
 | #45 parity | `baseline_45.vdma`, `baseline_45_results.csv` and `.json` were written by 4338d906 code; the fixture is unchanged. The re-saved project, its bytes and its hash match exactly, with no `protocols` key. In the same setup, 4338d906 and this branch give byte-identical `.vdma`, results CSV and analysis JSON in all 14 setups tried: Python 3.11/numpy 2.4.6 and Python 3.13/numpy 2.5.5, each under 7 `OPENBLAS_CORETYPE` kernels. Between setups, and between CI runner CPUs, only values from the ANA-OLS-01 fit (or computed directly from it) change in their last digits, by at most 3.2e-13 relative. These values are fit statistics, the heating rate, the rubbery slope, the E′ onset, the tensile modulus fit and the replicate mean/SD of those labels. The test compares them at 1e-10 relative; everything else (structure, line endings, hashes, row ids, all other numbers) must match exactly |
-| Full repository suite `python -m pytest` | 3103 passed, 4 xfailed, 0 failed, locally on both Python versions |
-| Chromium end-to-end `python -m validation.dma_protocols_browser` (preinstalled Chromium, Playwright 1.66) | 13/13 PASS (see below). The same script on `035ebed` fails at the first typed setting after a preview (F4) |
+| Full repository suite `python -m pytest` | 3104 passed, 4 xfailed, 0 failed, locally on both Python versions (in a parallel run `tests/test_app_workflow.py` hit its 60 s AppTest timeout under CPU contention; it passes alone in 25 s) |
+| Chromium end-to-end `python -m validation.dma_protocols_browser` (preinstalled Chromium, Playwright 1.66) | 14/14 PASS (see below). The same script on `035ebed` fails at the first typed setting after a preview (F4) |
 | Embedded full-profile React mount in a browser | **Not run** (needs `npm ci && npm run build`). The ASGI mount's protocol routes and static files are covered by a pytest |
 | Windows package | **Not built** (Linux session). `VitriFit2.spec` already copies `vitrifit_dma/static`; the new modules are imported statically |
 
@@ -161,6 +168,9 @@ Review additions:
   other rows, and the server refuses moved rows.
 - **F3:** removing a Tα window in the DMA ramp drawer marks the saved batch and a draft comparison stale.
   Export is withheld, inputs are kept, and the batch is then confirmed on the current data.
+- **R1:** a project whose cycle analysis has no recorded rows lists it as *withheld* with export disabled and no
+  confirm button. *Re-select cycles* loads the settings with nothing ticked. After proposing, ticking, comparing
+  and saving, the same P2 is *current* with its rows recorded, and the analysis count is unchanged.
 
 ## Review checklist
 
@@ -173,3 +183,4 @@ Review additions:
 - [ ] Stale detection digests (data SHA-256; recipe for ramp batches; canonical numbers)
 - [ ] Integration overlap with #52 in `server.py` / `app.js`
 - [ ] F1 pooling key and conditions; F2 row binding; F3 source revision; F4 no-rebuild dirty marking
+- [ ] R1 withheld status for non-stale analyses that fail to recompute; in-place re-selection of old cycle records

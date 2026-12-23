@@ -34,6 +34,7 @@ class ProtocolSet:
         self.analyses = {}
         self.analysis_order = []
         self._next = 1
+        self._withheld_cache = {}
 
     def empty(self):
         return not self.order and not self.analysis_order
@@ -198,6 +199,11 @@ class ProtocolSet:
             raise P.ProtocolError(f"Unknown protocol analysis kind {kind!r}")
         if analysis_id is None and len(self.analyses) >= MAX_ANALYSES:
             raise P.ProtocolError(f"At most {MAX_ANALYSES} saved protocol analyses")
+        if analysis_id is not None:
+            # Replacing a saved analysis keeps its ID and place; it must exist and stay the same kind.
+            if self.get(analysis_id)["kind"] != kind:
+                raise P.ProtocolError(f"{analysis_id} is a {self.analyses[analysis_id]['kind']} analysis; it cannot be "
+                                      f"replaced by a {kind} analysis")
         self.compute(ws, kind, spec)   # refuse a spec that cannot be computed
         if analysis_id is None:
             analysis_id = f"P{self._next}"
@@ -217,6 +223,22 @@ class ProtocolSet:
         self.get(aid)
         del self.analyses[aid]
         self.analysis_order.remove(aid)
+
+    def withheld(self, ws, a, revision=None):
+        """Reason a saved analysis whose sources are unchanged still cannot be recomputed (e.g. a cycle selection
+        saved without its rows), or None. Cached per analysis, settings and source revision."""
+        if self.staleness(ws, a) is not None:
+            return None
+        key = (a["id"], json.dumps(a["spec"], sort_keys=True, default=str), revision or self.sources_revision(ws))
+        if key not in self._withheld_cache:
+            try:
+                self.compute(ws, a["kind"], a["spec"])
+                self._withheld_cache[key] = None
+            except (P.ProtocolError, engine.DMAError) as exc:
+                self._withheld_cache[key] = str(exc)
+            if len(self._withheld_cache) > 4 * MAX_ANALYSES:
+                self._withheld_cache.pop(next(iter(self._withheld_cache)))
+        return self._withheld_cache[key]
 
     def view(self, ws, aid):
         a = self.get(aid)
@@ -281,7 +303,8 @@ class ProtocolSet:
                          "samples": {sid: [s["trace"]["data_sha256"], s.get("recipe")] for sid, s in ws.samples.items()}})
 
     def state(self, ws):
-        return {"sources_revision": self.sources_revision(ws), "datasets": [{"dataset_id": did, "label": d["data"]["label"], "filename": d["filename"],
+        rev = self.sources_revision(ws)
+        return {"sources_revision": rev, "datasets": [{"dataset_id": did, "label": d["data"]["label"], "filename": d["filename"],
                               "n_rows": len(d["data"]["row_ids"]), "columns": list(d["data"]["columns"]),
                               "declared_units": d["data"]["declared_units"], "modulus_kind": d["data"]["modulus_kind"],
                               "symbols": d["data"]["symbols"], "missing": {k: len(v) for k, v in d["data"]["missing"].items()},
@@ -290,7 +313,8 @@ class ProtocolSet:
                               "frequency_groups": P.frequency_groups(d["data"]), "synthetic": d["synthetic"]}
                              for did, d in ((x, self.datasets[x]) for x in self.order)],
                 "analyses": [{**{k: a[k] for k in ("id", "kind", "name", "saved_at")},
-                              "stale_reason": self.staleness(ws, a)} for a in (self.analyses[x] for x in self.analysis_order)],
+                              "stale_reason": self.staleness(ws, a), "withheld_reason": self.withheld(ws, a, rev)}
+                             for a in (self.analyses[x] for x in self.analysis_order)],
                 "choices": {"units": {k: list(v) for k, v in P.UNIT_CHOICES.items()},
                             "modulus_kinds": P.MODULUS_KINDS, "lookup_methods": list(P.LOOKUP_METHODS),
                             "tg_kinds": list(P.TG_KINDS), "arrhenius_models": P.ARRHENIUS_MODELS},
