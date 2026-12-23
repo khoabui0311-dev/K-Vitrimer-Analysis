@@ -3,6 +3,8 @@
 Base: #58 @ `d0b0f1cf2bbd50388fda8950fc8862acb461eed6` (Figure Studio, FS-05 complete). #45, #52, #58 and the DMA and Tensile branches are not changed.
 No new dependency, no Library change, no CI change. All data are synthetic.
 
+The four findings of the independent review are corrected in [REVIEW_FIXES.md](REVIEW_FIXES.md). What follows describes `608d6d5` and is kept as it was, except where marked.
+
 **Path for a user:** Workbook → *Plot columns* → choose columns, rows, type and axes with a live preview → *Open in Figure Studio* → style, save, export.
 
 ## CP0 · Inventory at the base
@@ -25,7 +27,7 @@ No new dependency, no Library change, no CI change. All data are synthetic.
 
 | Tool | Decision |
 |---|---|
-| SCIPLOT-01 (`kpa_sciplot.py`) | Used. The vendored copy is identical to Library. Means, SD, SE, 95 % intervals and bin edges come from it |
+| SCIPLOT-01 (`kpa_sciplot.py`) | Used. The vendored copy is identical to Library. Means, SD, SE and 95 % intervals come from it. Bin edges came from it too, until the review corrections |
 | PUB-FIGURE, geometry and pick tools | KEEP. In use since FS-04 and FS-05 |
 | SCIPLOT-PLOTS, STUDIO, QUICK, SHEET, PROJECT | Read, not adopted. They would be a second renderer and a second store. Their bar and histogram functions also hide missing errors as 0, stack negative values on positive ones, can leave the largest value out of the last bin, force axes to start at 0, know two Y axes only and keep no row identity |
 
