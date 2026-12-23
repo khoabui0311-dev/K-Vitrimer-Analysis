@@ -199,6 +199,7 @@ class CompositionPanel(BaseModel):
     source_panel: StrictInt | None = None
     time_unit: str = "s"
     snapshot: dict | None = None
+    title: str | None = Field(default=None, max_length=200)
     kind: str
     run_ids: list[str] = Field(default_factory=list, max_length=40)
     session_ids: list[str] = Field(default_factory=list, max_length=6)

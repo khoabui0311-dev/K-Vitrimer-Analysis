@@ -60,7 +60,8 @@ JOURNALS = [
 ]
 BY_ID = {j["id"]: j for j in JOURNALS}
 NUMBERS = {"pub_panel_sz": (4, 30), "pub_axis_lw": (.25, 3), "pub_margin_mm": (0, 25), "pub_gap_x_mm": (0, 40),
-           "pub_gap_y_mm": (0, 40)}
+           "pub_gap_y_mm": (0, 40), "pub_tick_len": (0, 12), "pub_legend_cols": (1, 6), "pub_plot_w_mm": (10, 380), "pub_plot_h_mm": (10, 380)}
+FLAGS = ("pub_panel_bold", "pub_minor_ticks", "pub_all_vertices")
 
 
 def style_options(source):
@@ -68,9 +69,10 @@ def style_options(source):
     out = {}
     for key, allowed in (("pub_text_mode", ("scientific",)), ("pub_panel_label", (*LETTERS, "none")),
                          ("pub_journal", tuple(BY_ID)), ("pub_journal_column", ("single", "double")),
-                         ("pub_panel_bold", (True, False))):
+                         ("pub_shared_legend", ("below", "above", "right")), ("pub_tick_dir", ("in", "out", "inout")),
+                         *((k, (True, False)) for k in FLAGS)):
         if source.get(key) is not None:
-            if source[key] not in allowed or (key == "pub_panel_bold") != isinstance(source[key], bool):
+            if source[key] not in allowed or (key in FLAGS) != isinstance(source[key], bool):
                 raise ValueError("Unknown figure layout or typography setting")
             out[key] = source[key]
     for key, (low, high) in NUMBERS.items():
@@ -79,6 +81,8 @@ def style_options(source):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
                 raise ValueError(f"Choose {low:g}–{high:g} for the figure {key.removeprefix('pub_').replace('_', ' ')}")
             out[key] = value
+    if out.get("pub_legend_cols", 1) % 1:
+        raise ValueError("Choose a whole number of legend columns")
     return out
 
 

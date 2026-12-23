@@ -2,7 +2,7 @@ import {AxisFields} from "./AxisProperties";
 import type {Snapshot, Trace, Axis, CurveStyle} from "./figureTransfer";
 import {drawnLimits,type PanelGeometry} from "./figureAnnotations";
 import {NumberField} from "./AnnotationEditor";
-import {LegendFields,partClass,useShowPart,type LegendPlace} from "./FigureCanvas";
+import {LegendFields,PanelTitle,partClass,useShowPart,type LegendPlace,type SharedLegend} from "./FigureCanvas";
 import type {Pick} from "./figurePick";
 
 export const fonts=["DejaVu Sans","DejaVu Serif","DejaVu Sans Mono"];
@@ -13,8 +13,8 @@ export const dimensions=(style:Record<string,unknown>)=>style.pub_preset===colum
   style.pub_preset===spread?[170,140]:[Number(style.pub_w)*10,Number(style.pub_h)*10];
 
 export function plotStyle(t:Trace):CurveStyle {
-  const {color,width,size,marker,dash}=t;
-  return {color,width,size,marker,dash};
+  const {color,width,size,marker,dash,markEvery,fill}=t;
+  return {color,width,size,marker,dash,markEvery,fill};
 }
 
 export function gaps(plot:Snapshot) {
@@ -29,7 +29,8 @@ export function gaps(plot:Snapshot) {
   return {missing,log};
 }
 
-export function PlotProperties({plot,view,change,legend,setLegend,picked,curve,pickCurve}:{
+export function PlotProperties({plot,view,change,legend,setLegend,shared,title,setTitle,sameSizes,picked,curve,pickCurve}:{
+  shared:SharedLegend;title?:string;setTitle:(v?:string)=>void;sameSizes:(t:Trace)=>void;
   plot:Snapshot;view?:PanelGeometry;change:(s:Snapshot)=>void;legend:LegendPlace;setLegend:(p:Partial<LegendPlace>)=>void;
   picked:Pick|null;curve:number;pickCurve:(i:number)=>void;
 }) {
@@ -47,6 +48,7 @@ export function PlotProperties({plot,view,change,legend,setLegend,picked,curve,p
     change({...plot,axes:{...plot.axes,[side]:{...plot.axes[side],...patch}}});
   };
   return <section className="fs-inspector" aria-label="Panel properties" ref={root}>
+    <PanelTitle value={title} change={setTitle}/>
     <div className="fs-row"><h3>Curves</h3><span>{plot.traces.filter(t=>t.visible).length} visible</span></div>
     <div className="fs-traces">
       {plot.traces.map((t,i)=><div key={i} className={index===i?"picked":""}>
@@ -62,20 +64,25 @@ export function PlotProperties({plot,view,change,legend,setLegend,picked,curve,p
       <label className="field fs-grow">Curve label<input maxLength={140} value={current.label} onChange={e=>edit({label:e.target.value})}/></label>
     </div>
     <div className="fs-row">
-      <label className="field">Line<select aria-label="Line style" value={current.dash} onChange={e=>edit({dash:e.target.value})}>
+      <label className="field">Line<select aria-label="Line style" value={current.dash} onChange={e=>edit(e.target.value==="none"?{dash:"none",markEvery:undefined}:{dash:e.target.value})}>
         {["solid","dash","dot","dashdot","none"].map(v=><option key={v}>{v}</option>)}</select></label>
       <NumberField label="Line width" text="Width (pt)" value={current.width} min={.1} max={8} change={v=>edit({width:v!})}/>
       <label className="field">Marker<select aria-label="Marker style" value={current.marker} onChange={e=>edit({marker:e.target.value})}>
         {["none","circle","square","diamond","triangle","cross"].map(v=><option key={v}>{v}</option>)}</select></label>
       <NumberField label="Marker size" text="Size (pt)" value={current.size} min={1} max={20} change={v=>edit({size:v!})}/>
-    </div></div>
+      {current.marker!=="none"&&!plot.statistics&&<><label className="field">Fill<select aria-label="Marker fill" value={current.fill??""} onChange={e=>edit({fill:(e.target.value||undefined) as Trace["fill"]})}>
+        <option value="">automatic</option><option>filled</option><option>open</option></select></label>
+        {current.dash!=="none"&&<NumberField label="Marker spacing" text="Marker every" optional value={current.markEvery} min={1} max={10000} change={v=>edit({markEvery:v&&Math.round(v)})}/>}</>}
+    </div>
+    {(current.markEvery??1)>1&&<p className="hint">Markers at 1 in {current.markEvery} points. The line, the file and the saved data keep all {current.x.length} points.</p>}
+    {!plot.statistics&&current.role!=="marker"&&<button type="button" className="link-button" onClick={()=>sameSizes(current)}>Use this line width and marker size for all curves</button>}</div>
     {plot.statistics && <div className="fs-row"><label className="field">Show groups as<select aria-label="Group display" value={plot.statistics.display}
       onChange={e=>change({...plot,statistics:{...plot.statistics!,display:e.target.value as "bar"|"points"}})}>
       <option value="bar">Bars, mean ± SD</option><option value="points">Points, mean ± SD</option></select></label>
       <label className="fs-check"><input type="checkbox" checked={plot.statistics.points} onChange={e=>change({...plot,statistics:{...plot.statistics!,points:e.target.checked}})}/> Show specimens</label></div>}
     {plot.kind==="FTIR" && <div className="fs-row"><label className="field">Vertical offset ({current.yUnit})<input aria-label="Curve offset" type="number" step="any"
       value={current.offset??0} onChange={e=>change({...plot,traces:plot.traces.map(t=>t.pin.analysis_id===current.pin.analysis_id&&t.pin.digest===current.pin.digest?{...t,offset:Number(e.target.value)}:t)})}/></label></div>}
-    <div className={"fs-part"+partClass(picked,"legend")}><LegendFields panel={legend} view={view} set={setLegend}>
+    <div className={"fs-part"+partClass(picked,"legend")}><LegendFields panel={legend} view={view} set={setLegend} shared={shared}>
       <label><input type="checkbox" checked={current.inLegend} onChange={e=>edit({inLegend:e.target.checked})}/> List this curve</label></LegendFields></div>
     <h3>Axes</h3>
     {(["x","y1","y2"] as const).map(side=>{

@@ -610,6 +610,7 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-section {margin:18px 0 0;font-size:14px;border-top:1px solid #d4e2e4;padding-top:12px}
 .fs-part {border-radius:6px;scroll-margin:12px}
 .fs-chosen {outline:2px solid #7fb4b1;outline-offset:3px}
+.fs-part .link-button,.fs-axis-fields .link-button {font-size:12px;text-align:left}
 .fs-picked {position:absolute;outline:2px solid #12666499;outline-offset:1px;border-radius:2px;pointer-events:none}
 .fs-ghost.picked path {fill:none;stroke:#12666455;stroke-width:7px;vector-effect:non-scaling-stroke}
 .fs-dot {position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:#12666440;pointer-events:none}

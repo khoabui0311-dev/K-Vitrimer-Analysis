@@ -352,6 +352,16 @@ def prepare_snapshot(snap, index, remaining):
             continue
         if trace["marker"] == trace["dash"] == "none":
             raise ValueError("Show a line, markers or both on each visible curve")
+        if trace.get("fill", "filled") not in ("open", "filled"):
+            raise ValueError("Choose open or filled markers")
+        every = trace.get("markEvery")
+        if every is not None:
+            if type(every) is not int or not 1 <= every <= 10_000:
+                raise ValueError("Show a marker at every 1st to 10,000th point")
+            if trace["dash"] == "none":
+                raise ValueError("Marker spacing needs a line, so that every point stays drawn")
+            if every > 1 and trace["marker"] != "none":
+                notes.append(f"{trace['label']} · Markers at 1 in {every} points. The line passes through all points.")
         gaps = int((~(np.isfinite(x) & np.isfinite(y))).sum())
         if gaps == len(x):
             raise ValueError(f"{trace['label']} has no plottable values on these scales")

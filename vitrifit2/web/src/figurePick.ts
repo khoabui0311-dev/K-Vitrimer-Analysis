@@ -31,7 +31,7 @@ export function curveAt(g:PanelGeometry,p:Point,w:number,h:number):number|null {
 export function pickAt(geometry:PanelGeometry[],p:Point,w:number,h:number):Pick|null {
   for(let panel=0;panel<geometry.length;panel++) {
     const g=geometry[panel];
-    if(inside(g.legend,p))return {panel,kind:"legend"};
+    if(inside(g.shared_legend,p)||inside(g.legend,p))return {panel,kind:"legend"};
     if(inside(g.box,p,2/w,2/h)) {
       const index=curveAt(g,p,w,h);
       if(index!=null)return {panel,kind:"curve",index};
