@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation.fs01_figure_browser import EX, seed  # noqa: E402
 
 OUT = Path(os.environ.get("OUT", "shots"))
+SCALE = 1
 PORTS = {"identity": 5173, "drafts": 8000}  # the app accepts these origins only
 DMA = ["Temperature", "Storage modulus", "Loss modulus", "Loss factor"]
 
@@ -356,7 +357,7 @@ def run(part):
                     time.sleep(.25)
             with sync_playwright() as driver:
                 browser = driver.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"))
-                page = browser.new_page(viewport={"width": 1500, "height": 1000}, accept_downloads=True)
+                page = browser.new_page(viewport={"width": 1500, "height": 1000}, accept_downloads=True, device_scale_factor=SCALE)
                 u = Studio(page, base)
                 try:
                     globals()[part](u, fixture)
