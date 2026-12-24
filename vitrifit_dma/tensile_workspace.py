@@ -301,13 +301,16 @@ class TensileSet:
 
     # ------------------------------------------------------------- project
     def to_project(self):
+        """The extension's keys are written only when they hold something, so projects without it keep the 2.0 layout."""
+        plain = tensile_mechanics.default_mechanics()
         return {"engine_version": tensile.TENSILE_ENGINE_VERSION, "samples": [{"sample_id": sid, "label": s["label"], "visible": s["visible"], "included": s["included"],
                              "file": {"name": s["filename"], "sha256": hashlib.sha256(s["raw"]).hexdigest(),
                                       "data_base64": base64.b64encode(s["raw"]).decode("ascii")},
                              "import": s["import"], "recipe": s["recipe"], "data_sha256": s["trace"]["data_sha256"],
-                             "synthetic": s["synthetic"], "mechanics": s.get("mechanics")}
+                             "synthetic": s["synthetic"],
+                             **({"mechanics": s["mechanics"]} if s.get("mechanics") not in (None, plain) else {})}
                             for sid, s in ((sid, self.samples[sid]) for sid in self.order)],
-                "cyclic": self.cyclic.to_project(),
+                **({"cyclic": self.cyclic.to_project()} if self.cyclic.order else {}),
                 "groups": self.groups, "averaging": self.averaging, "measures": self.measures,
                 "figure": {"format": self.figure_format, "samples": self.figure_samples}}
 
