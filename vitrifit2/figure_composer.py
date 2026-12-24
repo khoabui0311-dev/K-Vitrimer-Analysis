@@ -615,10 +615,13 @@ def render_composition(store, design, fmt="png", dpi=300, *, preview=False, prev
                 else:
                     continue
                 scale = scale or e["unit"] in FREQUENCY_UNITS
+        foot = 0.
         if doubted:
-            fig.supxlabel(("Frequency scale" if scale else "Source unit") + " not verified. Source header: "
-                          + ", ".join(list(dict.fromkeys(doubted))[:2]), fontsize=6, wrap=True).set_parse_math(False)
-        common = figure_shared.draw_legend(fig, shared, style) if shared else None
+            note = fig.supxlabel(("Frequency scale" if scale else "Source unit") + " not verified. Source header: "
+                          + ", ".join(list(dict.fromkeys(doubted))[:2]), fontsize=6, wrap=True)
+            note.set_parse_math(False)
+            foot = figure_shared.reserve_note(fig, note, style)
+        common = figure_shared.draw_legend(fig, shared, style, foot) if shared else None
         placed = [(i, (ax, twin, axes_info)) for i, (ax, twin, axes_info, panel) in enumerate(zip(axes, twins, info, design["panels"]))
                   if frozen and panel["snapshot"]["kind"] == generic_panel.KIND]
         generic_panel.separate(fig, [p for _, p in placed])

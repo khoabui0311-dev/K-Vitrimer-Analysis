@@ -44,14 +44,30 @@ def merge(entries):
     return [{**e, "name": f"{e['name']} ({e['panel']})"} if len(looks[e["name"]]) > 1 else e for e in kept]
 
 
-def draw_legend(fig, entries, style):
-    """One legend outside the panels, with as many columns as fit the page."""
+def reserve_note(fig, note, style):
+    """Keep the warning at the foot of the page clear of a legend below the panels and of plot areas of an exact size.
+
+    Returns the height it takes from the page. Other layouts leave its room themselves."""
+    if style.get("pub_shared_legend") != "below" and not any(style.get(k) for k in ("pub_plot_w_mm", "pub_plot_h_mm")):
+        return 0.
+    height, margin = fig.get_size_inches()[1], style.get("pub_margin_mm", 1.06) / MM
+    taken = note.get_window_extent(fig.canvas.get_renderer()).height / fig.dpi + GAP
+    if margin >= taken:
+        return 0.
+    note.set_in_layout(False)
+    note.set_position((.5, GAP / 2 / height))
+    _make_room(fig, "below", 0, taken / height, margin)
+    return taken / height
+
+
+def draw_legend(fig, entries, style, foot=0.):
+    """One legend outside the panels, with as many columns as fit the page. foot: part of the height kept free below."""
     entries = merge(entries)
     if not entries:
         return None
     place, margin = style["pub_shared_legend"], style.get("pub_margin_mm", 1.06) / MM
     width, height = fig.get_size_inches()
-    box = (margin / width, margin / height, 1 - 2 * margin / width, 1 - 2 * margin / height)
+    box = (margin / width, margin / height + foot, 1 - 2 * margin / width, 1 - 2 * margin / height - foot)
     scientific, renderer = style.get("pub_text_mode") == "scientific", fig.canvas.get_renderer()
     most = 1 if place == "right" else min(len(entries), style.get("pub_legend_cols") or len(entries))
     for columns in range(most, 0, -1):
