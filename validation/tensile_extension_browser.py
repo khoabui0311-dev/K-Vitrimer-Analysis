@@ -195,6 +195,7 @@ def exercise(tmp):
         assert len(project["tensile"]["cyclic"]["samples"]) == 1 and project["tensile"]["samples"][0]["mechanics"]["corrections"]["toe"]
         fl.locator("#newBtn").click()
         fl.get_by_role("button", name="New project").click()
+        fl.get_by_role("tab", name="DMA ramp", exact=True).click()  # the studio is kept on the page the plot was sent from
         expect(fl.get_by_text("No DMA data yet")).to_be_visible(timeout=20000)
         fl.locator("#openFile").set_input_files(str(saved))
         expect(fl.locator("#status")).to_contain_text("Opened", timeout=30000)
