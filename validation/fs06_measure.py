@@ -180,6 +180,9 @@ def measure(u, kind):
     u.p.screenshot(path=fs02.OUT / f"{kind}-3-edited.png")
     listed = u.saved()[0]
     stored = json.loads(fs02.urlopen(u.base + "/api/figure-compositions/" + listed["id"]).read())
+    folded = u.p.locator(".fs-notes-toggle[aria-expanded=false]")  # low windows show the number of warnings and unfold them on request
+    if folded.count():
+        folded.click()
     record = {"steps": hand.log, **opened, "opened": settings, "notices": sorted(u.notices()),
               "record": {"design": stored["design"], "provenance": stored["provenance"], "name": stored["name"]}}
     (fs02.OUT / f"{kind}.json").write_text(json.dumps(record, indent=1), encoding="utf-8")

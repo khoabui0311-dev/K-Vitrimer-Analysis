@@ -36,7 +36,6 @@ same      8ebd003bc2b25150 8ebd003bc2b25150 three.svg
 same      81f4c40095b204dd 81f4c40095b204dd three.pdf
 same      74534a8b4b1661ef 74534a8b4b1661ef three.png
 same      0e3345363154399b 0e3345363154399b three.tiff
-
 # 911 x 512, the same screen at 150 %
 | Figure | Version | open | create | edit | undo, redo | save | copy | export | total | figure visible | page height |
 |---|---|---|---|---|---|---|---|---|---|---|---|

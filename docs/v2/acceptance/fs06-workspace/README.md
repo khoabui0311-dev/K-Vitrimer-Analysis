@@ -1,7 +1,7 @@
 # Figure Studio as a canvas-first workspace: findings, changes and evidence
 
-Baseline: #68 at `c6421ef22dab22f5ae387f5c915d199edf825860`. Interface source: `7946ac9`; later commits on this branch add only checks
-and evidence. All data are synthetic. These are the author's own checks, not an independent review.
+Baseline: #68 at `c6421ef22dab22f5ae387f5c915d199edf825860`. Interface source: `6510390` (first version `7946ac9`,
+changed after the independent review, see "After the review"). Later commits on this branch add only evidence. All data are synthetic. These are the author's own checks, not an independent review.
 
 ## What was there (CP0)
 
@@ -90,7 +90,7 @@ two while creating and two while editing.
   and override; size carried over; copied pixels equal to the PNG export; refused clipboard; figures from saved analyses.
 - `vitrifit2/web/tests/figureWorkspace.test.mjs`: preview queue, axis proposal, remembered size, selection.
 - Existing browser scripts of the figure, plot, workbook, thermal, FTIR, tensile and TGA tools: with the seven new parts and `ux_21_browser`, 62 runs, all pass on
-  the interface source above, among them the nine that CI runs. 769 Python tests of figures, plots, FTIR and publication pass, 3 are skipped.
+  `7946ac9`, among them the nine that CI runs. 769 Python tests of figures, plots, FTIR and publication pass, 3 are skipped.
 
 ### Changed existing scripts
 
@@ -98,6 +98,48 @@ Only steps were changed, not what is compared. `validation/studio_parts.py` sele
 are visible without opening a section, "logarithmic" is now the existing scale list, and the sources of a calculated figure are one of its views.
 Four steps differ because behaviour did: after a page load the unsaved figure is open again, so `fs01`, `fs03` (twice) choose "Start new figure";
 `fs03` also forgets the remembered size before it checks the automatic one.
+
+## After the review
+
+The review of `66cb89c` found two blockers in the recovery of unsaved figures. Both were reproduced, and a third way to the same loss was found:
+a figure opened before the browser had read its kept drafts was replaced as well.
+
+- **Late reply.** A recovered figure opens at once and its saved record is read afterwards. The reply only connects the two. It counts only
+  while that draft is still open and waiting, and it never changes the draft, its name or its undo history.
+- **Failed read.** The draft keeps the ID and name of its saved figure, also over further reloads. The page says what failed and offers "Try
+  again". No save, button or Ctrl+S, is possible until the record was read.
+- **Missing record (404).** This is said. The draft stays connected until a person presses "Keep as a new figure".
+- **Leaving such a draft.** The question offers "Keep for later", "Discard changes" and "Cancel". Kept figures are listed on the start page.
+- **Figure already open.** A draft that is found late is stored under its own name and offered with "Open it". The open figure stays.
+- **Open saved….** Choosing the empty entry of this list no longer detaches the open figure from its record.
+- **Low windows.** Up to 700 px height the warnings are folded behind their number, "⚠ 5 warnings", beside "Rendered". One press shows all.
+- **Focus figure** folds both sides and the page header. Both sides can be opened again there, and everything can be edited.
+
+Size of one three-axis figure on the screen, both sides open, in px:
+
+| Window | `66cb89c` | now | focus view |
+|---|---|---|---|
+| 1366×768 | 660 × 425 | 660 × 425 | 847 × 544 |
+| 1093×614 (125 %) | 292 × 188 | 473 × 304 | 680 × 437 |
+| 911×512 (150 %) | 292 × 188 | 370 × 238 | 521 × 335 |
+
+`validation/fs06_recovery_browser.py` has seven parts: late, slow, failed, missing, windows, calculated, canvas. All seven fail on `66cb89c` and
+pass here. `tests/test_figure_web_units.py` runs the unit tests of the interface with pytest; without npm packages it leaves out five files that
+need one, and the browser workflow runs all eleven.
+
+Repeated on `6510390`:
+
+- 69 of 69 browser runs: the 62 of the first version and the seven new ones.
+- Against `c6421ef`: 48 of 48 records of the four figures at two window sizes (design with coordinates and provenance, warnings, SVG, PDF, PNG,
+  TIFF) and 32 of 32 records of the #68 session are the same (`parity.txt`, `parity-session.txt`). At 150 % the measurement presses the warning
+  number once before it reads the warnings; this press is not in the table above.
+- Figures saved by `c6421ef` open with the same design and give the same 16 files.
+- 784 Python tests of figures, plots, FTIR and publication pass, 3 are skipped. All 67 unit tests of the interface pass.
+
+One run on the way failed and showed a real fault: the waiting "Save changes" button turned into "Save copy" when the record arrived, so a press
+at that moment stored an unrelated copy. It is one button now, and the part "failed" checks it.
+
+New pictures: `after/1093-canvas.png`, `1093-focus.png`, `911-canvas.png`, `911-focus.png`, `record-not-read.png`, `record-missing.png`.
 
 ## Integration outside Figure Studio
 
@@ -108,6 +150,8 @@ The Workbook import and the navigation code were not touched. These places are s
 | `PlotBuilder.tsx`, `genericPlot.ts` | "Plot columns" in the Workbook: proposed axes, "Open in Figure Studio" at the top, the same preview queue, remembered size. |
 | `style.css` | One block at its end. While a figure is open, the page heading of the app is visually hidden and its margins are smaller, by selector only. |
 | `Remembered.tsx` | An optional class name. |
+| `api.ts` | The error of a refused request also carries its HTTP status. Messages are the same. |
+| `v2-browser.yml`, `run_ftir_smokes.cjs` | The browser workflow also runs the recovery probes and every unit test in `web/tests`. Nothing was removed. |
 
 ## Limits
 
@@ -115,7 +159,8 @@ The Workbook import and the navigation code were not touched. These places are s
 - Undo history does not survive a reload.
 - The unsaved figure is kept in this browser only. If the browser refuses storage, the workspace says so.
 - A browser may re-encode a copied picture. In Chromium the pixels were equal; resolution and metadata of the PNG are not promised by other programs.
-- At 911×512 the figure is about 290 px wide with both sides open; folding a side makes it larger.
+- With both sides open the figure is still smaller than on #68 at 125 and 150 %, where the page scrolled instead. Focus view makes it larger than there.
+- While the saved figure of a draft cannot be read, the draft cannot be saved, not even as a copy. It can be edited, exported, or kept for later.
 
 ## Not tested
 
