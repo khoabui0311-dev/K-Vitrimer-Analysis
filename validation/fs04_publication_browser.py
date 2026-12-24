@@ -287,10 +287,8 @@ def layout(u, fixture):
     m.send("Add as panel (b)")
     settle(u)
     # Typography. The symbol bar writes into the field used last.
-    u.p.get_by_text("Typography", exact=False).first.click()
-    title = u.p.get_by_label("X title").first
-    if not title.is_visible():
-        u.p.locator(".fs-inspector summary").filter(has_text=re.compile("^(X|Axes|Bottom)")).first.click()
+    title = u.f("X title")
+    u.fold("Symbols, subscripts and italics", "X title")
     title.fill("Strain ")
     title.press("End")
     u.b("Italic").click()
@@ -301,10 +299,12 @@ def layout(u, fixture):
     settle(u)
     axes = u.design()["design"]["panels"][1]["snapshot"]["axes"]
     assert axes["x"]["title"] == "Strain <i>ε</i>_{b}", axes["x"]["title"]
+    u.fold("Typography and reusable style")
     names = u.f("Font").locator("option").all_inner_texts() if u.f("Font").count() else u.p.locator("select:has(option:text-is('STIXGeneral'))").locator("option").all_inner_texts()
     assert {"DejaVu Sans", "STIXGeneral"} <= set(names)
     u.p.locator("select:has(option:text-is('STIXGeneral'))").select_option("STIXGeneral")
     settle(u)
+    u.part("Edit X axis")
     title.fill("Strain 漢")
     u.p.locator(".fs-preview [role=alert]").filter(has_text="cannot draw 漢").wait_for()
     assert u.p.locator(".fs-canvas img").count() and u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Strain 漢"
@@ -314,7 +314,9 @@ def layout(u, fixture):
     alert.wait_for()
     assert u.b("Export figure").is_disabled() and u.design()["design"]["panels"][1]["snapshot"]["axes"]["x"]["title"] == "Cure ᵃ x_{2}"
     # A figure with literal text, as older ones have, still shows and keeps the draft. Its export is refused.
+    u.fold("Typography and reusable style")
     u.p.get_by_role("checkbox", name="Scientific text").uncheck()
+    u.part("Edit X axis")
     title.fill("Cure 漢")
     settle(u)
     u.p.get_by_text("export is refused", exact=False).first.wait_for()
@@ -326,8 +328,8 @@ def layout(u, fixture):
     # The name of a curve counts only where the legend prints it. Bars print it below the axis.
     title.fill("Specimen")
     settle(u)
-    u.p.locator(".fs-tabs button").first.click()
-    name, legend = u.f("Curve label"), u.p.get_by_role("checkbox", name="Legend", exact=True)
+    u.p.locator(".fs-tabs > div > button").first.click()
+    name, legend = u.f("Curve label"), u.p.get_by_role("checkbox", name="List this curve in the legend", exact=True)
     first = name.input_value()
     legend.uncheck()
     name.fill("漢")
@@ -340,7 +342,8 @@ def layout(u, fixture):
     name.fill(first)
     legend.uncheck()
     settle(u)
-    u.p.locator(".fs-tabs button").nth(1).click()
+    u.p.locator(".fs-tabs > div > button").nth(1).click()
+    u.fold("Typography and reusable style")
     u.p.get_by_role("checkbox", name="Scientific text").check()
     settle(u)
     # Page: journal width, points, spacing.
@@ -361,7 +364,7 @@ def layout(u, fixture):
     u.f("Height (pt)").fill("240")
     u.f("Size unit").select_option("mm")
     assert abs(u.size()[1] - 240 * 25.4 / 72) < 1e-4
-    u.p.get_by_text("Spacing, panel letters and axis lines").click()
+    u.fold("Spacing, panel letters and axis lines")
     u.f("Page margin").fill("3")
     u.f("Gap between columns").fill("8")
     u.f("Panel letters").select_option("a")
@@ -440,19 +443,19 @@ def publication(u, fixture):
     m.back()
     m.figure("DMA", "F4", only="all")
     m.send("Add as panels (d) to (e)")
-    u.p.locator(".fs-tabs button").nth(4).click()
+    u.p.locator(".fs-tabs > div > button").nth(4).click()
     u.b("Remove panel").click()  # F4 sends two plots. The figure keeps Tα
-    u.p.locator(".fs-tabs button").first.click()
+    u.p.locator(".fs-tabs > div > button").first.click()
     settle(u)
     source = u.design()["design"]
     assert [p["snapshot"]["kind"] for p in source["panels"]] == ["Mechanical", "Mechanical", "Statistics", "Statistics"]
-    u.p.locator("select:has(option[value='macromolecules|double'])").select_option("macromolecules|double")
+    u.f("Journal size").select_option("macromolecules|double")
     u.f("Height (mm)").fill("135")
-    u.p.get_by_text("Typography", exact=False).first.click()
+    u.fold("Typography and reusable style")
     family = u.p.locator("select:has(option:text-is('STIXGeneral'))")
     offered = family.locator("option").all_inner_texts()
     family.select_option(next(f for f in ("Arial", "Liberation Sans", "DejaVu Sans") if f in offered))
-    u.p.get_by_text("Spacing, panel letters and axis lines").click()
+    u.fold("Spacing, panel letters and axis lines")
     u.f("Panel letters").select_option("a")
     u.f("Page margin").fill("2")
     u.f("Gap between columns").fill("5")

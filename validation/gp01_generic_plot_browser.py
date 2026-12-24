@@ -15,6 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests.gp01_helpers import Svg  # noqa: E402
 from validation import fs02_figure_stability_browser as fs02  # noqa: E402
+from validation.studio_parts import select_part  # noqa: E402
 
 HEAD = [["Time", "Modulus", "SD", "Loss factor", "Temperature", "Film"], ["s", "Pa", "Pa", "1", "°C", ""]]
 ROWS = [[t, 2e9 * 10 ** (-t / 40), 3e8 * 10 ** (-t / 40), round(.02 + .4 * math.exp(-((t - 60) / 20) ** 2), 6), 25 + 1.5 * t, "ABC"[i % 3]]
@@ -57,9 +58,17 @@ def pick(u, label, option):
     box.select_option(next(v for v in box.locator("option").all_inner_texts() if v == option or v.startswith(option + " (")))
 
 
-def panel(u):
+class Fields:
     """The fields of Figure Studio. The Workbook keeps its own ones, hidden."""
-    return u.p.get_by_role("region", name="Panel properties")
+    def __init__(self, u): self.u = u
+
+    def get_by_label(self, name, **how):
+        select_part(self.u.p, name)
+        return self.u.p.get_by_role("region", name="Panel properties").get_by_label(name, **how)
+
+
+def panel(u):
+    return Fields(u)
 
 
 def builder(u):
@@ -115,16 +124,17 @@ def workflow(u, fixture):
     u.f("Curve plot type").select_option("line")
     u.f("Curve color").fill("#cc0000")
     u.f("Line width").fill("2.2")
-    panel(u).locator("summary", has_text="Third Y").click()
     panel(u).get_by_label("Third Y range").select_option("manual")
     panel(u).get_by_label("Third Y minimum (°C)").fill("0")
     panel(u).get_by_label("Third Y maximum (°C)").fill("250")
     panel(u).get_by_label("Third Y tick spacing (°C)").fill("50")
+    u.fold("Side, colour", "Third Y color")
     panel(u).get_by_label("Third Y color").fill("#5556a8")
     u.f("Width (mm)").fill("140")
     u.f("Width (mm)").press("Tab")
     u.p.wait_for_timeout(700)
     u.ready()
+    u.f("Panel title")  # selects the panel
     u.p.locator("summary", has_text="Inset").first.click()
     u.f("Show an inset").check()
     u.p.wait_for_timeout(700)

@@ -1,10 +1,10 @@
 import {ExploratoryChoice,UnqualifiedNote,unqualifiedReason,unqualifiedRuns} from "./Qualification";
-import {PlotProperties,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
+import {PlotProperties,curveName,letter,dimensions,fonts,plotStyle,gaps} from "./PlotProperties";
 import {canOverlay,transferPlots,type Snapshot,type SourceView,type Trace,type Transfer} from "./figureTransfer";
-import {autoSize,chosenSize,grownSize,overlayTraces,sharedNames,transferTraces} from "./figureDraft";
+import {autoSize,chosenSize,overlayTraces,sharedNames,transferTraces} from "./figureDraft";
 import {UnsavedFigure} from "./UnsavedFigure";
 import {exportFileName,sendToDownloads,sha256,type ExportFormat} from "./figureExport";
-import {useEffect,useRef,useState} from "react";
+import {Fragment,useEffect,useMemo,useRef,useState,type KeyboardEvent as Keys} from "react";
 import Remembered from "./Remembered";
 import StatusLabel from "./StatusLabel";
 import {FigureCanvas} from "./FigureCanvas";
@@ -12,11 +12,17 @@ import {viewText,withView} from "./sourceView";
 import {CalculatedInspector,type Look} from "./CalculatedInspector";
 import type {Pick} from "./figurePick";
 import {FigureLibrary} from "./FigureLibrary";
-import {AnnotationEditor,NumberField} from "./AnnotationEditor";
+import {AnnotationEditor,AnnotationList,AnnotationTools,NumberField} from "./AnnotationEditor";
+import {FigureParts,type PartRow} from "./FigureParts";
+import {FigureWorkspace,useLowWindow} from "./FigureWorkspace";
+import {sideNames,usedSides} from "./genericPlot";
+import {dropDraft,forgetStyle,grownFrom,keepDraft,keepLeaving,readDrafts,remember,remembered,styleFor,windowId,type Draft} from "./figureMemory";
+import {usePreview} from "./usePreview";
 import {plain,type Annotation,type AnnotationType,type PanelGeometry} from "./figureAnnotations";
 import {LayoutFields,Preflight,ExportNotes,PT_PER_MM,SymbolBar,useLastInput,type Check,type StudioOptions} from "./FigureLayout";
 import {record,redo,start,undo} from "./figureHistory";
-import {api,figureExport,studioPreview,errorMessage} from "./api";
+import {api,figureExport,errorMessage,errorStatus} from "./api";
+import {LinkNote,linkText,type Link} from "./FigureLink";
 
 type Artwork={file:string;format:string;dpi?:number;sha256?:string;warnings?:string[]};
 type Advisory = {column:string; checks:{rule:string;status:string;detail:string}[]};
@@ -181,18 +187,20 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   const [templateId,setTemplateId]=useState("");
   const [templateName,setTemplateName]=useState("");
   const [saved,setSaved]=useState<Saved|null>(null);
-  const [preview,setPreview]=useState<{key:string;sources:string[][];url:string;advisory:Advisory|null;notices:string[];caption:string[];geometry?:PanelGeometry[];checks?:Check[]}|null>(null);
+  // The saved figure an unsaved one belongs to, until its record was read. Only a person detaches the two.
+  const [link,setLink]=useState<Link|null>(null);
+  const wanted=useRef<Link|null>(null);
+  const relink=(next:Link|null)=>{wanted.current=next;setLink(next);};
   const [busy,setBusy]=useState(false);
-  const [previewError,setPreviewError]=useState("");
   const [feedback,setFeedback]=useState("");
   const [error,setError]=useState("");
   const [fmt,setFmt]=useState("tiff");
   const [dpi,setDpi]=useState(600);
-  const fingerprint=JSON.stringify(design);
+  const fingerprint=useMemo(()=>JSON.stringify(design),[design]);
   // Unsaved edits: anything that differs from the last saved, reopened or newly sent figure.
   const state=(d:Design,n:string)=>JSON.stringify([d,n]);
   const [clean,setClean]=useState(()=>state(initial,""));
-  const dirty=state(design,name)!==clean;
+  const dirty="["+fingerprint+","+JSON.stringify(name)+"]"!==clean;
   const [leaving,setLeaving]=useState<{go:()=>void}|null>(null);
   const guard=(go:()=>void)=>{if(dirty)setLeaving({go});else go();};
   useEffect(()=>{
@@ -202,7 +210,13 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     return ()=>window.removeEventListener("beforeunload",stay);
   },[dirty]);
   const transferred=design.panels[0]?.kind==="snapshot";
-  const valid=preview?.key===fingerprint && !previewError;
+  const ready=design.panels.every(p=>sourceIds(p).length>0);
+  const [live,setLive]=useState(false); // calculated figure: drawn from the first request on
+  const [view,setView]=useState<"sources"|"figure"|"saved">("sources"); // calculated figure: what the middle shows
+  const drawing=usePreview(design,fingerprint,visible&&(transferred||live&&ready));
+  const preview=useMemo(()=>drawing.seen&&{sources:drawing.seen.design.panels.map(sourceIds),
+    ...drawing.seen.preview as {url:string;advisory:Advisory|null;notices:string[];caption:string[];geometry?:PanelGeometry[];checks?:Check[]}},[drawing.seen]);
+  const {valid,error:previewError}=drawing;
   useEffect(()=>{
     if(!visible)return;
     let live=true;
@@ -225,14 +239,17 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
       .catch(e=>{if(live)setError(errorMessage(e));});
     return ()=>{live=false;};
   },[visible]);
-  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
-  function style(key:string,value:unknown){setDesign(d=>({...d,style:{...d.style,[key]:value}}));}
+  // Page size and type chosen by hand are used for the next new figure too.
+  const setStyle=(values:Record<string,unknown>)=>{
+    setDesign(d=>({...d,style:{...d.style,...values}}));
+    remember(values,{...design.style,...values},design.panels.length);
+  };
+  const style=(key:string,value:unknown)=>setStyle({[key]:value});
   function update(index:number,p:Partial<Panel>){setDesign(d=>({...d,panels:d.panels.map((old,i)=>i===index?{...old,...p}:old)}));}
   function remove(index:number){setDesign(d=>({...d,columns:Math.min(d.columns,d.panels.length-1),panels:d.panels.filter((_,i)=>i!==index)}));}
   function move(index:number,offset:number){setDesign(d=>{const panels=[...d.panels];[panels[index],panels[index+offset]]=[panels[index+offset],panels[index]];return {...d,panels};});}
   const [newPresets,setNewPresets]=useState<Preset[]>([]);
   const styles=[...newPresets.filter(p=>!presets.some(q=>q.id===p.id)),...presets];
-  const ready=design.panels.every(p=>sourceIds(p).length>0);
   async function action(task:()=>Promise<void>){setBusy(true);setError("");try{await task();return true;}catch(e){setError(errorMessage(e));return false;}finally{setBusy(false);}}
   function bind(index:number,id:string) {
     if(!id){update(index,{comparison_id:undefined,source_figure_id:undefined,source_panel:undefined});return;}
@@ -251,10 +268,6 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
       return kinetic_report && !settings.comparison_id ? {...settings,source_figure_id:result.id,source_panel:i} : settings;
     })};
   }
-  async function render(){await action(async()=>{
-    setPreview(null);setLive(true);setPreviewError("");
-    setPreview({key:fingerprint,sources:design.panels.map(sourceIds),...await studioPreview(design)});
-  });}
   /** "changes" adds a version to the open figure. "new" stores an independent figure. A failed save leaves the draft as it is. */
   async function save(mode:"changes"|"new"){
     const done=await store(mode);
@@ -270,34 +283,37 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     setProjects(old=>[result,...old.filter(p=>mode==="new"||!result.versions.some(v=>v.id===p.id))]);
     setFeedback(mode==="changes"?"Saved as version "+result.version+". Earlier versions are kept.":"");
     const next=editorDesign(result);
-    setHistory(h=>({...h,present:next,path:""}));setClean(state(next,result.name));
+    setHistory(h=>({...h,present:next,path:""}));setClean(state(next,result.name));setRestored(false);
   });}
   async function reopen(id:string){
-    if(!id){setSaved(null);return;}
-    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);
+    if(!id)return;
+    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);relink(null);setSaved(result);
       const next=editorDesign(result);
       openDesign(next);setClean(state(next,result.name));
-      setName(result.name);setPreview(null);setLive(false);activate(0);setPending(null);setFeedback("");
-      if(result.design.panels[0].snapshot)setFmt("svg");});
+      setName(result.name);drawing.reset();activate(0);setPending(null);setFeedback("");setRestored(false);setFollowed(false);
+      if(result.design.panels[0].snapshot)setFmt("svg");else{setLive(true);setView("figure");}});
   }
   function startNew(){
-    openDesign(initial);setSaved(null);setName("");setClean(state(initial,""));setPreview(null);setPreviewError("");setLive(false);activate(0);
+    setFocus(false);
+    openDesign(initial);relink(null);setSaved(null);setName("");setClean(state(initial,""));drawing.reset();setLive(false);setView("sources");setRestored(false);setFollowed(false);activate(0);
     setPending(null);setZoomed(null);setTool(null);setFeedback("");setError("");setFmt("tiff");setTemplateId("");
   }
   const newFigure=<button type="button" className="subtle" title="Start an empty figure. Saved figures stay in the library." onClick={()=>guard(startNew)}>New figure</button>;
-  const pristine=!transferred&&!saved&&!dirty&&!preview;
+  const pristine=!link&&!transferred&&!saved&&!dirty&&!preview;
   const nameField=useRef<HTMLInputElement>(null);
   // A saved figure can be changed and have older sources at the same time. Both are said.
   // Only fits can be compared with their source, so other saved figures are not called current.
   const superseded=!!saved?.stale_run_ids.length;
   const compared=!!saved&&saved.provenance.panels.every(p=>isFit(p.kind)&&p.run_ids?.length>0);
   const status=<>{!saved||dirty?<StatusLabel status="draft"/>:compared&&!superseded&&<StatusLabel status="current"/>}{superseded&&<> <StatusLabel status="stale"/></>}</>;
-  const saveNew=<button className={saved?"subtle":transferred?"primary":"subtle"} title="Save an independent figure to the Research Library" disabled={(transferred?!valid:!ready)||!name.trim()}
+  const canSave=!link&&(transferred?valid:ready)&&Boolean(name.trim());
+  const saveNew=!link&&<button className={saved?"subtle":transferred?"primary":"subtle"} title="Save an independent figure to the Research Library" disabled={!canSave}
     onClick={()=>void save("new")}>{saved?"Save copy":transferred?"Save new figure":"Save new figure project"}</button>;
-  const saveChanges=()=>saved&&!saved.removed&&<button className="primary" title={"Adds version "+(saved.versions.length+1)+". Earlier versions are kept."} disabled={(transferred?!valid:!ready)||!name.trim()||(!dirty&&saved.id===saved.latest_id)}
+  // One button from the wait for the saved figure to its reply: a press at that moment can never become "Save copy".
+  const saveChanges=()=>(link||saved&&!saved.removed)&&<button key="changes" className="primary" title={!saved?"Saving waits until the saved figure was read. Your changes are kept.":"Adds version "+(saved.versions.length+1)+". Earlier versions are kept. (Ctrl+S)"} disabled={!canSave||!saved||(!dirty&&saved.id===saved.latest_id)}
     onClick={()=>void save("changes")}>Save changes</button>;
-  const versions=()=>saved&&saved.versions.length>1&&<label className="field">Version<select aria-label="Version" value={saved.id} onChange={e=>{const id=e.target.value;guard(()=>void reopen(id));}}>
-    {[...saved.versions].reverse().map(v=><option key={v.id} value={v.id}>{v.version} · {new Date(v.created_at).toLocaleString()}</option>)}</select></label>;
+  const versions=()=>saved&&saved.versions.length>1&&<select title="Version" aria-label="Version" value={saved.id} onChange={e=>{const id=e.target.value;guard(()=>void reopen(id));}}>
+    {[...saved.versions].reverse().map(v=><option key={v.id} value={v.id}>{v.version} · {new Date(v.created_at).toLocaleString()}</option>)}</select>;
   const choices=saved&&!projects.some(p=>p.id===saved.id)?[saved,...projects]:projects;
   const library=<FigureLibrary kind="figures" title="Manage saved figures" items={projects} current={saved?.latest_id} changed={async(id,what,newName)=>{
     setProjects(await api<Project[]>("/figure-compositions"));
@@ -321,7 +337,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     if(design.panels.some(p=>sourceIds(p).length)&&!window.confirm("Apply layout and clear current draft source selections? Saved figures are unchanged."))return;
     await action(async()=>{
       const template=await api<Template>("/figure-templates/"+templateId);
-      openDesign(template.design);setSaved(null);setName("");setPreview(null);setLive(false);
+      openDesign(template.design);relink(null);setSaved(null);setName("");drawing.reset();setLive(false);setView("sources");setRestored(false);activate(0);
     });
   }
   async function importTemplate(file:File){
@@ -354,44 +370,35 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   // Transfers stay in the same composer and use the same persistence and render endpoints.
   const [pending,setPending]=useState<Transfer|null>(null);
   const [activePanel,setActivePanel]=useState(0);
-  const [arrived,setArrived]=useState(0), studio=useRef<HTMLElement>(null);
-  // A plot that has just been sent is shown together with its controls, below the page title.
-  useEffect(()=>{if(arrived)studio.current?.scrollIntoView({block:"start"});},[arrived]);
-  const [live,setLive]=useState(false); // calculated figure: keep the preview up to date after the first rendering
   const [presetName,setPresetName]=useState("");
-  const [exported,setExported]=useState<{key:string;artwork:Artwork}|null>(null);
+  const [exported,setExported]=useState<{key:string;artwork:Artwork;copied?:boolean}|null>(null);
   const index=Math.min(activePanel,design.panels.length-1);
   const current=design.panels[index];
   // What is picked on the preview. Picking never changes the design.
   const [picked,setPicked]=useState<Pick|null>(null);
-  const [curve,pickCurve]=useState(0);
-  const pick=(p:Pick|null,panel=index)=>{
-    if(panel!==index){setActivePanel(panel);pickCurve(0);}
-    setPicked(p);
-    if(p?.kind==="curve")pickCurve(p.index);
-  };
-  const selected=picked?.kind==="annotation"&&picked.panel===index?picked.id??null:null;
+  const [hover,setHover]=useState<Pick|null>(null);
+  const pick=(p:Pick|null,panel=index)=>{if(panel!==index)setActivePanel(panel);setPicked(p);};
   const pickNote=(id:string|null)=>setPicked(id?{panel:index,kind:"annotation",id}:null);
   const [tool,setTool]=useState<AnnotationType|null>(null);
   const [options,setOptions]=useState<StudioOptions|null>(null);
   const [unit,setUnit]=useState<"mm"|"pt">("mm");
   const lastInput=useLastInput();
-  const activate=(i:number)=>{setActivePanel(i);setPicked(null);pickCurve(0);};
+  const activate=(i:number)=>{setActivePanel(i);setPicked(null);setHover(null);};
   const annotate=(panel:number,annotations:Annotation[])=>update(panel,{annotations});
-  const step=(change:typeof undo)=>{setHistory(h=>change(h));setPicked(null);setTool(null);};
+  const step=(change:typeof undo)=>{setHistory(h=>change(h));setHover(null);setTool(null);};
   const shared={value:String(design.style.pub_shared_legend??""),columns:design.style.pub_legend_cols as number|undefined,set:(v:Record<string,unknown>)=>setDesign(d=>({...d,style:{...d.style,...v}}))};
   // The zoom of the source plot stays an offer until a person uses it. The curve source finds its panel again after moves.
   const [zoomed,setZoomed]=useState<{view:SourceView;pin:unknown}|null>(null);
   const zoomPanel=zoomed?design.panels.findIndex(p=>p.snapshot?.traces[0].pin===zoomed.pin):-1;
   const sameSizes=(t:Trace)=>setDesign(d=>({...d,panels:d.panels.map(p=>p.snapshot&&p.snapshot.kind!=="Statistics"?{...p,snapshot:{...p.snapshot,
     traces:p.snapshot.traces.map(o=>o.role==="marker"?o:{...o,width:t.width,size:t.size})}}:p)}));
-  const canvas={annotations:design.panels.map(p=>p.annotations??[]),active:index,picked,tool,pick,setTool,annotate,
+  const canvas={annotations:design.panels.map(p=>p.annotations??[]),active:index,picked,hover,setHover,tool,pick,setTool,annotate,
     place:(panel:number,at:[number,number])=>update(panel,{legend_position:"custom",legend_at:at})};
   const duplicate=()=>{
     const size=design.panels.length+1;
     setDesign(d=>({...d,columns:Math.max(d.columns,Math.min(2,size)),panels:[...d.panels.slice(0,index+1),structuredClone(d.panels[index]),...d.panels.slice(index+1)],
-      style:{...d.style,...grownSize(d.style,size)}}));
-    activate(index+1);
+      style:{...d.style,...grownFrom(d.style,d.panels.length,size,remembered())}}));
+    activate(index+1);setPicked({panel:index+1,kind:"panel"});
   };
   useEffect(()=>{
     if(!visible||!transferred||options)return;
@@ -402,16 +409,20 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     // Text fields keep the browser's own undo.
     const keys=(e:KeyboardEvent)=>{
       const t=e.target as HTMLElement, key=e.key.toLowerCase();
+      if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&key==="s"){
+        e.preventDefault();
+        if(!busy&&!leaving&&!pending&&canSave&&(dirty||!saved))void save(saved&&!saved.removed?"changes":"new");
+        return;
+      }
       if(!(e.ctrlKey||e.metaKey)||e.altKey||busy||leaving||(t.tagName==="INPUT"&&(t as HTMLInputElement).type!=="checkbox")||t.tagName==="TEXTAREA")return;
       if(key==="z"||key==="y"){e.preventDefault();step(key==="y"||e.shiftKey?redo:undo);}
     };
     window.addEventListener("keydown",keys);
     return ()=>window.removeEventListener("keydown",keys);
-  },[visible,transferred,busy,leaving]);
+  });
   const geometry=preview?.geometry?.length===design.panels.length?preview.geometry:undefined;
   const box=geometry?.[index]?.box, sheet=dimensions(design.style);
   const area:[number,number]|undefined=box&&[(box[2]-box[0])*sheet[0],(box[3]-box[1])*sheet[1]];
-  const setStyle=(values:Record<string,unknown>)=>setDesign(d=>({...d,style:{...d.style,...values}}));
   const accept=(t:Transfer,append=false)=>{
     // A figure with literal text gets plain titles, so that markup is never printed.
     const literal=append&&design.style.pub_text_mode!=="scientific";
@@ -419,37 +430,105 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     const added=transferPlots(t).map(plot=>({...fresh("snapshot"),legend:plot.kind!=="Statistics",
       snapshot:{...titled(plot),traces:transferTraces(plot)}}));
     setZoomed(t.view?{view:t.view,pin:added[0].snapshot.traces[0].pin}:null);
-    setPicked(null);pickCurve(0);setTool(null);setArrived(n=>n+1);
-    setError("");setPending(null);setFeedback((t.notes??[]).join(" "));setPreview(null);
-    if(!append)setSaved(null); // a panel added to a saved figure is an edit of that figure
+    setPicked(null);setHover(null);setTool(null);
+    setError("");setPending(null);setFeedback((t.notes??[]).join(" "));drawing.reset();setRestored(false);
+    if(!append){relink(null);setSaved(null);} // a panel added to a saved figure is an edit of that figure
     if(append){
       const size=design.panels.length+added.length, columns=Math.min(2,size);
-      setDesign({...design,columns,panels:[...design.panels,...added],style:{...design.style,...grownSize(design.style,size)}});
+      setDesign({...design,columns,panels:[...design.panels,...added],style:{...design.style,...grownFrom(design.style,design.panels.length,size,remembered())}});
       setActivePanel(design.panels.length);
     }else{
-      const next={columns:Math.min(2,added.length),panels:added,style:{...initial.style,...autoSize(added.length),pub_text_mode:"scientific",pub_dpi:300,pub_transparent:false}};
+      const next={columns:Math.min(2,added.length),panels:added,style:{...initial.style,...autoSize(added.length),pub_text_mode:"scientific",pub_dpi:300,pub_transparent:false,...styleFor(added.length,remembered())}};
+      setFollowed(remembered()!==null);
       const title=t.name.slice(0,200);
       openDesign(next);setClean(state(next,title));setName(title);setFmt("svg");setActivePanel(0);
     }
   };
+  // An unsaved figure outlives a reload of this window. Figures left by other windows are offered on the start page.
+  const [restoring,setRestoring]=useState(true);
+  const [restored,setRestored]=useState(false);
+  const [unkept,setUnkept]=useState(false);
+  const [others,setOthers]=useState<Draft[]>([]);
+  const [followed,setFollowed]=useState(false); // size and type came from an earlier figure
+  // Low windows show the number of warnings and unfold them on request. Focus view leaves the window to the figure.
+  const low=useLowWindow();
+  const [notesOpen,setNotesOpen]=useState<boolean|null>(null);
+  const notesShown=notesOpen??!low;
+  const [focus,setFocus]=useState(false);
+  const focusButton=<button type="button" className="fs-focus-toggle" aria-pressed={focus} title={focus?"Show the page, the part list and the settings again":"Fold the part list and the settings and give the window to the figure"}
+    onClick={()=>setFocus(!focus)}>{focus?"Exit focus":"Focus figure"}</button>;
+  const [found,setFound]=useState<Draft|null>(null); // the draft of this window, found when another figure was already open
+  const untouched=useRef(true);
+  untouched.current=!saved&&!link&&!dirty&&!transferred&&!busy;
+  const titleOf=(d:Draft)=>d.name||"Without a name";
+  const draftNow=():Draft=>({window:windowId(),at:Date.now(),name,design,saved:saved?.id??link?.id,savedName:saved?.name??link?.name});
+  const laterKey=()=>windowId()+"-"+Date.now().toString(36);
+  /** Reads the saved figure of the open draft. A reply counts only while that draft is still open and waiting for it,
+   * and it never touches the draft itself. */
+  function readRecord(id:string,savedName?:string){
+    const mine:Link={id,name:savedName,state:"reading"};
+    relink(mine);
+    api<Saved>("/figure-compositions/"+id).then(base=>{
+      if(wanted.current!==mine)return;
+      relink(null);setSaved(base);setClean(state(editorDesign(base),base.name));
+    },e=>{
+      if(wanted.current===mine)relink({...mine,state:errorStatus(e)===404?"missing":"failed",text:errorMessage(e)});
+    });
+  }
+  /** Opens a draft at once. Its saved figure is read afterwards. */
+  function recover(d:Draft){
+    const next=d.design as Design;
+    if(!Array.isArray(next?.panels)||!next.panels.length)return false;
+    setSaved(null);setClean("");drawing.reset();setPending(null);setZoomed(null);setTool(null);setError("");
+    if(d.saved)readRecord(d.saved,d.savedName);else relink(null);
+    openDesign(next);setName(d.name);activate(0);setFeedback("");setRestored(true);setFollowed(false);
+    if(next.panels[0].kind==="snapshot")setFmt("svg");
+    else if(next.panels.every(p=>sourceIds(p).length>0)){setLive(true);setView("figure");}
+    else{setLive(false);setView("sources");}
+    return true;
+  }
+  /** A listed draft becomes the figure of this window. Its old entry goes only after the new one is stored. */
+  function openDraft(d:Draft){
+    if(!recover(d)){setError("The unsaved figure “"+titleOf(d)+"” cannot be read.");return;}
+    setFound(null);setOthers(o=>o.filter(v=>v!==d));
+    keepDraft({...d,window:windowId()}).then(()=>dropDraft(d.window)).catch(()=>setUnkept(true));
+  }
+  async function keepForLater(){
+    const later={...draftNow(),window:laterKey()};
+    try{await keepDraft(later);}catch{setError("This browser could not keep the figure. Nothing was closed.");return false;}
+    setOthers(o=>[later,...o]);
+    return true;
+  }
   useEffect(()=>{
-    if(!incoming) return;
+    let here=true;
+    void readDrafts().then(async list=>{
+      const own=list.find(d=>d.window===windowId());
+      if(!here)return;
+      const rest=list.filter(d=>d!==own).sort((a,b)=>b.at-a.at);
+      setOthers(rest);
+      if(!own)return;
+      if(untouched.current){recover(own);return;}
+      // Another figure was opened first. It stays, and the found one is offered under a name of its own.
+      const later={...own,window:laterKey()};
+      await keepDraft(later);
+      if(here){setOthers([later,...rest]);setFound(later);}
+    }).catch(()=>{}).finally(()=>{if(here)setRestoring(false);});
+    return ()=>{here=false;};
+  },[]);
+  useEffect(()=>{
+    if(!incoming||restoring||busy) return; // a restored draft, or a figure that is just being opened, is never replaced without a question
     if(transferred) setPending(incoming); else guard(()=>accept(incoming));
     received();
-  },[incoming]);
+  },[incoming,restoring,busy]);
+  const unsavedWork=dirty||transferred&&!saved;
   useEffect(()=>{
-    if(!(transferred||live&&ready) || !visible) return;
-    setPreviewError("");
-    if(preview?.key===fingerprint)return;
-    const controller=new AbortController();
-    const timer=setTimeout(async()=>{
-      try{
-        const next=await studioPreview(design,controller.signal);
-        if(controller.signal.aborted)URL.revokeObjectURL(next.url);else setPreview({key:fingerprint,sources:design.panels.map(sourceIds),...next});
-      }catch(e){if(!controller.signal.aborted)setPreviewError(errorMessage(e));}
-    },320);
-    return ()=>{clearTimeout(timer);controller.abort();};
-  },[fingerprint,visible,transferred,live,ready]);
+    if(restoring)return;
+    if(!unsavedWork){dropDraft(windowId()).catch(()=>{});setUnkept(false);return;}
+    const write=()=>{keepDraft(draftNow()).then(()=>setUnkept(false),()=>setUnkept(true));};
+    const timer=setTimeout(write,400), leave=()=>{clearTimeout(timer);keepLeaving(draftNow());};
+    window.addEventListener("pagehide",leave);
+    return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",leave);};
+  },[restoring,unsavedWork,design,name,saved?.id,link?.id]);
   function saveStyle(){
     void action(async()=>{
       const {pub_size_mode,...look}=design.style;
@@ -465,18 +544,135 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     const values=Object.fromEntries(Object.entries(settings).filter(([k,v])=>styleKeys.includes(k)&&k!=="pub_colorspace"&&v!=null));
     const curves=settings.pub_curve_styles;
     if(["pub_preset","pub_w","pub_h"].some(k=>k in values))Object.assign(values,chosenSize);
+    remember(values,{...design.style,...values},design.panels.length);
     setDesign(d=>({...d,style:{...d.style,...values},panels:d.panels.map((p,i)=>{
       if(!p.snapshot || i!==index || !Array.isArray(curves)) return p;
       return {...p,snapshot:{...p.snapshot,traces:p.snapshot.traces.map((t,j)=>curves[j]?{...t,...plotStyle(curves[j])}:t)}};
     })}));
   }
-  const unsaved=leaving && <UnsavedFigure name={name} saved={Boolean(saved&&!saved.removed)} busy={busy} canSave={ready&&Boolean(name.trim())}
+  const unsaved=leaving && <UnsavedFigure name={name} saved={Boolean(saved&&!saved.removed)} busy={busy} canSave={!link&&ready&&Boolean(name.trim())}
+    keep={link?()=>{void keepForLater().then(done=>{setLeaving(null);if(done)leaving.go();});}:undefined}
     cancel={()=>setLeaving(null)} discard={()=>{setLeaving(null);leaving.go();}}
     save={async mode=>{const done=await save(mode);setLeaving(null);if(done)leaving.go();}}/>;
-  if(transferred && current.snapshot){
-    const plot=current.snapshot;
-    const [width,height]=dimensions(design.style);
-    const journal=options?.journals.find(j=>j.id===design.style.pub_journal);
+
+  // ---------------------------------------------------------------- what is selected, by name
+  const plot=transferred?current.snapshot:undefined;
+  const drawn=transferred?undefined:geometry?.[index];
+  const lookOf=(p:Panel,at:number,c:{index:number;name?:string;text?:string})=>{
+    const s=p.curve_styles, own=preview&&s&&s.sources.join("\n")===(preview.sources[at]??[]).join("\n")?s.items.find(v=>v.index===c.index&&v.name===c.name):undefined;
+    return own?.label??c.text??"Curve "+(c.index+1);
+  };
+  const exists=(p:Pick)=>p.panel===index&&(p.kind==="page"||p.kind==="panel"||p.kind==="annotation"&&(current.annotations??[]).some(a=>a.id===p.id)||
+    (plot?p.kind==="legend"||p.kind==="curve"&&p.index<plot.traces.length||p.kind==="axis"&&usedSides(plot).includes(p.side):
+      Boolean(drawn)&&(p.kind==="legend"||p.kind==="curve"&&Boolean(drawn!.curves?.some(c=>c.index===p.index))||p.kind==="axis"&&(p.side==="x"||p.side==="y1"))));
+  // A selection survives edits, undo and other pages as long as its part exists.
+  const first=drawn?.curves?.[0]?.index;
+  const target:Pick=picked&&exists(picked)?picked:plot?{panel:index,kind:"curve",index:0}:first!==undefined&&view==="figure"?{panel:index,kind:"curve",index:first}:{panel:index,kind:"page"};
+  const selected=target.kind==="annotation"?target.id??null:null;
+  const settings=useRef<HTMLDivElement>(null);
+  const choose=(p:Pick,byKey:boolean)=>{
+    pick(p,p.panel);
+    if(byKey)requestAnimationFrame(()=>{const title=settings.current?.querySelector("h3");if(title){title.tabIndex=-1;title.focus();}});
+  };
+  const axisText=(p:Panel,i:number,side:"x"|"y1"|"y2"|"y3")=>{
+    const a=p.snapshot?.axes[side], g=geometry?.[i];
+    const title=a?plain(a.title):p.axis_settings?.[side as "x"|"y1"]?.title??g?.titles?.[side]??"", unit=a?.unit??g?.[side]?.unit??"";
+    return title+(["","1","unit not set"].includes(unit)||title.includes("("+unit+")")?"":" ("+unit+")");
+  };
+  const curveText=(p:Panel,i:number,n:number)=>{
+    if(p.snapshot){const t=p.snapshot.traces[n], name=t&&curveName(t);return name?{text:name.text,detail:name.source}:{text:"Curve",detail:""};}
+    const c=geometry?.[i]?.curves?.find(v=>v.index===n);
+    return {text:c?lookOf(p,i,c):"Curve",detail:c?(c.line?"line":"points"):""};
+  };
+  const describePick=(p:Pick)=>{
+    const panel=design.panels[p.panel];
+    if(!panel)return "";
+    if(p.kind==="curve"){const c=curveText(panel,p.panel,p.index);return c.text+(c.detail?" · "+c.detail:"");}
+    if(p.kind==="axis")return sideNames[p.side]+" axis · "+axisText(panel,p.panel,p.side);
+    return p.kind==="legend"?"Legend · click to select, drag to move":p.kind==="panel"?"Panel "+letter(p.panel):p.kind==="annotation"?"Annotation":"Page";
+  };
+  const curveRows=(p:Panel,i:number):PartRow[]=>p.snapshot?p.snapshot.traces.map((t,n)=>{
+    const {text,source}=curveName(t);
+    return {pick:{panel:i,kind:"curve",index:n},name:"Edit curve "+(n+1),text,detail:[t.axis==="y3"?"Third Y":t.axis==="y2"?"Right Y":"",source,["raw","data"].includes(t.role)?"":t.role].filter(Boolean).join(" · "),color:t.color,
+      shown:t.visible,show:v=>update(i,{snapshot:{...p.snapshot!,traces:p.snapshot!.traces.map((o,j)=>j===n?{...o,visible:v}:o)}})};
+  }):(geometry?.[i]?.curves??[]).map(c=>({pick:{panel:i,kind:"curve",index:c.index},name:"Edit curve "+(c.index+1),...curveText(p,i,c.index),color:c.color}));
+  const otherRows=(p:Panel,i:number):PartRow[]=>p.snapshot||geometry?[
+    ...(p.snapshot?usedSides(p.snapshot):["x","y1"] as const).map((side):PartRow=>({pick:{panel:i,kind:"axis",side},name:"Edit "+sideNames[side]+" axis",text:sideNames[side],detail:axisText(p,i,side)})),
+    {pick:{panel:i,kind:"legend"},name:"Edit legend",text:"Legend",detail:design.style.pub_shared_legend?"one for the figure":p.legend?p.legend_position==="custom"?"free position":p.legend_position:"off",
+      showName:"Show the legend",shown:p.legend,show:legend=>update(i,{legend})}]:[];
+  const about=(p:Panel)=>{
+    if(!p.snapshot)return sourceIds(p).length+" source"+(sourceIds(p).length===1?"":"s");
+    const names=[...new Set(p.snapshot.traces.filter(t=>t.visible).map(t=>String(t.pin.title??t.label)))];
+    return names.slice(0,2).join(", ")+(names.length>2?" +"+(names.length-2):"");
+  };
+  const [width,height]=dimensions(design.style);
+  const journal=options?.journals.find(j=>j.id===design.style.pub_journal);
+  const notes={panel:letter(index),geometry:geometry?.[index],annotations:current.annotations??[],selected,select:pickNote,change:(annotations:Annotation[])=>annotate(index,annotations)};
+  const showFigure=Boolean(plot)||view==="figure";
+  const toFix=preview?.checks&&valid?preview.checks.filter(c=>c.status==="FAIL").length:0;
+  const incomingPanels=pending?transferPlots(pending).length:0;
+  const moveTo=(offset:number)=>{move(index,offset);setActivePanel(index+offset);setPicked({panel:index+offset,kind:"panel"});};
+  const order=<div className="fs-row fs-order">
+    <button className="link-button" disabled={design.panels.length>=6} onClick={duplicate}>Duplicate panel</button>
+    {design.panels.length>1 && <>
+    <button className="link-button" disabled={!index} onClick={()=>moveTo(-1)}>Move earlier</button>
+    <button className="link-button" disabled={index===design.panels.length-1} onClick={()=>moveTo(1)}>Move later</button>
+    <button className="link-button" onClick={()=>{remove(index);activate(0);}}>Remove panel</button></>}
+  </div>;
+  // Copy and export use the same rendering. The clipboard gets the picture only, so its warnings are said here and kept in the record.
+  const resolution=Number(design.style.pub_dpi);
+  const transparent=Boolean(design.style.pub_transparent);
+  const [copied,setCopied]=useState<{id:string;text:string}|null>(null);
+  const copyFigure=()=>action(async()=>{
+    if(!navigator.clipboard?.write||typeof ClipboardItem==="undefined")throw Error("This window cannot copy pictures. Export a PNG file instead.");
+    const from=transferred?null:saved, used=from?dpi:resolution;
+    let made:{blob:Blob;notices:string[]}|undefined, failed:unknown;
+    // The picture is promised at once, because a browser only accepts a copy right after a key or a click.
+    const picture=(from?figureExport("/figure-compositions/"+from.id+"/export?fmt=png&dpi="+used):figureExport("/figure-compositions/export?fmt=png&dpi="+used,"POST",design))
+      .then(v=>{made=v;return v.blob;},e=>{failed=e;throw e;});
+    picture.catch(()=>{});
+    try{await navigator.clipboard.write([new ClipboardItem({"image/png":picture})]);}
+    catch{throw failed??Error("Copying was refused by this window. Export a PNG file instead.");}
+    const {blob,notices}=made!;
+    if(from){setSavedNotices({id:from.id,notices});setCopied({id:from.id,text:"Copied the saved version as PNG, "+used+" DPI"});return;}
+    setExported({key:fingerprint,copied:true,artwork:{file:"(copied to the clipboard)",format:"png",dpi:used,sha256:await sha256(blob),...(notices.length?{warnings:notices}:{})}});
+  });
+
+  // ---------------------------------------------------------------- the bar, the same for both kinds of figure
+  const nameText=transferred?"Figure name":"Figure project name";
+  const bar=(actions:React.ReactNode)=><>
+    {back && <button className="subtle" title="Return to where this plot was made. This figure stays here." onClick={back}>← Back to source</button>}
+    {newFigure}
+    {!pristine&&<select className="fs-open" title="Open a saved figure" aria-label="Reopen composition" value={saved?.id??""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));}}>
+      <option value="">Open saved…</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}</select>}
+    <input ref={nameField} className="fs-name" aria-label={nameText} title={nameText} placeholder={transferred?"Name this figure":"Name this figure project"} maxLength={200} value={name} onChange={e=>setName(e.target.value)}/>
+    <button className="subtle fs-icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!history.past.length} onClick={()=>step(undo)}>↶</button>
+    <button className="subtle fs-icon" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled={!history.future.length} onClick={()=>step(redo)}>↷</button>
+    {versions()}{saveChanges()}{saveNew&&<Fragment key="new">{saveNew}</Fragment>}
+    <span className="fs-bar-gap"/>{actions}</>;
+  const parts=<FigureParts active={index} target={target} select={choose} setHover={setHover} page={width.toFixed(0)+" × "+height.toFixed(0)+" mm"+(journal?" · "+journal.name:"")}
+    panels={design.panels.map((p,i)=>({name:letter(i)+" "+(p.snapshot?p.snapshot.kind:kinds[p.kind]),detail:about(p),curves:i===index?curveRows(p,i):[],others:i===index?otherRows(p,i):[]}))}
+    footer={<div className="fs-left-foot">{!transferred&&<button className="link-button" disabled={design.panels.length>=6} onClick={()=>{setDesign(d=>({...d,panels:[...d.panels,fresh()]}));activate(design.panels.length);setView("sources");}}>+ Add panel</button>}{library}</div>}>
+    <AnnotationList {...notes}/>
+  </FigureParts>;
+  const back2list=(e:Keys)=>{
+    // Escape leads from the settings back to the list of parts.
+    if(e.key==="Escape"&&!tool&&!leaving)document.querySelector<HTMLElement>(".fs-composer [data-selected]")?.focus();
+  };
+  const messages=<>
+    {error && <p role="alert" className="warning">{error}</p>}
+    {link&&<LinkNote link={link} retry={()=>readRecord(link.id,link.name)} detach={()=>{relink(null);setFeedback("This is a new figure now. Save it to keep it in the Research Library.");}}/>}
+    {found&&<p className="fs-gap" role="status">An unsaved figure from before the reload was found: “{titleOf(found)}”. The open figure was not changed.{" "}
+      <button className="link-button" onClick={()=>guard(()=>openDraft(found))}>Open it</button> <button className="link-button" onClick={()=>setFound(null)}>Later</button></p>}
+    {restored&&<p className="fs-status" role="status">Your unsaved figure is open again as you left it. <button className="link-button" onClick={()=>setRestored(false)}>OK</button></p>}
+    {unkept&&<p className="fs-gap" role="status">This browser does not keep unsaved figures. Save the figure before you close or reload the page.</p>}
+    {feedback && <p className="fs-status" role="status">{feedback}</p>}
+  </>;
+  const typed=<>{design.style.pub_text_mode==="scientific"?<><SymbolBar last={lastInput.last}/><p className="hint">Titles, curve labels and annotations accept _{"{sub}"}, ^{"{super}"} and &lt;i&gt;italic&lt;/i&gt;. Click in a text field, then on a symbol.</p></>:
+    <p className="hint">Text is printed exactly as typed. This is how older figures were made.</p>}</>;
+  const symbols=design.style.pub_text_mode==="scientific"&&target.kind!=="page"&&<Remembered id="figure-symbols" className="fs-type" title="Symbols, subscripts and italics">{typed}</Remembered>;
+
+  if(transferred && plot){
     const page=(value:string)=>{
       const [id,column]=value.split("|") as [string,"single"|"double"|undefined];
       const chosen=column&&options?.journals.find(j=>j.id===id);
@@ -484,13 +680,6 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
         {...chosenSize,pub_preset:value,pub_journal:undefined,pub_journal_column:undefined});
     };
     const family=String(design.style.pub_relfont_family), known=options?.fonts.some(f=>f.family===family)??true;
-    const describe=(p:Panel)=>{
-      const names=[...new Set(p.snapshot!.traces.filter(t=>t.visible).map(t=>String(t.pin.title??t.label)))];
-      return names.slice(0,2).join(", ")+(names.length>2?" +"+(names.length-2):"");
-    };
-    const resolution=Number(design.style.pub_dpi);
-    const transparent=Boolean(design.style.pub_transparent);
-    const incomingPanels=pending?transferPlots(pending).length:0;
     const blocked=rasterTooLarge(design.style,fmt,resolution)||(transparent&&fmt==="tiff");
     const printDims=(side:"w"|"h",value:number)=>{setStyle({...chosenSize,pub_preset:"Custom",pub_w:width/10,pub_h:height/10,["pub_"+side]:value/10});};
     const k=unit==="pt"?PT_PER_MM:1;
@@ -512,126 +701,149 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
         warnings:now.warnings,...(artwork?{artwork}:{})};
       sendToDownloads(new Blob([JSON.stringify(content,null,2)],{type:"application/json"}),exportFileName(name,"svg").slice(0,-4)+".json");
     };
-    return <section className="card fs-composer" aria-label="Figure Composer" ref={studio} onFocus={lastInput.onFocus}>
+    const pageSettings=<section className="fs-inspector" aria-label="Page settings">
+      <h3>Page and style</h3>
+      <div className="fs-row fs-format">
+        <label className="field fs-grow">Journal size<select aria-label="Journal size" value={journal?journal.id+"|"+design.style.pub_journal_column:String(design.style.pub_preset)} onChange={e=>page(e.target.value)}>
+          <option value="Custom">Custom</option><option value={single}>Single column</option><option value={double}>Double column</option>
+          {options?.journals.map(j=><optgroup key={j.id} label={j.name+(j.verified?"":" · limits not verified")}>{(["single","double"] as const).map(c=>
+            <option key={c} value={j.id+"|"+c}>{j.name} · {c} · {j.suggest[c]} mm</option>)}</optgroup>)}
+        </select></label></div>
+      <div className="fs-row">
+        {mm("w","Width",width)}{mm("h","Height",height)}
+        <label className="field">Unit<select aria-label="Size unit" value={unit} onChange={e=>setUnit(e.target.value as "mm"|"pt")}><option>mm</option><option>pt</option></select></label>
+        <label className="field">Columns<select aria-label="Columns" value={design.columns} onChange={e=>setDesign({...design,columns:+e.target.value})}>
+          {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n}>{n}</option>)}</select></label></div>
+      <p className="hint">Size, font and type sizes are used again for your next new figure.{followed&&<> They now follow your last one. <button className="link-button" onClick={()=>{
+        forgetStyle();setFollowed(false);
+        setDesign(d=>({...d,style:{...initial.style,...autoSize(d.panels.length),...Object.fromEntries(Object.entries(d.style).filter(([key])=>["pub_text_mode","pub_dpi","pub_transparent"].includes(key)))}}));
+      }}>Use the standard look</button></>}</p>
+      <div className="fs-row"><label className="field fs-grow">Style preset<select aria-label="Style preset" value="" onChange={e=>applyStyle(e.target.value)}>
+        <option value="">Apply style…</option>{styles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
+      <LayoutFields style={design.style} set={setStyle} area={area}/>
+      <Remembered id="figure-type" className="fs-type" title="Typography and reusable style">
+        <div className="fs-row"><label className="field">Font<select aria-label="Font" value={family} onChange={e=>style("pub_relfont_family",e.target.value)}>
+          {Array.from(new Set([...(options?.fonts.map(f=>f.family)??fonts),family])).map(f=><option key={f}>{f}</option>)}</select></label>
+          {number("pub_rel_lbl_sz","Axis labels (pt)",4,30)}{number("pub_rel_num_sz","Ticks (pt)",4,30)}{number("pub_rellegfont","Legend (pt)",4,16)}</div>
+        <div className="fs-row"><label className="fs-check"><input type="checkbox" checked={design.style.pub_text_mode==="scientific"}
+          onChange={e=>style("pub_text_mode",e.target.checked?"scientific":undefined)}/> Scientific text</label>
+          <button className="subtle" onClick={()=>{const size=Number(design.style.pub_rel_lbl_sz);setDesign(d=>({...d,style:{...d.style,pub_rel_num_sz:size,pub_rellegfont:Math.min(16,size),pub_panel_sz:size},
+            panels:d.panels.map(p=>p.annotations?{...p,annotations:p.annotations.map(a=>({...a,size}))}:p)}));}}>Use the axis label size for all text</button></div>
+        {typed}
+        {!known&&<p className="warning">{family} is not installed on this computer. Choose another font to draw the figure.</p>}
+        {known&&options?.fonts.find(f=>f.family===family)?.source==="system"&&<p className="hint">{family} comes from this computer. Reopening the figure elsewhere needs the same font.</p>}
+        <div className="fs-row"><label className="field fs-grow">Preset name<input value={presetName} maxLength={200} onChange={e=>setPresetName(e.target.value)}/></label>
+          <button className="subtle" disabled={!presetName.trim()} onClick={saveStyle}>Save style</button></div>
+        {styleLibrary}
+        <p className="hint">Sizing and type apply to the whole figure. Curve styles apply by order in the active panel.</p>
+      </Remembered>
+      {valid && preview?.checks && <Preflight checks={preview.checks} journal={journal}/>}
+      {valid && !journal && <PreviewChecks report={preview?.advisory??null}/>}
+      <p className="hint">The preview uses the print renderer at screen resolution. Export uses the current draft. {["png","tiff"].includes(fmt)?
+        Math.round(width/25.4*resolution)+" × "+Math.round(height/25.4*resolution)+" pixels.":"RGB vector output preserves text."}</p>
+      <p className="hint">Send another plot to add a panel or overlay matching quantities. Figures use frozen coordinates. No scientific fit runs here.</p>
+    </section>;
+    const warnings=[...(valid?preview!.notices:[]),...design.panels.flatMap((p,i)=>{
+      const {missing,log}=gaps(p.snapshot!);
+      return missing+log>0?[letter(i)+" "+log+" nonpositive point(s) hidden on log axes · "+missing+" missing point(s). Original rows remain in JSON."]:[];
+    }),...[...sharedNames(plot.traces)].map(n=>"“"+n+"” names more than one dataset here. Default labels add part of each dataset ID, listed under Curve source and units.")];
+    return <section className={"card fs-composer"+(focus&&visible?" focus":"")} aria-label="Figure Composer" onFocus={lastInput.onFocus}>
       {unsaved}
       <fieldset className="composer-fields" disabled={busy}>
-        {pending && <div className="fs-row fs-offer"><strong>{pending.name}</strong>
-          {!pending.more?.length && canOverlay(plot,pending.plot) && <button className="subtle" onClick={()=>{
-            update(index,{snapshot:{...plot,traces:overlayTraces(plot,pending.plot)}});
-            setPending(null);setFeedback("Added curves using the current panel axes and display units.");
-          }}>Overlay on {letter(index)}</button>}
-          <button className="primary" disabled={design.panels.length+incomingPanels>6} onClick={()=>accept(pending,true)}>{incomingPanels>1?"Add as panels "+letter(design.panels.length)+" to "+letter(design.panels.length+incomingPanels-1):"Add as panel "+letter(design.panels.length)}</button>
-          <button className="subtle" onClick={()=>guard(()=>accept(pending))}>Start new figure</button>
-          <button className="link-button" onClick={()=>setPending(null)}>Cancel</button></div>}
-        <div className="fs-row fs-head">
-          {back && <button className="subtle" onClick={back}>← Back to source</button>}
-          {newFigure}
-          <label className="field fs-grow">Figure name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label>
-          <label className="field">Reopen composition<select aria-label="Reopen composition" value={saved?.id??""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));else void reopen(id);}}>
-            <option value="">Choose saved figure</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}
-          </select></label>
-          <button className="subtle" title="Ctrl+Z" disabled={!history.past.length} onClick={()=>step(undo)}>Undo</button>
-          <button className="subtle" title="Ctrl+Shift+Z" disabled={!history.future.length} onClick={()=>step(redo)}>Redo</button>
-          {versions()}{saveChanges()}{saveNew}
-        </div>
-        {saved && <p className="fs-status" role="status">{status} Research Library · {saved.name} · {saved.id.slice(0,8)}{saved.versions.length>1?" · version "+saved.version+" of "+saved.versions.length:""}{saved.stale_run_ids.length?" · Historical revisions retained":""}. {saved.removed?"This figure was deleted from the list. Save a copy to keep your draft, or restore it below.":saved.id!==saved.latest_id?"An earlier version. Saving changes adds a new version and keeps all others.":"Changes stay in this draft until you save."}</p>}
-        {!saved && <p className="hint">{status} Temporary figure · Export directly or save a copy to the Research Library.</p>}
-        {feedback && <p className="fs-status">{feedback}</p>}
-        {error && <p role="alert" className="warning">{error}</p>}
-        {library}
-        <div className="fs-layout">
-          <div className="fs-artwork">
-            {zoomed&&zoomPanel>=0&&<div className="fs-row fs-offer"><span>The source plot was zoomed to {viewText(zoomed.view,design.panels[zoomPanel].snapshot!)}. Panel {letter(zoomPanel)} shows all points.</span>
-              <button type="button" className="subtle" onClick={()=>{update(zoomPanel,{snapshot:withView(design.panels[zoomPanel].snapshot!,zoomed.view)});setZoomed(null);}}>Use as limits</button>
-              <button type="button" className="link-button" onClick={()=>setZoomed(null)}>Keep all</button></div>}
-            <div className="fs-row fs-preview-title"><strong>Publication preview</strong>
-              <span>{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":previewError?"Correct settings":"Rendering…"}</span></div>
-            <div className={"fs-preview"+(transparent?" transparent":"")}>
-              {previewError&&<p className="warning" role="alert">{preview?previewError.replace(/[.\s]*$/,". ")+"The last valid preview is shown. Your draft is kept.":previewError}</p>}
-              {preview?<FigureCanvas url={preview.url} alt="Publication rendering" valid={valid} width={width} height={height} geometry={geometry} {...canvas}/>:!previewError&&<span>Preparing the print layout…</span>}
-            </div>
-            {valid && preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
-            {design.panels.map((p,i)=>{
-              const {missing,log}=gaps(p.snapshot!);
-              return (missing+log)>0?<p className="fs-gap" key={i}>{letter(i)} {log} nonpositive point(s) hidden on log axes · {missing} missing point(s). Original rows remain in JSON.</p>:null;
-            })}
-            <div className="fs-row fs-export">
-              <label className="field">Format<select aria-label="Export format" value={fmt} onChange={e=>setFmt(e.target.value)}>
-                {["svg","pdf","png","tiff"].map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select></label>
-              <label className="field">Resolution<select aria-label="Resolution" value={resolution} onChange={e=>style("pub_dpi",+e.target.value)}>
-                {[300,600,1200].map(v=><option value={v} key={v}>{v} DPI</option>)}</select></label>
-              <label className="fs-check"><input type="checkbox" checked={transparent} onChange={e=>style("pub_transparent",e.target.checked)}/> Transparent</label>
-              <button className="primary" disabled={!valid||blocked} onClick={sendDraft}>Export figure</button>
-              <button className="subtle" onClick={()=>void dataFile()}>Data JSON</button>
-            </div>
-            <ExportNotes fmt={fmt} checks={valid?preview.checks:undefined} outlines={Boolean(design.style.pub_svg_outlines)}/>
-            {valid && preview.notices.length>0 && <p className="fs-gap">⚠ {preview.notices.length} warning(s) above are not printed on the artwork. Data JSON records them with the sources. No save is needed.</p>}
-            {exported?.key===fingerprint && <p className="fs-status" role="status">Exported {exported.artwork.file}{exported.artwork.warnings?" with "+exported.artwork.warnings.length+" warning(s), kept in its record":""}.{" "}
-              <button className="link-button" onClick={()=>void dataFile(exported.artwork)}>Download its provenance record</button></p>}
+        <FigureWorkspace full focus={focus} visible={visible} left={parts} bar={bar(<>
+          <select aria-label="Export format" title="File format" value={fmt} onChange={e=>setFmt(e.target.value)}>
+            {["svg","pdf","png","tiff"].map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select>
+          <select aria-label="Resolution" title="Resolution of copies, PNG and TIFF" value={resolution} onChange={e=>style("pub_dpi",+e.target.value)}>
+            {[300,600,1200].map(v=><option value={v} key={v}>{v} DPI</option>)}</select>
+          <button className="subtle" title={"Copy a PNG at "+resolution+" DPI for a document or slide"} disabled={!valid||rasterTooLarge(design.style,"png",resolution)} onClick={copyFigure}>Copy figure</button>
+          <button className="primary" disabled={!valid||blocked} onClick={sendDraft}>Export figure</button></>)}
+          right={<div ref={settings} onKeyDown={back2list}>{target.kind==="page"?pageSettings:target.kind==="annotation"?<AnnotationEditor {...notes} statistics={plot.kind==="Statistics"}/>:
+            <PlotProperties key={index+"-"+plot.kind+(target.kind==="axis"?target.side:"")} name={letter(index)} plot={plot} view={geometry?.[index]} change={snapshot=>update(index,{snapshot})}
+              legend={current} setLegend={p=>update(index,p)} shared={shared} title={current.title} setTitle={title=>update(index,{title})} sameSizes={sameSizes} part={target} picked={picked}>{order}</PlotProperties>}{symbols}</div>}
+          foot={<><p className={saved?"fs-status":"hint"} role="status">{status} {saved?<>Research Library · {saved.name} · {saved.id.slice(0,8)}{saved.versions.length>1?" · version "+saved.version+" of "+saved.versions.length:""}{saved.stale_run_ids.length?" · Historical revisions retained":""}. {saved.removed?"This figure was deleted from the list. Save a copy to keep your draft, or restore it below.":saved.id!==saved.latest_id?"An earlier version. Saving changes adds a new version and keeps all others.":"Changes stay in this draft until you save."}</>:
+              link?linkText(link):"Temporary figure · Export directly or save a copy to the Research Library."}</p>
+            {toFix>0&&<button className="link-button fs-fix" onClick={()=>pick({panel:index,kind:"page"})}>Preflight · {toFix} to fix</button>}
+            <label className="fs-check"><input type="checkbox" checked={transparent} onChange={e=>style("pub_transparent",e.target.checked)}/> Transparent</label>
+            <button className="link-button" title="Values, sources, settings and warnings of this figure" onClick={()=>void dataFile()}>Data JSON</button></>}>
+          {pending && <div className="fs-row fs-offer"><strong>{pending.name}</strong>
+            {!pending.more?.length && canOverlay(plot,pending.plot) && <button className="subtle" onClick={()=>{
+              update(index,{snapshot:{...plot,traces:overlayTraces(plot,pending.plot)}});
+              setPending(null);setFeedback("Added curves using the current panel axes and display units.");
+            }}>Overlay on {letter(index)}</button>}
+            <button className="primary" disabled={design.panels.length+incomingPanels>6} onClick={()=>accept(pending,true)}>{incomingPanels>1?"Add as panels "+letter(design.panels.length)+" to "+letter(design.panels.length+incomingPanels-1):"Add as panel "+letter(design.panels.length)}</button>
+            <button className="subtle" onClick={()=>guard(()=>accept(pending))}>Start new figure</button>
+            <button className="link-button" onClick={()=>setPending(null)}>Cancel</button></div>}
+          {zoomed&&zoomPanel>=0&&<div className="fs-row fs-offer"><span>The source plot was zoomed to {viewText(zoomed.view,design.panels[zoomPanel].snapshot!)}. Panel {letter(zoomPanel)} shows all points.</span>
+            <button type="button" className="subtle" onClick={()=>{update(zoomPanel,{snapshot:withView(design.panels[zoomPanel].snapshot!,zoomed.view)});setZoomed(null);}}>Use as limits</button>
+            <button type="button" className="link-button" onClick={()=>setZoomed(null)}>Keep all</button></div>}
+          <div className="fs-strip"><AnnotationTools {...notes} tool={tool} setTool={setTool}/>
+            <span className="fs-strip-state">{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":previewError?"Correct settings":"Rendering…"}</span>
+            <button type="button" className={"fs-notes-toggle"+(warnings.length?" some":"")} aria-expanded={notesShown} aria-controls="fs-notes" title={(notesShown?"Hide":"Show")+" warnings and caption notes"}
+              onClick={()=>setNotesOpen(!notesShown)}>{warnings.length?"⚠ "+warnings.length+(warnings.length===1?" warning":" warnings"):"Notes"} {notesShown?"▾":"▸"}</button>
+            {focusButton}</div>
+          <div className={"fs-preview"+(transparent?" transparent":"")}>
+            {preview?<FigureCanvas url={preview.url} alt="Publication rendering" valid={valid} width={width} height={height} geometry={geometry} describe={describePick} {...canvas}/>:!previewError&&<span>Preparing the print layout…</span>}
+            {previewError&&<p className="warning" role="alert">{preview?previewError.replace(/[.\s]*$/,". ")+"The last valid preview is shown. Your draft is kept.":previewError}</p>}
+          </div>
+          <div className="fs-messages">
+            {messages}
             {blocked && <p className="warning">{transparent&&fmt==="tiff"?"TIFF needs an opaque background.":"Reduce the dimensions or DPI to stay below 40 megapixels."}</p>}
+            {exported?.key===fingerprint && <p className="fs-status" role="status">{exported.copied?"Copied as PNG, "+exported.artwork.dpi+" DPI":"Exported "+exported.artwork.file}{exported.artwork.warnings?" with "+exported.artwork.warnings.length+" warning(s), kept in its record":""}.{" "}
+              {exported.copied&&"The picture carries no source information. "}<button className="link-button" onClick={()=>void dataFile(exported.artwork)}>Download its provenance record</button></p>}
+            {notesShown&&<div id="fs-notes">
+              {warnings.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
+              {valid && preview!.notices.length>0 && <p className="fs-gap">⚠ {preview!.notices.length} warning(s) above are not printed on the artwork. Data JSON records them with the sources. No save is needed.</p>}
+              {valid && preview!.caption.length>0 && <details className="fs-caption" open><summary>For the caption (not printed on the artwork)</summary>
+                {preview!.caption.map(n=><p key={n}>{n}</p>)}
+                <button className="link-button" onClick={()=>void navigator.clipboard.writeText(preview!.caption.join("\n")).then(()=>setFeedback("Caption text copied."),()=>setFeedback("Copying was refused. Select the text instead."))}>Copy caption text</button>
+              </details>}
+              <ExportNotes fmt={fmt} checks={valid?preview!.checks:undefined} outlines={Boolean(design.style.pub_svg_outlines)}/>
+            </div>}
           </div>
-          <div>
-            <div className="fs-row fs-tabs">{design.panels.map((p,i)=><button key={i} className="subtle" aria-pressed={i===index} onClick={()=>activate(i)}>
-              {letter(i)} {p.snapshot?.kind}<small aria-hidden="true">{describe(p)}</small></button>)}</div>
-            <div className="fs-row fs-order">
-              <button className="link-button" disabled={design.panels.length>=6} onClick={duplicate}>Duplicate panel</button>
-              {design.panels.length>1 && <>
-              <button className="link-button" disabled={!index} onClick={()=>{move(index,-1);setActivePanel(index-1);}}>Move earlier</button>
-              <button className="link-button" disabled={index===design.panels.length-1} onClick={()=>{move(index,1);setActivePanel(index+1);}}>Move later</button>
-              <button className="link-button" onClick={()=>{remove(index);activate(0);}}>Remove panel</button></>}
-            </div>
-            <AnnotationEditor panel={letter(index)} geometry={geometry?.[index]} annotations={current.annotations??[]} selected={selected} tool={tool} setTool={setTool} select={pickNote}
-              statistics={plot.kind==="Statistics"} change={annotations=>annotate(index,annotations)}/>
-            <PlotProperties key={index+"-"+plot.kind} plot={plot} view={geometry?.[index]} change={snapshot=>update(index,{snapshot})}
-              legend={current} setLegend={p=>update(index,p)} shared={shared} title={current.title} setTitle={title=>update(index,{title})} sameSizes={sameSizes} picked={picked?.panel===index?picked:null} curve={curve} pickCurve={pickCurve}/>
-            {[...sharedNames(plot.traces)].map(n=><p className="fs-gap" key={n}>“{n}” names more than one dataset here. Default labels add part of each dataset ID, listed under Curve source and units.</p>)}
-            <h3 className="fs-section">Page</h3>
-            <div className="fs-row fs-format">
-              <label className="field">Journal size<select aria-label="Journal size" value={journal?journal.id+"|"+design.style.pub_journal_column:String(design.style.pub_preset)} onChange={e=>page(e.target.value)}>
-                <option value="Custom">Custom</option><option value={single}>Single column</option><option value={double}>Double column</option>
-                {options?.journals.map(j=><optgroup key={j.id} label={j.name+(j.verified?"":" · limits not verified")}>{(["single","double"] as const).map(c=>
-                  <option key={c} value={j.id+"|"+c}>{j.name} · {c} · {j.suggest[c]} mm</option>)}</optgroup>)}
-              </select></label>
-              {mm("w","Width",width)}{mm("h","Height",height)}
-              <label className="field">Unit<select aria-label="Size unit" value={unit} onChange={e=>setUnit(e.target.value as "mm"|"pt")}><option>mm</option><option>pt</option></select></label>
-              <label className="field">Columns<select aria-label="Columns" value={design.columns} onChange={e=>setDesign({...design,columns:+e.target.value})}>
-                {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n}>{n}</option>)}</select></label>
-              <label className="field fs-grow">Style preset<select aria-label="Style preset" value="" onChange={e=>applyStyle(e.target.value)}>
-                <option value="">Apply style…</option>{styles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-            </div>
-            <LayoutFields style={design.style} set={setStyle} area={area}/>
-            <details className="fs-type"><summary>Typography and reusable style</summary>
-              <div className="fs-row"><label className="field">Font<select aria-label="Font" value={family} onChange={e=>style("pub_relfont_family",e.target.value)}>
-                {Array.from(new Set([...(options?.fonts.map(f=>f.family)??fonts),family])).map(f=><option key={f}>{f}</option>)}</select></label>
-                {number("pub_rel_lbl_sz","Axis labels (pt)",4,30)}{number("pub_rel_num_sz","Ticks (pt)",4,30)}{number("pub_rellegfont","Legend (pt)",4,16)}</div>
-              <div className="fs-row"><label className="fs-check"><input type="checkbox" checked={design.style.pub_text_mode==="scientific"}
-                onChange={e=>style("pub_text_mode",e.target.checked?"scientific":undefined)}/> Scientific text</label>
-                <button className="subtle" onClick={()=>{const size=Number(design.style.pub_rel_lbl_sz);setDesign(d=>({...d,style:{...d.style,pub_rel_num_sz:size,pub_rellegfont:Math.min(16,size),pub_panel_sz:size},
-                  panels:d.panels.map(p=>p.annotations?{...p,annotations:p.annotations.map(a=>({...a,size}))}:p)}));}}>Use the axis label size for all text</button></div>
-              {design.style.pub_text_mode==="scientific"?<><SymbolBar last={lastInput.last}/><p className="hint">Titles, curve labels and annotations accept _{"{sub}"}, ^{"{super}"} and &lt;i&gt;italic&lt;/i&gt;. Click in a text field, then on a symbol.</p></>:
-                <p className="hint">Text is printed exactly as typed. This is how older figures were made.</p>}
-              {!known&&<p className="warning">{family} is not installed on this computer. Choose another font to draw the figure.</p>}
-              {known&&options?.fonts.find(f=>f.family===family)?.source==="system"&&<p className="hint">{family} comes from this computer. Reopening the figure elsewhere needs the same font.</p>}
-              <div className="fs-row"><label className="field fs-grow">Preset name<input value={presetName} maxLength={200} onChange={e=>setPresetName(e.target.value)}/></label>
-                <button className="subtle" disabled={!presetName.trim()} onClick={saveStyle}>Save style</button></div>
-              {styleLibrary}
-              <p className="hint">Sizing and type apply to the whole figure. Curve styles apply by order in the active panel.</p>
-            </details>
-            {valid && preview.checks && <Preflight checks={preview.checks} journal={journal}/>}
-            {valid && !journal && <PreviewChecks report={preview.advisory}/>}
-            {valid && preview.caption.length>0 && <details className="fs-caption" open><summary>For the caption (not printed on the artwork)</summary>
-              {preview.caption.map(n=><p key={n}>{n}</p>)}
-              <button className="link-button" onClick={()=>void navigator.clipboard.writeText(preview.caption.join("\n")).then(()=>setFeedback("Caption text copied."),()=>setFeedback("Copying was refused. Select the text instead."))}>Copy caption text</button>
-            </details>}
-            <p className="hint">The preview uses the print renderer at screen resolution. Export uses the current draft. {["png","tiff"].includes(fmt)?
-              Math.round(width/25.4*resolution)+" × "+Math.round(height/25.4*resolution)+" pixels.":"RGB vector output preserves text."}</p>
-            <p className="hint">Send another plot to add a panel or overlay matching quantities. Figures use frozen coordinates. No scientific fit runs here.</p>
-          </div>
-        </div>
+        </FigureWorkspace>
       </fieldset>
     </section>;
   }
 
+  const drawNow=()=>{setLive(true);drawing.reset();setView("figure");};
+  const pageSettings=<section className="fs-inspector" aria-label="Page settings">
+    <h3>Page and style</h3>
+    <Remembered id="composer-page" title="Figure size, columns and typography">
+      <div className="fs-row"><label className="field fs-grow">Style preset<select defaultValue="" onChange={e=>{
+        const preset=presets.find(p=>p.id===e.target.value);
+        if(preset)setDesign(d=>({...d,style:{...d.style,...Object.fromEntries(Object.entries(preset.settings).filter(([k,v])=>styleKeys.includes(k)&&v!=null))}}));
+      }}><option value="">Apply compatible style values</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
+      <div className="fs-row"><label className="field fs-grow">Journal dimensions<select value={String(design.style.pub_preset)} onChange={e=>style("pub_preset",e.target.value)}>
+        <option>{single}</option><option>{double}</option><option>Custom</option></select></label></div>
+      <div className="fs-row">{design.style.pub_preset==="Custom"&&<>{number("pub_w","Width (cm)",1,40)}{number("pub_h","Height (cm)",1,40)}</>}
+      <label className="field">Columns<select value={design.columns} onChange={e=>setDesign(d=>({...d,columns:Number(e.target.value)}))}>
+        {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+      <label className="field">Font<select value={String(design.style.pub_relfont_family)} onChange={e=>style("pub_relfont_family",e.target.value)}>
+        {Array.from(new Set(["DejaVu Sans","Arial","Times New Roman","Courier New",String(design.style.pub_relfont_family)])).map(v=><option key={v}>{v}</option>)}</select></label>
+      </div>
+      <div className="fs-row">{number("pub_rel_lbl_sz","Axis labels (pt)",4,30)}{number("pub_rel_num_sz","Ticks (pt)",4,30)}
+        {number("pub_rel_ms","Marker (pt)",1,15)}{number("pub_rel_lw","Line (pt)",.5,6)}{number("pub_rellegfont","Legend (pt)",4,16)}
+        <label className="field">Color space<select value={String(design.style.pub_colorspace)} onChange={e=>style("pub_colorspace",e.target.value)}>
+          <option>RGB</option><option>CMYK (for Print/Publication)</option>{design.style.pub_colorspace==="CMYK"&&<option>CMYK</option>}</select></label></div>
+    </Remembered>
+    <label className="fs-check"><input type="checkbox" checked={design.style.pub_text_mode==="scientific"} onChange={e=>style("pub_text_mode",e.target.checked?"scientific":undefined)}/> Scientific text in typed labels</label>
+    <LayoutFields style={design.style} set={setStyle} area={area}/>
+    <Remembered id="composer-layouts" title="Reusable layout templates">
+      <p className="hint">Save panel types, layout and appearance without sample names, source IDs, data or sample-specific temperature windows. Apply the layout to new source selections.</p>
+      <div className="fs-row"><label className="field fs-grow">Layout template<select value={templateId} onChange={e=>setTemplateId(e.target.value)}>
+        <option value="">Select saved layout</option>{templates.map(t=><option key={t.id} value={t.id}>{t.name} · {new Date(t.created_at).toLocaleString()}</option>)}</select></label>
+        <button className="subtle" disabled={!templateId} onClick={applyTemplate}>Apply layout</button>
+        {templateId&&<a href={"/api/figure-templates/"+templateId+"/export"} download>Download layout JSON</a>}</div>
+      <div className="fs-row"><label className="field fs-grow">New template name<input maxLength={200} value={templateName} placeholder="Relaxation + DMA publication layout" onChange={e=>setTemplateName(e.target.value)}/></label>
+        <button className="subtle" disabled={!templateName.trim()} onClick={saveTemplate}>Save current layout</button></div>
+      <label className="field">Import layout JSON<input type="file" accept=".json,application/json" onChange={e=>{
+        const file=e.target.files?.[0]; e.target.value=""; if(file)void importTemplate(file);
+      }}/></label>
+      <FigureLibrary kind="templates" title="Manage layout templates" items={templates} changed={async id=>{const next=await api<Project[]>("/figure-templates");setTemplates(next);if(!next.some(t=>t.id===templateId))setTemplateId("");}}/>
+    </Remembered>
+    {valid&&preview?.checks&&<Preflight checks={preview.checks}/>}
+    {valid&&<PreviewChecks report={preview?.advisory??null}/>}
+  </section>;
   return <div className="profile-stack">
     {unsaved}
     {pristine&&<section className="card composer-start" aria-label="Start a figure">
@@ -644,101 +856,65 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
       </div>
       <div className="controls"><label className="field">Open a saved figure<select aria-label="Open a saved figure" value="" disabled={busy||!choices.length} onChange={e=>{if(e.target.value)void reopen(e.target.value);}}>
         <option value="">{choices.length?"Choose saved composition":"No saved figures yet"}</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label></div>
+      {others.length>0&&<div className="fs-drafts"><strong>Unsaved figures from other windows or kept for later</strong>{others.map(d=><div className="fs-row" key={d.window}><span>{titleOf(d)} · {new Date(d.at).toLocaleString()}</span>
+        <button type="button" className="subtle" disabled={busy} onClick={()=>openDraft(d)}>Open</button>
+        <button type="button" className="link-button" onClick={()=>{if(window.confirm("Delete the unsaved figure “"+titleOf(d)+"”? It cannot be restored."))void dropDraft(d.window).then(()=>{setOthers(o=>o.filter(v=>v!==d));setFound(f=>f===d?null:f);});}}>Delete…</button></div>)}</div>}
     </section>}
-    <section className="card"><div className="card-head"><h2>Figure from saved analyses</h2>{!pristine&&<span className="fs-row">{status}{newFigure}</span>}</div>
-      <p className="muted">Compose up to six independent panels from saved DMA/DSC windows, legacy thermal and tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Figures made in Legacy publication figures stay unchanged.</p>
+    <section className={"card fs-composer"+(focus&&visible?" focus":"")} aria-label="Figure from saved analyses" onFocus={lastInput.onFocus}>
       <fieldset disabled={busy} className="composer-fields">
-        <div className="controls"><label className="field">Figure project name<input ref={nameField} maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder="Figure 4 — relaxation mechanisms"/></label>
-          {!pristine&&<label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));else void reopen(id);}}>
-            <option value="">Choose saved composition</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label>}
-          {versions()}
+      <FigureWorkspace full={!pristine} focus={focus} visible={visible} left={parts} bar={bar(saved?<>
+          <select aria-label="Export format" title="File format" value={fmt} onChange={e=>setFmt(e.target.value)}><option value="tiff">TIFF</option><option value="pdf">PDF</option>
+            <option value="svg">SVG</option><option value="png">PNG</option><option value="jpeg">JPEG</option></select>
+          <select aria-label="Resolution" title="Resolution" value={dpi} onChange={e=>setDpi(Number(e.target.value))}>{[300,600,1200].map(v=><option key={v} value={v} disabled={rasterTooLarge(saved.design.style,fmt,v)}>{v} DPI{rasterTooLarge(saved.design.style,fmt,v)?" (over 40 MP)":""}</option>)}</select>
+          <button className="subtle" title={"Copy a PNG of the saved version at "+dpi+" DPI"} disabled={cmyk||rasterTooLarge(saved.design.style,"png",dpi)} onClick={copyFigure}>Copy saved figure</button>
+          <button className="primary" disabled={overLimit||(cmyk&&["svg","png"].includes(fmt))} onClick={exportFile}>Export saved figure</button></>:null)}
+        right={<div ref={settings} onKeyDown={back2list}>{target.kind==="page"?pageSettings:target.kind==="annotation"?<AnnotationEditor {...notes} statistics={false}/>:
+          geometry?.[index]&&preview?<CalculatedInspector key={index+current.kind+(target.kind==="axis"?target.side:"")} panel={current} view={geometry[index]} drawn={preview.sources[index]} change={p=>update(index,p)} shared={shared}
+            name={letter(index)} part={target} picked={picked}>{order}</CalculatedInspector>:
+          <section className="fs-inspector" aria-label="Panel properties"><h3>Panel {letter(index)}</h3>{order}<p className="hint">Choose its sources, then preview the figure to edit curves, axes and legend.</p></section>}{symbols}</div>}
+        foot={<><p className="hint" role="status">{status} {saved?<><strong>Saved publication project</strong> · {saved.name}. Exports use the frozen saved design, not unsaved draft changes.</>:link?linkText(link):"Not saved. Save the figure project to export it."}</p>
+          {toFix>0&&<button className="link-button fs-fix" onClick={()=>pick({panel:index,kind:"page"})}>Preflight · {toFix} to fix</button>}
+          {saved&&<button className="link-button" onClick={downloadManifest}>Download provenance JSON</button>}</>}>
+        <div className="fs-strip"><div className="fs-views" role="group" aria-label="Show">
+            <button type="button" className="subtle" aria-pressed={view==="sources"} onClick={()=>setView("sources")}>Sources</button>
+            <button type="button" className="subtle" aria-pressed={view==="figure"} disabled={!ready} onClick={()=>live?setView("figure"):drawNow()}>Figure</button>
+            {saved&&<button type="button" className="subtle" aria-pressed={view==="saved"} onClick={()=>setView("saved")}>Saved version</button>}</div>
+          {view==="figure"&&<AnnotationTools {...notes} tool={tool} setTool={setTool}/>}
+          {view==="sources"&&<button className="primary" disabled={!ready} title={ready?undefined:"Choose sources for every panel"} onClick={drawNow}>Preview composition</button>}
+          {view==="figure"&&<span className="fs-strip-state">{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":!ready?"Choose sources for every panel.":previewError?"Correct settings":"Rendering…"}</span>}
+          {(focus||view!=="sources")&&focusButton}</div>
+        <div className="fs-sources" hidden={view!=="sources"}>
+          <p className="muted">Compose up to six independent panels from saved DMA/DSC windows, legacy thermal and tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Figures made in Legacy publication figures stay unchanged.</p>
+          {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions} materials={materials}
+            regressions={regressions} bind={id=>bind(i,id)} update={v=>update(i,v)} move={offset=>move(i,offset)} remove={()=>remove(i)}/>)}
         </div>
-        {feedback&&<p className="fs-status" role="status">{feedback}</p>}
-        {library}
-        <div className="composer-order" style={{gridTemplateColumns:"repeat("+design.columns+", minmax(0,1fr))"}}>
-          {design.panels.map((p,i)=><div key={i}><strong>({String.fromCharCode(97+i)})</strong><span>{kinds[p.kind]}</span><small>{sourceIds(p).length} sources</small></div>)}
+        {view==="figure"&&<div className="fs-preview saved-figure-preview">
+          {preview?<FigureCanvas url={preview.url} alt="Rendered multi-panel figure preview" valid={valid} width={width} height={height} geometry={geometry} describe={describePick} {...canvas}/>:!previewError&&<span>Preparing the print layout…</span>}
+          {previewError&&<p className="warning" role="alert">{preview?previewError.replace(/[.\s]*$/,". ")+"The last valid preview is shown. Your draft is kept.":previewError}</p>}
+        </div>}
+        {view==="saved"&&saved&&<div className="fs-sources">
+          <div className="saved-figure-preview"><img alt="Saved multi-panel figure" src={"/api/figure-compositions/"+saved.id+"/export?fmt=png&dpi=300&inline=true"}/></div>
+          <details open><summary>Scientific provenance and limitations</summary>{saved.provenance.panels.map((p,i)=><div key={p.panel}>
+            <h4>({p.panel}) {kinds[p.kind]}</h4><p className="hint">{p.run_ids.length} source fits · {p.session_ids.length} advanced sessions · {p.measurement_analysis_ids?.length||0} specimen analyses</p>
+            {p.limitations?.map(v=><p key={v} className="hint">{v}</p>)}
+            <UnqualifiedNote show={Boolean(p.eligibility?.unqualified?.length||unqualifiedRuns(saved.design.panels[i]?.kinetic_report).length)}/>
+            {p.eligibility?.excluded.map(v=><p className="warning" key={v.run_id+v.reason}>Excluded: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
+            {p.eligibility?.warnings.map(v=><p className="warning" key={v.run_id+v.reason}>Review: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
+          </div>)}</details></div>}
+        <div className="fs-messages">
+          {busy&&<p className="loading">Rendering / loading…</p>}
+          {messages}
+          {saved&&saved.stale_run_ids.length>0&&<p className="warning">{saved.stale_run_ids.length} historical source revisions. Original observations remain pinned.</p>}
+          {copied&&copied.id===saved?.id&&<p className="fs-status" role="status">{copied.text}{savedNotices?.id===saved.id&&savedNotices.notices.length?" with "+savedNotices.notices.length+" warning(s), listed below":""}. The picture carries no source information. <button className="link-button" onClick={downloadManifest}>Download its provenance record</button></p>}
+          {view==="figure"&&valid&&preview!.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
+          {savedNotices&&savedNotices.id===saved?.id&&savedNotices.notices.length>0&&<div className="fs-file-notes" role="group" aria-label="Warnings of the saved file"><p className="hint">Warnings of the saved file, not printed on the artwork:</p>
+            {savedNotices.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}</div>}
+          {overLimit&&<p className="warning">The saved dimensions exceed 40 megapixels at this resolution. Choose a lower DPI or RGB vector output.</p>}
+          {saved&&cmyk&&<p className="hint">CMYK uses TIFF/JPEG/PDF only. The preview is RGB; CMYK PDF is rasterized.</p>}
+          {saved&&!cmyk&&<ExportNotes fmt={fmt} checks={valid&&!dirty?preview!.checks:undefined} outlines={Boolean(saved.design.style.pub_svg_outlines)}/>}
         </div>
-        {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions} materials={materials}
-          regressions={regressions} bind={id=>bind(i,id)} update={v=>update(i,v)} move={offset=>move(i,offset)} remove={()=>remove(i)}/>)}
-        <Remembered id="composer-page" title="Figure size, columns and typography">
-          <div className="controls"><label className="field">Style preset<select defaultValue="" onChange={e=>{
-            const preset=presets.find(p=>p.id===e.target.value);
-            if(preset)setDesign(d=>({...d,style:{...d.style,...Object.fromEntries(Object.entries(preset.settings).filter(([k,v])=>styleKeys.includes(k)&&v!=null))}}));
-          }}><option value="">Apply compatible style values</option>{presets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <label className="field">Journal dimensions<select value={String(design.style.pub_preset)} onChange={e=>style("pub_preset",e.target.value)}>
-            <option>{single}</option><option>{double}</option><option>Custom</option></select></label>
-          {design.style.pub_preset==="Custom"&&<>{number("pub_w","Width (cm)",1,40)}{number("pub_h","Height (cm)",1,40)}</>}
-          <label className="field">Columns<select value={design.columns} onChange={e=>setDesign(d=>({...d,columns:Number(e.target.value)}))}>
-            {[1,2,3].filter(n=>n<=design.panels.length).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
-          <label className="field">Font<select value={String(design.style.pub_relfont_family)} onChange={e=>style("pub_relfont_family",e.target.value)}>
-            {Array.from(new Set(["DejaVu Sans","Arial","Times New Roman","Courier New",String(design.style.pub_relfont_family)])).map(v=><option key={v}>{v}</option>)}</select></label>
-          </div>
-          <div className="controls">{number("pub_rel_lbl_sz","Axis labels (pt)",4,30)}{number("pub_rel_num_sz","Ticks (pt)",4,30)}
-            {number("pub_rel_ms","Marker (pt)",1,15)}{number("pub_rel_lw","Line (pt)",.5,6)}{number("pub_rellegfont","Legend (pt)",4,16)}
-            <label className="field">Color space<select value={String(design.style.pub_colorspace)} onChange={e=>style("pub_colorspace",e.target.value)}>
-              <option>RGB</option><option>CMYK (for Print/Publication)</option>{design.style.pub_colorspace==="CMYK"&&<option>CMYK</option>}</select></label></div>
-        </Remembered>
-        <Remembered id="composer-layouts" title="Reusable layout templates">
-          <p className="hint">Save panel types, layout and appearance without sample names, source IDs, data or sample-specific temperature windows. Apply the layout to new source selections.</p>
-          <div className="controls"><label className="field">Layout template<select value={templateId} onChange={e=>setTemplateId(e.target.value)}>
-            <option value="">Select saved layout</option>{templates.map(t=><option key={t.id} value={t.id}>{t.name} · {new Date(t.created_at).toLocaleString()}</option>)}</select></label>
-            <button className="subtle" disabled={!templateId} onClick={applyTemplate}>Apply layout</button>
-            {templateId&&<a href={"/api/figure-templates/"+templateId+"/export"} download>Download layout JSON</a>}</div>
-          <div className="controls"><label className="field">New template name<input maxLength={200} value={templateName} placeholder="Relaxation + DMA publication layout" onChange={e=>setTemplateName(e.target.value)}/></label>
-            <button className="subtle" disabled={!templateName.trim()} onClick={saveTemplate}>Save current layout</button>
-            <label className="field">Import layout JSON<input type="file" accept=".json,application/json" onChange={e=>{
-              const file=e.target.files?.[0]; e.target.value=""; if(file)void importTemplate(file);
-            }}/></label></div>
-        <FigureLibrary kind="templates" title="Manage layout templates" items={templates} changed={async id=>{const next=await api<Project[]>("/figure-templates");setTemplates(next);if(!next.some(t=>t.id===templateId))setTemplateId("");}}/>
-        </Remembered>
-        <div className="controls"><button className="subtle" disabled={design.panels.length>=6}
-          onClick={()=>setDesign(d=>({...d,panels:[...d.panels,fresh()]}))}>+ Add panel</button>
-          <button className="primary" disabled={!ready} onClick={render}>Preview composition</button>
-          {saveChanges()}{saveNew}</div>
+      </FigureWorkspace>
       </fieldset>
-      {busy&&<p className="loading">Rendering / loading…</p>}
-      {error&&<p className="warning" role="alert">{error}</p>}
-      {preview&&<div className="saved-figure-preview"><h3>Current draft (RGB)</h3>
-        <div className="fs-row"><button className="subtle" title="Ctrl+Z" disabled={!history.past.length} onClick={()=>step(undo)}>Undo</button>
-          <button className="subtle" title="Ctrl+Shift+Z" disabled={!history.future.length} onClick={()=>step(redo)}>Redo</button>
-          <div className="fs-row fs-tabs">{design.panels.map((p,i)=><button key={i} className="subtle" aria-pressed={i===index} onClick={()=>activate(i)}>{letter(i)} {kinds[p.kind]}</button>)}</div></div>
-        {previewError&&<p className="warning" role="alert">{previewError.replace(/[.\s]*$/,". ")}The last valid preview is shown. Your draft is kept.</p>}
-        <div className="fs-composer"><div className="fs-layout"><div className="fs-artwork">
-          <FigureCanvas url={preview.url} alt="Rendered multi-panel figure preview" valid={valid} width={dimensions(design.style)[0]} height={dimensions(design.style)[1]} geometry={geometry} {...canvas}/>
-          {!valid&&!previewError&&<p className="hint">{ready?"Rendering…":"Choose sources for every panel."}</p>}
-          {valid&&preview.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}</div>
-        <div onFocus={lastInput.onFocus}><AnnotationEditor panel={letter(index)} geometry={geometry?.[index]} annotations={current.annotations??[]} selected={selected} tool={tool} setTool={setTool} select={pickNote}
-            statistics={false} change={annotations=>annotate(index,annotations)}/>
-          {geometry?.[index]&&<CalculatedInspector key={index+current.kind} panel={current} view={geometry[index]} drawn={preview.sources[index]} change={p=>update(index,p)} shared={shared}
-            picked={picked?.panel===index?picked:null} curve={curve} pickCurve={pickCurve}/>}
-          <label className="fs-check"><input type="checkbox" checked={design.style.pub_text_mode==="scientific"} onChange={e=>style("pub_text_mode",e.target.checked?"scientific":undefined)}/> Scientific text in typed labels</label>
-          {design.style.pub_text_mode==="scientific"&&<SymbolBar last={lastInput.last}/>}
-          <LayoutFields style={design.style} set={setStyle} area={area}/>
-          {valid&&preview.checks&&<Preflight checks={preview.checks}/>}
-          {valid&&<PreviewChecks report={preview.advisory}/>}</div></div></div></div>}
     </section>
-    {saved&&<section className="card"><div className="card-head"><h2>Saved publication project</h2><span className="tag">{saved.name}</span></div>
-      <p className="hint">Exports below use the frozen saved design, not unsaved draft changes.</p>
-      {saved.stale_run_ids.length>0&&<p className="warning">{saved.stale_run_ids.length} historical source revisions. Original observations remain pinned.</p>}
-      <div className="saved-figure-preview"><img alt="Saved multi-panel figure" src={"/api/figure-compositions/"+saved.id+"/export?fmt=png&dpi=300&inline=true"}/></div>
-      <details><summary>Scientific provenance and limitations</summary>{saved.provenance.panels.map((p,i)=><div key={p.panel}>
-        <h4>({p.panel}) {kinds[p.kind]}</h4><p className="hint">{p.run_ids.length} source fits · {p.session_ids.length} advanced sessions · {p.measurement_analysis_ids?.length||0} specimen analyses</p>
-        {p.limitations?.map(v=><p key={v} className="hint">{v}</p>)}
-        <UnqualifiedNote show={Boolean(p.eligibility?.unqualified?.length||unqualifiedRuns(saved.design.panels[i]?.kinetic_report).length)}/>
-        {p.eligibility?.excluded.map(v=><p className="warning" key={v.run_id+v.reason}>Excluded: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
-        {p.eligibility?.warnings.map(v=><p className="warning" key={v.run_id+v.reason}>Review: {v.temperature_c} °C · {v.reason} · {v.run_id}</p>)}
-      </div>)}</details>
-      <fieldset disabled={busy} className="composer-fields"><div className="controls">
-        <label className="field">Export format<select value={fmt} onChange={e=>setFmt(e.target.value)}><option value="tiff">TIFF</option><option value="pdf">PDF</option>
-          <option value="svg">SVG</option><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label>
-        <label className="field">Resolution<select value={dpi} onChange={e=>setDpi(Number(e.target.value))}>{[300,600,1200].map(v=><option key={v} value={v} disabled={rasterTooLarge(saved.design.style,fmt,v)}>{v} DPI{rasterTooLarge(saved.design.style,fmt,v)?" (over 40 MP)":""}</option>)}</select></label>
-        <button className="primary" disabled={overLimit||(cmyk&&["svg","png"].includes(fmt))} onClick={exportFile}>Export saved figure</button>
-        <button className="subtle" onClick={downloadManifest}>Download provenance JSON</button></div></fieldset>
-      {!cmyk&&<ExportNotes fmt={fmt} checks={valid&&!dirty?preview.checks:undefined} outlines={Boolean(saved.design.style.pub_svg_outlines)}/>}
-      {savedNotices?.id===saved.id&&savedNotices.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
-      {overLimit&&<p className="warning">The saved dimensions exceed 40 megapixels at this resolution. Choose a lower DPI or RGB vector output.</p>}
-      {cmyk&&<p className="hint">CMYK uses TIFF/JPEG/PDF only. The preview is RGB; CMYK PDF is rasterized.</p>}
-      <p className="hint">Large raster exports are limited to 40 megapixels. Increase resolution only when dimensions permit it.</p>
-    </section>}
   </div>;
 }
