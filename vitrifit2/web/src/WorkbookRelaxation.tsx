@@ -313,7 +313,7 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
       <section>
         <div className="sr-line"><h3>Retained interval</h3>{scale}</div>
         {current.cleared && <p className="warning" role="status">{current.cleared}</p>}
-        {display.message && <p className="warning">{display.message}</p>}
+        {display.message && <p className="warning">{current.missing.some(m=>m.field!=="temperature")?"The curve appears when the time and modulus columns are complete. The missing items are named beside them.":display.message}</p>}
         {curve && <>
           <RegionChart key={d.key} prep={curve} normalized={normalized} change={change}/>
           <p className="hint">Drag across the plot or move a dashed boundary. Elapsed time keeps the loading origin.</p>

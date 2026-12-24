@@ -146,6 +146,7 @@ def settings(u, fixture):
     assert u.f("Temperature S_140C").input_value() == "140"       # kept after the refusal
     line.get_by_role("button", name="S_b").click()
     u.p.screenshot(path=fs02.OUT / "missing-fields.png")
+    assert u.p.get_by_text("The curve appears when", exact=False).count() == 1 and u.p.get_by_text("Incompatible display units", exact=False).count() == 0
     u.f("Unit of the time column").select_option("s")
     assert u.f("Unit of the modulus column").count() == 0           # no modulus column is chosen yet
     u.p.locator(".sr-fields select").nth(1).select_option(index=2)
