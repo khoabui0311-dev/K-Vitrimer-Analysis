@@ -1,7 +1,7 @@
 # First-use workflow of the 2.1 draft: findings, changes and evidence
 
-Baseline: PR #67 at `6f7e4fbbf02a07896b5a7d52d850e4d029b31eea`. Interface source checked here: `208a1041dd03`; later
-commits on this branch add only evidence. All data are synthetic. These are the author's own checks, not an independent review.
+Baseline: PR #67 at `6f7e4fbbf02a07896b5a7d52d850e4d029b31eea`. First interface source: `208a1041dd03`. Source after the review: `4b2e10655031`; other
+commits on this branch add only checks and evidence. All data are synthetic. These are the author's own checks, not an independent review.
 
 ## Findings and what changed
 
@@ -19,6 +19,17 @@ commits on this branch add only evidence. All data are synthetic. These are the 
 
 Also changed: fits saved in a workbook are offered in the composer without a page reload.
 
+## Changes after the review of `52a0010`
+
+- "Current" was said of every saved result. Now an FTIR result whose sheet was edited, a regression with a superseded fit and a figure
+  with superseded fits are "Stale", also when the fit changes on another page while they stay open. A saved figure is only called
+  current when all its panels hold fits, because nothing else is compared with its source.
+- A technique chosen during a calculation, save or import opens when that has finished. An unsaved result of the earlier technique
+  is then dropped, as when another technique is chosen in the toolbar.
+- "Contains 2.1-only parts" stays after the page is reloaded.
+- The `states`, `composer` and `studio` parts of `ux_21_browser.py` cover this and fail on the reviewed version. Screens:
+  `ftir-stale`, `kinetics-stale`, `late-result`. The parity comparison was repeated: 32 of 32 identical.
+
 ## Results are unchanged
 
 - No Python file of the application changed: `git diff --stat 6f7e4fb -- 'can_relax/**' 'vitrifit2/*.py' 'vitrifit_dma/*.py'` is empty.
@@ -32,7 +43,7 @@ Also changed: fits saved in a workbook are offered in the composer without a pag
 ## Checks
 
 - `validation/ux_21_browser.py`: technique routing, kept settings, composer, compatibility notice, 1366×768 and 1920×1080 at
-  100, 125 and 150 %, and import to figure with the keyboard. All six parts pass.
+  100, 125 and 150 %, and import to figure with the keyboard. All seven parts pass.
 - Existing browser scripts: all that pass at the baseline pass here. These do not pass at the baseline either:
   `wb02_workbook_browser` and `actuation_cycle_comparison_browser` look for elements that no longer exist. `fs05_studio_browser` misses a
   preview time limit when four scripts share the machine; alone, that part passes in both versions (median 1146 ms before, 1136 ms now).
