@@ -139,10 +139,45 @@ def test_neighbours_of_an_edge_stay_on_their_side():
     assert counted([0, low, 1], {"mode": "count", "count": 10})[2:4] == [1, 0]
     assert counted([0, .3, 1], {"mode": "count", "count": 10})[2:4] == [0, 1]
     assert counted([0, high, 1], {"mode": "count", "count": 10})[2:4] == [0, 1]
-    # 1/3 is no decimal number. 0.3333333333333333 is smaller, the next number is larger.
+    # A cell cannot hold 1/3. The closest number is on the edge, the numbers beside it are not.
     third = 1 / 3
-    assert counted([0, third, 1], {"mode": "count", "count": 3}) == [2, 0, 1]
+    assert counted([0, math.nextafter(third, 0), 1], {"mode": "count", "count": 3}) == [2, 0, 1]
+    assert counted([0, third, 1], {"mode": "count", "count": 3}) == [1, 1, 1]
     assert counted([0, math.nextafter(third, 1), 1], {"mode": "count", "count": 3}) == [1, 1, 1]
+    assert counted([0, third, math.nextafter(2 / 3, 0), 1], {"mode": "count", "count": 3}) == [1, 2, 1]
+
+
+@pytest.mark.parametrize("parts", [3, 6, 7, 9, 12, 60, 360, 3600])
+def test_evenly_spaced_results_of_a_division_fill_every_bin_once(parts):
+    """Rows 1/parts apart, as after seconds / 60. The first and last value are often no decimal numbers either."""
+    for first in (0, 1, -7, 31):
+        for step in (1, 10):
+            for n in (3, 30):
+                values = np.array([(first + i * step) / parts for i in range(n + 1)])
+                low, wide = gp._exact(values[0]), gp._exact(step / parts)
+                assert (low, wide) == (Fraction(first, parts), Fraction(step, parts))
+                for how in ({"mode": "count", "count": n}, {"mode": "width", "width": step / parts}):
+                    edges = gp._edges(how, low, gp._exact(values[-1]))
+                    assert gp._count(values, edges).tolist() == [1] * (n - 1) + [2], (first, step, n, how)
+
+
+def test_seconds_and_the_same_times_in_minutes_give_one_histogram():
+    seconds = [10 * k for k in range(31)]
+    want = [1] * 29 + [2]
+    for first in (0, 1):
+        n = 30 - first
+        minutes = [trace(0, [s / 60 for s in seconds[first:]], [], "histogram", xUnit="min")]
+        for column in ([trace(0, seconds[first:], [], "histogram")], minutes):
+            for unit in ("s", "min"):
+                snap = plot(column, "histogram", x=axis("Time", unit), **COUNT, histogram={**bins(unit=column[0]["xUnit"], mode="count", count=n), "rule": "decimal"})
+                assert render(snap)[1]["derived"][0]["counts"] == want[first:]
+    old = plot([trace(0, [0, 1 / 3, 2 / 3, 1], [], "histogram")], "histogram", histogram=bins(mode="count", count=3), **COUNT)
+    assert notes(old) == []  # these were right before
+
+
+@pytest.mark.parametrize("value", [.3, .1, 1 / 6, 2 / 3, 31 / 6, 1e-300 / 3, 8.445, math.pi, .1 + .2, 1e16 + 4, 1.7976931348623157e308, 5e-324, 123456.789012345])
+def test_the_number_behind_a_stored_value_is_stored_as_that_value(value):
+    assert float(gp._exact(value)) == value and gp._exact(-value) == -gp._exact(value)
 
 
 def test_unequal_widths_typed_edges_and_values_outside():
@@ -180,6 +215,8 @@ def test_equal_values_and_bins_too_narrow():
         counted([1e16, 1e16 + 4], {"mode": "count", "count": 10})
     with pytest.raises(ValueError, match="more than 1000 bins"):
         counted([0, 1], {"mode": "width", "width": 1e-300})
+    with pytest.raises(ValueError, match="beyond the largest number"):
+        counted([0, 1e308, 1.5e308], {"mode": "width", "width": 1e308})
 
 
 def test_a_saved_histogram_with_other_counts_says_so():
@@ -231,6 +268,13 @@ LOG = {"scale": "log", "base": ".1"}
     (plot([trace(0, [1, 2, 3], [1, 2, 3], "bar", errors={"y": column([.1, .1, None])})], bars=bars()), "1 bar(s) without an error value")])
 def test_missing_and_cut_error_bars_of_bars_are_stated(snap, want):
     assert [want in n for n in notes(snap)] == [True]
+
+
+def test_the_visible_part_of_an_error_bar_of_a_hidden_bar_is_stated():
+    # The second bar goes from 3 to 3.2, above the limit. Its error bar reaches down to 2.2.
+    found = notes(plot([trace(0, [1, 2], [2, 3.2], "bar", errors={"y": column([.1, 1])})], y1=limits(1, 2.9, base="3"), bars=bars()))
+    assert any("1 of 2 bar(s) outside the axis limits, not drawn" in n for n in found)
+    assert any("1 error bar(s) are cut at the axis limits" in n for n in found)
 
 
 def test_the_preflight_names_error_bars():
