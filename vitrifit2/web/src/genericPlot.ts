@@ -183,6 +183,35 @@ export function withType(p:Snapshot,i:number,type:PlotType):Snapshot {
   const bars=type==="bar"&&!p.bars?{bars:{arrangement:"grouped" as const,basis:"values" as const,error:"none" as const,width:.8,gap:.05}}:{};
   return {...p,...bars,traces:change(p,i,look)};
 }
+export type AxisProposal={assign:Record<string,YSide>;axes:{side:YSide;unit:string;names:string[]}[];unset:string[];units:number};
+/** Y axes that keep different units apart, for curves that now share an axis although their units do not fit. It is only
+ * an offer: nothing is assigned here. A column without a unit is named and stays where it is. Null: nothing to separate. */
+export function proposeAxes(draft:PlotDraft,sheets:WbDataset[]):AxisProposal|null {
+  if(draft.type==="histogram")return null;
+  const curves=draft.series.flatMap((s,i)=>{
+    const sheet=sheets.find(d=>d.key===s.sheet), j=sheet?at(sheet,s.y):-1;
+    if(j<0)return [];
+    const counts=(s.type||draft.type)==="bar"&&draft.bars.basis==="count";
+    return [{s,unit:counts?"1":unitOf(sheet!,j),name:s.label.trim()||columnLabel(sheet!.columns[j],j)||"Curve "+(i+1)}];
+  });
+  const apart=(a:string,b:string)=>a===NO_UNIT||b===NO_UNIT?a!==b:!fits(a,b);
+  if(!curves.some((a,i)=>curves.some((b,j)=>j<i&&a.s.axis===b.s.axis&&apart(a.unit,b.unit))))return null;
+  const groups:{unit:string;curves:typeof curves}[]=[];
+  for(const c of curves.filter(v=>v.unit!==NO_UNIT)) {
+    const group=groups.find(g=>!apart(g.unit,c.unit));
+    if(group)group.curves.push(c);else groups.push({unit:c.unit,curves:[c]});
+  }
+  const unset=curves.filter(c=>c.unit===NO_UNIT).map(c=>c.name), axes=groups.slice(0,3).map((g,i)=>({side:Y_SIDES[i],unit:g.unit,names:g.curves.map(c=>c.name)}));
+  return {axes:groups.length>3?[]:axes,unset,units:groups.length,
+    assign:groups.length>3?{}:Object.fromEntries(groups.flatMap((g,i)=>g.curves.map(c=>[c.s.id,Y_SIDES[i]])))};
+}
+/** The proposal, once a person has accepted it. Limits, unit and title typed for an axis go when other curves move onto it. */
+export function withProposal(draft:PlotDraft,p:AxisProposal):PlotDraft {
+  const on=(series:SeriesDraft[],side:YSide)=>series.filter(s=>s.axis===side).map(s=>s.id).join();
+  const series=draft.series.map(s=>p.assign[s.id]?{...s,axis:p.assign[s.id]}:s), axes={...draft.axes};
+  for(const side of Y_SIDES)if(on(series,side)!==on(draft.series,side))delete axes[side];
+  return {...draft,series,axes};
+}
 /** Another rule for what bars show. Counts have an axis of their own kind, all other rules keep the unit of the values. */
 export function withBars(p:Snapshot,patch:Partial<BarOptions>):Snapshot {
   const next={...p,bars:{...p.bars!,...patch}}, axes={...p.axes};

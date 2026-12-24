@@ -14,6 +14,9 @@ from xml.etree import ElementTree
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from validation.studio_parts import select_part, unfold  # noqa: E402
+
 BASE = "http://127.0.0.1:5173"
 EX = Path("examples/workbook")
 OUT = Path(os.environ.get("OUT", "shots"))
@@ -57,6 +60,7 @@ def demonstrate(browser, project, sample, series):
         return page.get_by_role("button", name=name, exact=True)
 
     def label(name):
+        select_part(page, name)
         return page.get_by_label(name, exact=True)
 
     def ready():
@@ -103,7 +107,8 @@ def demonstrate(browser, project, sample, series):
         button("Send to Figure Studio").click()
         label("Figure name").fill("Dynamic mechanical response")
         label("Left Y title").fill("Storage modulus E′")
-        label("Left Y logarithmic").check()
+        select_part(page, "Left Y scale")
+        page.get_by_label("Left Y scale").select_option("log")
         label("Right Y title").fill("tan δ")
         label("Curve color").fill("#1b528e")
         label("Curve label").fill("Storage modulus")
@@ -113,13 +118,15 @@ def demonstrate(browser, project, sample, series):
         label("Curve color").fill("#be5017")
         label("Marker style").select_option("none")
         label("Legend position").select_option("upper right")
-        page.locator(".fs-type > summary").click()
+        label("Preset name").count()  # selects Page and style
+        unfold(page, "Typography and reusable style")
         label("Preset name").fill("Polymer • article")
         button("Save style").click()
         page.get_by_text("Style saved without data", exact=False).wait_for()
-        page.locator(".fs-type > summary").click()
+        button("Edit curve 2").click()
         label("Curve color").fill("#121212")
         label("Style preset").select_option(label="Polymer • article")
+        button("Edit curve 2").click()
         assert label("Curve color").input_value() == "#be5017"
         capture("01-dma")
         export("DMA")
@@ -140,7 +147,10 @@ def demonstrate(browser, project, sample, series):
         page.locator(".sr-title nav button").nth(1).click()
         label("Curve display").select_option("ratio")
         button("Send to Figure Studio").click()
-        label("X logarithmic").check()
+        button("Start new figure").click()  # the unsaved DMA figure is open again after the page load
+        page.get_by_role("dialog").get_by_role("button", name="Discard changes").click()
+        select_part(page, "X scale")
+        page.get_by_label("X scale").select_option("log")
         button("Edit curve 2").click()
         label("Line style").select_option("dash")
         label("Line width").fill("1.8")

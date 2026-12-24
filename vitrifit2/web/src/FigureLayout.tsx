@@ -1,3 +1,4 @@
+import Remembered from "./Remembered";
 import {useRef,type ReactNode} from "react";
 import {NumberField} from "./AnnotationEditor";
 
@@ -30,7 +31,7 @@ export function ExportNotes({fmt,checks,outlines}:{fmt:string;checks?:Check[];ou
 export function LayoutFields({style,set,area}:{style:Style;set:(v:Style)=>void;area?:[number,number]}) {
   const field=(key:string,label:string,suffix:string,min:number,max:number)=><NumberField label={label} suffix={suffix} min={min} max={max} optional
     value={style[key] as number|undefined} change={v=>set({[key]:v})}/>;
-  return <details className="fs-spacing"><summary>Spacing, panel letters and axis lines</summary>
+  return <Remembered id="figure-spacing" className="fs-spacing" title="Spacing, panel letters and axis lines">
     <div className="fs-row fs-coordinates">{field("pub_margin_mm","Page margin","mm",0,25)}{field("pub_gap_x_mm","Gap between columns","mm",0,40)}{field("pub_gap_y_mm","Gap between rows","mm",0,40)}
       {field("pub_axis_lw","Axis line","pt",.25,3)}</div>
     <div className="fs-row"><label className="field">Panel letters<select aria-label="Panel letters" value={String(style.pub_panel_label??"(a)")} onChange={e=>set({pub_panel_label:e.target.value})}>
@@ -49,7 +50,7 @@ export function LayoutFields({style,set,area}:{style:Style;set:(v:Style)=>void;a
     <label className="fs-check"><input type="checkbox" checked={Boolean(style.pub_svg_outlines)} onChange={e=>set({pub_svg_outlines:e.target.checked||undefined})}/> SVG text as outlines</label>
     <p className="hint">Without this, points that would not change the printed line are left out of the file. The saved data always keep them.</p>
     <p className="hint">Gaps are measured between axis labels, not between plot areas. Plot areas in a row or column stay aligned and equal in size.</p>
-  </details>;
+  </Remembered>;
 }
 
 const SYMBOLS=["α","β","γ","δ","ε","η","θ","λ","μ","ν","ρ","σ","τ","φ","ω","Δ","Ω","°","′","″","·","×","±","−","≤","≥","→","Å"];

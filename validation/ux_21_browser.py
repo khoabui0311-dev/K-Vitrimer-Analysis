@@ -265,7 +265,7 @@ def composer(u, fixture):
     title(u, "Quick Analysis")
     u.b("Figure Studio").click()
     go("New figure from saved analyses").click()
-    assert u.p.evaluate("document.activeElement.labels?.[0]?.innerText").startswith("Figure project name")
+    assert u.p.evaluate("document.activeElement.getAttribute('aria-label')") == "Figure project name"
     go("Plot from Workbook").click()
     u.p.get_by_role("note", name="Next step").filter(has_text="Plot columns").wait_for()
     u.sheet(EX / "th01" / "DMA-A.csv", fs02.DMA)
@@ -297,7 +297,7 @@ def composer(u, fixture):
     # A calculated figure, whose source curve is processed again after saving, is stale. Its design does not change.
     u.p.get_by_role("button", name="Remove").nth(1).click()
     u.p.locator(".composer-source input").first.check()
-    head = ".card-head:has(h2:text('Figure from saved analyses'))"
+    head = ".fs-foot"
     label(u, head, "draft")
     u.p.get_by_label("Figure project name").fill("Relaxation figure")
     with u.p.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/figure-compositions")) as reply:
