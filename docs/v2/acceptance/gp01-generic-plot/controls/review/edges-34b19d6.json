@@ -1,0 +1,77 @@
+{
+ "seen": {
+  "count: counts in the record": [
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   2
+  ],
+  "count: bar heights in the SVG": [
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   2.0
+  ],
+  "width: counts in the record": [
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   2
+  ],
+  "width: bar heights in the SVG": [
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   2.0
+  ],
+  "count of minutes: counts in the record": [
+   2,
+   0,
+   2,
+   0,
+   1,
+   1,
+   2,
+   0,
+   1,
+   2
+  ],
+  "count of minutes: bar heights in the SVG": [
+   2.0,
+   2.0,
+   1.0,
+   1.0,
+   2.0,
+   1.0,
+   2.0
+  ]
+ },
+ "wrong": [
+  "count of minutes: counts in the record",
+  "count of minutes: bar heights in the SVG"
+ ]
+}

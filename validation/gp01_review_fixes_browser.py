@@ -20,8 +20,8 @@ from validation import gp01_generic_plot_browser as gp01  # noqa: E402
 from validation.fs05_review_fixes_browser import judge  # noqa: E402
 from validation.gp01_generic_plot_browser import builder, drawn, imported, panel, pick, picture, saved  # noqa: E402
 
-gp01.HEAD = [["Place", "Height", "Place error", "Height error", "Tenth", "Pairs", "Group"], ["s", "MPa", "s", "MPa", "1", "s", ""]]
-gp01.ROWS = [[i + 1, i + 1, [1, "", 1][i % 3], [1.5, .2, .3][i % 3], i / 10, [.5, .6, 1.5, 1.6, 2.5, 2.6][i % 6], "AABBC"[i % 5]] for i in range(11)]
+gp01.HEAD = [["Place", "Height", "Place error", "Height error", "Tenth", "Pairs", "Group", "Minutes"], ["s", "MPa", "s", "MPa", "1", "s", "", "min"]]
+gp01.ROWS = [[i + 1, i + 1, [1, "", 1][i % 3], [1.5, .2, .3][i % 3], i / 10, [.5, .6, 1.5, 1.6, 2.5, 2.6][i % 6], "AABBC"[i % 5], (i + 1) * 10 / 60] for i in range(11)]
 OWN = ("Source not saved", "Unit not set")
 
 
@@ -106,19 +106,21 @@ def limits(u, _):
 
 
 def edges(u, _):
-    """2. Values 0, 0.1 … 1 in ten bins, by number and by width."""
+    """2. Values 0, 0.1 … 1 in ten bins, by number and by width. Then 10, 20 … 110 s, stored in minutes as seconds / 60."""
     imported(u)
     choose(u, "histogram", "", Values_column="Tenth")
     facts = {}
-    for how, field, value in (("count", "Number of bins", "10"), ("width", "Bin width", "0.1")):
-        builder(u).get_by_label("Bins by", exact=True).select_option(how)
+    for how, field, value in (("count", "Number of bins", "10"), ("width", "Bin width", "0.1"), ("count of minutes", "Number of bins", "10")):
+        if "minutes" in how:
+            pick(u, "Values column 1", "Minutes")
+        builder(u).get_by_label("Bins by", exact=True).select_option(how.split()[0])
         builder(u).get_by_label(field, exact=True).fill(value)
         warned(u)
-        picture(u, "edges-" + how)
+        picture(u, "edges-" + how.replace(" ", "-"))
         studio(u)
         record = u.save()
-        svg = Svg(u.export("edges-" + how, "svg").read_bytes())
-        heights = svg.bars("a-1", (0, 1), (0, 1))
+        svg = Svg(u.export("edges-" + how.replace(" ", "-"), "svg").read_bytes())
+        heights = svg.bars("a-1", (0, 1), (0, 1))  # only the ratios count
         size = heights[:, 3] - heights[:, 2]
         facts[how + ": counts in the record"] = record["provenance"]["panels"][0]["derived"][0]["counts"]
         facts[how + ": bar heights in the SVG"] = [round(float(v / size.min()), 2) for v in size]

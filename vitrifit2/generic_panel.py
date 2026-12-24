@@ -2,8 +2,8 @@
 
 A generic plot is one more kind of frozen plot of the Figure Composer. It stores the chosen cells with their row
 numbers, units and column identities. What a bar or bin shows is calculated from those cells when the figure is
-drawn, by the rule the person chose. The statistics come from the vendored Library tool SCIPLOT-01. Bin edges and
-the bin of each value are worked out exactly here, from the decimal numbers as they are written in the cells.
+drawn, by the rule the person chose. The statistics come from the vendored Library tool SCIPLOT-01. Bin edges are
+worked out here as exact fractions, and each value is compared with the number a cell would hold for the edge.
 
 Positions: "number" places X values on a numeric axis, "category" gives each distinct entry of a column one place
 (1, 2, 3 …) in the order of the rows, "histogram" counts the X values in bins.
@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -42,7 +43,7 @@ ERRORS = {"none": "", "sd": "± 1 sample standard deviation (n − 1 in the deno
           "se": "± 1 standard error of the mean", "ci95": "95 % confidence intervals of the mean (t distribution)"}
 MEASURES = {"count": "Count", "percent": "Percent", "density": "Density"}
 MAX_BARS, MAX_BINS = 1000, 1000
-EXACT = "decimal"  # histograms chosen since values on a bin edge are compared exactly
+EXACT = "decimal"  # histograms chosen since bin edges are exact fractions
 GAP_PT = 9.  # between two Y axes on the same side, room for ticks that point inwards
 
 
@@ -280,9 +281,36 @@ def _bars(snap, trace, at, y, axis, name, warnings):
     return out
 
 
+def _simplest(low, high):
+    """The fraction with the smallest denominator from low to high, both above zero."""
+    whole = math.floor(low)
+    if whole == low:
+        return Fraction(whole)
+    if whole + 1 <= high:
+        return Fraction(whole + 1)
+    return whole + 1 / _simplest(1 / (high - whole), 1 / (low - whole))
+
+
 def _exact(value):
-    """The number as it is written: 0.3 is 3/10, not the binary number next to it. Different numbers stay different."""
-    return Fraction(repr(float(value)))
+    """The number that a stored value stands for. Its nearest stored number is always the value itself.
+
+    0.3 is 3/10. A value that needs more than 15 digits is the result of a calculation: 0.16666666666666666 is the
+    closest a cell can hold to 1/6, so the simplest fraction with this closest number is taken. Some results need fewer
+    digits by chance: 80/9 is stored as 8.88888888888889. Between two whole numbers lie about q² fractions with
+    denominators up to q, and 10^d decimals with d places. The fraction is taken if its kind is 100 times rarer, because
+    a chance hit is then unlikely. For 80/9 that is 9² against 10^14.
+    """
+    value = float(value)
+    written = Fraction(repr(value))
+    if value.is_integer():
+        return written
+    size = abs(value)
+    here = Fraction(size)
+    found = _simplest((here + Fraction(math.nextafter(size, 0))) / 2, (here + Fraction(math.nextafter(size, math.inf))) / 2)
+    decimal = Decimal(repr(value)).normalize().as_tuple()
+    if float(found) != size or len(decimal.digits) <= 15 and 100 * found.denominator ** 2 >= 10 ** -decimal.exponent:
+        return written
+    return found if value > 0 else -found
 
 
 def _exact_factor(unit, target):
@@ -314,21 +342,14 @@ def _edges(bins, low, high):
 def _count(values, edges):
     """Values per bin. Each bin includes its lower edge, the last one both. edges are exact, in the unit of the values.
 
-    Rounding to the nearest binary number keeps the order, so the numbers as stored decide every case but one: a value
-    equal to the rounded edge is compared with the exact edge.
+    A cell cannot hold every edge: 1/6 is stored as the closest number. A value that is stored as the same number as the
+    edge is on the edge. Its neighbours, one stored step away, are not. The values themselves are never rounded.
     """
     near = np.array([float(e) for e in edges])
     if not np.all(np.diff(near) > 0):
         raise ValueError("The bins are too narrow for numbers of this size. Choose fewer or wider bins")
     place = np.searchsorted(near, values, "right") - 1
-    on = place >= 0
-    on[on] = near[place[on]] == values[on]
-    for value in np.unique(values[on]):
-        k = int(np.searchsorted(near, value))
-        if _exact(value) < edges[k]:
-            place[values == value] = k - 1
-        elif k == len(edges) - 1 and _exact(value) == edges[k]:
-            place[values == value] = k - 1
+    place[values == near[-1]] = len(edges) - 2
     return np.bincount(place[(place >= 0) & (place < len(edges) - 1)], minlength=len(edges) - 1)
 
 
@@ -354,11 +375,15 @@ def _histogram(snap, warnings):
         raise ValueError("The chosen column has no numbers")
     edges = _edges(bins, min(ends), max(ends))
     display = _exact_factor(options["unit"], axis["unit"])
-    shown = np.array([float(e * display) for e in edges])
-    every = [_count(v, [e / f for e in edges]) for v, f in zip(valid, factors)]
+    try:
+        shown = np.array([float(e * display) for e in edges])
+        every = [_count(v, [e / f for e in edges]) for v, f in zip(valid, factors)]
+    except OverflowError as exc:
+        raise ValueError("The bins reach beyond the largest number that can be stored. Choose narrower bins") from exc
     if options.get("rule") != EXACT and (old := _earlier_counts(valid, edges, bins, [float(f) for f in factors])) != [c.tolist() for c in every]:
-        warnings.append("Counts are corrected: values on a bin edge now stand in the bin that starts there. This figure was made with a version "
-                        "that could count them in the bin beside it" + (f" ({', '.join(map(str, old[0]))})." if len(old) == 1 and len(old[0]) <= 20 else "."))
+        warnings.append("Counts have changed: values are now compared with the exact bin edges. A value on an edge stands in the bin that "
+                        "starts there, a value just below it in the bin before. This figure was made with a version that used rounded "
+                        "edges" + (f" ({', '.join(map(str, old[0]))})." if len(old) == 1 and len(old[0]) <= 20 else "."))
     if axis["scale"] == "log" and shown[0] <= 0:
         raise ValueError("A log X axis needs positive bin edges")
     items = []
@@ -584,7 +609,9 @@ def _limit_notes(snap, items, warnings):
         low = known & (tips[0] <= 0) if axis["scale"] == "log" else np.zeros(total, dtype=bool)
         if low.any():
             warnings.append(f"{name} · {int(low.sum())} error bar(s) reach zero or below and are cut on the log axis.")
-        cut = known & ~low & ~hidden & (_outside(middle, along) | _outside(tips[0], axis) | _outside(tips[1], axis))
+        across = _outside(middle, along)
+        # Also the visible part of an error bar whose bar lies outside.
+        cut = known & ~low & np.where(hidden, ~across & _span(*tips, axis)[1], across | _outside(tips[0], axis) | _outside(tips[1], axis))
         if cut.any():
             warnings.append(f"{name} · {int(cut.sum())} error bar(s) are cut at the axis limits.")
     for name in dict.fromkeys(i["trace"]["axis"] for i in items if "bars" in i or "edges" in i):
