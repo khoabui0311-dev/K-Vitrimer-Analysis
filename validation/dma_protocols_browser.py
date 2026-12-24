@@ -48,6 +48,15 @@ def hold_file(out_dir, name, *, time_unit, temp_unit):
     return path
 
 
+def constant_hold_file(out_dir, name, temp_c, k_per_min):
+    """Review file: E′ = 2000 MPa (1 − k t), one row per minute, 0–60 min, measured temperature constant in °C."""
+    lines = ["Time (min),Temperature (°C),Storage modulus E' (MPa)"]
+    lines += [f"{m},{temp_c},{2000 * (1 - k_per_min * m)!r}" for m in range(61)]
+    path = Path(out_dir) / f"{name}.csv"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def import_protocol_file(page, path, *, time_unit, temp_unit):
     page.locator("#protoImport").click()
     page.locator("#protoFile").set_input_files(str(path))
@@ -440,6 +449,82 @@ def run(base, out_dir):
         assert [i["value"] for i in json.loads(end_row["individual"])] == [64.0, 64.0, 94.0], end_row
         results.append("F1: mixed s/min and °C/K holds pool when physically equal; a different end time withholds "
                        "mean/SD with the reason in UI and CSV, individual values kept")
+
+        # ---------------- F1: measured hold temperatures (H150 / H180, set point empty)
+        for name, temp, k in (("H150", 150.0, 0.006), ("H180", 180.0, 0.005)):
+            import_protocol_file(page, constant_hold_file(out_dir, name, temp, k), time_unit="min", temp_unit="°C")
+        page.locator('[data-sub="hold"]').click()
+        choose(page, "#holdDataset", "H150")
+        choose(page, "#holdSignal", "storage")
+        for sel, v in (("#holdStart", 0), ("#holdDuration", 60), ("#holdRef", 0)):
+            type_in(page, sel, v)
+        choose(page, "#holdMethod", "exact_row")
+        page.locator("#holdPreview").click()
+        expect(page.get_by_role("row").filter(has_text="Measured temperature in the hold")).to_contain_text(
+            "mean 150 °C, range 150–150 °C, hold rows line-2–line-62", timeout=10000)
+        page.locator("#holdSave").click()
+        expect(status).to_have_text(re.compile(r"Saved P\d+"), timeout=10000)
+        hold_id = re.search(r"P\d+", status.inner_text()).group(0)
+        page.locator('[data-sub="batch"]').click()
+        for name in ("hold_s", "hold_min_k", "hold_s_short"):
+            page.get_by_role("checkbox", name=f"Include {name} in the batch").uncheck()
+        choose(page, "#batchFrom", hold_id)
+        for name in ("H150", "H180"):
+            page.get_by_role("checkbox", name=f"Include {name} in the batch").check()
+        tolerance = page.locator("#batchTempTol")
+        expect(tolerance).to_have_value("")                       # no default and no suggested value
+        assert tolerance.get_attribute("placeholder") is None
+        end = page.locator(".proto-results").last.get_by_role("row").filter(has_text=re.compile("^retention at end of hold"))
+
+        def preview_batch():
+            page.locator("#batchPreview").click()
+            expect(status).to_have_text(re.compile("2 valid, 0 invalid"), timeout=20000)
+        preview_batch()
+        expect(end).to_contain_text("withheld: Mean and SD withheld: measured temperatures differ")
+        expect(end).to_contain_text("largest difference 30 °C")
+        expect(end).to_contain_text("H150: 64; H180: 70")
+        expect(page.locator(".proto-results").first.get_by_role("row").filter(has_text=re.compile("^H180"))).to_contain_text(
+            "mean 180 °C, range 180–180 °C, hold rows line-2–line-62")
+        for bad in ("-5", "abc", "Infinity", "NaN", "1,5"):
+            type_in(page, tolerance, bad)
+            expect(page.locator("#batchApply")).to_be_disabled()  # a changed tolerance marks the preview out of date
+            page.locator("#batchPreview").click()
+            expect(status).to_have_text(re.compile("tolerance must be a finite number"), timeout=10000)
+        type_in(page, tolerance, "29.9")
+        preview_batch()
+        expect(end).to_contain_text("the researcher's tolerance is 29.9 °C")
+        expect(end).to_contain_text("withheld")
+        type_in(page, tolerance, "30")
+        preview_batch()
+        expect(end).not_to_contain_text("withheld")
+        expect(end).to_contain_text("67")
+        expect(end).to_contain_text("4.243")
+        expect(end).to_contain_text("the researcher's tolerance is 30 °C")
+        expect(page.locator("#batchTolUsed")).to_contain_text("30 °C (researcher’s choice)")
+        page.screenshot(path=str(Path(out_dir) / "measured_temperature.png"), full_page=True)
+        page.locator("#batchApply").click()
+        expect(status).to_have_text(re.compile(r"Applied to 2 sample\(s\)"), timeout=20000)
+        batch_id = re.search(r"saved as (P\d+)", status.inner_text()).group(1)
+        page.locator('[data-sub="saved"]').click()
+        got = {}
+        for fmt in ("CSV", "JSON"):
+            with page.expect_download() as dl:
+                page.get_by_role("button", name=f"Export {batch_id} {fmt}").click()
+            got[fmt] = Path(out_dir) / f"measured_temperature.{fmt.lower()}"
+            dl.value.save_as(got[fmt])
+        rows = list(csv.reader(io.StringIO(got["CSV"].read_text(encoding="utf-8-sig"))))
+        head = next(i for i, r in enumerate(rows) if r and r[0] == "sample_id")
+        h180 = next(dict(zip(rows[head], r)) for r in rows[head + 1:] if r and r[0] == "H180")
+        assert [h180[f"measured_temperature_{k}_c"] for k in ("mean", "min", "max")] == ["180.0"] * 3, h180
+        head = next(i for i, r in enumerate(rows) if r and r[0] == "summary_label")
+        end_row = next(dict(zip(rows[head], r)) for r in rows[head + 1:] if r and r[0] == "retention at end of hold")
+        assert end_row["n"] == "2" and end_row["measured_temperature_tolerance_c"] == "30.0", end_row
+        assert "largest difference 30 °C" in end_row["measured_temperature_check"], end_row
+        body = json.loads(got["JSON"].read_text(encoding="utf-8"))
+        assert body["analysis"]["spec"]["temperature_tolerance_c"] == 30
+        assert [r["measured_temperature"]["mean_c"] for r in body["result"]["rows"]] == [150, 180]
+        results.append("F1: holds measured at 150 and 180 °C are shown and not averaged without a tolerance; bad tolerances "
+                       "are refused; 30 °C entered by the user pools and is recorded in the page, CSV and JSON")
         page.screenshot(path=str(Path(out_dir) / "protocols.png"), full_page=True)
         assert not errors, errors
         browser.close()

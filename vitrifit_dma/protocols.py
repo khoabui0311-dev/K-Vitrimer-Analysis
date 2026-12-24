@@ -55,6 +55,12 @@ DEFINITIONS = {
     "protocol_batch_v1": "One confirmed recipe applied to the chosen samples, with explicit per-sample adjustments and "
                          "exclusions. Replicate mean, sample SD (n−1) and n over valid values of applied, not "
                          "excluded samples (dma_replicate_summary_v1).",
+    "protocol_hold_temperature_v1": "Measured hold temperature: mean over rows, lowest and highest value of the mapped "
+                                    "temperature column on the hold rows of each sample, in °C. For each of these three "
+                                    "numbers the spread is the largest minus the smallest value across all pooled "
+                                    "samples together. Every spread must be zero, or not larger than the tolerance the "
+                                    "researcher entered; otherwise mean and SD are withheld. No tolerance is suggested. "
+                                    "The order of the temperatures in time is not compared.",
 }
 CYCLE_LIMITS = ("Cycles are compared on their own measured rows: no interpolation across a missing row or a step "
                 "larger than the declared one, no extrapolation, and heating is never compared with cooling. Thermal "
@@ -211,7 +217,45 @@ def analyze_hold(data, recipe):
     return {"schema": "vitrifit-dma-hold-1", "protocol_version": PROTOCOL_VERSION, "tool": TOOL_PIN,
             "dataset_id": data["dataset_id"], "label": data["label"], "data_sha256": data["data_sha256"],
             "original_sha256": data["source"]["original_sha256"], "modulus_kind": data["modulus_kind"],
-            "signal_symbol": sym, "recipe": r, "recipe_sha256": digest(r), **res}
+            "signal_symbol": sym, "recipe": r, "recipe_sha256": digest(r),
+            "measured_temperature": _hold_temperature(res), **res}
+
+
+def _hold_temperature(res):
+    """Measured temperature on the hold rows (protocol_hold_temperature_v1), or a plain statement that there is none."""
+    d, hold = res.get("temperature_drift"), res["hold"]
+    out = {"available": bool(d and d["valid"]), "mean_c": None, "min_c": None, "max_c": None, "n": 0,
+           "n_rows": hold["n_rows"], "row_start": hold["row_start"], "row_end": hold["row_end"],
+           "definition_id": "protocol_hold_temperature_v1"}
+    if out["available"]:
+        out.update({k: d[k] for k in ("mean_c", "min_c", "max_c", "n")})
+    out["text"] = (f"{_temperature_text(out)}, hold rows {out['row_start']}–{out['row_end']}" if out["available"]
+                   else "not measured (no temperature values on the hold rows)")
+    return out
+
+
+def _degrees(v):
+    """°C for a sentence. A difference between samples is always written beside it with _difference."""
+    return f"{round(v, 3) + 0.0:.10g}"
+
+
+def _difference(v):
+    return f"{round(v, 9) + 0.0:.12g}"
+
+
+def _temperature_text(t):
+    part = "" if t["n"] == t["n_rows"] else f", read on {t['n']} of {t['n_rows']} rows"
+    return f"mean {_degrees(t['mean_c'])} °C, range {_degrees(t['min_c'])}–{_degrees(t['max_c'])} °C{part}"
+
+
+def hold_temperature_rows(res):
+    """The measured hold temperature as table rows for the CSV of one hold."""
+    t = res["measured_temperature"]
+    base = {"dataset_id": res["dataset_id"], "unit": "°C", "valid": t["available"],
+            "reason": None if t["available"] else t["text"], "definition_id": t["definition_id"],
+            "source_rows": f"{t['row_start']}–{t['row_end']}", "n": t["n"]}
+    return [{**base, "label": f"measured temperature in hold, {what}", "quantity": f"measured_temperature_{key}",
+             "value": t[f"{key}_c"]} for key, what in (("mean", "mean"), ("min", "lowest"), ("max", "highest"))]
 
 
 def hold_summary_rows(res):
@@ -747,9 +791,24 @@ def batch_preview_ramp(samples, recipe, sample_ids, *, expected_direction, overr
     return _batch_report("ramp", recipe, expected_direction, rows, overrides, excluded, warnings)
 
 
-def batch_preview_hold(datasets, recipe, dataset_ids, *, overrides=None, excluded=None):
+def temperature_tolerance(value):
+    """The researcher's tolerance as a temperature difference in °C (the same number in K), or None when not entered."""
+    if value is None:
+        return None
+    try:
+        tol = _num(value, "Tolerance")
+    except (ProtocolError, OverflowError):
+        tol = -1.0
+    if tol < 0:
+        raise ProtocolError("The measured-temperature tolerance must be a finite number of °C, zero or larger; leave it "
+                            f"empty for no tolerance (got {str(value)[:40]!r})")
+    return tol
+
+
+def batch_preview_hold(datasets, recipe, dataset_ids, *, overrides=None, excluded=None, temperature_tolerance_c=None):
     if not dataset_ids:
         raise ProtocolError("Select the datasets")
+    tolerance = temperature_tolerance(temperature_tolerance_c)
     overrides, excluded = dict(overrides or {}), dict(excluded or {})
     rows = []
     units = set()
@@ -775,7 +834,8 @@ def batch_preview_hold(datasets, recipe, dataset_ids, *, overrides=None, exclude
         rows.append({"sample_id": did, "label": d["label"], "status": "invalid" if reasons else "valid",
                      "reasons": reasons, "recipe": full, "adjusted": did in overrides,
                      "declared_units": d["declared_units"], "modulus_kind": d["modulus_kind"],
-                     "hold": res["hold"], "results": summary, "data_sha256": d["data_sha256"],
+                     "hold": res["hold"], "measured_temperature": res["measured_temperature"], "results": summary,
+                     "data_sha256": d["data_sha256"],
                      "warnings": res["warnings"]})
     warnings = []
     if len({u[0] for u in units}) > 1:
@@ -783,7 +843,7 @@ def batch_preview_hold(datasets, recipe, dataset_ids, *, overrides=None, exclude
                         "adjust the samples whose unit differs")
     if len({u[1] for u in units}) > 1:
         warnings.append("Tensile/flexural and shear moduli are mixed; replicate statistics are refused across them")
-    return _batch_report("hold", recipe, None, rows, overrides, excluded, warnings)
+    return _batch_report("hold", recipe, None, rows, overrides, excluded, warnings, tolerance)
 
 
 # Physical conditions a hold value depends on, in canonical units. Two samples are pooled only when all match.
@@ -853,12 +913,69 @@ def _condition_mismatch(vals):
             + "; ".join(parts) + ". Individual values are kept; align the settings (in canonical s and °C) to pool.")
 
 
-def _batch_report(kind, recipe, direction, rows, overrides, excluded, warnings):
+# Measured temperatures are compared on an absolute 1e-9 °C: a K column minus 273.15 and the mean over the rows are off
+# by about 1e-13 °C. This is number representation only, far below any thermometer reading, not a tolerance.
+TEMPERATURE_ROUNDOFF_C = 1e-9
+WITHHELD_TEMPERATURE = ("differs", "partly_missing")
+
+
+def _temperature_check(samples, tolerance):
+    """Compare the measured hold temperatures of all pooled samples together (protocol_hold_temperature_v1).
+
+    samples: [(sample_id, measured_temperature)]. 'reason' is set only when mean and SD must be withheld."""
+    have = [(sid, t) for sid, t in samples if t["available"]]
+    none = [sid for sid, t in samples if not t["available"]]
+    spread = {k: max(t[f"{k}_c"] for _, t in have) - min(t[f"{k}_c"] for _, t in have)
+              for k in ("mean", "min", "max")} if have else None
+    each = "; ".join(f"{sid} {_temperature_text(t)}" for sid, t in have)
+    entered = ("no tolerance was entered" if tolerance is None
+               else f"the researcher's tolerance is {_difference(tolerance)} °C")
+    reason = None
+    if not have:
+        status = "not_measured"
+        text = f"Measured temperature not available ({', '.join(none)}), so it was not compared"
+    elif none:
+        status = "partly_missing"
+        reason = (f"no measured hold temperature for {', '.join(none)}, so a match with the others cannot be shown "
+                  f"({each})")
+        text = reason[0].upper() + reason[1:]
+    elif len(samples) == 1:
+        status, text = "single", f"One sample, nothing to compare: {each}"
+    else:
+        worst = max(spread.values())
+        if worst <= TEMPERATURE_ROUNDOFF_C:
+            status = "equal"
+            text = f"Measured temperatures equal ({each})"
+        else:
+            size = (f"largest difference {_difference(worst)} °C (mean {_difference(spread['mean'])}, lowest "
+                    f"{_difference(spread['min'])}, highest {_difference(spread['max'])})")
+            ok = tolerance is not None and worst <= tolerance + TEMPERATURE_ROUNDOFF_C
+            status = "within_tolerance" if ok else "differs"
+            text = f"Measured temperatures differ ({each}); {size}; {entered}"
+            reason = None if ok else text[0].lower() + text[1:]
+    if tolerance is not None and status in ("equal", "single", "partly_missing", "not_measured"):
+        text += f"; {entered}"
+    return {"status": status, "tolerance_c": tolerance, "spread_c": spread, "text": text, "reason": reason,
+            "samples": [{"sample_id": sid, **{k: t[k] for k in ("mean_c", "min_c", "max_c", "n", "n_rows", "row_start",
+                                                                "row_end")}} for sid, t in samples],
+            "definition_id": "protocol_hold_temperature_v1"}
+
+
+def temperature_only_withheld(report):
+    """Labels of results that share every setting but are withheld for their measured temperatures.
+
+    These are the results that a batch saved before temperatures were compared showed as one mean."""
+    return [s["label"] for s in report["summaries"] if s.get("withheld_for") == ["temperature"]]
+
+
+def _batch_report(kind, recipe, direction, rows, overrides, excluded, warnings, tolerance=None):
     """Individual values and mean ± SD (n−1) per result over valid, not excluded samples.
 
     Ramp results pool by label and unit. Hold results pool by physical role and only when start, end, reference
-    (and evaluation time, slope interval) in s and the set point in °C match; otherwise the mean and SD are
-    withheld with the reason and the individual values are kept."""
+    (and evaluation time, slope interval) in s and the set point in °C match, and the measured hold temperatures are
+    equal or within the researcher's tolerance; otherwise the mean and SD are withheld with the reason and the
+    individual values are kept."""
+    temps = {r["sample_id"]: r["measured_temperature"] for r in rows if r.get("measured_temperature")}
     per = {}
     for r in rows:
         if r["status"] != "valid":
@@ -872,7 +989,15 @@ def _batch_report(kind, recipe, direction, rows, overrides, excluded, warnings):
         unit = vals[0][1]["unit"]
         labels = {x["label"] for _, x in vals}
         label = labels.pop() if len(labels) == 1 else vals[0][1].get("pool_label", vals[0][1]["label"])
-        mismatch = _condition_mismatch(vals) if "conditions" in vals[0][1] else None
+        is_hold = "conditions" in vals[0][1]
+        settings_differ = _condition_mismatch(vals) if is_hold else None
+        check = _temperature_check([(sid, temps[sid]) for sid, _ in vals], tolerance) if is_hold else None
+        mismatch = settings_differ
+        if check and check["reason"]:
+            mismatch = (f"{settings_differ} {check['reason']}." if settings_differ else
+                        f"Mean and SD withheld: {check['reason']}. Individual values are kept; pooling them needs your "
+                        "own tolerance or samples held at the same temperature." if check["status"] == "differs" else
+                        f"Mean and SD withheld: {check['reason']}. Individual values are kept.")
         if mixed:
             s = {"valid": False, "reason": "Tensile and shear moduli mixed", "n": 0, "samples": [], "skipped": []}
         elif mismatch:
@@ -886,11 +1011,14 @@ def _batch_report(kind, recipe, direction, rows, overrides, excluded, warnings):
                                                                                        if "conditions" in x else {})}
                                                               for sid, x in vals],
                  "definition_id": "dma_replicate_summary_v1"}
-        if "conditions" in vals[0][1]:
+        if is_hold:
             entry["conditions"] = None if mismatch else vals[0][1]["conditions"]
+            entry["temperature"] = check
+            entry["withheld_for"] = [w for w, on in (("modulus", mixed), ("settings", settings_differ),
+                                                     ("temperature", check["reason"])) if on]
         summaries.append(entry)
     settings = {"kind": kind, "recipe": recipe, "expected_direction": direction, "overrides": overrides,
-                "excluded": excluded}
+                "excluded": excluded, **({"temperature_tolerance_c": tolerance} if kind == "hold" else {})}
     report = {"schema": "vitrifit-dma-batch-1", "protocol_version": PROTOCOL_VERSION,
               "engine_version": engine.ENGINE_VERSION, "tool": TOOL_PIN, "settings": settings, "rows": rows,
               "summaries": summaries, "warnings": warnings,
@@ -909,29 +1037,46 @@ def batch_csv(report):
     w.writerow(["# VitriFit DMA batch", report["settings"]["kind"], "protocol", report["protocol_version"],
                 "engine", report["engine_version"], "tool", report["tool"]["tool_id"], report["tool"]["commit"]])
     w.writerow(["# settings", json.dumps(report["settings"], ensure_ascii=False, sort_keys=True)])
+    hold = report["settings"]["kind"] == "hold"
+    if hold:
+        tol = report["settings"]["temperature_tolerance_c"]
+        w.writerow(["# measured-temperature tolerance (°C, researcher's choice)",
+                    "none entered" if tol is None else repr(tol)])
+        w.writerow(["# measured-temperature comparison", DEFINITIONS["protocol_hold_temperature_v1"]])
     for msg in report["warnings"]:
         w.writerow(["# warning", msg])
     w.writerow(["sample_id", "status", "adjusted", "label", "quantity", "value", "unit", "valid", "reason",
-                "definition_id", "data_sha256", "sample_reasons"])
+                "definition_id", "data_sha256", "sample_reasons"]
+               + (["measured_temperature_mean_c", "measured_temperature_min_c", "measured_temperature_max_c",
+                   "measured_temperature_rows"] if hold else []))
+
+    def temperature(r):
+        t = r.get("measured_temperature")
+        if not hold or t is None:
+            return [""] * 4 if hold else []
+        return ([repr(t[k]) for k in ("mean_c", "min_c", "max_c")] if t["available"] else [""] * 3) + [
+            f"{t['row_start']}–{t['row_end']} ({t['n']} of {t['n_rows']} rows)" if t["available"] else t["text"]]
     for r in report["rows"]:
         if not r.get("results"):
             w.writerow([r["sample_id"], r["status"], r.get("adjusted", False), "", "", "", "", "", "", "",
-                        r.get("data_sha256", ""), " | ".join(r["reasons"])])
+                        r.get("data_sha256", ""), " | ".join(r["reasons"]), *temperature(r)])
             continue
         for x in r["results"]:
             w.writerow([r["sample_id"], r["status"], r.get("adjusted", False), x["label"], x["quantity"],
                         "" if x["value"] is None else repr(x["value"]), x["unit"], x["valid"], x.get("reason") or "",
-                        x["definition_id"], r.get("data_sha256", ""), " | ".join(r["reasons"])])
+                        x["definition_id"], r.get("data_sha256", ""), " | ".join(r["reasons"]), *temperature(r)])
     w.writerow([])
-    hold = report["settings"]["kind"] == "hold"
     w.writerow(["summary_label", "mean", "sd", "n", "unit", "samples", "skipped", "valid", "reason", "definition_id"]
-               + (["conditions", "individual"] if hold else []))
+               + (["conditions", "individual", "measured_temperature_check", "measured_temperature_tolerance_c",
+                   "measured_temperature_detail"] if hold else []))
     for s in report["summaries"]:
         w.writerow([s["label"], "" if s["mean"] is None else repr(s["mean"]), "" if s["sd"] is None else repr(s["sd"]),
                     "" if s["n"] is None else s["n"], s["unit"], " | ".join(s["samples"] or []),
                     " | ".join(s["skipped"] or []), s["valid"], s.get("reason") or "", s["definition_id"]]
                    + ([json.dumps(s.get("conditions"), sort_keys=True),
-                       json.dumps(s["individual"], sort_keys=True, ensure_ascii=False)] if hold else []))
+                       json.dumps(s["individual"], sort_keys=True, ensure_ascii=False), s["temperature"]["text"],
+                       "" if s["temperature"]["tolerance_c"] is None else repr(s["temperature"]["tolerance_c"]),
+                       json.dumps(s["temperature"], sort_keys=True, ensure_ascii=False)] if hold else []))
     return buf.getvalue()
 
 

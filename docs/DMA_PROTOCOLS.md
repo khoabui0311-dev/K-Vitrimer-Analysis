@@ -85,6 +85,32 @@ mean and SD are withheld with a reason that lists each sample's canonical value,
 kept. The comparison tolerance (relative or absolute 1e-9) absorbs only unit-conversion roundoff. The summary
 and its CSV row carry the pooled conditions. (Review F1.)
 
+**Measured hold temperature** (`protocol_hold_temperature_v1`). The set point is what was typed, not what was
+measured, so the measured column is compared as well:
+
+- For each sample, the mean over the rows, the lowest and the highest temperature are taken from the *hold rows*
+  only (first to last row of the hold window), in °C. The preview, the CSV and JSON exports and an opened saved
+  analysis show them with the row range, for a single hold and for a batch. If some hold rows have no temperature,
+  the count is shown.
+- For each of the three numbers, the spread is the largest minus the smallest value across *all* pooled samples
+  together, not between neighbours. A flat 150 °C hold and a 120–180 °C drift have the same mean but do not match.
+- Any difference withholds mean, SD and n, with each sample's temperatures in the reason. Individual values are kept.
+- You can enter a tolerance: a temperature difference in °C (the same number in K). Holds are pooled if every
+  spread is at most this value. The field starts empty and VitriFit suggests no value, because an acceptable
+  difference depends on the material and the property. Real controlled holds always scatter a little, so they need
+  a tolerance to be pooled. The tolerance is saved with the batch and shown beside the result and in the exports.
+  Changing it marks the preview out of date. Negative, infinite or non-numeric entries are refused.
+- If only some samples have a measured temperature, the result is withheld, with or without a tolerance. If none
+  has one, the holds are pooled as before, and the result says that temperature was not compared.
+- An absolute 1e-9 °C counts as equal. It covers only the rounding of 423.15 K − 273.15 and of the mean over the
+  rows (about 1e-13 °C); no thermometer resolves it.
+- Limits: the order of temperatures in time is not compared (a hold drifting up and one drifting down over the
+  same range can match), and the mean is per row, not weighted by time.
+- A batch saved before this check (up to `942b890`) that averaged holds which do not match is listed as *withheld*,
+  with export disabled. Its record is not changed. *Review & confirm* keeps the individual values and withholds the
+  means; to pool with your own tolerance, preview a new batch. Other old batches stay *current*.
+  (Review F1, remaining part.)
+
 **Saved analyses and stale results.** Every saved analysis stores its settings and a digest of each source.
 If a source is removed or changed, the analysis is shown as *stale*: results and export are withheld until
 *Review & confirm* succeeds on the current data. Saved analyses export as CSV (settings, sources, warnings and
@@ -146,10 +172,10 @@ N1–N3 change the Library file, so fixing them needs a new Library commit and a
 | Check | Result |
 |---|---|
 | Library `tests/test_dma_protocols.py` (9 closed-form tests) + `test_toolbox.py` and build guards | 82 passed (with toolbox tests); `build_toolbox.py --check` clean |
-| App `tests/test_dma_protocols.py` (26 tests: CP1–CP4 closed forms, F1 pooling mismatches and mixed-unit positive control, F2 row binding, R1 withheld old cycle records and in-place re-selection, stale, persistence, HTTP, ASGI, #45 parity and its comparison rule) | 26 passed on Python 3.11/numpy 2.4.6/scipy 1.17.1 and Python 3.13/numpy 2.5.5/scipy 1.18.1 |
+| App `tests/test_dma_protocols.py` (46 tests: CP1–CP4 closed forms, F1 pooling mismatches, measured hold temperatures and mixed-unit positive control, F2 row binding, R1 withheld old cycle records and in-place re-selection, stale, persistence, HTTP, ASGI, #45 parity and its comparison rule) | 46 passed on Python 3.11/numpy 2.4.6/scipy 1.17.1 and Python 3.13/numpy 2.5.5/scipy 1.18.1 |
 | #45 parity | `baseline_45.vdma`, `baseline_45_results.csv` and `.json` were written by 4338d906 code; the fixture is unchanged. The re-saved project, its bytes and its hash match exactly, with no `protocols` key. In the same setup, 4338d906 and this branch give byte-identical `.vdma`, results CSV and analysis JSON in all 14 setups tried: Python 3.11/numpy 2.4.6 and Python 3.13/numpy 2.5.5, each under 7 `OPENBLAS_CORETYPE` kernels. Between setups, and between CI runner CPUs, only values from the ANA-OLS-01 fit (or computed directly from it) change in their last digits, by at most 3.2e-13 relative. These values are fit statistics, the heating rate, the rubbery slope, the E′ onset, the tensile modulus fit and the replicate mean/SD of those labels. The test compares them at 1e-10 relative; everything else (structure, line endings, hashes, row ids, all other numbers) must match exactly |
-| Full repository suite `python -m pytest` | 3104 passed, 4 xfailed, 0 failed, locally on both Python versions (in a parallel run `tests/test_app_workflow.py` hit its 60 s AppTest timeout under CPU contention; it passes alone in 25 s) |
-| Chromium end-to-end `python -m validation.dma_protocols_browser` (preinstalled Chromium, Playwright 1.66) | 14/14 PASS (see below). The same script on `035ebed` fails at the first typed setting after a preview (F4) |
+| Full repository suite `python -m pytest` | 3124 passed, 4 xfailed, 0 failed, locally on Python 3.13 with the measured-temperature check. Before it: 3104 passed, 4 xfailed on both Python versions (in a parallel run `tests/test_app_workflow.py` hit its 60 s AppTest timeout under CPU contention; it passes alone in 25 s) |
+| Chromium end-to-end `python -m validation.dma_protocols_browser` (preinstalled Chromium, Playwright 1.66) | 15/15 PASS (see below). The same script on `035ebed` fails at the first typed setting after a preview (F4) |
 | Embedded full-profile React mount in a browser | **Not run** (needs `npm ci && npm run build`). The ASGI mount's protocol routes and static files are covered by a pytest |
 | Windows package | **Not built** (Linux session). `VitriFit2.spec` already copies `vitrifit_dma/static`; the new modules are imported statically |
 
@@ -164,6 +190,9 @@ Review additions:
 - **F1:** three hold files imported in s/°C and min/K. Equal physical holds pool (64 %, n = 2, end 3600 s). A
   10 min hold withholds the mean and SD with the reason in the UI and in the exported CSV, and its individual
   value (94 %) is kept.
+- **F1, measured temperature:** holds at 150 and 180 °C (set point empty) show both temperatures and withhold the
+  mean. −5, abc, Infinity, NaN and "1,5" are refused as a tolerance, 29.9 °C still withholds, and 30 °C pools
+  (67 %, SD 4.243, n = 2) with the tolerance in the page, CSV and JSON.
 - **F2:** a new threshold blocks *Compare* until segments are proposed again. The selection is not carried to
   other rows, and the server refuses moved rows.
 - **F3:** removing a Tα window in the DMA ramp drawer marks the saved batch and a draft comparison stale.
@@ -182,5 +211,6 @@ Review additions:
 - [ ] Batch: expected direction, per-sample adjustments, exclusions, n/SD semantics, stale-preview refusal
 - [ ] Stale detection digests (data SHA-256; recipe for ramp batches; canonical numbers)
 - [ ] Integration overlap with #52 in `server.py` / `app.js`
+- [ ] Measured hold temperature: definition, no suggested tolerance, wording of the reasons
 - [ ] F1 pooling key and conditions; F2 row binding; F3 source revision; F4 no-rebuild dirty marking
 - [ ] R1 withheld status for non-stale analyses that fail to recompute; in-place re-selection of old cycle records

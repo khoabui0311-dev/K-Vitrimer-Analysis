@@ -18,6 +18,7 @@ from . import dataio, engine, protocols as P
 
 PROJECT_KEY_SCHEMA = "vitrifit-dma-protocols-project-1"
 KINDS = ("hold", "cycles", "multifrequency", "batch")
+TOLERANCE_KEY = "temperature_tolerance_c"     # in every hold batch saved since measured temperatures are compared
 MAX_DATASETS = 40
 MAX_ANALYSES = 200
 _ID = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
@@ -160,10 +161,26 @@ class ProtocolSet:
             return self.batch_preview(ws, spec)
         raise P.ProtocolError(f"Unknown protocol analysis kind {kind!r}")
 
+    def recompute(self, ws, a):
+        """Result of a saved analysis. A hold batch saved before measured temperatures were compared is refused when it
+        pooled holds that do not match: its mean must not come back as a current result. The record is not changed."""
+        res = self.compute(ws, a["kind"], a["spec"])
+        if a["kind"] == "batch" and a["spec"].get("kind") == "hold" and TOLERANCE_KEY not in a["spec"]:
+            labels = P.temperature_only_withheld(res)
+            if labels:
+                why = next(s for s in res["summaries"] if s["label"] == labels[0])["temperature"]["reason"]
+                raise P.ProtocolError(
+                    "Saved before measured hold temperatures were compared, and it pooled holds that do not match. "
+                    f"{why[0].upper() + why[1:]}. Review & confirm keeps the individual values and withholds these means; to pool with your "
+                    "own tolerance, preview a new batch")
+        return res
+
     def batch_preview(self, ws, spec):
         k = P._need(spec, "kind", "the batch kind (ramp or hold)")
         ids = P._need(spec, "sample_ids", "the samples")
         if k == "ramp":
+            if spec.get(TOLERANCE_KEY) is not None:
+                raise P.ProtocolError("The measured-temperature tolerance applies to hold batches only")
             samples = {sid: {"trace": s["trace"], "recipe": s["recipe"]} for sid, s in ws.samples.items()}
             return P.batch_preview_ramp(samples, P._need(spec, "recipe", "the recipe"), ids,
                                         expected_direction=spec.get("expected_direction"),
@@ -171,7 +188,8 @@ class ProtocolSet:
         if k == "hold":
             return P.batch_preview_hold({d: self.datasets[d]["data"] for d in self.order},
                                         P._need(spec, "recipe", "the hold settings"), ids,
-                                        overrides=spec.get("overrides"), excluded=spec.get("excluded"))
+                                        overrides=spec.get("overrides"), excluded=spec.get("excluded"),
+                                        temperature_tolerance_c=spec.get(TOLERANCE_KEY))
         raise P.ProtocolError("Batch kind must be ramp or hold")
 
     def batch_apply(self, ws, spec, expected_preview_sha256, name):
@@ -205,6 +223,8 @@ class ProtocolSet:
                 raise P.ProtocolError(f"{analysis_id} is a {self.analyses[analysis_id]['kind']} analysis; it cannot be "
                                       f"replaced by a {kind} analysis")
         self.compute(ws, kind, spec)   # refuse a spec that cannot be computed
+        if kind == "batch" and spec.get("kind") == "hold":
+            spec = {TOLERANCE_KEY: None, **spec}      # record that no tolerance was entered
         if analysis_id is None:
             analysis_id = f"P{self._next}"
             self._next += 1
@@ -232,7 +252,7 @@ class ProtocolSet:
         key = (a["id"], json.dumps(a["spec"], sort_keys=True, default=str), revision or self.sources_revision(ws))
         if key not in self._withheld_cache:
             try:
-                self.compute(ws, a["kind"], a["spec"])
+                self.recompute(ws, a)
                 self._withheld_cache[key] = None
             except (P.ProtocolError, engine.DMAError) as exc:
                 self._withheld_cache[key] = str(exc)
@@ -246,7 +266,7 @@ class ProtocolSet:
         out = {"analysis": a, "stale": stale is not None, "stale_reason": stale, "result": None, "error": None}
         if stale is None:
             try:
-                out["result"] = self.compute(ws, a["kind"], a["spec"])
+                out["result"] = self.recompute(ws, a)
             except (P.ProtocolError, engine.DMAError) as exc:
                 out["error"] = str(exc)
         return out
@@ -275,7 +295,7 @@ class ProtocolSet:
             note.append(["# limits", res["limits"]])
         if a["kind"] == "hold":
             note.append(["# source", res["original_sha256"], "data", res["data_sha256"]])
-            rows = P.hold_summary_rows(res)
+            rows = P.hold_summary_rows(res) + P.hold_temperature_rows(res)
             rows.append({})
             rows += [{"dataset_id": res["dataset_id"], **r} for r in res["series"]]
             text = P.table_csv(rows, note)

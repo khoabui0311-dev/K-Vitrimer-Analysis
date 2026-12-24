@@ -257,7 +257,7 @@ async function holdView(body) {
       [`${r.signal_symbol} reference at ${C.fmt(r.reference.time_s)} s`, r.reference.valid ? `${f(r.reference.value)} ${u}` : `withheld: ${r.reference.reason}`, (r.reference.source_rows || []).join(', ')],
       ...evals.map(e => [`${r.signal_symbol} at ${e.label}`, e.valid ? `${f(e.value)} ${u} · retention ${C.fmt(e.retention_percent)} % · Δ ${f(e.absolute_change)} ${u} (${C.fmt(100 * (e.relative_change ?? NaN))} %)` : `withheld: ${e.reason}`, (e.source_rows || []).join(', ')]),
       ...(r.slope ? [[`Observed slope ${C.fmt(r.slope.interval_s?.[0])}–${C.fmt(r.slope.interval_s?.[1])} s`, r.slope.valid ? `${f(r.slope.value)} ${u}/s ± ${f(r.slope.slope_se)} (n = ${r.slope.n}; ${C.fmt(r.slope.percent_of_reference_per_h)} % of reference per h)` : `withheld: ${r.slope.reason}`, '']] : []),
-      ...(r.temperature_drift ? [['Temperature over the hold', r.temperature_drift.valid ? `${C.fmt(r.temperature_drift.min_c)}–${C.fmt(r.temperature_drift.max_c)} °C (range ${C.fmt(r.temperature_drift.range_c)} °C${r.temperature_drift.max_abs_deviation_c != null ? `, max deviation ${C.fmt(r.temperature_drift.max_abs_deviation_c)} °C` : ''})` : r.temperature_drift.reason, '']] : [])], 'data-table proto-results'),
+      ['Measured temperature in the hold', `${r.measured_temperature.text}${r.temperature_drift?.max_abs_deviation_c != null ? ` · max deviation from set point ${C.fmt(r.temperature_drift.max_abs_deviation_c)} °C` : ''}`, '']], 'data-table proto-results'),
     notes(r.warnings),
     h('p', `Hold ${r.hold.row_start}–${r.hold.row_end} (${r.hold.n_rows} rows) · missing: ${r.diagnostics.missing_signal_rows.length + r.diagnostics.missing_time_rows.length} · repeated times: ${r.diagnostics.repeated_times.length} · gaps over the step: ${r.diagnostics.gaps.length} · source ${short(r.original_sha256)} · data ${short(r.data_sha256)} · ${r.tool.tool_id} ${short(r.tool.commit)}`, {class: 'subtle'}),
     plot([{label: r.reference.valid ? `${r.signal_symbol}/ref (%)` : r.signal_symbol, x: r.series.map(s => s.time_s), y: r.series.map(s => r.reference.valid ? s.retention_percent : (s.value == null ? null : s.value * sc))}],
@@ -447,12 +447,17 @@ async function batchView(body) {
   };
   const spec = async () => {
     const ov = {}; for (const [k, o] of Object.entries(F.overrides)) { const c = Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null).map(([kk, v]) => [kk, Number(v)])); if (Object.keys(c).length) ov[k] = c; }
+    // Text that is not a finite number is sent as typed, so the server refuses it instead of reading it as "empty".
+    const tolText = String(F.temp_tol ?? '').trim(), tol = tolText === '' ? null : Number.isFinite(Number(tolText)) ? Number(tolText) : tolText;
     return {kind: F.kind, sample_ids: Object.keys(F.ids).filter(k => F.ids[k]), recipe: await recipe(), expected_direction: F.kind === 'ramp' ? (F.direction || null) : undefined,
+      ...(F.kind === 'hold' ? {temperature_tolerance_c: tol} : {}),
       overrides: ov, excluded: Object.fromEntries(Object.entries(F.excluded).map(([k, v]) => [k, v || 'excluded by the researcher']))};
   };
   body.append(box('Batch recipes and replicates', [h('p', 'Apply one confirmed recipe to the samples you select. The preview shows each sample’s segment, windows, units and results; adjust or exclude individual samples. Invalid samples are reported with a reason and do not block the others. Replicates: mean, sample SD (n−1), n, with every individual value.', {class: 'subtle'}),
     C.el('div', {class: 'proto-form'}, [C.field('Batch of', kindSel), C.field('Recipe from', select(F, 'from', fromOpts, {id: 'batchFrom'}, dirty)),
-      F.kind === 'ramp' ? C.field('Expected segment direction', select(F, 'direction', [['heating', 'heating'], ['cooling', 'cooling']], {id: 'batchDir'}, dirty)) : null]),
+      F.kind === 'ramp' ? C.field('Expected segment direction', select(F, 'direction', [['heating', 'heating'], ['cooling', 'cooling']], {id: 'batchDir'}, dirty))
+        : C.field('Measured-temperature tolerance (°C difference, optional)', input(F, 'temp_tol', {type: 'text', inputmode: 'decimal', id: 'batchTempTol', autocomplete: 'off'}, dirty))]),
+    F.kind === 'hold' ? h('p', 'Holds are averaged only when their measured temperatures match. For each sample the mean, lowest and highest temperature on its hold rows are compared across all samples together (largest minus smallest). Leave the tolerance empty to average equal temperatures only. If your holds differ, enter the difference you can defend; it is saved and shown with the result. No value is suggested.', {class: 'subtle', id: 'batchTempHelp'}) : null,
     items.length ? tableOf(['Use', 'Sample', 'Data', F.kind === 'ramp' ? 'Segment for this sample' : 'Adjust this dataset', 'Exclude', 'Reason'], rows) : h('p', 'No compatible samples.', {class: 'subtle'}),
     C.el('div', {class: 'row'}, [C.btn('Preview batch', async () => { const r = await C.guard(async () => C.api('protocols/batch/preview', {spec: await spec()}), r => `Preview: ${r.counts.valid} valid, ${r.counts.invalid} invalid, ${r.counts.excluded} excluded · nothing applied yet.`); if (r) { setResult(st, r); st.spec = await spec(); rerender(); } }, 'primary', {id: 'batchPreview'}),
       C.btn('Apply to valid samples', async () => { const name = prompt('Name for this batch record', 'Batch'); if (name === null) return;
@@ -460,13 +465,13 @@ async function batchView(body) {
         if (r) { PS.state = r.state; setResult(st, r.preview, r.state.sources_revision); await C.refreshStudio(); } }, 'outline', {id: 'batchApply', 'data-needs-fresh': 'true', disabled: !st.result || st.dirty})])]));
   const r = st.result; if (!r) return;
   body.append(stale(st, 'preview'));
-  body.append(box('Per-sample preview', [tableOf(['Sample', 'Status', 'Segment / hold', 'Windows (rows)', 'Declared units', 'Reasons'], r.rows.map(x => [x.sample_id + (x.adjusted ? ' (adjusted)' : ''), x.status,
-    x.segment ? `${x.segment.segment_index}: ${x.segment.direction}, ${C.fmt(x.segment.temperature_min_c)}–${C.fmt(x.segment.temperature_max_c)} °C` : x.hold ? `${x.hold.row_start}–${x.hold.row_end} (${x.hold.n_rows} rows)` : '—',
-    (x.windows || []).map(w => w.valid ? `${w.label}: ${w.row_id_start}–${w.row_id_end} (${w.n_rows})` : `${w.label}: ${w.reason}`).join('; ') || '—',
-    x.declared_units ? Object.entries(x.declared_units).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') : '—', (x.reasons || []).join('; ') || '—']), 'data-table proto-results'), notes(r.warnings)]));
   const hold = r.settings.kind === 'hold';
-  body.append(box('Replicate summary', [tableOf(['Result', 'Mean', 'SD (n−1)', 'n', 'Unit', ...(hold ? ['Pooled conditions (s, °C)'] : []), 'Individual values', 'Not used'], r.summaries.map(s => [s.label, s.valid ? C.fmt(s.mean) : `withheld: ${s.reason}`, s.sd == null ? '—' : C.fmt(s.sd), s.n == null ? '—' : String(s.n), s.unit,
-    ...(hold ? [conditionText(s.conditions)] : []),
+  body.append(box('Per-sample preview', [tableOf(['Sample', 'Status', 'Segment / hold', hold ? 'Measured temperature in the hold' : 'Windows (rows)', 'Declared units', 'Reasons'], r.rows.map(x => [x.sample_id + (x.adjusted ? ' (adjusted)' : ''), x.status,
+    x.segment ? `${x.segment.segment_index}: ${x.segment.direction}, ${C.fmt(x.segment.temperature_min_c)}–${C.fmt(x.segment.temperature_max_c)} °C` : x.hold ? `${x.hold.row_start}–${x.hold.row_end} (${x.hold.n_rows} rows)` : '—',
+    hold ? (x.measured_temperature?.text || '—') : (x.windows || []).map(w => w.valid ? `${w.label}: ${w.row_id_start}–${w.row_id_end} (${w.n_rows})` : `${w.label}: ${w.reason}`).join('; ') || '—',
+    x.declared_units ? Object.entries(x.declared_units).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') : '—', (x.reasons || []).join('; ') || '—']), 'data-table proto-results'), notes(r.warnings)]));
+  body.append(box('Replicate summary', [hold ? h('p', `Measured-temperature tolerance: ${toleranceText(r)}`, {id: 'batchTolUsed'}) : null, tableOf(['Result', 'Mean', 'SD (n−1)', 'n', 'Unit', ...(hold ? ['Pooled conditions (s, °C)', 'Measured temperature check'] : []), 'Individual values', 'Not used'], r.summaries.map(s => [s.label, s.valid ? C.fmt(s.mean) : `withheld: ${s.reason}`, s.sd == null ? '—' : C.fmt(s.sd), s.n == null ? '—' : String(s.n), s.unit,
+    ...(hold ? [conditionText(s.conditions), s.temperature.reason ? 'does not match — see reason' : s.temperature.text] : []),
     s.individual.map(i => `${i.sample_id}: ${i.valid ? C.fmt(i.value) : 'invalid'}`).join('; '), (s.skipped || []).join(', ') || '—']), 'data-table proto-results'),
     h('p', `Preview ${short(r.preview_sha256)} · ${r.definition}`, {class: 'proto-limits'})]));
 }
@@ -479,7 +484,7 @@ async function savedView(body) {
     a.stale_reason ? `stale: ${a.stale_reason}` : a.withheld_reason ? `withheld: ${a.withheld_reason}` : 'current',
     C.el('span', {class: 'row'}, [
       C.btn('Open', async () => { PS.saved.open = await C.guard(() => C.api('protocols/analysis/' + encodeURIComponent(a.id))); rerender(); }, 'outline small', {'aria-label': `Open ${a.id}`}),
-      a.stale_reason ? C.btn('Review & confirm', async () => { const r = await C.guard(() => C.api(`protocols/analysis/${encodeURIComponent(a.id)}/confirm`, {}), `${a.id} confirmed on the current data.`); if (r) { PS.state = r.state; PS.saved.open = r.view; rerender(); } }, 'outline small', {'aria-label': `Confirm ${a.id}`}) : null,
+      a.stale_reason || (a.withheld_reason && a.kind === 'batch') ? C.btn('Review & confirm', async () => { const r = await C.guard(() => C.api(`protocols/analysis/${encodeURIComponent(a.id)}/confirm`, {}), `${a.id} confirmed on the current data.`); if (r) { PS.state = r.state; PS.saved.open = r.view; rerender(); } }, 'outline small', {'aria-label': `Confirm ${a.id}`}) : null,
       !a.stale_reason && a.withheld_reason && a.kind === 'cycles' ? C.btn('Re-select cycles', () => reselectCycles(a.id), 'outline small', {'aria-label': `Re-select cycles of ${a.id}`}) : null,
       C.btn('CSV', () => C.guard(() => C.download(`protocols/analysis/${encodeURIComponent(a.id)}/csv`), n => `Exported ${n}`), 'outline small', {disabled: !!(a.stale_reason || a.withheld_reason), 'aria-label': `Export ${a.id} CSV`}),
       C.btn('JSON', () => C.guard(() => C.download(`protocols/analysis/${encodeURIComponent(a.id)}/json`), n => `Exported ${n}`), 'outline small', {disabled: !!(a.stale_reason || a.withheld_reason), 'aria-label': `Export ${a.id} JSON`}),
@@ -493,17 +498,21 @@ async function savedView(body) {
 }
 
 const COND_NAMES = {start_s: 'start', end_s: 'end', reference_s: 'reference', time_s: 'at', setpoint_c: 'set point', slope_interval_s: 'slope'};
+const toleranceText = r => r.settings.temperature_tolerance_c == null ? 'none entered' : `${r.settings.temperature_tolerance_c} °C (researcher’s choice)`;
 function conditionText(c) {
   if (!c) return 'not pooled — see reason';
   return Object.entries(c).map(([k, v]) => `${COND_NAMES[k] || k} ${v == null ? 'none' : Array.isArray(v) ? v.map(C.fmt).join('–') + ' s' : C.fmt(v) + (k === 'setpoint_c' ? ' °C' : ' s')}`).join(', ');
 }
 
 function savedSummary(kind, r) {
-  if (kind === 'hold') return [...r.evaluations, r.end_of_hold].map(e => `${r.signal_symbol} at ${e.label}: ${e.valid ? `retention ${C.fmt(e.retention_percent)} %` : 'withheld — ' + e.reason}`);
+  if (kind === 'hold') return [...[...r.evaluations, r.end_of_hold].map(e => `${r.signal_symbol} at ${e.label}: ${e.valid ? `retention ${C.fmt(e.retention_percent)} %` : 'withheld — ' + e.reason}`),
+    `Measured temperature: ${r.measured_temperature.text}`];
   if (kind === 'cycles') return r.rows.map(x => x.valid ? `${x.sample_id} ${x.cycle_label} (${x.direction}${x.role ? ', ' + x.role : ''})` : `${x.sample_id}: ${x.reason}`);
   if (kind === 'multifrequency') return [...r.rows.map(x => `${x.label}: ${x.valid ? Object.entries(x.metrics).map(([k, m]) => `${k} ${valid(m)}`).join(', ') : x.reason}`),
     r.arrhenius ? (r.arrhenius.valid ? `Apparent Ea ${C.fmt(r.arrhenius.ea_kj_mol)} kJ/mol (95 % ${C.fmt(r.arrhenius.ea_ci95_j_mol[0] / 1000)}–${C.fmt(r.arrhenius.ea_ci95_j_mol[1] / 1000)})` : r.arrhenius.reason) : 'No Arrhenius fit requested'];
-  return [`${r.counts.valid} valid, ${r.counts.invalid} invalid, ${r.counts.excluded} excluded`, ...r.summaries.map(x => `${x.label}: ${x.valid ? `${C.fmt(x.mean)} ± ${x.sd == null ? '—' : C.fmt(x.sd)} ${x.unit} (n = ${x.n})` : 'withheld — ' + x.reason}`)];
+  return [`${r.counts.valid} valid, ${r.counts.invalid} invalid, ${r.counts.excluded} excluded`,
+    ...(r.settings.kind === 'hold' ? [...r.rows.filter(x => x.measured_temperature).map(x => `${x.sample_id} measured temperature: ${x.measured_temperature.text}`), `Measured-temperature tolerance: ${toleranceText(r)}`] : []),
+    ...r.summaries.map(x => `${x.label}: ${x.valid ? `${C.fmt(x.mean)} ± ${x.sd == null ? '—' : C.fmt(x.sd)} ${x.unit} (n = ${x.n})${x.temperature ? ` · ${x.temperature.text}` : ''}` : 'withheld — ' + x.reason}`)];
 }
 
-export function resetProtocols() { PS.state = null; PS.data = {}; PS.traces = {}; for (const k of ['hold', 'cyc', 'mf', 'batch']) { PS[k].result = null; PS[k].dirty = false; } PS.cyc.segments = {}; PS.cyc.proposedThr = null; PS.cyc.replace = null; PS.saved.open = null; }
+export function resetProtocols() { PS.state = null; PS.data = {}; PS.traces = {}; for (const k of ['hold', 'cyc', 'mf', 'batch']) { PS[k].result = null; PS[k].dirty = false; } PS.batch.form.temp_tol = ''; PS.cyc.segments = {}; PS.cyc.proposedThr = null; PS.cyc.replace = null; PS.saved.open = null; }
