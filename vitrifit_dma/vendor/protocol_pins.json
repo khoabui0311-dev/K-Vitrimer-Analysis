@@ -1,0 +1,12 @@
+{
+  "DMA-PROTO-01": {
+    "tool_id": "DMA-PROTO-01",
+    "repository": "khoabui0311-dev/Library",
+    "pull_request": 63,
+    "commit": "84dc187ce600e12e4b70ac825f99b0fe3641ac9f",
+    "file": "toolbox/kpa_dma_protocols.py",
+    "blob": "fb487cc9a8480faa8658112d1ea429d41f445b1b",
+    "local": "vitrifit_dma/vendor/kpa_dma_protocols.py",
+    "status": "experimental; Library draft PR, not merged"
+  }
+}
