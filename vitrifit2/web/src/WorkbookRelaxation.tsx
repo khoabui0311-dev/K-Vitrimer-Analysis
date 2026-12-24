@@ -1,5 +1,7 @@
 import {ExploratoryChoice,unqualifiedReason,unqualifiedRuns} from "./Qualification";
-import {useEffect, useMemo, useState} from "react";
+import {useContext, useEffect, useMemo, useState} from "react";
+import {WorkbookReturns} from "./workbookReturns";
+import StatusLabel from "./StatusLabel";
 import {api, apiBlob, errorMessage} from "./api";
 import {newKey, type WbDataset} from "./workbookModel";
 import {columnTitle, fitRequest, fmt, fromFit, initialPrep, LEGACY, MEANS, modelLabel, models, multi,
@@ -21,6 +23,7 @@ const asEntry = (d:WbDataset,fit:Fit):Entry => ({rev:d.rev,prep:fromFit(fit),fit
 const defaultMethod:Method = {model:"Single_KWW",component:"characteristic",plateau_mode:"Zero",fixed:""};
 
 export default function WorkbookRelaxation({datasets, visible, active, sampleId, edit, updateSheet, saveSheet, loadSheets, setBusy, chooseLibrary}:Props) {
+  const returned = useContext(WorkbookReturns);
   const [step,setStep] = useState(0);
   const [entries,setEntries] = useState<Record<string,Entry>>({});
   const [selected,setSelected] = useState<string[]|null>(null);
@@ -76,7 +79,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
     if(visible && sampleId) api<Analysis[]>(ROOT+"/samples/"+sampleId+"/kinetics")
       .then(items=>{if(live)setSaved(items);}).catch(e=>{if(live)setError(errorMessage(e));});
     return ()=>{live=false;};
-  },[sampleId,visible,result?.data.id]);
+  },[sampleId,visible,result?.data.id,returned]);
   if(!visible) return null;
 
   function change(patch:Partial<Prep>, keys=[d.key]) {
@@ -303,7 +306,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
             <td>{fit?modelLabel(fit.mapping.model)+(multi(fit.mapping.model)?" · "+fit.mapping.component:""):"Ready to prepare"}</td>
             <td>{fmt(r?.tau_s,6)}</td><td>{fmt(r?.beta)}</td><td>{fmt(r?.r2,6)}</td>
             <td>{r?r.retained_points+" / "+r.fit_time_s.length:"—"}</td>
-            <td>{fit?.is_current===false?"Stale":fit?.revision_id?.slice(0,7)??(fit?"Preview":"—")}</td>
+            <td>{!fit?"—":<><StatusLabel status={fit.is_current===false?"stale":fit.saved?"current":"draft"}/> {fit.revision_id?.slice(0,7)??"Preview"}</>}</td>
           </tr>;
         })}</tbody></table></div>
       {step===1 && inspect && <>

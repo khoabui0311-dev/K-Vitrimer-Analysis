@@ -1,8 +1,11 @@
 import WorkbookThermal from "./WorkbookThermal";
 import WorkbookFtir from "./WorkbookFtir";
 import type {WorkbookTechnique} from "./ThermalPlot";
+import {TOOL_GUIDE,type WorkbookTool} from "./techniques";
+import StatusLabel from "./StatusLabel";
 import {SendToStudio,workbookTransfer} from "./figureTransfer";
-import {useEffect, useMemo, useRef, useState} from "react";
+import {useContext, useEffect, useMemo, useRef, useState} from "react";
+import {WorkbookReturns} from "./workbookReturns";
 import AxisProperties, {usePlotProperties} from "./AxisProperties";
 import ScientificPlot from "./ScientificPlot";
 import {initialPlotSettings} from "./axisControls";
@@ -61,12 +64,16 @@ function originalFile(file: File) {
 }
 const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) || d.columns.some(c => c.name.trim() || c.unit.trim() || c.quantity.trim());
 
-export default function NumericWorkspace({context, alpha = false,revision,consumed}: {context: NumericContext; alpha?: boolean;
-  revision?:{id:string;technique:WorkbookTechnique};consumed?:()=>void}) {
+export default function NumericWorkspace({context, alpha = false,revision,consumed,request,opened}: {context: NumericContext; alpha?: boolean;
+  revision?:{id:string;technique:WorkbookTechnique};consumed?:()=>void;request?:WorkbookTool|null;opened?:()=>void}) {
   const [thermal,setThermal]=useState<WorkbookTechnique|null>(revision?.technique??null);
   const [relaxation, setRelaxation] = useState(false);
   const [rheology, setRheology] = useState(false);
   const [plotting, setPlotting] = useState(false);
+  // A tool chosen before its data: the sheet view says what the tool needs and leads to it.
+  const [guide, setGuide] = useState<WorkbookTool|null>(null);
+  // DMA, DSC or TGA settings are kept while the sheets are only looked at. Any edit or other sheet starts them again.
+  const [held, setHeld] = useState<{technique:WorkbookTechnique;datasets:WbDataset[];active:string}|null>(null);
   const [seriesBusy, setSeriesBusy] = useState(false);
   const key = storageKey(context);
   const [wb, setWb] = useState<Workbook>(() => loadWorkbook(key));
@@ -82,6 +89,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   const [samples, setSamples] = useState<Item[]>([]);
   const [targetSample, setTargetSample] = useState("");
   const [saved, setSaved] = useState<SavedMeta[]>([]);
+  const [listed, setListed] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const guard = useRef(createRequestGuard()).current;
   const listing = useRef(createRequestGuard()).current;
@@ -108,6 +116,17 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
   }, [wb]);
   useEffect(() => { if (!context) api<Item[]>("/projects").then(setProjects).catch(e => setError(errorMessage(e))); }, [context]);
+  // Another page may have added projects, samples or datasets. Read the lists again; the selection stays.
+  const returned = useContext(WorkbookReturns);
+  useEffect(() => {
+    if (!returned) return;
+    let live = true;
+    const read = <T,>(path: string, set: (items: T[]) => void) => api<T[]>(path).then(items => { if (live) set(items); }).catch(e => { if (live) setError(errorMessage(e)); });
+    if (!context) void read<Item>("/projects", setProjects);
+    if (!context && projectId) void read<Item>(`/projects/${projectId}/samples`, setSamples);
+    if (sampleId) setListed(n => n + 1);
+    return () => { live = false; };
+  }, [returned]);
   useEffect(() => {
     setSamples([]); setTargetSample("");
     let current = true;
@@ -122,7 +141,26 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     api<SavedMeta[]>(`/v2/numeric/samples/${sampleId}/datasets`)
       .then(items => { if (current()) setSaved(items); }).catch(e => { if (current()) setError(errorMessage(e)); });
     return () => listing.invalidate();
-  }, [sampleId, listing]);
+  }, [sampleId, listing, listed]);
+
+  const tool: WorkbookTool|null = plotting ? "plot" : rheology ? "rheology" : relaxation ? "relaxation" : thermal;
+  function closeTool() {
+    if (thermal) setHeld({technique:thermal, datasets:wb.datasets, active:wb.active});
+    setThermal(null); setRelaxation(false); setRheology(false); setPlotting(false);
+  }
+  function openTool(next: WorkbookTool) {
+    setRelaxation(next === "relaxation"); setRheology(next === "rheology"); setPlotting(next === "plot");
+    setThermal(next === "relaxation" || next === "rheology" || next === "plot" ? null : next);
+    setGuide(null); setNotice(""); setError("");
+  }
+  useEffect(() => {
+    if (!request || alpha) return;
+    opened?.();
+    if (request === tool) return;
+    if (wb.datasets.length && !importing) openTool(request);
+    else { closeTool(); setGuide(request); }
+  }, [request]);
+  const technique = thermal ?? (held && held.datasets === wb.datasets && held.active === wb.active ? held.technique : null);
 
   const active = wb.datasets.find(d => d.key === wb.active) ?? wb.datasets[0] ?? null;
   const update = (d: WbDataset) => setWb(w => ({...w, datasets: w.datasets.map(x => x.key === d.key ? d : x)}));
@@ -262,21 +300,21 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   return <section className="card numeric-workspace workbook" aria-label="Workbook" data-context={context ? "research" : "quick"}>
     <fieldset className="sr-toolbar" disabled={seriesBusy}>
     <div className="wb-toolbar" role="toolbar" aria-label="Workbook actions">
-      {(rheology||plotting) && <button className="subtle" onClick={()=>{setRheology(false);setPlotting(false);}}>← Back to workbook</button>}
-      {!rheology && !plotting && <>
-      {relaxation && <button className="subtle" onClick={() => setRelaxation(false)}>← Back to workbook</button>}
-      {thermal && <button className="subtle" onClick={() => setThermal(null)}>← Back to workbook</button>}
-      {!thermal && !relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>}
-      {!thermal && !relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}>Paste data…</button>}
-      {!thermal && !relaxation && <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>}
-      {!alpha && !thermal && !relaxation && <button className="primary" disabled={busy || !!importing}
-        onClick={() => {setRelaxation(true); setNotice(""); setError("");}}>Stress relaxation</button>}
-      {!alpha&&!thermal&&!relaxation&&(["DMA","DSC","TGA","FTIR"] as const).map(tool=><button key={tool} className="subtle" disabled={busy||!!importing}
-        onClick={()=>{setThermal(tool);setNotice("");setError("");}}>{tool}</button>)}
-      {!alpha && !thermal && !relaxation && <button className="subtle" disabled={busy || !!importing || !wb.datasets.length} title="Plot any columns: curves, bars, histograms, error bars and up to three Y axes"
-        onClick={()=>{setPlotting(true);setNotice("");setError("");}}>Plot columns</button>}
-      {!alpha && !thermal && !relaxation && <button className="subtle" disabled={busy || !!importing}
-        onClick={()=>{setRheology(true);setNotice("");setError("");}}>Rheology</button>}
+      {tool && <><button className="subtle" onClick={closeTool}>← Back to workbook</button>
+        <button className="subtle" title={"Import, paste or type data, then return to " + TOOL_GUIDE[tool].label} onClick={() => {closeTool();setGuide(tool);}}>+ Add data</button></>}
+      {!tool && <>
+      <button className="subtle" disabled={busy || !!importing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>
+      <button className="subtle" disabled={busy || !!importing} onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}>Paste data…</button>
+      <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>
+      {!alpha && <>
+        <span className="wb-group" aria-hidden="true">Analyse</span>
+        <button className="subtle" disabled={busy || !!importing} onClick={() => openTool("relaxation")}>Stress relaxation</button>
+        {(["DMA","DSC","TGA","FTIR"] as const).map(name => <button key={name} className="subtle" disabled={busy || !!importing} onClick={() => openTool(name)}>{name}</button>)}
+        <button className="subtle" disabled={busy || !!importing} onClick={() => openTool("rheology")}>Rheology</button>
+        <span className="wb-group" aria-hidden="true">Plot</span>
+        <button className="subtle" disabled={busy || !!importing || !wb.datasets.length} title="Plot any columns: curves, bars, histograms, error bars and up to three Y axes"
+          onClick={() => openTool("plot")}>Plot columns</button>
+      </>}
       </>}
       <input ref={fileInput} type="file" hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f); }}/>
@@ -294,10 +332,9 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
           <option value="">Choose project</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <label className="field">Sample<select aria-label="Library sample" value={targetSample} disabled={busy || !projectId} onChange={e => setTargetSample(e.target.value)}>
           <option value="">Choose sample</option>{samples.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-        {(relaxation||thermal||rheology) ? <>
-          <button className="subtle" disabled={busy} onClick={()=>createDestination("project")}>New project</button>
-          <button className="subtle" disabled={busy||!projectId} onClick={()=>createDestination("sample")}>New sample</button>
-        </> : <p className="hint">Saving needs a project and a sample. Create them in Research Workspace → Data Explorer.</p>}
+        <button className="subtle" disabled={busy} onClick={()=>createDestination("project")}>New project</button>
+        <button className="subtle" disabled={busy||!projectId} onClick={()=>createDestination("sample")}>New sample</button>
+        <p className="hint">Saving needs a project and a sample. The same ones appear in Research Workspace.</p>
       </div>}
       {sampleId ? <>
         <h3>Saved datasets in {sampleLabel || "this sample"}</h3>
@@ -307,10 +344,10 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     </div>}
 
     </fieldset>
-    {!alpha && <WorkbookThermal technique={thermal==="FTIR"?null:thermal} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
+    {!alpha && <WorkbookThermal visible={!!thermal&&thermal!=="FTIR"} technique={technique==="FTIR"?null:technique} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
       initialId={revision?.technique==="FTIR"?undefined:revision?.id} consumed={consumed}
       setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
-      chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setThermal(null);}}/>}
+      chooseLibrary={()=>setShowLibrary(true)} edit={key=>{closeTool();setHeld(h=>h&&{...h,active:key});setWb(w=>({...w,active:key}));}}/>}
     {!alpha && <WorkbookFtir visible={thermal==="FTIR"} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
       initialId={revision?.technique==="FTIR"?revision.id:undefined} consumed={consumed} setBusy={setSeriesBusy} updateSheet={update}
       saveSheet={saveSheet} loadSheets={loadSheets} chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setThermal(null);}}/>}
@@ -321,7 +358,13 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
       setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
       chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setRheology(false);}}/>}
     {plotting && <PlotBuilder datasets={wb.datasets} active={wb.active} draft={wb.plotDraft} setDraft={plotDraft=>setWb(w=>({...w,plotDraft}))}/>}
-    {!thermal && !relaxation && !rheology && !plotting && <>
+    {!tool && <>
+    {guide && <div className="wb-guide" role="note" aria-label="Next step">
+      <p><strong>{TOOL_GUIDE[guide].label}</strong> · {empty ? "add your data first. " : ""}{TOOL_GUIDE[guide].needs} Check names and units before you continue.</p>
+      <button className="primary" disabled={empty || busy || !!importing} onClick={() => openTool(guide)}>Continue to {TOOL_GUIDE[guide].label} →</button>
+      {guide !== "plot" && <button className="link-button" disabled={busy || !!importing} onClick={() => {openTool(guide); setShowLibrary(true);}}>Open a saved result</button>}
+      <button className="link-button" onClick={() => setGuide(null)}>Hide</button>
+    </div>}
     {importing && <WorkbookImport source={importing} busy={busy} onCancel={() => { guard.invalidate(); setBusy(false); setImporting(null); setError(""); }}
       onSheet={sheet => importing.file && openFile(importing.file, sheet, importing.replace)}
       onAppend={(layout, title) => appendLater(importing, layout, title)}
@@ -359,7 +402,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
         <span className="wb-meta">{active.cells.length} rows × {active.columns.length} columns · {active.source}
           {active.saved && active.file && <> · <a title={active.file.sha256} download={active.file.name}
             href={`/api/v2/numeric/datasets/${active.saved.id}/source`}>Original file</a></>}
-          <br/><span className={active.saved && !active.dirty ? "ok-text" : "warn-text"}>{status}</span></span>
+          <br/><StatusLabel status={active.saved && !active.dirty ? "current" : "draft"}/> <span className={active.saved && !active.dirty ? "ok-text" : "warn-text"}>{status}</span></span>
         <div className="wb-actions">
           <button className="primary" disabled={busy || (!!active.saved && !active.dirty)} onClick={() => save(active)}
             title={sampleId ? `Save into ${sampleLabel}` : "Choose a project and sample first"}>{active.saved && !active.dirty ? "Saved" : "Save to library"}</button>

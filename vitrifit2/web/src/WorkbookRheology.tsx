@@ -1,4 +1,5 @@
-import {useEffect, useMemo, useState} from "react";
+import {useContext, useEffect, useMemo, useState} from "react";
+import {WorkbookReturns} from "./workbookReturns";
 import {api, errorMessage} from "./api";
 import {columnTitle, fmt} from "./relaxationSeries";
 import {config, draft, matches, methods, modeOf, selection, signals, trace, type Mode, type Signal} from "./rheologyWorkbook";
@@ -191,6 +192,7 @@ export default function WorkbookRheology({visible,datasets,active,sampleId,setBu
   const [saved,history]=useState<RheologySummary[]>([]);
   const [all,setAll]=useState(false), [reload,refresh]=useState(0);
   const scope=all?"":sampleId;
+  const returned=useContext(WorkbookReturns);
   useEffect(()=>{
     go(old=>visible && old.origin===active?old:{origin:active,key:active,mode:visible?old.mode:"strain"});
     setError("");
@@ -202,14 +204,14 @@ export default function WorkbookRheology({visible,datasets,active,sampleId,setBu
     api<RheologySummary[]>(ROOT+"/runs"+(scope?"?sample_id="+encodeURIComponent(scope):""))
       .then(items=>{if(live) history(items);}).catch(e=>{if(live) setError(errorMessage(e));});
     return ()=>{live=false;};
-  },[visible,scope,reload]);
+  },[visible,scope,reload,returned]);
   useEffect(()=>{
     let live=true;
     setSpecimens([]);
     if (visible && sampleId) api<{specimens:Specimen[]}>("/v2/samples/"+sampleId+"/profile")
       .then(p=>{if(live) setSpecimens(p.specimens);}).catch(e=>{if(live) setError(errorMessage(e));});
     return ()=>{live=false;};
-  },[visible,sampleId,reload]);
+  },[visible,sampleId,reload,returned]);
   if(!visible) return null;
 
   // Workbook's Library drawer can also activate a sheet while this panel is open.

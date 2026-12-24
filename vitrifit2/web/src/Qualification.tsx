@@ -1,3 +1,4 @@
+import StatusLabel from "./StatusLabel";
 // Fitted times from unresolved or unverified two-mode fits. The researcher may choose them;
 // every result that uses them is labelled. The server applies the same rule.
 type Results={flag_codes?:string[]};
@@ -16,7 +17,7 @@ export function unqualifiedRuns(report:Report|null|undefined):string[] {
   return e.unqualified?.map(r=>r.run_id)??(report.tau_definition?.startsWith("fit:Dual_KWW:")?e.included_run_ids:[]);
 }
 export function UnqualifiedNote({show}:{show:boolean}) {
-  return show?<p className="warning" role="note" aria-label="Qualification"><strong>Unqualified.</strong> {UNQUALIFIED_NOTE}</p>:null;
+  return show?<p className="warning" role="note" aria-label="Qualification"><StatusLabel status="exploratory"/> <strong>Unqualified.</strong> {UNQUALIFIED_NOTE}</p>:null;
 }
 export function ExploratoryChoice({items,chosen,onChange,disabled}:{items:{id:string;label:string;reason:string}[];
   chosen:string[];onChange:(ids:string[])=>void;disabled?:boolean}) {

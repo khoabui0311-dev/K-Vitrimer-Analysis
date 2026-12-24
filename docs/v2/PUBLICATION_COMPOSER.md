@@ -1,6 +1,6 @@
-# Multi-panel Studio (development)
+# Figure Composer (development)
 
-Use **Multi-panel Studio** to assemble 1–6 panels in 1–3 columns.
+Use **Figure Composer** to assemble 1–6 panels in 1–3 columns.
 This is additive; the existing Figure Studio, publication presets and
 Streamlit publication tab are not replaced.
 

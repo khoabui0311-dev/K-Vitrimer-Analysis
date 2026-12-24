@@ -1005,7 +1005,6 @@ function sendButton(f, samples) {
   if (!inVitriFit) return null;
   return el('div', {class: 'side-actions'}, [btn('Send to Figure Studio', () => guard(async () => {
     const transfer = await api('figure/transfer', {format: f, samples, figure_kind: S.kind});
-    sessionStorage.setItem('vitrifit-studio-figure', S.kind);
     window.parent.postMessage({type: 'vitrifit-figure-transfer', transfer}, location.origin);
   }), 'primary', {disabled: !S.fig.preview, title: 'Copies the plotted values, statistics and sources. This project stays as it is.'})]);
 }
@@ -1183,28 +1182,55 @@ function openGroups() {
 }
 
 // ------------------------------------------------------------------ top-level wiring
-for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => {
-  S.tab = b.dataset.tab;
+for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => showTab(b.dataset.tab);
+function showTab(tab) {
+  S.tab = tab;
   if (S.tab === 'dma' || S.tab === 'tensile') S.kind = S.tab;
   if (S.tab === 'tmech') S.kind = 'tensile';  // extension tab
   if (S.tab === 'figure' || S.tab === 'dma' || S.tab === 'tensile') { S.fig.preview = null; S.fig.error = null; S.fig.checks = []; }
   render();
-};
+}
+// VitriFit names the tab to show (#dma or #tensile). The name is removed, so that the same choice works again.
+function requestedTab() {
+  const tab = location.hash.slice(1);
+  if (!['dma', 'tensile'].includes(tab)) return null;
+  history.replaceState(null, '', location.pathname);
+  return tab;
+}
+window.addEventListener('hashchange', () => { const tab = requestedTab(); if (tab && S.state) showTab(tab); });
 $('#settingsBtn').onclick = () => { S.drawer = !S.drawer; render(); };
 $('#explorerToggle').onclick = () => { S.explorer = !S.explorer; if (window.innerWidth <= 780) $('#body').classList.toggle('mobile-open', S.explorer); render(); };
 $('#modalClose').onclick = closeModal;
-$('#saveBtn').onclick = () => guard(() => download('project'), n => `Project saved as ${n} (original files, settings and windows; results are recomputed on open).`);
-$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Unsaved changes in the current project will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => refresh(await api('new', {})), 'Empty project.'); }, 'primary')]);
+// VitriFit 2.0 opens a 2.1 project, but it drops these parts when it saves. They are read from the project file itself,
+// which holds the keys only when they contain something. Nothing is written to the file.
+function parts21(project) {
+  const t = project.tensile || {};
+  return [project.protocols && 'protocols', (t.samples || []).some(s => s.mechanics) && 'tensile corrections', t.cyclic && 'cyclic tests'].filter(Boolean);
+}
+function showParts21(parts) {
+  $('#compatTag').hidden = !parts.length;
+  $('#compatTag').onclick = () => modal('Opening this project in VitriFit 2.0', [
+    el('p', {text: `This project contains ${parts.join(', ')}. VitriFit 2.0 opens the file, but if 2.0 saves it, these parts are dropped from the file it writes.`}),
+    el('p', {text: 'Keep this 2.1 file. Save under another name if you must use 2.0.'})], [btn('Close', closeModal, 'primary')]);
+}
+$('#saveBtn').onclick = () => guard(async () => {
+  const project = await (await api('project')).json(), parts = parts21(project);
+  const name = await download('project');
+  showParts21(parts);
+  return `Project saved as ${name} (original files, settings and windows; results are recomputed on open).` +
+    (parts.length ? ` Keep this file: VitriFit 2.0 would drop its ${parts.join(', ')} if it saved it.` : '');
+}, m => m);
+$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Changes that are not in a saved .vdma file will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => { const st = await api('new', {}); showParts21([]); return refresh(st); }, 'Empty project.'); }, 'primary')]);
 $('#openBtn').onclick = () => $('#openFile').click();
 $('#openFile').onchange = async () => {
   const f = $('#openFile').files[0]; $('#openFile').value = ''; if (!f) return;
-  await guard(async () => { const r = await api('project', JSON.parse(await f.text())); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; S.fig.preview = null; await refresh(r.state);
+  await guard(async () => { const project = JSON.parse(await f.text()); const r = await api('project', project); showParts21(parts21(project)); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; S.fig.preview = null; await refresh(r.state);
     const changed = r.report.filter(x => !x.data_identical); return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
 };
 window.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || $('#dialog').open) return;
   if (S.pending || S.onsetGlassy || S.tpending || S.tbreak != null) { S.pending = null; S.onsetGlassy = null; S.tpending = null; S.tbreak = null; render(); status('Proposal discarded.'); }
 });
-const returning = inVitriFit && sessionStorage.getItem('vitrifit-studio-figure');
-if (returning) { sessionStorage.removeItem('vitrifit-studio-figure'); S.kind = returning; S.tab = 'figure'; }
+const first = requestedTab();
+if (first) S.kind = S.tab = first;
 refresh().then(() => status(S.state.samples.length || S.state.tensile.samples.length ? 'Ready.' : 'Import DMA or tensile files, or load the synthetic demo to start.')).catch(e => status(e.message, true));

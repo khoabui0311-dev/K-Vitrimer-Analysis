@@ -1,3 +1,4 @@
+import StatusLabel from "./StatusLabel";
 import { useEffect, useState } from "react";
 import Plot from "react-plotly.js";
 import type { Data } from "plotly.js";
@@ -75,7 +76,7 @@ export default function RelaxationKinetics({ curves, runs, preset, busy, onOpenC
         {fits.filter(r => r.temperature_c === t).map(r => <label key={r.id} className={"axis-trace" + (r.is_current ? "" : " stale")}>
           <input type="checkbox" aria-label={`Include ${t} °C ${r.model} ${r.id.slice(0, 6)}`} disabled={!r.is_current || busy || working}
             checked={chosen.includes(r.id)} onChange={e => setChosen(s => e.target.checked ? [...s, r.id] : s.filter(x => x !== r.id))} />
-          {r.model} · τ {r.results.tau_s?.toPrecision(4)} s{r.is_current ? "" : " · stale"}</label>)}
+          {r.model} · τ {r.results.tau_s?.toPrecision(4)} s{!r.is_current && <> <StatusLabel status="stale"/></>}</label>)}
       </fieldset>)}
       {!fits.length && <p className="muted">No saved fits for this run yet. Fit curves in Fit &amp; Overlay first.</p>}
     </div>

@@ -1,4 +1,4 @@
-# Material panels in Multi-panel Studio
+# Material panels in Figure Composer
 
 This workstream is an additive renderer/catalog, not a new thermal or tensile
 algorithm. It reads the stable existing specimen-analysis manifest interface
@@ -8,7 +8,7 @@ and validates original file SHA256. The supported initial versions are
 its results are interpreted by this renderer.
 
 From Sample Profile, import and analyze the measurements. Then open
-Multi-panel Studio, select a panel kind and select saved specimen analysis
+Figure Composer, select a panel kind and select saved specimen analysis
 IDs. Reorder alongside stress relaxation, kinetics, TTS and spectra.
 
 | Panel | Stored value and display unit |

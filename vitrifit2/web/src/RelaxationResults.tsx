@@ -1,4 +1,5 @@
 import {UnqualifiedNote,unqualifiedRuns} from "./Qualification";
+import StatusLabel from "./StatusLabel";
 import {SendToStudio,kineticTransfer} from "./figureTransfer";
 import {fmt, MEANS, modelLabel, multi, REASONS, uncertaintyNote, type Fit} from "./relaxationSeries";
 import {kineticTraces} from "./RelaxationKinetics";
@@ -79,7 +80,7 @@ export function KineticResult({data}:{data:Regression}) {
       <div><KineticPlot traces={traces} title={model+" regression"}/>
         {s.fit_available && <SendToStudio capture={()=>kineticTransfer(data,traces)}/>}</div>
       <div className="sr-detail">
-        <strong>{data.id?data.name+" · saved":model+" · preview"}</strong>
+        <strong>{data.id?data.name+" · saved":model+" · preview"}</strong> <StatusLabel status={data.id?"current":"draft"}/>{!s.fit_available&&<> <StatusLabel status="withheld"/></>}
         <p>{s.n_observations} included · {s.n_distinct_temperatures} temperatures · {s.retained_temperature_range_c.join("–")} °C</p>
         {s.fit_available && <>
           <div className="sr-stats">{vft?<>

@@ -1,10 +1,10 @@
-# CX-52 — Guided DMA/DSC windows in Multi-panel Studio
+# CX-52 — Guided DMA/DSC windows in Figure Composer
 
 ## Use
 
 1. Save a confirmed analysis window in Sample Profile's guided DMA/DSC
    workspace.
-2. Open **Multi-panel Studio** (the relaxation-only Figure Studio page is
+2. Open **Figure Composer** (the relaxation-only Figure Studio page is
    unchanged). Pick DMA storage modulus, loss modulus, tan delta or DSC
    heat flow as the panel content.
 3. Choose the saved **Guided heating/cooling** entry (label, selected
@@ -53,4 +53,4 @@ Validation with synthetic acquisitions:
 
 The integrated test now restores frozen guided DMA/DSC figure pixels in
 addition to the legacy figure. The browser test drives the actual
-Multi-panel Studio controls and API using a disposable workspace.
+Figure Composer controls and API using a disposable workspace.

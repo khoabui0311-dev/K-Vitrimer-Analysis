@@ -1,4 +1,6 @@
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useContext,useEffect,useMemo,useRef,useState} from "react";
+import {WorkbookReturns} from "./workbookReturns";
+import StatusLabel from "./StatusLabel";
 import {api,errorMessage} from "./api";
 import {columnTitle,fmt} from "./relaxationSeries";
 import {contractDataset,setColumn,type ContractDataset,type WbDataset} from "./workbookModel";
@@ -46,6 +48,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
   const [specimen,chooseSpecimen]=useState(""), [newLabel,setLabel]=useState(""), [reload,refresh]=useState(0);
   const [busy,working]=useState(false), [error,setError]=useState(""), [notice,setNotice]=useState("");
   const done=results.length>0;
+  const returned=useContext(WorkbookReturns);
 
   const first=useRef(false);
   useEffect(()=>{
@@ -90,7 +93,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
       .then(([items,profile])=>{if(live){setSaved(items.filter(i=>i.technique==="FTIR"));setSpecimens(profile.specimens);}})
       .catch(e=>{if(live)setError(errorMessage(e));});
     return ()=>{live=false;};
-  },[visible,sampleId,reload]);
+  },[visible,sampleId,reload,returned]);
   useEffect(()=>{chooseSpecimen("");setLabel("");},[sampleId]);
 
   const color=(key:string)=>COLORS[Math.max(0,datasets.findIndex(d=>d.key===key))%COLORS.length];
@@ -310,7 +313,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
       </div>:<div className="th-panel">
         <h3>Results</h3>
         {results.map(r=><div key={r.report.digest+r.key} className="ft-spectrum"><div className="th-check"><i style={{background:colors.get(r.key)}}/><span>{r.report.title}</span></div>
-          <small>{r.report.analysis_id?"Saved · "+r.report.analysis_id.slice(0,8):"Not saved"}
+          <small><StatusLabel status={r.report.analysis_id?"current":"draft"}/> {r.report.analysis_id?"Saved · "+r.report.analysis_id.slice(0,8):"Not saved"}
             {results.length>1&&<> · <button type="button" className="link-button" onClick={()=>{const next=results.filter(x=>x!==r);setResults(next);void compareAll(next);}}>Hide</button></>}</small></div>)}
         {failures}
         {!!unsaved.length&&<div className="th-save">

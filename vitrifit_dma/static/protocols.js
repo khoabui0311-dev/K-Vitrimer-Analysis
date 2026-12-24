@@ -477,11 +477,12 @@ async function batchView(body) {
 }
 
 // ------------------------------------------------------------------ saved analyses
+const chip = s => C.el('span', {class: 'status-label ' + s, text: s});
 async function savedView(body) {
   const an = PS.state.analyses;
   if (!an.length) { body.append(h('p', 'No saved protocol analyses. Preview an analysis and save it; it is stored in the .vdma project with its settings and source hashes.', {class: 'subtle'})); return; }
   body.append(box('Saved analyses', [tableOf(['ID', 'Kind', 'Name', 'Saved', 'Status', ''], an.map(a => [a.id, a.kind, a.name, a.saved_at,
-    a.stale_reason ? `stale: ${a.stale_reason}` : a.withheld_reason ? `withheld: ${a.withheld_reason}` : 'current',
+    C.el('span', {}, a.stale_reason ? [chip('stale'), `: ${a.stale_reason}`] : a.withheld_reason ? [chip('withheld'), `: ${a.withheld_reason}`] : chip('current')),
     C.el('span', {class: 'row'}, [
       C.btn('Open', async () => { PS.saved.open = await C.guard(() => C.api('protocols/analysis/' + encodeURIComponent(a.id))); rerender(); }, 'outline small', {'aria-label': `Open ${a.id}`}),
       a.stale_reason || (a.withheld_reason && a.kind === 'batch') ? C.btn('Review & confirm', async () => { const r = await C.guard(() => C.api(`protocols/analysis/${encodeURIComponent(a.id)}/confirm`, {}), `${a.id} confirmed on the current data.`); if (r) { PS.state = r.state; PS.saved.open = r.view; rerender(); } }, 'outline small', {'aria-label': `Confirm ${a.id}`}) : null,
