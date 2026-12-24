@@ -80,7 +80,7 @@ export function PlotProperties({plot,view,change,legend,setLegend,shared,title,s
         {current.dash!=="none"&&<NumberField label="Marker spacing" text="Marker every" optional value={current.markEvery} min={1} max={10000} change={v=>edit({markEvery:v&&Math.round(v)})}/>}</>}
     </div>
     {generic&&current.errors&&<ErrorLook trace={current} edit={edit}/>}</>}
-    {(current.markEvery??1)>1&&<p className="hint">Markers at 1 in {current.markEvery} points. The line, the file and the saved data keep all {current.x.length} points.</p>}
+    {(current.markEvery??1)>1&&<p className="hint">Markers at 1 in {current.markEvery} points. A point that no line reaches keeps its marker. The saved data keep every point.</p>}
     {!plot.statistics&&current.role!=="marker"&&<button type="button" className="link-button" onClick={()=>sameSizes(current)}>Use this line width and marker size for all curves</button>}</div>
     {plot.bars&&<BarFields options={plot.bars} change={patch=>change(withBars(plot,patch))}/>}
     {plot.histogram&&<HistogramFields options={plot.histogram} unit={plot.histogram.unit} change={patch=>change(settle(withMeasure(plot,patch)))}/>}

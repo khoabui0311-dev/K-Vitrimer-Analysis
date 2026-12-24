@@ -1,0 +1,34 @@
+{
+ "seen": {
+  "same design": true,
+  "names the later version": true,
+  "keeps the warnings": false,
+  "unchanged exports": [
+   "svg",
+   "pdf",
+   "png",
+   "tiff"
+  ],
+  "counts": [
+   1,
+   1,
+   2,
+   0,
+   1,
+   2,
+   1,
+   0,
+   1,
+   2
+  ],
+  "bar heights in panel (b)": [
+   1.0,
+   2.0,
+   3.0
+  ]
+ },
+ "wrong": [
+  "keeps the warnings",
+  "counts"
+ ]
+}

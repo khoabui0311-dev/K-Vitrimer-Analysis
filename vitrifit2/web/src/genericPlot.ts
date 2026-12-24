@@ -8,7 +8,8 @@ import {NO_UNIT,cellNumber,columnLabel,type WbDataset} from "./workbookModel.ts"
 export type PlotType="line"|"scatter"|"linesymbol"|"step"|"bar"|"histogram";
 export type BarOptions={arrangement:"grouped"|"stacked";basis:""|"values"|"mean"|"sum"|"count";error:""|"none"|"sd"|"se"|"ci95";width:number;gap:number};
 export type Bins={mode:""|"count"|"width"|"edges";count?:number;width?:number;edges?:number[]};
-export type HistogramOptions={bins:Bins;measure:"count"|"percent"|"density";arrangement:"overlay"|"stacked"|"grouped";unit:string};
+export type HistogramOptions={bins:Bins;measure:"count"|"percent"|"density";arrangement:"overlay"|"stacked"|"grouped";unit:string;
+  /** Values on a bin edge are compared as written. Plots without it come from a version that rounded the edges. */rule?:"decimal"};
 /** An enlarged part of the same plot. Place in fractions of the plot area from its lower left corner, limits as typed. */
 export type Inset={box:[number,number,number,number];axis:YSide;x:[string,string];y:[string,string]};
 export type ErrorColumn={values:(number|null)[];unit:string;name:string;id:string};
@@ -168,7 +169,7 @@ export function buildPlotFromColumns(draft:PlotDraft,sheets:WbDataset[]):{plot?:
   }
   if(errors.length)return {errors,warnings:[...new Set(warnings)]};
   const plot=settle({kind:"plot",x_mode:mode,axes,traces,...(shell.bars?{bars:shell.bars}:{}),
-    ...(histogram?{histogram:{...draft.histogram,unit:x.xUnit}}:{})});
+    ...(histogram?{histogram:{...draft.histogram,unit:x.xUnit,rule:"decimal" as const}}:{})});
   return {plot,errors,warnings:[...new Set(warnings)]};
 }
 
@@ -185,7 +186,8 @@ export function withType(p:Snapshot,i:number,type:PlotType):Snapshot {
 /** Another rule for what bars show. Counts have an axis of their own kind, all other rules keep the unit of the values. */
 export function withBars(p:Snapshot,patch:Partial<BarOptions>):Snapshot {
   const next={...p,bars:{...p.bars!,...patch}}, axes={...p.axes};
-  if(next.bars.basis==="mean"&&(!next.bars.error))next.bars.error="none";
+  // The error of a mean is asked for, each time means are chosen.
+  if(patch.basis&&patch.basis!==p.bars!.basis)next.bars.error=patch.basis==="mean"?"":"none";
   if((next.bars.basis==="count")!==(p.bars!.basis==="count"))for(const side of Y_SIDES) {
     const on=p.traces.filter(t=>t.axis===side);
     if(on.length&&on.every(t=>t.plot==="bar"))axes[side]={...yAxis(next,on),side:axes[side]?.side,offset:axes[side]?.offset,color:axes[side]?.color};
@@ -209,7 +211,7 @@ export const barsOn=(p:Snapshot,side:YSide)=>p.traces.some(t=>t.axis===side&&(t.
 /** An automatic title follows the measure. A typed one stays. */
 export function withMeasure(p:Snapshot,patch:Partial<HistogramOptions>):Snapshot {
   const old=p.histogram!, y=p.axes.y1, auto=y.title===measureNames[old.measure];
-  return {...p,histogram:{...old,...patch},...(patch.measure&&auto?{axes:{...p.axes,y1:{...y,title:measureNames[patch.measure]}}}:{})};
+  return {...p,histogram:{...old,...patch,rule:"decimal"},...(patch.measure&&auto?{axes:{...p.axes,y1:{...y,title:measureNames[patch.measure]}}}:{})};
 }
 export const usedSides=(p:Snapshot)=>(["x",...Y_SIDES] as AxisSide[]).filter(s=>p.axes[s]&&(p.kind!=="plot"||s==="x"||p.traces.some(t=>t.axis===s)));
 /** A second plot can join when it has the same kind of X, the same rules and units that fit. */

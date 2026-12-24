@@ -2,7 +2,8 @@
 
 A generic plot is one more kind of frozen plot of the Figure Composer. It stores the chosen cells with their row
 numbers, units and column identities. What a bar or bin shows is calculated from those cells when the figure is
-drawn, by the rule the person chose. The statistics and bin edges come from the vendored Library tool SCIPLOT-01.
+drawn, by the rule the person chose. The statistics come from the vendored Library tool SCIPLOT-01. Bin edges are
+worked out here as exact fractions, and each value is compared with the number a cell would hold for the edge.
 
 Positions: "number" places X values on a numeric axis, "category" gives each distinct entry of a column one place
 (1, 2, 3 …) in the order of the rows, "histogram" counts the X values in bins.
@@ -12,6 +13,8 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 from matplotlib import font_manager
@@ -25,7 +28,8 @@ from vitrifit_dma.vendor.kpa_sciplot import hist_edges, summary
 from . import numeric_dataset as nd
 from .figure_text import FALLBACK
 from .mechanical_panel import category_ticks
-from .snapshot_panel import DASHES, MARKERS, _factor, _names, _number, _outside, _text, _values, apply_axis, _check_axis
+from .snapshot_panel import (DASHES, DISPLAY_GROUPS, MARKERS, _check_axis, _factor, _names, _number, _outside, _text, _values, apply_axis,
+                             lonely_points)
 
 KIND = "plot"
 MODES = ("number", "category", "histogram")
@@ -39,6 +43,7 @@ ERRORS = {"none": "", "sd": "± 1 sample standard deviation (n − 1 in the deno
           "se": "± 1 standard error of the mean", "ci95": "95 % confidence intervals of the mean (t distribution)"}
 MEASURES = {"count": "Count", "percent": "Percent", "density": "Density"}
 MAX_BARS, MAX_BINS = 1000, 1000
+EXACT = "decimal"  # histograms chosen since bin edges are exact fractions
 GAP_PT = 9.  # between two Y axes on the same side, room for ticks that point inwards
 
 
@@ -165,6 +170,7 @@ def _check_histogram(options, axes, traces):
             raise ValueError("Bin edges are two or more increasing numbers")
     measure = _choice(options.get("measure"), MEASURES, "Choose count, percent or density")
     _choice(options.get("arrangement"), ("overlay", "stacked", "grouped"), "Choose how several histograms are shown")
+    _choice(options.get("rule"), (None, EXACT), "Unknown rule for values on bin edges")
     _text(options.get("unit"))
     if any(t["axis"] != "y1" for t in traces):
         raise ValueError("Histograms share the left Y axis")
@@ -203,21 +209,30 @@ def _positions(mode, trace, x, places):
     return np.array([places.get(c, np.nan) for c in trace["categories"]], dtype=float)
 
 
-def _curve(trace, x, y, axis, name, warnings):
+def _curve(trace, x, y, axis, name):
     lower = _errors(trace, "yMinus", trace["yUnit"], axis, name)
     upper = _errors(trace, "y", trace["yUnit"], axis, name)
     lower = upper if lower is None else lower
     item = {"x": x, "y": y, "lower": lower, "upper": upper}
     shown = np.isfinite(x) & np.isfinite(y)
-    if upper is not None:
-        absent = int((shown & ~(np.isfinite(upper) & np.isfinite(lower))).sum())
-        if absent:
-            warnings.append(f"{name} · {absent} point(s) without an error value are shown without error bar.")
-        if axis["scale"] == "log":
-            low = int((shown & (y - lower <= 0)).sum())
-            if low:
-                warnings.append(f"{name} · {low} error bar(s) reach zero or below and are cut on the log axis.")
     return item, shown
+
+
+def _error_notes(name, kind, at, other, lower, upper, axis, across, shown, warnings):
+    """What the error bars of a curve do not show. kind is "" for Y and "X " for X; `other` is the place on the other axis."""
+    known = shown & np.isfinite(lower) & np.isfinite(upper)
+    absent = int((shown & ~known).sum())
+    if absent:
+        warnings.append(f"{name} · {absent} point(s) without an {kind}error value are shown without {kind}error bar.")
+    low = np.zeros(len(at), dtype=bool)
+    if axis["scale"] == "log":
+        low = known & (np.where(known, at - lower, 1) <= 0)
+        if low.any():
+            warnings.append(f"{name} · {int(low.sum())} {kind}error bar(s) reach zero or below and are cut on the log axis.")
+    # Also the visible part of an error bar whose point lies outside.
+    cut = int((known & ~low & _span(at - lower, at + upper, axis)[1] & ~across(other)).sum())
+    if cut:
+        warnings.append(f"{name} · {cut} {kind}error bar(s) are cut at the axis limits.")
 
 
 def _bars(snap, trace, at, y, axis, name, warnings):
@@ -266,29 +281,114 @@ def _bars(snap, trace, at, y, axis, name, warnings):
     return out
 
 
+def _simplest(low, high):
+    """The fraction with the smallest denominator from low to high, both above zero."""
+    whole = math.floor(low)
+    if whole == low:
+        return Fraction(whole)
+    if whole + 1 <= high:
+        return Fraction(whole + 1)
+    return whole + 1 / _simplest(1 / (high - whole), 1 / (low - whole))
+
+
+def _exact(value):
+    """The number that a stored value stands for. Its nearest stored number is always the value itself.
+
+    0.3 is 3/10. A value that needs more than 15 digits is the result of a calculation: 0.16666666666666666 is the
+    closest a cell can hold to 1/6, so the simplest fraction with this closest number is taken. Some results need fewer
+    digits by chance: 80/9 is stored as 8.88888888888889. Between two whole numbers lie about q² fractions with
+    denominators up to q, and 10^d decimals with d places. The fraction is taken if its kind is 100 times rarer, because
+    a chance hit is then unlikely. For 80/9 that is 9² against 10^14.
+    """
+    value = float(value)
+    written = Fraction(repr(value))
+    if value.is_integer():
+        return written
+    size = abs(value)
+    here = Fraction(size)
+    found = _simplest((here + Fraction(math.nextafter(size, 0))) / 2, (here + Fraction(math.nextafter(size, math.inf))) / 2)
+    decimal = Decimal(repr(value)).normalize().as_tuple()
+    if float(found) != size or len(decimal.digits) <= 15 and 100 * found.denominator ** 2 >= 10 ** -decimal.exponent:
+        return written
+    return found if value > 0 else -found
+
+
+def _exact_factor(unit, target):
+    """The unit conversion without rounding. 1/60 stays a sixtieth."""
+    def size(value):
+        whole = round(1 / value)
+        return Fraction(1, whole) if whole and float(Fraction(1, whole)) == value else _exact(value)
+    if unit != target:
+        for units in DISPLAY_GROUPS:
+            if unit in units and target in units:
+                return size(units[unit]) / size(units[target])
+    return _exact(_factor(unit, target))
+
+
+def _edges(bins, low, high):
+    """Exact bin edges in the unit they were chosen in. low and high are the smallest and largest listed value."""
+    if bins["mode"] == "edges":
+        return [_exact(e) for e in bins["edges"]]
+    if bins["mode"] == "width":
+        width = _exact(bins["width"])
+        if (high - low) / width > MAX_BINS:
+            raise ValueError(f"This bin width gives more than {MAX_BINS} bins")
+        return [low + width * i for i in range(max(1, math.ceil((high - low) / width)) + 1)]
+    if low == high:
+        low, high = low - Fraction(1, 2), high + Fraction(1, 2)
+    return [low + (high - low) * i / bins["count"] for i in range(bins["count"] + 1)]
+
+
+def _count(values, edges):
+    """Values per bin. Each bin includes its lower edge, the last one both. edges are exact, in the unit of the values.
+
+    A cell cannot hold every edge: 1/6 is stored as the closest number. A value that is stored as the same number as the
+    edge is on the edge. Its neighbours, one stored step away, are not. The values themselves are never rounded.
+    """
+    near = np.array([float(e) for e in edges])
+    if not np.all(np.diff(near) > 0):
+        raise ValueError("The bins are too narrow for numbers of this size. Choose fewer or wider bins")
+    place = np.searchsorted(near, values, "right") - 1
+    place[values == near[-1]] = len(edges) - 2
+    return np.bincount(place[(place >= 0) & (place < len(edges) - 1)], minlength=len(edges) - 1)
+
+
+def _earlier_counts(data, edges, bins, factors):
+    """Counts of a histogram as drawn before values on an edge were compared exactly."""
+    own = [v * f for v, f in zip(data, factors)]
+    old = np.array(bins["edges"], dtype=float) if bins["mode"] == "edges" else hist_edges(np.concatenate(own), bins.get("count", 1), bins.get("width"))
+    return [np.histogram(v, old)[0].tolist() for v in own]
+
+
 def _histogram(snap, warnings):
     """Counts per bin. The edges come from all listed columns in the unit they were chosen in, so that neither hiding a
     curve nor another display unit moves a bin."""
     options, axis = snap["histogram"], snap["axes"]["x"]
-    bins, own = options["bins"], {"unit": options["unit"], "scale": "linear"}
-    data = [_values(t["x"], t["xUnit"], own) for t in snap["traces"]]
+    bins = options["bins"]
+    for t in snap["traces"]:  # refuses other quantities and numbers that the unit of the bins cannot hold
+        _values(t["x"], t["xUnit"], {"unit": options["unit"], "scale": "linear"})
+    data = [_values(t["x"], t["xUnit"], {"unit": t["xUnit"], "scale": "linear"}) for t in snap["traces"]]
     valid = [v[np.isfinite(v)] for v in data]
-    everything = np.concatenate(valid)
-    if not len(everything):
+    factors = [_exact_factor(t["xUnit"], options["unit"]) for t in snap["traces"]]
+    ends = [_exact(e) * f for v, f in zip(valid, factors) if len(v) for e in (v.min(), v.max())]
+    if not ends:
         raise ValueError("The chosen column has no numbers")
-    if bins["mode"] == "edges":
-        edges = np.array(bins["edges"], dtype=float)
-    else:
-        if bins["mode"] == "width" and np.ptp(everything) / bins["width"] > MAX_BINS:
-            raise ValueError(f"This bin width gives more than {MAX_BINS} bins")
-        edges = hist_edges(everything, bins.get("count", 1), bins.get("width"))
-    factor = _factor(options["unit"], axis["unit"])
-    shown = edges * factor
+    edges = _edges(bins, min(ends), max(ends))
+    display = _exact_factor(options["unit"], axis["unit"])
+    try:
+        shown = np.array([float(e * display) for e in edges])
+        every = [_count(v, [e / f for e in edges]) for v, f in zip(valid, factors)]
+    except OverflowError as exc:
+        raise ValueError("The bins reach beyond the largest number that can be stored. Choose narrower bins") from exc
+    if options.get("rule") != EXACT and (old := _earlier_counts(valid, edges, bins, [float(f) for f in factors])) != [c.tolist() for c in every]:
+        warnings.append("Counts have changed: values are now compared with the exact bin edges. A value on an edge stands in the bin that "
+                        "starts there, a value just below it in the bin before. This figure was made with a version that used rounded "
+                        "edges" + (f" ({', '.join(map(str, old[0]))})." if len(old) == 1 and len(old[0]) <= 20 else "."))
     if axis["scale"] == "log" and shown[0] <= 0:
         raise ValueError("A log X axis needs positive bin edges")
     items = []
     for i, (t, all_values, v) in enumerate(zip(snap["traces"], data, valid)):
-        counts = np.histogram(v, edges)[0]
+        counts = every[i]
         if not t["visible"]:
             continue
         if not len(v):
@@ -380,6 +480,7 @@ def prepare(snap, index, remaining):
     if mode == "histogram":
         items = _histogram(snap, warnings)
         _stack_bins(snap, items)
+        _limit_notes(snap, items, warnings)
     else:
         for i, t in enumerate(traces):
             axis, name = axes[t["axis"]], t["label"][:80]
@@ -406,8 +507,6 @@ def prepare(snap, index, remaining):
             if every is not None:
                 if type(every) is not int or not 1 <= every <= 10_000 or t["dash"] == "none":
                     raise ValueError("Show a marker at every 1st to 10,000th point of a line")
-                if every > 1 and t["marker"] != "none":
-                    notes.append(f"{name} · Markers at 1 in {every} points. The line passes through all points.")
             raw_x = np.asarray(t["x"], dtype=float) if mode == "number" else at
             missing = int((~(np.isfinite(raw_x) & np.isfinite(y))).sum())
             low = 0
@@ -422,17 +521,20 @@ def prepare(snap, index, remaining):
                 raise ValueError(f"{name} has no plottable values on these scales")
             if missing:
                 warnings.append(f"{name} · {missing} missing value(s) appear as gaps. Source data retained.")
-            item, seen = _curve(t, at, y, axis, name, warnings)
+            item, seen = _curve(t, at, y, axis, name)
             item["wide"] = _errors(t, "x", t["xUnit"], axes["x"], name)
+            if (every or 1) > 1 and t["marker"] != "none":
+                lonely = len(lonely_points(at, y))
+                notes.append(f"{name} · Markers at 1 in {every} points. The line passes through all points"
+                             + (f" except {lonely} between gaps, which keep{'s' if lonely == 1 else ''} a marker." if lonely else "."))
+            off = lambda values, along=axes["x"]: _outside(values, along) if mode == "number" else np.zeros(len(values), dtype=bool)
+            if item["upper"] is not None:
+                _error_notes(name, "", y, at, item["lower"], item["upper"], axis, off, seen, warnings)
+            if item["wide"] is not None:
+                _error_notes(name, "X ", at, y, item["wide"], item["wide"], axes["x"], lambda values: _outside(values, axis), seen, warnings)
             hidden = int((seen & ((_outside(at, axes["x"]) if mode == "number" else False) | _outside(y, axis))).sum())
             if hidden:
                 warnings.append(_outside_note(t, hidden, int(seen.sum())))
-            if item["upper"] is not None:
-                ends = seen & np.isfinite(item["upper"]) & np.isfinite(item["lower"])
-                cut = int((ends & ~_outside(y, axis) & (_outside(y + item["upper"], axis) | _outside(y - item["lower"], axis))
-                           & ((axis["scale"] != "log") | (y - item["lower"] > 0))).sum())
-                if cut:
-                    warnings.append(f"{name} · {cut} error bar(s) are cut at the axis limits.")
             items.append({"trace": t, "index": i, **item})
         _stack(snap, items)
         _bar_warnings(snap, items, warnings)
@@ -459,6 +561,65 @@ def prepare(snap, index, remaining):
     return {"items": items, "categories": names}, provenance, count
 
 
+def _span(low, high, axis):
+    """(nothing of it is inside the axis limits, a part of it is outside) for spans from low to high."""
+    if axis["rangeMode"] != "manual":
+        return np.zeros(len(low), dtype=bool), np.zeros(len(low), dtype=bool)
+    bottom, top = _number(axis["min"]), _number(axis["max"])
+    ends = _outside(low, axis) | _outside(high, axis)
+    # A bar that only touches a limit shows nothing. One without height does, on the limit as well.
+    hidden = ends & ((high <= bottom) | (low >= top))
+    return hidden, ends & ~hidden
+
+
+def _limit_notes(snap, items, warnings):
+    """Bars and bins that the axis limits hide or cut, with their error bars, and where bars start."""
+    axes, along = snap["axes"], snap["axes"]["x"]
+    for item in items:
+        t = item["trace"]
+        if "bars" in item:
+            middle, width, start, end = (np.array([b[k] for b in item["bars"]], dtype=float) for k in ("center", "width", "start", "end"))
+        elif "edges" in item:
+            full = item["counts"] > 0
+            width, start, end = item["wide"][full], item["start"][full], item["end"][full]
+            middle = item["left"][full] + width / 2
+        else:
+            continue
+        name, axis = t["label"][:80], axes[t["axis"]]
+        what, total = "bar(s)" if "bars" in item else "bin(s) with values", len(end)
+        gone, narrowed = _span(middle - width / 2, middle + width / 2, along)
+        lost, shortened = _span(np.minimum(start, end), np.maximum(start, end), axis)
+        hidden = gone | lost
+        cut = ~hidden & (narrowed | shortened)
+        if hidden.any():
+            warnings.append(f"{name} · {int(hidden.sum())} of {total} {what} outside the axis limits, not drawn. Source data retained.")
+        if cut.any():
+            warnings.append(f"{name} · {int(cut.sum())} of {total} {what} are cut at the axis limits. Source data retained.")
+        base = _base(axis, t["axis"])
+        if base:
+            level, down = int((end == start).sum()), int((end < start).sum())
+            if level:
+                warnings.append(f"{name} · {level} of {total} {what} equal the start value {_g(base)} and show no height.")
+            if down:
+                warnings.append(f"{name} · {down} of {total} {what} are below the start value {_g(base)} and point downwards.")
+        if "bars" not in item:
+            continue
+        errors = np.array([b["error"] or (np.nan, np.nan) for b in item["bars"]], dtype=float)
+        known, tips = np.isfinite(errors).all(axis=1), (end - errors[:, 0], end + errors[:, 1])
+        low = known & (tips[0] <= 0) if axis["scale"] == "log" else np.zeros(total, dtype=bool)
+        if low.any():
+            warnings.append(f"{name} · {int(low.sum())} error bar(s) reach zero or below and are cut on the log axis.")
+        across = _outside(middle, along)
+        # Also the visible part of an error bar whose bar lies outside.
+        cut = known & ~low & np.where(hidden, ~across & _span(*tips, axis)[1], across | _outside(tips[0], axis) | _outside(tips[1], axis))
+        if cut.any():
+            warnings.append(f"{name} · {int(cut.sum())} error bar(s) are cut at the axis limits.")
+    for name in dict.fromkeys(i["trace"]["axis"] for i in items if "bars" in i or "edges" in i):
+        base = _base(axes[name], name)
+        if _outside(np.array([base]), axes[name])[0]:
+            warnings.append(f"{AXIS_NAMES[name]} does not include {_g(base)}, where the bars start. Bar lengths no longer show proportions.")
+
+
 def _bar_warnings(snap, items, warnings):
     for item in items:
         if "bars" not in item:
@@ -470,19 +631,8 @@ def _bar_warnings(snap, items, warnings):
         item["bars"] = [b for b in item["bars"] if "hidden" not in b]
         if not item["bars"]:
             raise ValueError(f"{t['label'][:80]} has no plottable values on these scales")
-        if axis["rangeMode"] == "manual":
-            cut = sum(bool(_outside(np.array([b["end"]]), axis)[0]) for b in item["bars"])
-            if cut:
-                warnings.append(f"{t['label'][:80]} · {cut} bar(s) end outside the axis limits.")
-            whiskers = [b for b in item["bars"] if b["error"] and not _outside(np.array([b["end"]]), axis)[0]
-                        and _outside(np.array([b["end"] - b["error"][0], b["end"] + b["error"][1]]), axis).any()]
-            if whiskers:
-                warnings.append(f"{t['label'][:80]} · {len(whiskers)} error bar(s) are cut at the axis limits.")
+    _limit_notes(snap, items, warnings)
     for name in dict.fromkeys(i["trace"]["axis"] for i in items if "bars" in i):
-        axis = snap["axes"][name]
-        base = _base(axis, name)
-        if axis["rangeMode"] == "manual" and _outside(np.array([base]), axis)[0]:
-            warnings.append(f"{AXIS_NAMES[name]} does not include {_g(base)}, where the bars start. Bar lengths no longer show proportions.")
         stacked = [i["trace"] for i in items if "bars" in i and i["trace"]["axis"] == name]
         quantities = {t["yQuantity"].strip().lower() for t in stacked}
         if snap["bars"]["arrangement"] == "stacked" and snap["bars"]["basis"] != "count" and len(quantities) > 1:
