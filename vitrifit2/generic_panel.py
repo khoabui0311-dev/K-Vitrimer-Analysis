@@ -295,16 +295,22 @@ def _exact(value):
     """The number that a stored value stands for. Its nearest stored number is always the value itself.
 
     0.3 is 3/10. A value that needs more than 15 digits is the result of a calculation: 0.16666666666666666 is the
-    closest a cell can hold to 1/6, so the simplest fraction with this closest number is taken.
+    closest a cell can hold to 1/6, so the simplest fraction with this closest number is taken. Some results need fewer
+    digits by chance: 80/9 is stored as 8.88888888888889. Between two whole numbers lie about q² fractions with
+    denominators up to q, and 10^d decimals with d places. The fraction is taken if its kind is 100 times rarer, because
+    a chance hit is then unlikely. For 80/9 that is 9² against 10^14.
     """
     value = float(value)
     written = Fraction(repr(value))
-    if value.is_integer() or len(Decimal(repr(value)).normalize().as_tuple().digits) <= 15:
+    if value.is_integer():
         return written
     size = abs(value)
     here = Fraction(size)
     found = _simplest((here + Fraction(math.nextafter(size, 0))) / 2, (here + Fraction(math.nextafter(size, math.inf))) / 2)
-    return (found if value > 0 else -found) if float(found) == size else written
+    decimal = Decimal(repr(value)).normalize().as_tuple()
+    if float(found) != size or len(decimal.digits) <= 15 and 100 * found.denominator ** 2 >= 10 ** -decimal.exponent:
+        return written
+    return found if value > 0 else -found
 
 
 def _exact_factor(unit, target):
@@ -375,8 +381,9 @@ def _histogram(snap, warnings):
     except OverflowError as exc:
         raise ValueError("The bins reach beyond the largest number that can be stored. Choose narrower bins") from exc
     if options.get("rule") != EXACT and (old := _earlier_counts(valid, edges, bins, [float(f) for f in factors])) != [c.tolist() for c in every]:
-        warnings.append("Counts are corrected: values on a bin edge now stand in the bin that starts there. This figure was made with a version "
-                        "that could count them in the bin beside it" + (f" ({', '.join(map(str, old[0]))})." if len(old) == 1 and len(old[0]) <= 20 else "."))
+        warnings.append("Counts have changed: values are now compared with the exact bin edges. A value on an edge stands in the bin that "
+                        "starts there, a value just below it in the bin before. This figure was made with a version that used rounded "
+                        "edges" + (f" ({', '.join(map(str, old[0]))})." if len(old) == 1 and len(old[0]) <= 20 else "."))
     if axis["scale"] == "log" and shown[0] <= 0:
         raise ValueError("A log X axis needs positive bin edges")
     items = []
