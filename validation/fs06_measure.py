@@ -2,6 +2,7 @@
 
     OUT=shots python -m validation.fs06_measure [line|scatter|bar|three]     # in the checkout to be measured
     python -m validation.fs06_measure compare before/ after/                 # one table and the parity of designs and files
+    OUT=shots python -m validation.fs06_measure old before/                  # figures saved before, opened and exported here
 
 The same steps run in both versions: open the plot builder, create, edit, undo and redo, save, copy where it exists,
 and export four formats, at 1366 x 768 (ZOOM=1.5: the same screen at 150 %). A press counts when a person must press the mouse: 1 for a button or a text
@@ -15,6 +16,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation import fs02_figure_stability_browser as fs02  # noqa: E402
@@ -184,6 +186,27 @@ def measure(u, kind):
     print(kind, json.dumps(hand.log), opened, flush=True)
 
 
+def old(u, fixture):
+    """Figures saved by the earlier version: opened here they have the same design, and all four files are the same."""
+    before = Path(sys.argv[2])
+    for kind in KINDS:
+        record = json.loads((before / f"{kind}.json").read_text("utf-8"))["record"]
+        body = json.dumps({**record["design"], "name": "Old " + kind}).encode()
+        reply = fs02.urlopen(Request(u.base + "/api/figure-compositions", body, {"Content-Type": "application/json"}))
+        saved = json.loads(reply.read())
+        u.p.goto(u.base)
+        u.b("Figure Studio").first.click()
+        u.f("Open a saved figure").select_option(saved["id"])
+        u.ready()
+        assert u.draft() == ("Old " + kind, record["design"]), kind
+        for part in ("Page and style", "Edit Left Y axis", "Edit legend", "Edit curve 1"):
+            u.part(part)
+        assert u.design()["design"] == record["design"], kind + ": looking at the settings changed the design"
+        for fmt in FORMATS:
+            assert masked(u.export("old-" + kind, fmt)) == masked(before / f"{kind}.{fmt}"), (kind, fmt)
+        print(f"{kind}: same design, four identical files", flush=True)
+
+
 def design(u):
     """Reads the draft without moving the page, so that the check does not change what is counted."""
     at = u.p.evaluate("scrollY")
@@ -242,11 +265,12 @@ def compare(a, b):
 for name in KINDS:
     setattr(fs02, "fs06_" + name, lambda u, fixture, name=name: measure(u, name))
     fs02.PORTS["fs06_" + name] = 8000
+fs02.fs06_old, fs02.PORTS["fs06_old"] = old, 8000
 if os.environ.get("CHROMIUM_EXECUTABLE"):
     os.environ.setdefault("CHROMIUM_PATH", os.environ["CHROMIUM_EXECUTABLE"])
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["compare"]:
         compare(*sys.argv[2:4])
-    for name in sys.argv[1:] or KINDS:
+    for name in ["old"] if sys.argv[1:2] == ["old"] else sys.argv[1:] or KINDS:
         fs02.run("fs06_" + name)

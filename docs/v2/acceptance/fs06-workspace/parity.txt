@@ -1,0 +1,77 @@
+# 1366 x 768
+| Figure | Version | open | create | edit | undo, redo | save | copy | export | total | figure visible | page height |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| line | before | 1 + 0 | 3 + 1 | 10 + 3 | 2 + 1 | 1 + 0 | – | 12 + 1 | 29 + 6 | 96% | 2119 px |
+| line | after | 1 + 0 | 3 + 0 | 11 + 0 | 2 + 0 | 1 + 0 | 1 + 0 | 12 + 0 | 30 + 0 | 100% | 805 px |
+| scatter | before | 1 + 0 | 3 + 1 | 10 + 3 | 2 + 1 | 1 + 0 | – | 12 + 1 | 29 + 6 | 96% | 2119 px |
+| scatter | after | 1 + 0 | 3 + 0 | 11 + 0 | 2 + 0 | 1 + 0 | 1 + 0 | 12 + 0 | 30 + 0 | 100% | 805 px |
+| bar | before | 1 + 0 | 13 + 1 | 9 + 2 | 2 + 1 | 1 + 0 | – | 12 + 1 | 38 + 5 | 96% | 2375 px |
+| bar | after | 1 + 0 | 13 + 0 | 10 + 0 | 2 + 0 | 1 + 0 | 1 + 0 | 12 + 0 | 39 + 0 | 100% | 805 px |
+| three | before | 1 + 0 | 11 + 1 | 10 + 3 | 2 + 1 | 1 + 0 | – | 12 + 1 | 37 + 6 | 96% | 2383 px |
+| three | after | 1 + 0 | 8 + 0 | 11 + 0 | 2 + 0 | 1 + 0 | 1 + 0 | 12 + 0 | 35 + 0 | 100% | 805 px |
+
+Presses + scrolls. Copy is new and not part of the total.
+
+same      f3b4d22240107f0d f3b4d22240107f0d design and provenance of line
+same      5cc83a70b8442d42 5cc83a70b8442d42 warnings of line
+same      b33cf2596bdf4b96 b33cf2596bdf4b96 line.svg
+same      82b8a5aa7a6ac05a 82b8a5aa7a6ac05a line.pdf
+same      83920547714cba31 83920547714cba31 line.png
+same      d79c14a5f637e541 d79c14a5f637e541 line.tiff
+same      fb2aa3588fd7c087 fb2aa3588fd7c087 design and provenance of scatter
+same      5cc83a70b8442d42 5cc83a70b8442d42 warnings of scatter
+same      b1c3ac7db9f1c13a b1c3ac7db9f1c13a scatter.svg
+same      99ba053f4b59ec25 99ba053f4b59ec25 scatter.pdf
+same      e74a0034ab7e3e88 e74a0034ab7e3e88 scatter.png
+same      a0c7c11d02ab5d99 a0c7c11d02ab5d99 scatter.tiff
+same      7235709604ed7816 7235709604ed7816 design and provenance of bar
+same      05520581bf433003 05520581bf433003 warnings of bar
+same      90cd055a98471e9b 90cd055a98471e9b bar.svg
+same      3620e762102a3213 3620e762102a3213 bar.pdf
+same      4297fc1a0c3b24b1 4297fc1a0c3b24b1 bar.png
+same      2effe5f5ae77e3e7 2effe5f5ae77e3e7 bar.tiff
+same      18eb9cd6af900529 18eb9cd6af900529 design and provenance of three
+same      5cc83a70b8442d42 5cc83a70b8442d42 warnings of three
+same      8ebd003bc2b25150 8ebd003bc2b25150 three.svg
+same      81f4c40095b204dd 81f4c40095b204dd three.pdf
+same      74534a8b4b1661ef 74534a8b4b1661ef three.png
+same      0e3345363154399b 0e3345363154399b three.tiff
+
+# 911 x 512, the same screen at 150 %
+| Figure | Version | open | create | edit | undo, redo | save | copy | export | total | figure visible | page height |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| line | before | 1 + 0 | 3 + 1 | 10 + 3 | 2 + 1 | 1 + 0 | – | 12 + 1 | 29 + 6 | 92% | 2391 px |
+| line | after | 1 + 0 | 3 + 0 | 11 + 0 | 2 + 0 | 1 + 0 | 1 + 0 | 12 + 0 | 30 + 0 | 100% | 552 px |
+| scatter | before | 1 + 0 | 3 + 1 | 10 + 3 | 2 + 1 | 1 + 0 | – | 12 + 1 | 29 + 6 | 92% | 2391 px |
+| scatter | after | 1 + 0 | 3 + 0 | 11 + 0 | 2 + 0 | 1 + 0 | 1 + 0 | 12 + 0 | 30 + 0 | 100% | 552 px |
+| bar | before | 1 + 0 | 13 + 1 | 9 + 3 | 2 + 1 | 1 + 0 | – | 12 + 1 | 38 + 6 | 92% | 2553 px |
+| bar | after | 1 + 0 | 13 + 0 | 10 + 0 | 2 + 0 | 1 + 0 | 1 + 0 | 12 + 0 | 39 + 0 | 100% | 552 px |
+| three | before | 1 + 0 | 11 + 1 | 10 + 3 | 2 + 1 | 1 + 0 | – | 12 + 1 | 37 + 6 | 92% | 2655 px |
+| three | after | 1 + 0 | 8 + 2 | 11 + 2 | 2 + 0 | 1 + 0 | 1 + 0 | 12 + 0 | 35 + 4 | 100% | 552 px |
+
+Presses + scrolls. Copy is new and not part of the total.
+
+same      f3b4d22240107f0d f3b4d22240107f0d design and provenance of line
+same      5cc83a70b8442d42 5cc83a70b8442d42 warnings of line
+same      b33cf2596bdf4b96 b33cf2596bdf4b96 line.svg
+same      82b8a5aa7a6ac05a 82b8a5aa7a6ac05a line.pdf
+same      83920547714cba31 83920547714cba31 line.png
+same      d79c14a5f637e541 d79c14a5f637e541 line.tiff
+same      fb2aa3588fd7c087 fb2aa3588fd7c087 design and provenance of scatter
+same      5cc83a70b8442d42 5cc83a70b8442d42 warnings of scatter
+same      b1c3ac7db9f1c13a b1c3ac7db9f1c13a scatter.svg
+same      99ba053f4b59ec25 99ba053f4b59ec25 scatter.pdf
+same      e74a0034ab7e3e88 e74a0034ab7e3e88 scatter.png
+same      a0c7c11d02ab5d99 a0c7c11d02ab5d99 scatter.tiff
+same      7235709604ed7816 7235709604ed7816 design and provenance of bar
+same      05520581bf433003 05520581bf433003 warnings of bar
+same      90cd055a98471e9b 90cd055a98471e9b bar.svg
+same      3620e762102a3213 3620e762102a3213 bar.pdf
+same      4297fc1a0c3b24b1 4297fc1a0c3b24b1 bar.png
+same      2effe5f5ae77e3e7 2effe5f5ae77e3e7 bar.tiff
+same      18eb9cd6af900529 18eb9cd6af900529 design and provenance of three
+same      5cc83a70b8442d42 5cc83a70b8442d42 warnings of three
+same      8ebd003bc2b25150 8ebd003bc2b25150 three.svg
+same      81f4c40095b204dd 81f4c40095b204dd three.pdf
+same      74534a8b4b1661ef 74534a8b4b1661ef three.png
+same      0e3345363154399b 0e3345363154399b three.tiff
