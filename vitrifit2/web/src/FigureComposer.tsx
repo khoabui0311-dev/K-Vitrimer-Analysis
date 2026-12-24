@@ -217,6 +217,14 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
         api<MaterialSource[]>("/figure-compositions/material-sources"),api<Project[]>("/figure-templates")])
     .then(([sessions,projects,materials,templates])=>{if(live){setSessions(sessions);setProjects(projects);setMaterials(materials);setTemplates(templates);}})
     .catch(e=>{if(live)setError(errorMessage(e));});return()=>{live=false;};},[visible,transferred]);
+  // Fits may be superseded on another page while this figure stays open. Only that list is read again.
+  useEffect(()=>{
+    if(!visible||!saved)return;
+    let live=true;
+    api<Saved>("/figure-compositions/"+saved.id).then(now=>{if(live)setSaved(old=>old?.id===now.id?{...old,stale_run_ids:now.stale_run_ids}:old);})
+      .catch(e=>{if(live)setError(errorMessage(e));});
+    return ()=>{live=false;};
+  },[visible]);
   useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
   function style(key:string,value:unknown){setDesign(d=>({...d,style:{...d.style,[key]:value}}));}
   function update(index:number,p:Partial<Panel>){setDesign(d=>({...d,panels:d.panels.map((old,i)=>i===index?{...old,...p}:old)}));}
@@ -280,7 +288,10 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   const pristine=!transferred&&!saved&&!dirty&&!preview;
   const nameField=useRef<HTMLInputElement>(null);
   // A saved figure can be changed and have older sources at the same time. Both are said.
-  const status=<><StatusLabel status={saved&&!dirty?"current":"draft"}/>{saved&&saved.stale_run_ids.length>0&&<> <StatusLabel status="stale"/></>}</>;
+  // Only fits can be compared with their source, so other saved figures are not called current.
+  const superseded=!!saved?.stale_run_ids.length;
+  const compared=!!saved&&saved.provenance.panels.every(p=>isFit(p.kind)&&p.run_ids?.length>0);
+  const status=<>{!saved||dirty?<StatusLabel status="draft"/>:compared&&!superseded&&<StatusLabel status="current"/>}{superseded&&<> <StatusLabel status="stale"/></>}</>;
   const saveNew=<button className={saved?"subtle":transferred?"primary":"subtle"} title="Save an independent figure to the Research Library" disabled={(transferred?!valid:!ready)||!name.trim()}
     onClick={()=>void save("new")}>{saved?"Save copy":transferred?"Save new figure":"Save new figure project"}</button>;
   const saveChanges=()=>saved&&!saved.removed&&<button className="primary" title={"Adds version "+(saved.versions.length+1)+". Earlier versions are kept."} disabled={(transferred?!valid:!ready)||!name.trim()||(!dirty&&saved.id===saved.latest_id)}

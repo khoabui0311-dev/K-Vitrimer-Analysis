@@ -20,7 +20,8 @@ type Props={visible:boolean;datasets:WbDataset[];active:string;sampleId?:string;
   saveSheet:(d:WbDataset)=>Promise<string>;loadSheets:(ids:string[])=>Promise<WbDataset[]>;edit:(key:string)=>void};
 type Traced={x:(number|null)[];y:(number|null)[];signal:string;title:string;unit:string;missing:number;missing_rows:number[]};
 type Columns={wave:string;signal:string};
-type Result={key:string;report:FtirReport};
+// rev is the sheet revision the numbers were calculated from.
+type Result={key:string;rev:number;report:FtirReport};
 type LibraryItem={id:string;label:string;specimen:string;technique:string};
 type Specimen={specimen_id:string;label:string};
 const kindOf=(d:WbDataset,c:Columns)=>d.columns.find(x=>x.key===c.signal)?.quantity.trim().toLowerCase()??"";
@@ -175,7 +176,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
         try{
           const dataset=source?(await api<{dataset:ContractDataset}>(ROOT+"/datasets/"+source.id)).dataset:contracts.get(d.key);
           const r=await api<FtirReport>(ROOT+"/ftir/analyze","POST",{dataset,config});
-          next.push({key:d.key,report:{...r,title:d.title,dataset_id:source?.id}});
+          next.push({key:d.key,rev:d.rev,report:{...r,title:d.title,dataset_id:source?.id}});
         }catch(e){errors[d.key]=errorMessage(e);}
       }
       setFailed(errors);setResults(next);
@@ -215,7 +216,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
       if(results.length>=MAX_SPECTRA)throw Error("Show up to eight spectra.");
       const r=await api<FtirReport>(ROOT+"/thermal/revisions/"+id);
       const [sheet]=await loadSheets([r.dataset_id!]);
-      const c=r.config, next=[...results,{key:sheet.key,report:r}];
+      const c=r.config, next=[...results,{key:sheet.key,rev:sheet.rev,report:r}];
       setPicked(p=>({...p,[sheet.key]:c.columns}));
       if(!results.length){
         setBands(c.bands.map(b=>({name:b.name??"",anchors:b.anchors,band:b.band,peak:b.peak})));setIndex(0);
@@ -233,6 +234,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
   if(!visible)return null;
   const rows=resultRows(shown.map(r=>r.report),shown.length===results.length?changes:[]);
   const unsaved=results.filter(r=>!r.report.analysis_id);
+  const edited=(r:Result)=>datasets.some(d=>d.key===r.key&&d.rev!==r.rev);
   const band=bands[index];
   const pairField=(label:string,pair:Pair,set:(p:Pair)=>void)=><div className="ft-pair"><span>{label}</span>
     {([0,1] as const).map(k=><input key={k} inputMode="decimal" aria-label={label+(k?" to":" from")} value={pair[k]} placeholder={k?"to":"from"}
@@ -313,8 +315,9 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
       </div>:<div className="th-panel">
         <h3>Results</h3>
         {results.map(r=><div key={r.report.digest+r.key} className="ft-spectrum"><div className="th-check"><i style={{background:colors.get(r.key)}}/><span>{r.report.title}</span></div>
-          <small><StatusLabel status={r.report.analysis_id?"current":"draft"}/> {r.report.analysis_id?"Saved · "+r.report.analysis_id.slice(0,8):"Not saved"}
-            {results.length>1&&<> · <button type="button" className="link-button" onClick={()=>{const next=results.filter(x=>x!==r);setResults(next);void compareAll(next);}}>Hide</button></>}</small></div>)}
+          <small><StatusLabel status={edited(r)?"stale":r.report.analysis_id?"current":"draft"}/> {r.report.analysis_id?"Saved · "+r.report.analysis_id.slice(0,8):"Not saved"}
+            {results.length>1&&<> · <button type="button" className="link-button" onClick={()=>{const next=results.filter(x=>x!==r);setResults(next);void compareAll(next);}}>Hide</button></>}</small>
+          {edited(r)&&<p className="warning">The sheet was edited after this result. The numbers belong to the earlier values. Choose Edit selections and analyze again.</p>}</div>)}
         {failures}
         {!!unsaved.length&&<div className="th-save">
           <label className="field">Specimen<select aria-label="FTIR specimen" value={specimen} onChange={e=>chooseSpecimen(e.target.value)}>

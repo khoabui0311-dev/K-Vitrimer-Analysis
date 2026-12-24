@@ -80,6 +80,18 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
       .then(items=>{if(live)setSaved(items);}).catch(e=>{if(live)setError(errorMessage(e));});
     return ()=>{live=false;};
   },[sampleId,visible,result?.data.id,returned]);
+  // Prepare Data can supersede a saved fit while this workbook is kept. Only its state is read again, never its numbers.
+  useEffect(()=>{
+    const ids=[...new Set(Object.values(entries).flatMap(e=>e.fit?.run_id??[]))];
+    if(!returned || !ids.length) return;
+    let live=true;
+    Promise.all(ids.map(id=>api<Fit>(ROOT+"/relaxation-fits/"+id))).then(fits=>{
+      const state=new Map(fits.map(f=>[f.run_id,f.is_current]));
+      if(live)setEntries(old=>Object.fromEntries(Object.entries(old).map(([k,e])=>
+        [k,e.fit?.run_id&&state.has(e.fit.run_id)?{...e,fit:{...e.fit,is_current:state.get(e.fit.run_id)}}:e])));
+    }).catch(e=>{if(live)setError(errorMessage(e));});
+    return ()=>{live=false;};
+  },[returned]);
   if(!visible) return null;
 
   function change(patch:Partial<Prep>, keys=[d.key]) {
@@ -334,7 +346,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
         {problem && <p className="warning">{problem}</p>}
         {!problem && series.length>0 && <p className="sr-meta">{modelLabel(series[0].fit.mapping.model)} · {series[0].fit.mapping.component??"characteristic"} τ · {series[0].fit.mapping.plateau_mode} plateau · {series.length} selected · one sample per series</p>}
         {shown && <>
-          <KineticResult data={shown}/>
+          <KineticResult data={shown} stale={series.some(r=>r.fit.is_current===false)}/>
           {!shown.id && shown.report.samples.some(s=>s.fit_available) && <div className="sr-controls">
             <label className="field">Series name<input aria-label="Series name" maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder={model+" series"}/></label>
             <button className="primary" disabled={!!problem} onClick={()=>calculate(true)}>Save series to library</button>

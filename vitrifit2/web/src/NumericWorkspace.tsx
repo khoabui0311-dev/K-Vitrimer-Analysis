@@ -154,12 +154,13 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     setGuide(null); setNotice(""); setError("");
   }
   useEffect(() => {
-    if (!request || alpha) return;
+    // A running calculation, save or import finishes in its own tool first. Its result never lands under another technique.
+    if (!request || alpha || seriesBusy || busy) return;
     opened?.();
     if (request === tool) return;
     if (wb.datasets.length && !importing) openTool(request);
     else { closeTool(); setGuide(request); }
-  }, [request]);
+  }, [request, seriesBusy, busy]);
   const technique = thermal ?? (held && held.datasets === wb.datasets && held.active === wb.active ? held.technique : null);
 
   const active = wb.datasets.find(d => d.key === wb.active) ?? wb.datasets[0] ?? null;
@@ -324,6 +325,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     {error && <div className="error" role="alert">{error}<button aria-label="Dismiss" onClick={() => setError("")}>×</button></div>}
     {notice && <p className="success" role="status">{notice}</p>}
     {busy && <p className="loading">Working…</p>}
+    {request && request !== tool && (busy || seriesBusy) && <p className="loading" role="status">Opens {TOOL_GUIDE[request].label} when the running calculation is finished…</p>}
     {memoryOnly && <p className="warning" role="alert">Browser storage is full or unavailable. Save your data before refreshing or closing this tab.</p>}
 
     {showLibrary && <div className="wb-library" aria-label="Research library">

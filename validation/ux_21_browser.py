@@ -1,6 +1,6 @@
 """First-time workflow of VitriFit 2.1 in the built app: find a technique, import, analyze, make a figure, save.
 
-    OUT=shots python validation/ux_21_browser.py [start|kept|composer|studio|scaling|keyboard]
+    OUT=shots python validation/ux_21_browser.py [start|kept|states|composer|studio|scaling|keyboard]
 
 Synthetic data in a temporary library. Without an argument the parts run one after the other.
 """
@@ -144,6 +144,111 @@ def kept(u, fixture):
     print("Kept: DMA result, plot builder and figure draft survive navigation", flush=True)
 
 
+def states(u, fixture):
+    """Current is only said of a saved result that still matches its source. A late result stays with its own technique."""
+    p, series = u.p, fixture[2]
+    tools = p.get_by_role("toolbar", name="Workbook actions")
+
+    def tool(name): tools.get_by_role("button", name=name, exact=True).click()
+    def back(): u.b("← Back to workbook").click()
+
+    def library():
+        if not u.f("Library project").count():
+            u.b("Library").last.click()
+        u.f("Library project").select_option(fixture[0])
+        u.f("Library sample").locator(f'option[value="{fixture[1]}"]').wait_for(state="attached")
+        u.f("Library sample").select_option(fixture[1])
+
+    def supersede(run, end):
+        curve = json.loads(urlopen(u.base + "/api/v2/numeric/relaxation-fits/" + run).read())["curve_id"]
+        post(u, f"/curves/{curve}/region", {"mode": "keep", "start_s": 0, "end_s": end})
+    # FTIR: a saved result whose sheet is edited.
+    p.goto(u.base)
+    u.b("Workbook").first.click()
+    u.sheet(EX / "ftir01" / "Before.csv", ["Wavenumber", "Absorbance"])
+    tool("FTIR")
+    plot = p.locator(".ft-work .js-plotly-plot")
+    plot.wait_for()
+    p.wait_for_timeout(500)
+    u.b("Integration limits").click()
+    box = plot.locator(".nsewdrag").first.bounding_box()
+    a, b = plot.evaluate("(g, xs) => xs.map(x => g._fullLayout.xaxis.l2p(x))", [1760, 1640])
+    y = box["y"] + box["height"] * .45
+    p.mouse.move(box["x"] + a, y)
+    p.mouse.down()
+    p.mouse.move(box["x"] + b, y, steps=12)
+    p.mouse.up()
+    u.b("Analyze").click()
+    label(u, ".ft-spectrum", "draft")
+    library()
+    u.f("New FTIR specimen").fill("F1")
+    u.b("Save revision").click()
+    label(u, ".ft-spectrum", "current")
+    numbers = u.f("FTIR results").inner_text()
+    back()
+    p.locator(".workbook td").nth(9).dblclick()
+    p.keyboard.press("Control+A")
+    p.keyboard.type("9.9")
+    p.keyboard.press("Enter")
+    tool("FTIR")
+    label(u, ".ft-spectrum", "stale")
+    p.get_by_text("The sheet was edited after this result.").wait_for()
+    assert not p.locator('.ft-spectrum [data-status="current"]').count() and u.f("FTIR results").inner_text() == numbers
+    p.screenshot(path=fs02.OUT / "ftir-stale.png")
+    # A late DSC result, first while TGA is chosen on another page, then with nothing chosen.
+    back()
+    u.sheet(EX / "th01" / "DSC-Step.csv", ["Temperature", "Heat flow"])
+    tool("DSC")
+    p.wait_for_timeout(1200)
+    held = []
+    p.route("**/thermal/analyze", lambda route: held.append(route))
+    u.b("Analyze").click()
+    p.wait_for_timeout(300)
+    u.b("Quick Analysis").click()
+    card(u, "tga").click()
+    p.get_by_text("Opens TGA when the running calculation is finished").wait_for()
+    p.get_by_role("heading", name="Differential scanning calorimetry").wait_for()
+    p.screenshot(path=fs02.OUT / "late-result.png")
+    assert len(held) == 1
+    held.pop().continue_()
+    p.get_by_role("heading", name="Thermogravimetric analysis").wait_for()
+    p.wait_for_timeout(800)
+    assert not p.get_by_text("Tg midpoint").count() and not p.locator(".th-panel [data-status]").count()
+    back()
+    tool("DSC")
+    p.wait_for_timeout(1200)
+    u.b("Analyze").click()
+    p.wait_for_timeout(300)
+    u.b("Quick Analysis").click()
+    held.pop().continue_()
+    u.b("Workbook").first.click()
+    label(u, ".th-panel", "draft")
+    p.unroute("**/thermal/analyze")
+    back()
+    # Kinetics: one fit is superseded on another page while the series stays open here.
+    tool("Stress relaxation")
+    u.f("Saved kinetics").locator(f'option[value="{series["id"]}"]').wait_for(state="attached")
+    u.f("Saved kinetics").select_option(series["id"])
+    label(u, ".sr-detail", "current")
+    energy = p.locator(".sr-stats").inner_text()
+    u.b("Quick Analysis").click()
+    supersede(series["run_ids"][0], 600)
+    u.b("Workbook").first.click()
+    label(u, ".sr-detail", "stale")
+    assert not p.locator('.sr-detail [data-status="current"]').count() and p.locator(".sr-stats").inner_text() == energy
+    p.get_by_text("A selected revision is stale.").wait_for()
+    # The same series opened again says the same.
+    p.reload()
+    u.b("Workbook").first.click()
+    library()
+    tool("Stress relaxation")
+    u.f("Saved kinetics").select_option(series["id"])
+    label(u, ".sr-detail", "stale")
+    assert not p.locator('.sr-detail [data-status="current"]').count()
+    p.screenshot(path=fs02.OUT / "kinetics-stale.png")
+    print("States: edited FTIR sheet, superseded fits and late results are never called current", flush=True)
+
+
 def composer(u, fixture):
     """Figure Studio opens the composer. Its ways to start, its drafts and its states are visible."""
     u.p.goto(u.base)
@@ -170,7 +275,9 @@ def composer(u, fixture):
     u.ready()
     label(u, ".fs-composer", "draft")
     record = u.save()
-    label(u, ".fs-status", "current")
+    # Nothing compares a sent plot with its sheet, so a saved one makes no claim about it.
+    u.p.locator(".fs-status").wait_for()
+    assert not u.p.locator(".fs-status [data-status]").count()
     u.f("Figure name").fill("Changed name")
     label(u, ".fs-status", "draft")
     # New figure asks first, then leaves the saved record as it is.
@@ -200,9 +307,15 @@ def composer(u, fixture):
     run = calculated["design"]["panels"][0]["run_ids"][0]
     curve = next(r["curve_id"] for r in json.loads(urlopen(u.base + "/api/analyses").read()) if r["id"] == run)
     post(u, f"/curves/{curve}/region", {"mode": "keep", "start_s": 0, "end_s": 600})
+    # Seen on return with the figure still open, and after opening it again.
+    u.b("Quick Analysis").click()
+    u.b("Figure Studio").first.click()
+    label(u, head, "stale")
+    assert not u.p.locator(head).locator('[data-status="current"]').count()
     u.b("New figure").click()
     u.f("Open a saved figure").select_option(calculated["id"])
     label(u, head, "stale")
+    assert not u.p.locator(head).locator('[data-status="current"]').count()
     u.p.get_by_text("1 historical source revisions. Original observations remain pinned.").wait_for()
     again = json.loads(urlopen(u.base + "/api/figure-compositions/" + calculated["id"]).read())
     assert again["design"] == calculated["design"] and again["provenance"] == calculated["provenance"]
@@ -255,6 +368,10 @@ def studio_part(u, fixture):
     assert s.locator("#compatTag").is_hidden()
     s.locator("#openFile").set_input_files(str(fs02.OUT / "with-2.1-parts.vdma"))
     s.locator("#status").filter(has_text="Opened with-2.1-parts.vdma").wait_for()
+    s.locator("#compatTag").wait_for()
+    # The server keeps the project over a reload of the page. The notice stays with it.
+    u.p.reload()
+    card(u, "tensile").click()
     s.locator("#compatTag").wait_for()
     again, _ = save("again.vdma")
     same = lambda p: {k: v for k, v in p.items() if k != "saved_at"}
@@ -361,7 +478,7 @@ def keyboard(u, fixture):
     print("Keyboard: technique, import, plot, figure and new figure reached with Tab and Enter; focus visible", flush=True)
 
 
-PARTS = {"start": start, "kept": kept, "composer": composer, "studio": studio_part, "scaling": scaling, "keyboard": keyboard}
+PARTS = {"start": start, "kept": kept, "states": states, "composer": composer, "studio": studio_part, "scaling": scaling, "keyboard": keyboard}
 for name, work in PARTS.items():
     setattr(fs02, "ux_" + name, work)
     fs02.PORTS["ux_" + name] = 8000

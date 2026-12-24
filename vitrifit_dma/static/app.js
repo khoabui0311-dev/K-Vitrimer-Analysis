@@ -1233,4 +1233,6 @@ window.addEventListener('keydown', e => {
 });
 const first = requestedTab();
 if (first) S.kind = S.tab = first;
-refresh().then(() => status(S.state.samples.length || S.state.tensile.samples.length ? 'Ready.' : 'Import DMA or tensile files, or load the synthetic demo to start.')).catch(e => status(e.message, true));
+refresh().then(() => status(S.state.samples.length || S.state.tensile.samples.length ? 'Ready.' : 'Import DMA or tensile files, or load the synthetic demo to start.'))
+  // A reloaded page keeps the project, so it keeps the notice.
+  .then(async () => { showParts21(parts21(await (await api('project')).json())); }).catch(e => status(e.message, true));
