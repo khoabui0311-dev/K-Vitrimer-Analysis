@@ -1,5 +1,5 @@
-import {unitFactor} from "./axisControls";
-import {cellNumber, columnLetter, contractDataset, type WbDataset} from "./workbookModel";
+import {unitFactor} from "./axisControls.ts";
+import {cellNumber, columnLetter, contractDataset, type WbDataset} from "./workbookModel.ts";
 
 export const PRONY = "Two-Maxwell (Prony)";
 export const models = ["Single_KWW", "Maxwell", "Dual_KWW", PRONY];
@@ -51,6 +51,53 @@ export function initialPrep(d: WbDataset): Prep {
   };
   return {time: role("time"), modulus: role("relaxation modulus"), temp: "", unit: "°C",
     first: "", last: "", start: "", end: "", excluded: ""};
+}
+
+/** Typed settings with what they refer to: the row numbering and the time column and unit at that moment. */
+export type StoredPrep = Prep & {rowsRev: number; timeUnit: string};
+const timeUnitOf = (d: WbDataset, key: string) => d.columns.find(c => c.key === key)?.unit.trim() ?? "";
+export const storePrep = (d: WbDataset, prep: Prep): StoredPrep => ({...prep, rowsRev: d.rowsRev ?? 0, timeUnit: timeUnitOf(d, prep.time)});
+
+/** The settings that still apply after the sheet was edited. The temperature belongs to the test, not to the cells, so it always
+ * stays. Row numbers are cleared when rows moved, and the interval when its time column or unit changed; `cleared` says so.
+ * A fit is never kept this way: it belongs to one revision of the sheet. */
+export function currentPrep(d: WbDataset, stored?: StoredPrep): {prep: Prep; cleared: string} {
+  const base = initialPrep(d);
+  if (!stored) return {prep: base, cleared: ""};
+  const {rowsRev, timeUnit, ...prep} = stored;
+  const column = (key: string, quantity: string, other: string) => {
+    const c = d.columns.find(x => x.key === key), q = c?.quantity.trim().toLowerCase();
+    return c && (!q || q === quantity) ? key : other;
+  };
+  const time = column(prep.time, "time", base.time), modulus = column(prep.modulus, "relaxation modulus", base.modulus);
+  const lost: string[] = [];
+  if (rowsRev !== (d.rowsRev ?? 0) && (prep.first || prep.last || prep.excluded)) {
+    prep.first = prep.last = prep.excluded = "";
+    lost.push("Rows were inserted or deleted, so the row limits and excluded rows were cleared.");
+  }
+  if ((time !== prep.time || timeUnit !== timeUnitOf(d, time)) && (prep.start || prep.end)) {
+    prep.start = prep.end = "";
+    lost.push("The time column or its unit changed, so the time interval was cleared.");
+  }
+  return {prep: {...prep, time, modulus}, cleared: lost.length ? lost.join(" ") + " Set them again if you need them." : ""};
+}
+
+export type Missing = {field: "time" | "modulus" | "temperature"; text: string; fix?: "quantity" | "unit"};
+/** What a fit still needs from the researcher, one sentence per control. Empty when nothing is missing. */
+export function missingFields(d: WbDataset, p: Prep): Missing[] {
+  const out: Missing[] = [];
+  for (const [field, quantity, target] of [["time", "Time", "s"], ["modulus", "Relaxation modulus", "MPa"]] as const) {
+    const i = d.columns.findIndex(c => c.key === p[field]), c = d.columns[i], name = "Column " + columnLetter(i);
+    if (!c) { out.push({field, text: "Choose the " + (field === "time" ? "time" : "modulus") + " column."}); continue; }
+    const q = c.quantity.trim();
+    if (!q) out.push({field, fix: "quantity", text: name + " has no quantity."});
+    else if (q.toLowerCase() !== quantity.toLowerCase()) out.push({field, text: name + " is declared as " + q + ", not as " + quantity + ". Choose another column or edit the workbook."});
+    if (!c.unit.trim()) out.push({field, fix: "unit", text: name + " has no unit."});
+    else try { unitFactor(c.unit.trim(), target); } catch { out.push({field, text: name + " has the unit " + c.unit.trim() + ", which is not a " + (field === "time" ? "time" : "modulus") + " unit."}); }
+  }
+  if (!p.temp.trim()) out.push({field: "temperature", text: "Enter the temperature."});
+  else if (cellNumber(p.temp) === null) out.push({field: "temperature", text: "“" + p.temp.trim() + "” is not a number."});
+  return out;
 }
 
 export function fromFit(fit: Fit): Prep {

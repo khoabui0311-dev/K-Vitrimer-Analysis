@@ -1,11 +1,11 @@
 import {ExploratoryChoice,unqualifiedReason,unqualifiedRuns} from "./Qualification";
-import {useContext, useEffect, useMemo, useState} from "react";
+import {useContext, useEffect, useMemo, useRef, useState} from "react";
 import {WorkbookReturns} from "./workbookReturns";
 import StatusLabel from "./StatusLabel";
 import {api, apiBlob, errorMessage} from "./api";
 import {newKey, type WbDataset} from "./workbookModel";
-import {columnTitle, fitRequest, fmt, fromFit, initialPrep, LEGACY, MEANS, modelLabel, models, multi,
-  prepare, type Fit, type Mapping, type Method, type Prep} from "./relaxationSeries";
+import {columnTitle, currentPrep, fitRequest, fmt, fromFit, LEGACY, MEANS, missingFields, modelLabel, models, multi,
+  prepare, storePrep, type Fit, type Mapping, type Method, type Missing, type Prep, type StoredPrep} from "./relaxationSeries";
 import {Overlay, RegionChart} from "./RelaxationCharts";
 import {download, FitDetail, KineticResult, type Regression} from "./RelaxationResults";
 
@@ -13,16 +13,17 @@ const ROOT = "/v2/numeric";
 const steps = ["Prepare", "Fit & Overlay", "Kinetics"];
 type Stored = {run_id:string; model:string; mapping:Mapping; tau_s:number};
 type Analysis = {id:string; name:string; model:string; count:number};
-type Entry = {rev:number; prep:Prep; fit?:Fit; request?:ReturnType<typeof fitRequest>["mapping"]; token?:string};
+/** A fit belongs to one revision of its sheet. The typed settings are kept with the workbook instead. */
+type Entry = {rev:number; fit?:Fit; request?:ReturnType<typeof fitRequest>["mapping"]; token?:string};
 type Props = {
-  datasets:WbDataset[]; visible:boolean; active:string; sampleId:string;
+  datasets:WbDataset[]; preps:Record<string,StoredPrep>; savePreps:(p:Record<string,StoredPrep>)=>void; visible:boolean; active:string; sampleId:string;
   updateSheet:(d:WbDataset)=>void; edit:(key:string)=>void; setBusy:(v:boolean)=>void; chooseLibrary:()=>void;
   saveSheet:(d:WbDataset,token:string)=>Promise<string>; loadSheets:(ids:string[])=>Promise<WbDataset[]>;
 };
-const asEntry = (d:WbDataset,fit:Fit):Entry => ({rev:d.rev,prep:fromFit(fit),fit});
+const asEntry = (d:WbDataset,fit:Fit):Entry => ({rev:d.rev,fit});
 const defaultMethod:Method = {model:"Single_KWW",component:"characteristic",plateau_mode:"Zero",fixed:""};
 
-export default function WorkbookRelaxation({datasets, visible, active, sampleId, edit, updateSheet, saveSheet, loadSheets, setBusy, chooseLibrary}:Props) {
+export default function WorkbookRelaxation({datasets, preps, savePreps, visible, active, sampleId, edit, updateSheet, saveSheet, loadSheets, setBusy, chooseLibrary}:Props) {
   const returned = useContext(WorkbookReturns);
   const [step,setStep] = useState(0);
   const [entries,setEntries] = useState<Record<string,Entry>>({});
@@ -40,10 +41,13 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
   const [doing,setDoing] = useState("");
   const [notice,setNotice] = useState("");
   const [error,setError] = useState("");
+  const resultBox = useRef<HTMLDivElement>(null);
 
   const rows = datasets.map(d => {
-    const entry:Entry = entries[d.key]?.rev===d.rev ? entries[d.key] : {rev:d.rev,prep:initialPrep(d)};
-    return {d, ...entry, selected: selected===null || selected.includes(d.key)};
+    const entry:Entry = entries[d.key]?.rev===d.rev ? entries[d.key] : {rev:d.rev};
+    const {prep,cleared} = currentPrep(d,preps[d.key]);
+    return {d, ...entry, prep, cleared, missing:entry.fit?[]:missingFields(d,prep), edited:!entry.fit && !!entries[d.key]?.fit,
+      selected: selected===null || selected.includes(d.key)};
   });
   const chosen = rows.filter(r=>r.selected);
   const fitted = rows.flatMap(r=>r.fit?[{...r,fit:r.fit}]:[]);
@@ -95,8 +99,16 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
   if(!visible) return null;
 
   function change(patch:Partial<Prep>, keys=[d.key]) {
-    const updates=rows.filter(r=>keys.includes(r.d.key)).map(r=>[r.d.key,{rev:r.d.rev,prep:{...r.prep,...patch}}]);
-    setEntries(old=>({...old,...Object.fromEntries(updates)}));
+    const updates=rows.filter(r=>keys.includes(r.d.key));
+    savePreps(Object.fromEntries(updates.map(r=>[r.d.key,storePrep(r.d,{...r.prep,...patch})])));
+    setEntries(old=>({...old,...Object.fromEntries(updates.map(r=>[r.d.key,{rev:r.d.rev}]))}));
+    setNotice("");setError("");
+  }
+  // One explicit declaration for the column that is chosen here. The sheet shows it as its own edit.
+  function declare(field:"time"|"modulus",patch:{quantity?:string;unit?:string}) {
+    const sheet={...d,dirty:true,rev:d.rev+1,columns:d.columns.map(c=>c.key===p[field]?{...c,...patch}:c)};
+    updateSheet(sheet);
+    savePreps({[d.key]:storePrep(sheet,p)});
     setNotice("");setError("");
   }
   // Explicit bulk declaration. Only fill empty quantities at identical name/unit positions.
@@ -112,14 +124,14 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
     const summary=indices.map(i=>columnTitle(d,i)+" → "+d.columns[i].quantity).join("\n");
     if(!window.confirm("Declare these quantities for "+compatible.length+" matching dataset(s)?\n"+summary+
       "\n"+compatible.map(r=>r.d.title).join(", "))) return;
-    const updated:Record<string,Entry>={};
+    const updated:Record<string,StoredPrep>={};
     for(const r of compatible) {
       const sheet={...r.d,dirty:true,rev:r.rev+1,columns:r.d.columns.map((c,i)=>
         indices.includes(i)?{...c,quantity:d.columns[i].quantity}:c)};
       updateSheet(sheet);
-      updated[sheet.key]={rev:sheet.rev,prep:{...r.prep,time:sheet.columns[indices[0]].key,modulus:sheet.columns[indices[1]].key}};
+      updated[sheet.key]=storePrep(sheet,{...r.prep,time:sheet.columns[indices[0]].key,modulus:sheet.columns[indices[1]].key});
     }
-    setEntries(old=>({...old,...updated}));
+    savePreps(updated);
     setNotice("Applied quantities to "+compatible.length+" matching dataset(s). Other declarations were kept.");
   }
   function toggle(id:string) {
@@ -132,6 +144,8 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
   }
   function batch() {
     void run("Checking selection",async()=>{
+      const incomplete=chosen.filter(r=>r.missing.length);
+      if(incomplete.length) throw new Error("Not fitted. "+incomplete.map(r=>r.d.title+": "+r.missing.map(m=>m.text).join(" ")).join(" · "));
       const inputs=chosen.map(row=>{
         try {return {...row,body:fitRequest(row.d,row.prep,method)};}
         catch(e) {throw new Error(row.d.title+" · "+errorMessage(e));}
@@ -141,7 +155,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
         setDoing("Fitting "+row.d.title);
         try {
           const fit=await api<Fit>(ROOT+"/relaxation/preview","POST",row.body);
-          next[row.d.key]={rev:row.rev,prep:row.prep,request:row.body.mapping,token:newKey("fit"),fit};
+          next[row.d.key]={rev:row.rev,request:row.body.mapping,token:newKey("fit"),fit};
         } catch(e) {throw new Error(row.d.title+" · "+errorMessage(e)+" No batch results were replaced.");}
       }
       setEntries(old=>({...old,...next})); setFocus(inputs[0].d.key); setStep(1);
@@ -172,6 +186,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
     void run("Opening saved revision",async()=>{
       const fit=await loadFit(id);
       if(fit.dataset_id!==storedId) throw new Error("This revision belongs to another dataset.");
+      savePreps({[d.key]:storePrep(d,fromFit(fit))});
       setEntries(old=>({...old,[d.key]:asEntry(d,fit)}));
       setSelected([...new Set([...chosen.map(r=>r.d.key),d.key])]);
       setStep(1);setFocus(d.key);setNotice("Opened the pinned fit without recalculating.");
@@ -183,6 +198,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
       const fits=await Promise.all(data.run_ids.map(loadFit));
       const sheets=await loadSheets(fits.map(f=>f.dataset_id!));
       setEntries(old=>({...old,...Object.fromEntries(sheets.map((sheet,i)=>[sheet.key,asEntry(sheet,fits[i])]))}));
+      savePreps(Object.fromEntries(sheets.map((sheet,i)=>[sheet.key,storePrep(sheet,fromFit(fits[i]))])));
       setFocus(sheets[0].key); setSelected(sheets.map(s=>s.key));
       const m=data.report.kinetic_model, pol=data.report.arrhenius_policy ?? MEANS;
       setModel(m);setPolicy(pol);setName(data.name);setStep(2);
@@ -208,6 +224,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
         {kinetic_model:model,arrhenius_policy:policy,run_ids:ids,previews,exploratory_run_ids:(ids??series.map(r=>r.fit.workbook_id)).filter((_,i)=>uses[i]),capture:!save,preview_id:save?shown?.report.preview_id:undefined,
          name:save?(name.trim()||model+" series"):undefined});
       setResult({key:ids?selectionKey(ids,ids.filter((_,i)=>uses[i])):key,data});
+      setTimeout(()=>resultBox.current?.scrollIntoView({block:"nearest"}),50); // on a low screen the result starts below it
       if(save) setNotice("Saved “"+data.name+"” with "+data.run_ids.length+" fit revisions in the library.");
     });
   }
@@ -219,6 +236,12 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
     });
   }
 
+  // What is missing, beside the control that supplies it, with the declaration as an explicit choice.
+  const needs=(field:"time"|"modulus")=>current?.missing.filter(m=>m.field===field).map((m:Missing)=><span className="sr-missing" key={m.text}>{m.text}
+    {m.fix==="quantity" && <button type="button" className="link-button" onClick={()=>declare(field,{quantity:field==="time"?"Time":"Relaxation modulus"})}>Declare as {field==="time"?"Time":"Relaxation modulus"}</button>}
+    {m.fix==="unit" && <select aria-label={"Unit of the "+field+" column"} value="" onChange={e=>declare(field,{unit:e.target.value})}><option value="">Set unit…</option>
+      {(field==="time"?["s","min","h"]:["Pa","kPa","MPa","GPa"]).map(u=><option key={u}>{u}</option>)}</select>}</span>);
+  const samples=[...new Set(chosen.flatMap(r=>r.d.sampleName?[r.d.sampleName]:[]))];
   const scale=<select className="sr-scale" aria-label="Curve display" value={normalized?"ratio":"raw"} onChange={e=>setNormalized(e.target.value==="ratio")}>
     <option value="raw">Absolute · MPa</option><option value="ratio">Normalized · G/G(ref)</option></select>;
   const inspect=series.find(s=>s.d.key===d?.key) ?? series[0];
@@ -230,7 +253,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
     {chosen.length===rows.length?"Clear selection":"Select all"}</button>;
   const title=(i:number)=> <button key={i} aria-pressed={i===step} className={i===step?"current":""} onClick={()=>{setStep(i);setError("");setNotice("");}}>
     <span>{i+1}</span>{steps[i]}</button>;
-  return <fieldset className="sr" disabled={!!doing} aria-label="Stress relaxation workspace">
+  return <fieldset className="sr sr-compact" disabled={!!doing} aria-label="Stress relaxation workspace">
     <div className="sr-title"><h2>Stress relaxation</h2>
       <nav aria-label="Relaxation stages">{steps.map((_,i)=>title(i))}</nav>
       {saved.length>0 && <select aria-label="Saved kinetics" value="" onChange={e=>{if(e.target.value)openSeries(e.target.value);}}>
@@ -241,6 +264,27 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
     {error && <div role="alert" className="error">{error}</div>}
     {notice && <p className="success" role="status">{notice}</p>}
     {!d ? <p className="muted">Open datasets in the workbook, or choose a sample in Library to reopen a saved series.</p> : <>
+    {step<2 && <>
+      <div className="sr-controls sr-fitbar">
+        <label className="field">Model for next fit<select aria-label="Relaxation model" value={method.model}
+          onChange={e=>{const model=e.target.value;setMethod({...defaultMethod,model,component:multi(model)?"slow":"characteristic"});}}>
+          {models.map(m=><option key={m} value={m}>{modelLabel(m)}</option>)}</select></label>
+        {multi(method.model) && <label className="field">τ for kinetics<select aria-label="Time component" value={method.component}
+          onChange={e=>setMethod({...method,component:e.target.value})}><option value="slow">Slow mode</option><option value="fast">Fast mode</option></select></label>}
+        <details className="sr-advanced"><summary>Plateau · {method.plateau_mode}</summary>
+          {method.model==="Dual_KWW"?<p className="hint">Dual KWW uses zero plateau only.</p>:<div className="sr-line">
+            <label className="field">Plateau<select aria-label="Plateau mode" value={method.plateau_mode} onChange={e=>setMethod({...method,plateau_mode:e.target.value})}>
+              <option>Zero</option><option>Fit</option><option>Fixed</option></select></label>
+            {method.plateau_mode==="Fixed" && <label className="field">G∞ (MPa)<input aria-label="Fixed plateau" inputMode="decimal" value={method.fixed} onChange={e=>setMethod({...method,fixed:e.target.value})}/></label>}
+          </div>}
+          {method.plateau_mode==="Fit" && <p className="hint">Fit G∞ / G(ref) between 0 and 1, excluding 1.</p>}
+        </details>
+        {fitButton}
+        {series.some(r=>!r.fit.saved) && <button className="subtle" onClick={()=>run("Saving fits",async()=>{await persist();setNotice("Saved selected datasets and fit revisions.");})}>Save datasets &amp; fits</button>}
+        {step===0 && <button className="subtle" disabled={!chosen.length} onClick={()=>setStep(1)}>Continue to Fit &amp; Overlay →</button>}
+        {step===1 && <button className={series.length>1?"primary":"subtle"} disabled={series.length<2} onClick={()=>{setSelected(series.map(r=>r.d.key));setStep(2);}}>Use overlay in Kinetics →</button>}
+      </div>
+    </>}
     {step===0 && <div className="sr-prepare">
       <section>
         <div className="sr-line"><h3>Temperature series</h3>{selectAll}</div>
@@ -248,24 +292,27 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
           <thead><tr><th>Use</th><th>Workbook dataset</th><th>Temp.</th><th>Unit</th></tr></thead>
           <tbody>{rows.map(r=><tr key={r.d.key} className={r.d.key===d.key?"sr-active":""}>
             <td><input aria-label={"Use "+r.d.title} type="checkbox" checked={r.selected} onChange={()=>toggle(r.d.key)}/></td>
-            <td><button className="link-button" onClick={()=>setFocus(r.d.key)}>{r.d.title}</button></td>
+            <td><button className="link-button" onClick={()=>setFocus(r.d.key)}>{r.d.title}</button>
+              {r.missing.filter(m=>m.field!=="temperature").map(m=><small className="sr-missing" key={m.text}>{m.text}</small>)}</td>
             <td><input className="sr-temp" inputMode="decimal" aria-label={"Temperature "+r.d.title} value={r.prep.temp}
-              onChange={e=>change({temp:e.target.value},[r.d.key])} placeholder="Enter"/></td>
+              aria-invalid={r.missing.some(m=>m.field==="temperature")||undefined} onChange={e=>change({temp:e.target.value},[r.d.key])} placeholder="Enter"/>
+              {r.missing.filter(m=>m.field==="temperature").map(m=><small className="sr-missing" key={m.text}>{m.text}</small>)}</td>
             <td><select aria-label={"Unit "+r.d.title} value={r.prep.unit} onChange={e=>change({unit:e.target.value},[r.d.key])}><option>°C</option><option>K</option></select></td>
           </tr>)}</tbody>
         </table></div>
         <div className="sr-line"><h3>{d.title}</h3><button className="link-button" onClick={()=>edit(d.key)}>Edit workbook</button></div>
         <div className="sr-fields">
-          <label className="field">Time → s<select value={p.time} onChange={e=>change({time:e.target.value,start:"",end:""})}><option value="">Choose time</option>{options}</select></label>
-          <label className="field">Modulus → MPa<select value={p.modulus} onChange={e=>change({modulus:e.target.value})}><option value="">Choose modulus</option>{options}</select></label>
+          <div><label className="field">Time → s<select value={p.time} onChange={e=>change({time:e.target.value,start:"",end:""})}><option value="">Choose time</option>{options}</select></label>{needs("time")}</div>
+          <div><label className="field">Modulus → MPa<select value={p.modulus} onChange={e=>change({modulus:e.target.value})}><option value="">Choose modulus</option>{options}</select></label>{needs("modulus")}</div>
         </div>
         {curve && chosen.length>1 && <button className="link-button" onClick={copyRoles}>Apply quantities to matching blanks</button>}
         {history.length>0 && <label className="field">Saved fits of this dataset<select aria-label="Saved fit" value="" onChange={e=>{if(e.target.value)openFit(e.target.value);}}>
           <option value="">Open a revision…</option>{history.map(h=><option key={h.run_id} value={h.run_id}>{modelLabel(h.model)} · {h.mapping.temperature_c} °C · τ {fmt(h.tau_s)} s · {h.run_id.slice(0,7)}</option>)}</select></label>}
-        <p className="hint">Only explicit Time and Relaxation modulus columns are preselected. Enter the experimental temperature for each selected dataset.</p>
+        <p className="hint">Only declared Time and Relaxation modulus columns are preselected. Check the temperature of each selected dataset.</p>
       </section>
       <section>
         <div className="sr-line"><h3>Retained interval</h3>{scale}</div>
+        {current.cleared && <p className="warning" role="status">{current.cleared}</p>}
         {display.message && <p className="warning">{display.message}</p>}
         {curve && <>
           <RegionChart key={d.key} prep={curve} normalized={normalized} change={change}/>
@@ -282,55 +329,36 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
         </>}
       </section>
     </div>}
-    {step===0 && <div className="sr-actions"><button className="primary" disabled={!chosen.length} onClick={()=>setStep(1)}>Continue to Fit &amp; Overlay →</button></div>}
-
-    {step===1 && <>
-      <div className="sr-controls">
-        <label className="field">Model for next fit<select aria-label="Relaxation model" value={method.model}
-          onChange={e=>{const model=e.target.value;setMethod({...defaultMethod,model,component:multi(model)?"slow":"characteristic"});}}>
-          {models.map(m=><option key={m} value={m}>{modelLabel(m)}</option>)}</select></label>
-        {multi(method.model) && <label className="field">τ for kinetics<select aria-label="Time component" value={method.component}
-          onChange={e=>setMethod({...method,component:e.target.value})}><option value="slow">Slow mode</option><option value="fast">Fast mode</option></select></label>}
-        <details className="sr-advanced"><summary>Plateau · {method.plateau_mode}</summary>
-          {method.model==="Dual_KWW"?<p className="hint">Dual KWW uses zero plateau only.</p>:<div className="sr-line">
-            <label className="field">Plateau<select aria-label="Plateau mode" value={method.plateau_mode} onChange={e=>setMethod({...method,plateau_mode:e.target.value})}>
-              <option>Zero</option><option>Fit</option><option>Fixed</option></select></label>
-            {method.plateau_mode==="Fixed" && <label className="field">G∞ (MPa)<input aria-label="Fixed plateau" inputMode="decimal" value={method.fixed} onChange={e=>setMethod({...method,fixed:e.target.value})}/></label>}
-          </div>}
-          {method.plateau_mode==="Fit" && <p className="hint">Fit G∞ / G(ref) between 0 and 1, excluding 1.</p>}
-        </details>
-        {fitButton}
-        {series.some(r=>!r.fit.saved) && <button className="subtle" onClick={()=>run("Saving fits",async()=>{await persist();setNotice("Saved selected datasets and fit revisions.");})}>Save datasets &amp; fits</button>}
-      </div>
-    </>}
     {step>0 && <>
+      <div className={step===1&&inspect?"sr-pair sr-overlay":""}>
+      <div>
       <div className="sr-line"><h3>{step===1?"Measured curves and fits":"Fitted times for one sample"}</h3>
-        <span className="hint">{step===1?"Tick curves to fit or overlay. Select a dataset name for parameters.":"Choose a consistent fitted τ. Observed crossings stay separate."}</span>
+        <span className="hint">{step===1?"Select a name for its parameters.":"Choose a consistent fitted τ. Observed crossings stay separate."}</span>
         {selectAll}</div>
       <div className="sr-scroll"><table className="results" aria-label="Series fits">
-        <thead><tr><th>Use</th><th>Dataset</th><th>Temperature</th><th>Fitted model</th><th>τ (s)</th><th>β</th><th>R²</th><th>Retained / grid</th><th>Revision</th></tr></thead>
-        <tbody>{rows.map(({d:sheet,fit,prep,selected})=>{
+        <thead><tr><th>Use</th><th>Dataset</th><th>Temperature</th><th>Revision</th><th>τ (s)</th><th>β</th><th>R²</th><th>Fitted model</th><th>Retained / grid</th></tr></thead>
+        <tbody>{rows.map(({d:sheet,fit,prep,selected,missing,edited})=>{
           const r=fit?.results;
           return <tr key={sheet.key} className={inspect?.d.key===sheet.key?"sr-active":""}>
             <td><input aria-label={"Use "+sheet.title} type="checkbox" checked={selected} onChange={()=>toggle(sheet.key)}/></td>
-            <td><button className="link-button" onClick={()=>{setFocus(sheet.key);if(!fit)setStep(0);else {if(!selected)toggle(sheet.key); setStep(1);}}}>{sheet.title}</button></td>
+            <td><button className="link-button" onClick={()=>{setFocus(sheet.key);if(!fit)setStep(0);else {if(!selected)toggle(sheet.key); setStep(1);}}}>{sheet.title}</button>
+              {!fit && <small className="sr-missing">{missing.length?missing.map(m=>m.text).join(" "):edited?"The sheet changed after the fit. Fit again.":"Not fitted yet."}</small>}</td>
             <td>{fit?fmt(fit.mapping.temperature_c,7)+" °C":prep.temp?prep.temp+" "+prep.unit:"—"}</td>
-            <td>{fit?modelLabel(fit.mapping.model)+(multi(fit.mapping.model)?" · "+fit.mapping.component:""):"Ready to prepare"}</td>
-            <td>{fmt(r?.tau_s,6)}</td><td>{fmt(r?.beta)}</td><td>{fmt(r?.r2,6)}</td>
-            <td>{r?r.retained_points+" / "+r.fit_time_s.length:"—"}</td>
             <td>{!fit?"—":<><StatusLabel status={fit.is_current===false?"stale":fit.saved?"current":"draft"}/> {fit.revision_id?.slice(0,7)??"Preview"}</>}</td>
+            <td>{fmt(r?.tau_s,6)}</td><td>{fmt(r?.beta)}</td><td>{fmt(r?.r2,6)}</td>
+            <td>{fit?modelLabel(fit.mapping.model)+(multi(fit.mapping.model)?" · "+fit.mapping.component:""):"—"}</td>
+            <td>{r?r.retained_points+" / "+r.fit_time_s.length:"—"}</td>
           </tr>;
         })}</tbody></table></div>
-      {step===1 && inspect && <>
-        <div className="sr-line"><h3>Overlay · {series.length} {series.length===1?"curve":"curves"}</h3>
-          <span className="hint">Points show retained observations. Lines join evaluated model points.</span>{scale}</div>
-        <div className="sr-pair">
-          <div><Overlay normalized={normalized} items={series.map(row=>({title:row.d.title,fit:row.fit}))}/>
-          {series.filter(s=>s.fit.grid.status!=="available").map(s=><p className="warning" key={s.d.key}>No verified fit grid for {s.d.title} · {s.fit.grid.status}</p>)}</div>
-          <FitDetail title={inspect.d.title} fit={inspect.fit} csv={()=>exportFit(inspect.fit)}/>
+        {step===1 && inspect && <FitDetail title={inspect.d.title} fit={inspect.fit} csv={()=>exportFit(inspect.fit)}/>}
         </div>
-        <div className="sr-actions"><button className="primary" disabled={series.length<2} onClick={()=>{setSelected(series.map(r=>r.d.key));setStep(2);}}>Use overlay in Kinetics →</button></div>
-      </>}
+        {step===1 && inspect && <div>
+          <div className="sr-line"><h3>Overlay · {series.length} {series.length===1?"curve":"curves"}</h3>{scale}</div>
+          <Overlay normalized={normalized} items={series.map(row=>({title:row.d.title,fit:row.fit}))}/>
+          <p className="hint">Points show retained observations. Lines join evaluated model points.</p>
+          {series.filter(s=>s.fit.grid.status!=="available").map(s=><p className="warning" key={s.d.key}>No verified fit grid for {s.d.title} · {s.fit.grid.status}</p>)}
+        </div>}
+      </div>
       {step===2 && <>
         <div className="sr-controls">
           <label className="field">Kinetic model<select aria-label="Kinetic model" value={model} onChange={e=>{setModel(e.target.value); setPolicy(MEANS);setNotice("");}}>
@@ -344,15 +372,16 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
           items={series.map(r=>({id:r.d.key,label:r.d.title+" · "+r.fit.mapping.temperature_c+" °C",reason:unqualifiedReason(r.fit.mapping.model,r.fit.results)}))}/>
         {chosen.length!==series.length && <p className="warning">Fit or deselect the unanalysed datasets.</p>}
         {problem && <p className="warning">{problem}</p>}
+        {samples.length>1 && <p className="warning">The selected datasets name different samples: {samples.join(", ")}. One series describes one sample.</p>}
         {!problem && series.length>0 && <p className="sr-meta">{modelLabel(series[0].fit.mapping.model)} · {series[0].fit.mapping.component??"characteristic"} τ · {series[0].fit.mapping.plateau_mode} plateau · {series.length} selected · one sample per series</p>}
-        {shown && <>
+        {shown && <div ref={resultBox}>
           <KineticResult data={shown} stale={series.some(r=>r.fit.is_current===false)}/>
           {!shown.id && shown.report.samples.some(s=>s.fit_available) && <div className="sr-controls">
             <label className="field">Series name<input aria-label="Series name" maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder={model+" series"}/></label>
             <button className="primary" disabled={!!problem} onClick={()=>calculate(true)}>Save series to library</button>
             <span className="hint">Includes selected datasets, fits and the regression from the saved runs.</span>
           </div>}
-        </>}
+        </div>}
       </>}
     </>}
     </>}
