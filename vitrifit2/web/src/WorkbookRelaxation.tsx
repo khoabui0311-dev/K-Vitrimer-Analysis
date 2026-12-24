@@ -4,7 +4,7 @@ import {WorkbookReturns} from "./workbookReturns";
 import StatusLabel from "./StatusLabel";
 import {api, apiBlob, errorMessage} from "./api";
 import {newKey, type WbDataset} from "./workbookModel";
-import {columnTitle, currentPrep, fitRequest, fmt, fromFit, LEGACY, MEANS, missingFields, modelLabel, models, multi,
+import {columnTitle, currentPrep, fitRequest, fmt, fromFit, LEGACY, mapColumns, MEANS, missingFields, modelLabel, models, multi,
   prepare, storePrep, type Fit, type Mapping, type Method, type Missing, type Prep, type StoredPrep} from "./relaxationSeries";
 import {Overlay, RegionChart} from "./RelaxationCharts";
 import {download, FitDetail, KineticResult, type Regression} from "./RelaxationResults";
@@ -104,11 +104,17 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
     setEntries(old=>({...old,...Object.fromEntries(updates.map(r=>[r.d.key,{rev:r.d.rev}]))}));
     setNotice("");setError("");
   }
+  // Another column is another measurement: what was chosen on the earlier one goes, and the page says so.
+  function choose(next:{time?:string;modulus?:string}) {
+    const {prep,cleared}=mapColumns(p,next);
+    change(prep);
+    if(cleared) savePreps({[d.key]:storePrep(d,prep,cleared)});
+  }
   // One explicit declaration for the column that is chosen here. The sheet shows it as its own edit.
   function declare(field:"time"|"modulus",patch:{quantity?:string;unit?:string}) {
     const sheet={...d,dirty:true,rev:d.rev+1,columns:d.columns.map(c=>c.key===p[field]?{...c,...patch}:c)};
     updateSheet(sheet);
-    savePreps({[d.key]:storePrep(sheet,p)});
+    savePreps({[d.key]:storePrep(sheet,p,current.cleared)});
     setNotice("");setError("");
   }
   // Explicit bulk declaration. Only fill empty quantities at identical name/unit positions.
@@ -129,7 +135,8 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
       const sheet={...r.d,dirty:true,rev:r.rev+1,columns:r.d.columns.map((c,i)=>
         indices.includes(i)?{...c,quantity:d.columns[i].quantity}:c)};
       updateSheet(sheet);
-      updated[sheet.key]=storePrep(sheet,{...r.prep,time:sheet.columns[indices[0]].key,modulus:sheet.columns[indices[1]].key});
+      const {prep,cleared}=mapColumns(r.prep,{time:sheet.columns[indices[0]].key,modulus:sheet.columns[indices[1]].key});
+      updated[sheet.key]=storePrep(sheet,prep,cleared||r.cleared);
     }
     savePreps(updated);
     setNotice("Applied quantities to "+compatible.length+" matching dataset(s). Other declarations were kept.");
@@ -285,6 +292,8 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
         {step===1 && <button className={series.length>1?"primary":"subtle"} disabled={series.length<2} onClick={()=>{setSelected(series.map(r=>r.d.key));setStep(2);}}>Use overlay in Kinetics →</button>}
       </div>
     </>}
+    {step<2 && chosen.concat(current.selected?[]:[current]).filter(r=>r.cleared).map(r=>
+      <p className="warning" role="status" key={r.d.key}><strong>{r.d.title}:</strong> {r.cleared}</p>)}
     {step===0 && <div className="sr-prepare">
       <section>
         <div className="sr-line"><h3>Temperature series</h3>{selectAll}</div>
@@ -302,8 +311,8 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
         </table></div>
         <div className="sr-line"><h3>{d.title}</h3><button className="link-button" onClick={()=>edit(d.key)}>Edit workbook</button></div>
         <div className="sr-fields">
-          <div><label className="field">Time → s<select value={p.time} onChange={e=>change({time:e.target.value,start:"",end:""})}><option value="">Choose time</option>{options}</select></label>{needs("time")}</div>
-          <div><label className="field">Modulus → MPa<select value={p.modulus} onChange={e=>change({modulus:e.target.value})}><option value="">Choose modulus</option>{options}</select></label>{needs("modulus")}</div>
+          <div><label className="field">Time → s<select value={p.time} onChange={e=>choose({time:e.target.value})}><option value="">Choose time</option>{options}</select></label>{needs("time")}</div>
+          <div><label className="field">Modulus → MPa<select value={p.modulus} onChange={e=>choose({modulus:e.target.value})}><option value="">Choose modulus</option>{options}</select></label>{needs("modulus")}</div>
         </div>
         {curve && chosen.length>1 && <button className="link-button" onClick={copyRoles}>Apply quantities to matching blanks</button>}
         {history.length>0 && <label className="field">Saved fits of this dataset<select aria-label="Saved fit" value="" onChange={e=>{if(e.target.value)openFit(e.target.value);}}>
@@ -312,7 +321,6 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
       </section>
       <section>
         <div className="sr-line"><h3>Retained interval</h3>{scale}</div>
-        {current.cleared && <p className="warning" role="status">{current.cleared}</p>}
         {display.message && <p className="warning">{current.missing.some(m=>m.field!=="temperature")?"The curve appears when the time and modulus columns are complete. The missing items are named beside them.":display.message}</p>}
         {curve && <>
           <RegionChart key={d.key} prep={curve} normalized={normalized} change={change}/>

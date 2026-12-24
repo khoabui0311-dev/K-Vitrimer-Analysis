@@ -32,11 +32,54 @@ test("ambiguous names, units and duplicates become questions", () => {
   assert.equal(cols(["Time", "x"], ["MPa", "s"])[0].quantity, "");
 });
 test("temperatures in filenames", () => {
-  const t = s => ip.temperaturesInName(s).map(f => [f.value, f.unit]);
-  for (const [name, want] of [["PolymerA_160C", [["160", "°C"]]], ["Arrhenius-160C", [["160", "°C"]]], ["433K run", [["433", "K"]]], ["a_-40C", [["-40", "°C"]]],
-    ["a −40°C", [["-40", "°C"]]], ["x 160 °C", [["160", "°C"]]], ["ramp_5C-min", []], ["ramp_5Cmin", []], ["10K_per_min", []], ["A160C", []], ["22,5C", []], ["140-160C", []],
-    ["160", []], ["sample 3 C", []], ["140C_160C", [["140", "°C"], ["160", "°C"]]]]) assert.deepEqual(t(name), want, name);
-  assert.match(ip.temperaturesInName("Arrhenius-160C")[0].note, /separator/);
+  const t = s => ip.temperaturesInName(s).filter(f => !f.doubt).map(f => [f.value, f.unit]);
+  for (const [name, want] of [["PolymerA_160C", [["160", "°C"]]], ["a_-40C", [["-40", "°C"]]], ["-40C", [["-40", "°C"]]], ["film -40C", [["-40", "°C"]]], ["film(-40C)", [["-40", "°C"]]],
+    ["a −40°C", [["-40", "°C"]]], ["x 160 °C", [["160", "°C"]]], ["ramp_5C-min", []], ["ramp_5Cmin", []], ["10K_per_min", []], ["A160C", []], ["22,5C", []],
+    ["160", []], ["sample 3 C", []], ["140C_160C", [["140", "°C"], ["160", "°C"]]]]) {
+    assert.deepEqual(t(name), want, name); assert.equal(ip.temperaturesInName(name).some(f => f.doubt), false, name);
+  }
+});
+// The readings are written out here, not taken from the code.
+test("an unclear sign, range, kelvin or impossible temperature is never a value", () => {
+  const grid = [["Time", "G(t)"], ["s", "MPa"], ...ROWS], l = wb.suggestLayout(grid), both = [["-40", "°C"], ["40", "°C"]];
+  for (const [name, readings, why] of [["PDMS-40C", both, /“-40C”/], ["PDMS−40C", both, /“−40C”/], ["PDMS–40C", both, /“–40C”/], ["film_–40C", both, /“–40C”/], ["PDMS - 40C", both, /“- 40C”/], ["PA(6)-40C", both, /-40C/],
+    ["film--40C", both, /-40C/], ["minus_40C", both, /minus/], ["film neg 40C", both, /neg/], ["Tg+40C", [["40", "°C"]], /relative/], ["Arrhenius-160C", [["-160", "°C"], ["160", "°C"]], /separator/],
+    ["PDMS-300C", [["300", "°C"]], /-300C/], ["run_-300C", [], /absolute zero/], ["run_-273.15C", [], /absolute zero/], ["run_0K", [], /absolute zero/], ["PDMS_200K", [["200", "K"]], /molar mass/], ["433K run", [["433", "K"]], /molar mass/],
+    ["140-160C", [["160", "°C"]], /range/], ["P_140–160C", [["160", "°C"]], /range/], ["140C-160C", [["140", "°C"], ["-160", "°C"], ["160", "°C"]], /-160C/]]) {
+    const x = ip.readTemperature(name, grid, l, ip.readColumns(grid, l));
+    assert.equal(x.value, "", name); assert.match(x.question, why, name); assert.deepEqual(x.readings.map(r => [r.value, r.unit]), readings, name);
+  }
+  for (const name of ["PDMS_200K", "run_-300C", "P_140-160C"]) assert.equal(ip.readSample(name, grid, l).value, "", name);
+  assert.equal(ip.readSample("PDMS−40C", grid, l).value, "PDMS");
+  for (const [v, u, bad] of [["-273.15", "°C", true], ["-273.14", "°C", false], ["0", "K", true], ["-5", "K", true], ["0", "°C", false], ["14O", "°C", true], ["", "K", false]]) assert.equal(!!ip.temperatureProblem(v, u), bad, v + u);
+});
+test("a temperature in the file is compared with the filename, wherever the layout puts its line", () => {
+  const head = [["Instrument", "X"], ["Operator", "Y"], ["Mode", "Tension"], ["Geometry", "Film"]], table = [["Time (s)", "Relaxation modulus (MPa)"], ...ROWS];
+  const read = (line, stem = "P_160C") => { const g = [...head, line, ["End", ""], ...table], l = wb.suggestLayout(g); return ip.readTemperature(stem, g, l, ip.readColumns(g, l)); };
+  for (const line of [["Temperature", "150", "C"], ["Temperature: 150 °C"], ["Temperature = 150°C"], ["Temperature (°C)", "150"], ["Test temperature", "150 °C"], ["Temperature", "150"], ["Temperature", "302", "F"],
+    ["Temperature", "150", "°C", "155"], ["Chamber temperature", "150", "°C"], ["Held at 150 °C"], ["Temp.", "−150", "°C"]]) {
+    assert.equal(read(line).value, "", line.join()); assert.match(read(line).question, /150|302/, line.join());
+  }
+  for (const line of [["Temperature", "160", "C"], ["Temperature: 160,0 °C"], ["Temperature control", "on"]]) assert.equal(read(line).value, "160", line.join());
+  assert.deepEqual([read(["Temperature", "−40", "°C"], "film").value, read(["Temperature", "433.15", "K"], "film").unit, read(["Temperature", "-300", "°C"], "film").value], ["-40", "K", ""]);
+  const g = [["Time (s)", "G at 150 °C"], ...ROWS], l = wb.suggestLayout(g); assert.equal(ip.readTemperature("P_160C", g, l, ip.readColumns(g, l)).value, "");
+  const tail = [...table, ["Temperature: 150 °C", ""]], tl = wb.suggestLayout(tail); assert.equal(ip.readTemperature("P_160C", tail, tl, ip.readColumns(tail, tl)).value, "");
+});
+test("a unit in the name that the app does not know still disagrees with the units row", () => {
+  const units = (names, row) => cols(names, row).map(c => [c.unit, ip.openQuestions(c).filter(q => q.field === "unit").length]);
+  const ask = [["", 1], ["", 1]], ok = [["s", 0], ["MPa", 0]];
+  for (const names of [["Time (ms)", "Relaxation modulus (psi)"], ["time_ms", "modulus_psi"], ["Time / min", "Relaxation modulus / Pa"], ["Time [d]", "E(t) (dyn/cm²)"], ["Time (S)", "G(t) (mPa)"]]) assert.deepEqual(units(names, ["s", "MPa"]), ask, names.join());
+  for (const names of [["Time (s)", "G(t)"], ["Time (sec)", "relaxation_modulus"], ["Time", "E(t) [MPa]"], ["Time_s", "tan(delta)"]]) assert.deepEqual(units(names, ["s", "MPa"]), ok, names.join());
+  assert.deepEqual(units(["Temperature (C)", "Storage modulus"], ["°C", "MPa"]), [["°C", 0], ["MPa", 0]]);
+  assert.deepEqual(units(["Temperature (F)", "Storage modulus"], ["°C", "MPa"]), [["", 1], ["MPa", 0]]);
+  assert.match(cols(["Time (ms)", "Relaxation modulus (MPa)"])[0].questions[0].text, /ms, which is not a unit/);
+  assert.deepEqual(units(["Heat flow W/g", "x"], ["W/g", "s"]), [["W/g", 0], ["s", 0]]);
+});
+test("columns are shared only between the same named headers with as many columns", () => {
+  const f = grid => ({grid, layout: wb.suggestLayout(grid)}), three = ROWS.map(r => [...r, "1"]), H = [["Time", "Modulus"], ["s", "MPa"]];
+  assert.equal(ip.sameHeaders(f([...H, ...ROWS]), f([...H, ...ROWS.slice(1)])), true);
+  for (const [a, b] of [[ROWS, three], [ROWS, ROWS], [[...H, ...ROWS], [...H, ...three]], [[["Time", ""], ...ROWS], [["Time", ""], ...ROWS]], [[...H, ...ROWS], ROWS], [[...H, ...ROWS], [["Time", "Modulus"], ["min", "MPa"], ...ROWS]], [[], []]])
+    assert.equal(ip.sameHeaders(f(a), f(b)), false, JSON.stringify([a[0], b[0]]));
 });
 test("a temperature needs one meaning; a temperature column has none", () => {
   const grid = [["Time", "G(t)"], ["s", "MPa"], ...ROWS], l = wb.suggestLayout(grid), read = (stem, g = grid, lay = l) => ip.readTemperature(stem, g, lay, ip.readColumns(g, lay));
@@ -100,4 +143,23 @@ test("each missing item has its own sentence", () => {
 test("nothing of this enters the saved dataset", () => {
   const d = sheet(), plain = JSON.stringify(wb.contractDataset(d, undefined, "workbook"));
   assert.equal(JSON.stringify(wb.contractDataset({...d, sampleName: "S", rowsRev: 4}, undefined, "workbook")), plain);
+});
+
+test("settings on measurements do not move to other measurements", () => {
+  const g = [["Time", "G(t)", "Other"], ["s", "MPa", "MPa"], ...ROWS.map(r => [...r, "7"])], l = wb.suggestLayout(g), d = ip.withChoices(wb.datasetFromGrid(g, l, "A", "p"), ip.readColumns(g, l));
+  const base = {...rs.initialPrep(d), temp: "160", unit: "K", first: "2", last: "9", excluded: "3", start: "1", end: "8"}, typed = rs.storePrep(d, base);
+  const look = x => { const {prep: p, cleared} = rs.currentPrep(x, typed); assert.deepEqual([p.temp, p.unit], ["160", "K"]); return [[p.first, p.last, p.excluded, p.start, p.end].join("|"), cleared]; };
+  const other = ROWS.map((r, i) => [String(i * 2), String(5 - i)]), KEPT = "2|9|3|1|8";
+  for (const [what, x, why] of [["whole curve", wb.pasteBlock(d, 0, 0, other), /Pasted values/], ["time only", wb.pasteBlock(d, 0, 0, other.map(r => [r[0]])), /Pasted values/], ["part of the modulus", wb.pasteBlock(d, 4, 1, [["9"], ["9"]]), /Pasted values/],
+    ["blanks", wb.pasteBlock(d, 0, 0, other.map(() => ["", ""])), /Pasted values/], ["then renamed", wb.setColumn(wb.pasteBlock(d, 0, 0, other), 1, {name: "x"}), /Pasted values/],
+    ["modulus column", wb.setColumn(wb.setColumn(d, 1, {quantity: "Storage modulus"}), 2, {quantity: "Relaxation modulus"}), /modulus column changed/], ["modulus undeclared", wb.setColumn(d, 1, {quantity: "Storage modulus"}), /modulus column changed/],
+    ["modulus deleted", wb.deleteColumn(d, 1), /modulus column changed/], ["time column", wb.setColumn(wb.setColumn(d, 0, {quantity: "Force"}), 2, {quantity: "Time"}), /time column changed/]]) {
+    const [kept, cleared] = look(x); assert.equal(kept, "||||", what); assert.match(cleared, why, what);
+  }
+  for (const [what, x] of [["cell", wb.setCell(d, 3, 1, "1.2")], ["same values", wb.pasteBlock(d, 0, 0, ROWS)], ["other column", wb.pasteBlock(d, 0, 2, [["1"], ["2"]])], ["rows below", wb.pasteBlock(d, d.cells.length, 0, [["11", "1"], ["12", "1"]])],
+    ["new column", wb.insertColumn(d, 0)], ["name", wb.setColumn(d, 1, {name: "x"})], ["modulus unit", wb.setColumn(d, 1, {unit: "Pa"})]]) assert.deepEqual(look(x), [KEPT, ""], what);
+  const picked = rs.mapColumns(base, {modulus: d.columns[2].key});
+  assert.equal(picked.prep.excluded + picked.prep.end + picked.prep.first, ""); assert.equal(picked.prep.temp, "160"); assert.match(picked.cleared, /modulus column changed/);
+  assert.match(rs.currentPrep(d, rs.storePrep(d, picked.prep, picked.cleared)).cleared, /modulus column changed/);   // stays until the next change
+  assert.deepEqual(rs.mapColumns({...base, modulus: ""}, {modulus: d.columns[1].key}).prep.excluded, "3");           // a first choice is no change
 });

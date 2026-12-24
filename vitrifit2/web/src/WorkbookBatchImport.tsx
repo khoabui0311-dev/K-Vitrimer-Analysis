@@ -1,8 +1,8 @@
-import {useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {LayoutReview, type ImportSource} from "./WorkbookImport";
 import {type HeaderLayout, columnLetter, suggestLayout} from "./workbookModel";
 import {ColumnFields, type Proposal, SampleField, TemperatureField, columnText, propose} from "./ProposalFields";
-import {changed, forget, headerKey, importFacts, openQuestions, recall} from "./importProposals";
+import {changed, forget, importFacts, openQuestions, recall, sameHeaders, temperatureProblem} from "./importProposals";
 
 /** Several files at once. Each file has its own preview, mapping, reasons and decision; one file never decides for another.
  * A changed setting takes back the acceptance of that file. */
@@ -30,7 +30,7 @@ export function reviewItem(item: QueueItem, all: QueueItem[], open: Open[]) {
   notes.push(...source.notes.filter(n => n.startsWith("Opened ")));
   p.columns.forEach(c => openQuestions(c).forEach(q => { if (!notes.includes(q.text)) notes.push(q.text); }));
   if (!t && p.temperature.question) notes.push(p.temperature.question);
-  const stop = facts.stop || (t && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t) ? `The temperature “${t}” is not a number. Correct or clear it.` : "");
+  const stop = facts.stop || temperatureProblem(t, p.temperature.unit);
   const missing = p.columns.flatMap((c, i) => [...(!c.quantity.trim() ? [`quantity of column ${columnLetter(i)}`] : []), ...(!c.unit.trim() ? [`unit of column ${columnLetter(i)}`] : [])]);
   if (!t && !p.columns.some(c => c.quantity === "Temperature")) missing.push("temperature");
   return {stop, notes, missing};
@@ -47,20 +47,25 @@ export default function WorkbookBatchImport({items, setItems, open, busy, import
   const clear = rows.filter(r => !r.stop && !r.notes.length && !r.item.decision);
   const plural = (n: number) => n + (n === 1 ? " file" : " files");
   const same = active?.source && active.layout ? items.filter(i => i !== active && i.decision !== "left out" && i.source && i.layout &&
-    headerKey(i.source.grid, i.layout) === headerKey(active.source!.grid, active.layout!)) : [];
+    sameHeaders({grid: i.source.grid, layout: i.layout}, {grid: active.source!.grid, layout: active.layout!})) : [];
   const old = active?.source && active.layout && active.proposal ? recall(localStorageOrNone(), active.source.grid, active.layout, active.proposal.columns) : null;
   // Column settings only. The temperature and the sample of each file stay its own.
-  const applyColumns = (ids: string[], from: {quantity: string; unit: string}[], reason: string) => setItems(all => all.map(i => ids.includes(i.id) && i.proposal ? {...i, decision: "",
+  const applyColumns = (ids: string[], from: {quantity: string; unit: string}[], reason: string) => setItems(all => all.map(i => ids.includes(i.id) && i.proposal?.columns.length === from.length ? {...i, decision: "",
     proposal: {...i.proposal, columns: i.proposal.columns.map((c, j) => changed(c, {quantity: from[j].quantity, unit: from[j].unit}, reason))}} : i));
-  return <div className="import-preview wb-import wb-queue" role="region" aria-label="Review files">
-    <div className="sr-line"><h3>Review {plural(items.length)}</h3>
+  // A pressed button that disappears hands the keyboard focus to the control that follows from it.
+  const box = useRef<HTMLDivElement>(null), next = useRef("");
+  useEffect(() => { if (next.current) { box.current?.querySelector<HTMLElement>(`[data-focus="${next.current}"]:not(:disabled)`)?.focus(); next.current = ""; } });
+  useEffect(() => { if (imported) box.current?.querySelector<HTMLElement>('[data-focus="top"]')?.focus(); }, [imported]);
+  const decide = (id: string, decision: QueueItem["decision"]) => { next.current = (decision ? "undo-" : reviewItem(items.find(i => i.id === id)!, items, open).stop ? "name-" : "accept-") + id; change(id, {decision}); };
+  return <div className="import-preview wb-import wb-queue" role="region" aria-label="Review files" ref={box}>
+    <div className="sr-line"><h3 tabIndex={-1} data-focus="top">Review {plural(items.length)}</h3>
       <span className="hint">{imported > 0 && `${plural(imported)} imported. `}Values below are read from headers and filenames. They are used only after you accept a file.</span></div>
     <div className="preview-table wb-files"><table className="results" aria-label="Files to import">
       <thead><tr><th>File</th><th>Columns</th><th>Temperature</th><th>Sample name</th><th>Check</th><th>Decision</th></tr></thead>
       <tbody>{rows.map(({item, stop, notes, missing}) => { const p = item.proposal, reading = !item.source && !item.error, name = " of " + item.file.name;
         const facts = item.source && item.layout ? importFacts(item.source.grid, item.layout) : null, out = item.decision === "left out";
         return <tr key={item.id} className={item === active ? "sr-active" : ""} data-file-state={reading ? "reading" : out ? "left-out" : item.decision === "accepted" ? "accepted" : stop ? "refused" : "review"}>
-          <td><button className="link-button" aria-pressed={item === active} onClick={() => setPicked(item.id)}>{item.file.name}</button>
+          <td><button className="link-button" data-focus={"name-" + item.id} aria-pressed={item === active} onClick={() => setPicked(item.id)}>{item.file.name}</button>
             {facts && <small>{facts.rows} {facts.rows === 1 ? "row" : "rows"}: {facts.data} data, {facts.header} header{facts.rows - facts.data - facts.header - facts.blank > 0 && `, ${facts.rows - facts.data - facts.header - facts.blank} left out`}{facts.blank > 0 && `, ${facts.blank} blank`}</small>}</td>
           <td>{p?.columns.slice(0, 6).map((c, i) => <div key={i} className={c.quantity && c.unit ? "" : "warn-text"} title={c.evidence.join("; ")}>{columnText(c, i)}{!c.quantity && " · no quantity"}{!c.unit && " · no unit"}</div>)}
             {p && p.columns.length > 6 && <small>and {p.columns.length - 6} more</small>}</td>
@@ -70,22 +75,22 @@ export default function WorkbookBatchImport({items, setItems, open, busy, import
             {!stop && missing.length > 0 && <div className="hint">Not set: {missing.join(", ")}.</div>}
             {!stop && !notes.length && !missing.length && <div className="hint">Nothing missing.</div>}
             {item.error && <button className="link-button" disabled={busy} onClick={() => onRead(item.id)}>Try again</button>}</td>
-          <td className="wb-decide">{item.decision ? <><strong>{item.decision === "accepted" ? "Accepted" : "Left out"}</strong><button className="link-button" disabled={busy} onClick={() => change(item.id, {})}>Undo</button></> :
-            <><button className="subtle" disabled={busy || !!stop} aria-label={"Accept " + item.file.name} onClick={() => change(item.id, {decision: "accepted"})}>Accept</button>
-              <button className="link-button" disabled={busy || reading} aria-label={"Leave out " + item.file.name} onClick={() => change(item.id, {decision: "left out"})}>Leave out</button></>}</td>
+          <td className="wb-decide">{item.decision ? <><strong>{item.decision === "accepted" ? "Accepted" : "Left out"}</strong><button className="link-button" data-focus={"undo-" + item.id} disabled={busy} aria-label={"Undo " + item.file.name} onClick={() => decide(item.id, "")}>Undo</button></> :
+            <><button className="subtle" data-focus={"accept-" + item.id} disabled={busy || !!stop} aria-label={"Accept " + item.file.name} onClick={() => decide(item.id, "accepted")}>Accept</button>
+              <button className="link-button" disabled={busy || reading} aria-label={"Leave out " + item.file.name} onClick={() => decide(item.id, "left out")}>Leave out</button></>}</td>
         </tr>; })}</tbody></table></div>
-    <div className="row compact">
+    <div className="row compact wb-confirm">
       <button className={accepted && !clear.length ? "subtle" : "primary"} disabled={busy || !clear.length} title="Files with a note in the Check column are accepted one by one"
-        onClick={() => { const ids = clear.map(r => r.item.id); setItems(all => all.map(i => ids.includes(i.id) ? {...i, decision: "accepted"} : i)); }}>Accept all without notes ({clear.length})</button>
-      <button className={accepted && !clear.length ? "primary" : "subtle"} disabled={busy || !accepted} onClick={onImport}>Import accepted files ({accepted})</button>
+        onClick={() => { const ids = clear.map(r => r.item.id); next.current = "import"; setItems(all => all.map(i => ids.includes(i.id) ? {...i, decision: "accepted"} : i)); }}>Accept all without notes ({clear.length})</button>
+      <button className={accepted && !clear.length ? "primary" : "subtle"} data-focus="import" disabled={busy || !accepted} onClick={onImport}>Import accepted files ({accepted})</button>
       <button className="subtle" disabled={busy} onClick={onAdd}>+ Add files</button>
       <button className="subtle" onClick={onClose}>{imported ? "Close without the other files" : "Cancel"}</button>
     </div>
     {active?.source && active.layout && active.proposal && <section aria-label="File preview">
-      <div className="sr-line"><h3>{active.file.name}</h3>
-        {old && <span><button className="link-button" onClick={() => applyColumns([active.id, ...same.map(i => i.id)], old.columns, "confirmed by you before for the same headers")}>
+      <div className="sr-line"><h3 tabIndex={-1} data-focus="file">{active.file.name}</h3>
+        {old && <span><button className="link-button" onClick={() => { next.current = "file"; applyColumns([active.id, ...same.map(i => i.id)], old.columns, "confirmed by you before for the same headers"); }}>
           Use the settings you confirmed before: {old.columns.map((c, i) => `${columnLetter(i)} ${c.quantity || "not set"}${c.unit ? ` (${c.unit})` : ""}`).join(" · ")}{same.length > 0 && ` for ${plural(same.length + 1)} with these headers`}</button>{" "}
-          <button className="link-button" onClick={() => { forget(localStorageOrNone()); setStored(stored + 1); }}>Forget</button></span>}
+          <button className="link-button" onClick={() => { next.current = "file"; forget(localStorageOrNone()); setStored(stored + 1); }}>Forget</button></span>}
         {same.length > 0 && <button className="link-button" onClick={() => applyColumns(same.map(i => i.id), active.proposal!.columns, `copied from ${active.file.name}, same headers`)}>
           Use these columns for {same.length === 1 ? "1 other file" : same.length + " other files"} with the same headers</button>}</div>
       <ColumnFields columns={active.proposal.columns} setColumns={columns => change(active.id, {proposal: {...active.proposal!, columns}})}/>

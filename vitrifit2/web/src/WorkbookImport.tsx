@@ -1,5 +1,6 @@
 import {useEffect, useState} from "react";
 import ProposalFields, {type Proposal, hasProposal, proposalText, propose} from "./ProposalFields";
+import {temperatureProblem} from "./importProposals";
 import {type HeaderLayout, cellState, commaToPoint, columnLetter, hasUnitsInNames, parseClipboard, splitNameUnit, suggestLayout} from "./workbookModel";
 
 /** WB-01: one confirmation step between pasted or opened cells and a workbook dataset. The researcher sees which
@@ -94,6 +95,7 @@ export default function WorkbookImport({source, busy, onCancel, onSheet, onAppen
   };
   const width = grid.reduce((w, row) => Math.max(w, row.length), 0);
   const dataRows = Math.min(layout.endRow ?? grid.length, grid.length) - layout.dataRow;
+  const problem = use ? temperatureProblem(proposal.temperature.value, proposal.temperature.unit) : "";
   return <div className="import-preview wb-import" role="dialog" aria-label="Import data">
     <h3>{grid.length ? `Import · ${source.source}` : "Paste data"}</h3>
     {!grid.length && !source.file ? <>
@@ -108,10 +110,11 @@ export default function WorkbookImport({source, busy, onCancel, onSheet, onAppen
         <label className="axis-trace"><input type="checkbox" checked={use} onChange={e => setUse(e.target.checked)}/>
           Use what the headers{source.file ? " and the filename" : ""} state: {proposalText(proposal)}</label>
         {use && <ProposalFields proposal={proposal} setProposal={setProposal}/>}
+        {problem && <p className="warning" role="alert">{problem}</p>}
       </div>}
     </>}
     <div className="row compact">
-      <button className="primary" disabled={busy || !!layoutConflict(layout) || !grid.length || dataRows < 1 || width < 1}
+      <button className="primary" disabled={busy || !!problem || !!layoutConflict(layout) || !grid.length || dataRows < 1 || width < 1}
         onClick={() => onCreate(grid, layout, title.trim() || source.title, use ? proposal : null)}>Create dataset and plot</button>
       <button className="subtle" onClick={onCancel}>Cancel</button>
     </div>

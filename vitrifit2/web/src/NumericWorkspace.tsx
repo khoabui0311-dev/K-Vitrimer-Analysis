@@ -263,6 +263,8 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     return {d, prep: t.value.trim() ? storePrep(d, {...initialPrep(d), temp: t.value.trim(), unit: t.unit}) : undefined};
   }
   const savePreps = (preps: Record<string, StoredPrep>) => setWb(w => ({...w, relaxation: {...w.relaxation, ...preps}}));
+  /** The review closes, so the keyboard continues at the open sheet, or at the first control without one. */
+  const focusSheet = () => setTimeout(() => (document.querySelector<HTMLElement>('.wb-tabs [aria-selected="true"]') ?? document.querySelector<HTMLElement>(".wb-start button"))?.focus(), 50);
   function importQueue() {
     return run(async isCurrent => {
       const done: QueueItem[] = [], sheets: WbDataset[] = [], preps: Record<string, StoredPrep> = {}, failed: Record<string, string> = {};
@@ -279,6 +281,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
       // Files without a decision, or that cannot be read, stay on the screen until the researcher has dealt with them.
       const open = rest.length > out.length;
       setQueue(open ? rest : []); setQueued(open ? total : 0);
+      if (!open) focusSheet();
       if (!open) setNotice(`Imported ${total} file${total === 1 ? "" : "s"}.${out.length ? ` Left out by you: ${out.join(", ")}.` : ""}`);
     });
   }
@@ -454,7 +457,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
       onAppend={(id, layout, title) => { const from = queue.find(i => i.id === id)?.source; if (from) run(async current => {
         const source = await appendedSheets(from, layout, title); if (current()) changeItem(id, i => readItem(i, source)); }); }}
       onAdd={() => fileInput.current?.click()} onImport={importQueue}
-      onClose={() => { guard.invalidate(); setBusy(false); setQueue([]); setQueued(0); setError(""); }}/>}
+      onClose={() => { guard.invalidate(); setBusy(false); setQueue([]); setQueued(0); setError(""); focusSheet(); }}/>}
 
     {empty && !reviewing && !busy && <div className="wb-start">
       <h2>Start a workbook</h2>

@@ -1,3 +1,4 @@
+import {useRef} from "react";
 import type {HeaderLayout} from "./workbookModel";
 import {QUANTITY_SUGGESTIONS, UNIT_SUGGESTIONS, columnLetter} from "./workbookModel";
 import {type ColumnChoice, type SampleChoice, type TemperatureChoice, changed, openQuestions, readColumns, readSample, readTemperature} from "./importProposals";
@@ -14,11 +15,14 @@ export const proposalText = (p: Proposal) => [...p.columns.flatMap((c, i) => c.q
   ...(p.temperature.value ? [`${p.temperature.value} ${p.temperature.unit}`] : []), ...(p.sample.value ? [`sample ${p.sample.value}`] : [])].join(" · ") || "see below";
 
 export function TemperatureField({value: t, onChange, name, disabled}: {value: TemperatureChoice; onChange: (t: TemperatureChoice) => void; name: string; disabled?: boolean}) {
+  const input = useRef<HTMLInputElement>(null), open = !!t.question && !t.value.trim();
   return <div className="wb-temp"><span>
-    <input className="sr-temp" inputMode="decimal" placeholder="not set" aria-label={"Temperature" + name} value={t.value} disabled={disabled}
+    <input ref={input} className="sr-temp" inputMode="decimal" placeholder="not set" aria-label={"Temperature" + name} value={t.value} disabled={disabled}
       onChange={e => onChange({...t, value: e.target.value, evidence: "entered by you"})}/>
     <select aria-label={"Temperature unit" + name} value={t.unit} disabled={disabled} onChange={e => onChange({...t, unit: e.target.value, evidence: t.value ? "entered by you" : ""})}><option>°C</option><option>K</option></select></span>
-    {t.question && !t.value ? <small className="warn-text">{name ? "Enter it. The reason is beside it." : t.question}</small> : t.value && t.evidence && <small>{t.evidence}</small>}</div>;
+    {open && <small className="warn-text">{name ? "Enter it. The reason is beside it." : t.question}</small>}
+    {open && !disabled && t.readings.map(r => <button key={r.value + r.unit} className="link-button" onClick={() => { onChange({...t, ...r, evidence: "chosen by you"}); input.current?.focus(); }}>Use {r.value} {r.unit}</button>)}
+    {t.value && t.evidence && <small>{t.evidence}</small>}</div>;
 }
 export function SampleField({value: s, onChange, name, disabled}: {value: SampleChoice; onChange: (s: SampleChoice) => void; name: string; disabled?: boolean}) {
   return <div className="wb-temp"><input aria-label={"Sample name" + name} placeholder="not set" maxLength={200} value={s.value} disabled={disabled}

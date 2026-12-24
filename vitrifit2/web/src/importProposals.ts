@@ -8,7 +8,9 @@ import {type HeaderLayout, type WbDataset, cellNumber, cellState, columnLetter, 
 export type Question = {field: "quantity" | "unit"; text: string};
 export type ColumnChoice = {name: string; quantity: string; unit: string; evidence: string[]; questions: Question[];
   /** What the file itself says, kept beside a correction. */ stated: string};
-export type TemperatureChoice = {value: string; unit: string; evidence: string; question: string};
+export type Reading = {value: string; unit: string};
+/** An unclear temperature stays empty: `question` says why, and `readings` are the values that a person may choose for this file. */
+export type TemperatureChoice = Reading & {evidence: string; question: string; readings: Reading[]};
 export type SampleChoice = {value: string; evidence: string};
 
 // ------------------------------------------------------------------ units
@@ -29,6 +31,20 @@ export function unitInName(header: string): {name: string; unit: string; text: s
   const m = /^(.+?)\s*(?:\(([^()]+)\)|\[([^[\]]+)\])$/.exec(header.trim()) ?? /^(.+)_([^_\s]+)$/.exec(header.trim());
   const text = m?.[2] ?? m?.[3], unit = text ? knownUnit(text) : null;
   return m && text && unit ? {name: m[1].trim(), unit, text: text.trim()} : null;
+}
+
+/** Units that the app does not use, or not in this spelling. They are recognized only to ask, never converted or proposed. */
+const OTHER_UNITS = new Set(["ms", "us", "µs", "μs", "ns", "d", "day", "days", "psi", "ksi", "Psi", "PSI", "bar", "mbar", "atm", "mPa", "hPa", "Mpa", "mpa", "MPA", "kpa", "KPa", "KPA",
+  "pa", "PA", "gpa", "Gpa", "GPA", "F", "°F", "degF", "deg F", "C", "deg", "S", "M", "H", "Min", "MIN", "msec", "millisecond", "milliseconds", "P", "cP", "kN", "mN", "cm", "m", "nm", "in", "kg", "dyn/cm2", "dyn/cm²", "dyne/cm2", "dyne/cm²"]);
+/** What a name states where its unit stands, also when the app does not know it: "Time (ms)", "time_ms" or "Time / ms". */
+export function unitTextInName(header: string): string {
+  const h = header.trim();
+  if (RULES.some(r => r.names.includes(plain(h)))) return "";      // "G(t)" and "tan(δ)" are names
+  const bracket = /^.+?\s*(?:\(([^()]+)\)|\[([^[\]]+)\])$/.exec(h);
+  if (bracket) return (bracket[1] ?? bracket[2]).trim();
+  const other = /^(.+)_([^_\s]+)$/.exec(h) ?? /^(.+?)\s*\/\s*(\S+)$/.exec(h), text = other?.[2] ?? "";
+  if (!text || (h.includes("/") && !RULES.some(r => r.names.includes(plain(other![1]))))) return "";   // "Heat flow W/g" is no "/ g"
+  return knownUnit(text) || OTHER_UNITS.has(text) ? text : "";
 }
 
 // ------------------------------------------------------------------ quantities
@@ -66,16 +82,19 @@ export function readColumns(grid: string[][], layout: HeaderLayout): ColumnChoic
   const width = grid.reduce((w, r) => Math.max(w, r.length), 0);
   const cell = (r: number | null, i: number) => r === null ? "" : (grid[r]?.[i] ?? "").trim();
   const out = Array.from({length: width}, (_, i): ColumnChoice => {
-    const header = cell(layout.namesRow, i), stated = cell(layout.unitsRow, i), inName = unitInName(header);
+    const header = cell(layout.namesRow, i), stated = cell(layout.unitsRow, i), inName = unitInName(header), text = unitTextInName(header);
     const c: ColumnChoice = {name: header, quantity: "", unit: "", evidence: [], questions: [], stated: ""};
     if (stated) {
       const known = knownUnit(stated);
-      if (inName && inName.unit !== known) c.questions.push({field: "unit", text: `The name states ${inName.text}, ${row(layout.unitsRow!)} states ${stated}. Set the unit.`});
+      // A unit that the app does not know still disagrees. Only the same text, or C for °C, is the same unit.
+      if (text && text !== stated && (knownUnit(text) ?? text) !== known && !(text === "C" && known === "°C"))
+        c.questions.push({field: "unit", text: `The name states ${text}, ${row(layout.unitsRow!)} states ${stated}. Set the unit.`});
       else {
         c.unit = known ?? stated;
         c.evidence.push(`${row(layout.unitsRow!)} states “${stated}”` + (known === stated ? "" : known ? `, written ${known} here` : ", kept as written"));
       }
     } else if (inName) { c.unit = inName.unit; c.evidence.push(`the name states “${inName.text}”` + (inName.text === inName.unit ? "" : `, written ${inName.unit} here`)); }
+    else if (OTHER_UNITS.has(text)) c.questions.push({field: "unit", text: `The name “${header}” states ${text}, which is not a unit that VitriFit converts. Set the unit.`});
     if (inName) c.name = inName.name;
     const word = plain(c.name), rule = RULES.find(r => r.names.includes(word) && (!r.needsUnit || r.units.includes(c.unit)));
     if (rule && c.unit && !rule.units.includes(c.unit))
@@ -100,45 +119,79 @@ export const openQuestions = (c: ColumnChoice) => c.questions.filter(q => !c[q.f
 
 // ------------------------------------------------------------------ temperature and sample
 // "160C", "160 °C" or "433K" as its own part of the filename. "5C-min" is a rate, and "A160C" may be a sample code.
-const IN_NAME = /(?<![\p{L}\d.,–)\]])([+\-−]?\d+(?:\.\d+)?)(?:\s?(°C|℃|degC)|(C|K))(?![\p{L}\d]|[\s_\-./]*(?:per[\s_-]*)?(?:min|s|sec|h)(?![\p{L}]))/gu;
-type Found = {value: string; unit: string; text: string; at: number; end: number; note: string};
+const IN_NAME = /(?<![\p{L}\d.,)\]])(\d+(?:\.\d+)?)(?:\s?(°C|℃|degC)|(C|K))(?![\p{L}\d]|[\s_\-./]*(?:per[\s_-]*)?(?:min|s|sec|h)(?![\p{L}]))/gu;
+const DASH = "[-‐‑‒–—―−﹣－]", SIGN = new RegExp(`(\\s?)(${DASH})(\\s?)$`), RANGE = new RegExp(`(?:^|[^\\p{L}\\d.])\\d+(?:\\.\\d+)?\\s*${DASH}\\s*$`, "u");
+/** `doubt` says why this may mean something else; `readings` are then the possible values. `code`: it may not be a temperature at all. */
+type Found = Reading & {text: string; at: number; end: number; doubt: string; readings: Reading[]; code: boolean};
+const kelvin = (r: Reading) => cellNumber(r.value)! + (r.unit === "K" ? 0 : 273.15);
+/** The reason that a typed or read temperature cannot be used, or "". */
+export function temperatureProblem(value: string, unit: string): string {
+  const t = value.trim();
+  if (!t) return "";
+  if (cellNumber(t) === null) return `The temperature “${t}” is not a number. Correct or clear it.`;
+  return kelvin({value: t, unit}) <= 0 ? `The temperature ${t} ${unit} is not above absolute zero. Correct or clear it.` : "";
+}
+const show = (r: Reading) => `${r.value} ${r.unit}`;
 export function temperaturesInName(stem: string): Found[] {
-  return [...stem.matchAll(IN_NAME)].flatMap(m => {
-    // A hyphen that joins a word to a number is a separator, as in "Arrhenius-160C". The note says how it was read.
-    const joined = stem[m.index - 1] === "-", before = joined ? stem.slice(0, m.index - 1) : "";
-    if (/(?:^|[^\p{L}\d.])\d+(?:\.\d+)?$/u.test(before)) return [];   // "140-160C" may be a range
-    const value = m[1].replace(/^\+/, "").replace("−", "-");
-    return {value, unit: (m[2] ?? m[3]) === "K" ? "K" : "°C", text: m[0], at: m.index, end: m.index + m[0].length,
-      note: joined ? ". The hyphen is read as a separator, not as a minus sign" : ""};
+  return [...stem.matchAll(IN_NAME)].map(m => {
+    const unit = m[3] === "K" ? "K" : "°C", before = stem.slice(0, m.index), sign = SIGN.exec(before), plus: Reading = {value: m[1], unit}, minus: Reading = {value: "-" + m[1], unit};
+    const lead = sign ? before.slice(0, sign.index) : before, text = (sign ? sign[2] + sign[3] : /[+±~<>≤≥]\s?$/.exec(before)?.[0] ?? "") + m[0], quoted = `“${text}” in the filename`;
+    const found = (value: Reading, doubt = "", readings: Reading[] = [], code = false): Found =>
+      ({...value, text, at: m.index - (text.length - m[0].length), end: m.index + m[0].length, doubt, readings: readings.filter(r => kelvin(r) > 0), code});
+    if (RANGE.test(before)) return found(plus, `${quoted} may be the end of a range or a temperature`, [plus], true);
+    // Only a sign that stands apart from the word before it is a minus sign, as in "film_-40C".
+    if (sign && (!/^[-−]$/.test(sign[2]) || sign[3] || /[\p{L}\d.,)\]\-–—−]$/u.test(lead) && !sign[1])) return found(plus, `${quoted} can mean ${show(minus)}, or ${show(plus)} after a separator`, [minus, plus]);
+    if (!sign && /[+±~<>≤≥]\s?$/.test(before)) return found(plus, `${quoted} may be relative to another temperature`, [plus]);
+    if (!sign && /(?:^|[^\p{L}])(?:minus|neg|negative|below|sub)[\s_]*$/iu.test(before)) return found(plus, `“${before.split(/[\s_]+/).filter(Boolean).pop()} ${m[0]}” in the filename may mean ${show(minus)}`, [minus, plus]);
+    const value = sign ? minus : plus;
+    if (kelvin(value) <= 0) return found(value, `${quoted} is not above absolute zero`, [], true);
+    if (m[3] === "K") return found(value, `${quoted} can be a temperature in kelvin or a molar mass`, [value], true);
+    return found(value);
   });
 }
-const above = (grid: string[][], layout: HeaderLayout) => grid.slice(0, Math.min(layout.namesRow ?? layout.dataRow, layout.unitsRow ?? layout.dataRow, layout.dataRow))
-  .map((cells, i) => ({i, cells: cells.map(c => c.trim())}));
-
-/** The temperature that the filename or a line above the table states. A file with a temperature column has no single one. */
-export function readTemperature(stem: string, grid: string[][], layout: HeaderLayout, columns: ColumnChoice[]): TemperatureChoice {
-  const none = {value: "", unit: "°C", evidence: "", question: ""};
-  if (columns.some(c => c.quantity === "Temperature" || /^temp/i.test(c.name))) return none;
-  const found = temperaturesInName(stem).map(f => ({value: f.value, unit: f.unit, evidence: `“${f.text}” in the filename${f.note}`}));
-  for (const {i, cells} of above(grid, layout)) {
-    const key = /^(?:test |set |isothermal )?temperature\s*(?:[([]\s*(.+?)\s*[)\]])?\s*:?$/i.exec(cells[0] ?? "");
-    if (!key) continue;
-    const joined = /^([+-]?\d+(?:[.,]\d+)?)\s*(\D+)$/.exec(cells[1] ?? ""), text = commaToPoint(joined?.[1] ?? cells[1] ?? "");
-    const unit = knownUnit(joined?.[2] ?? key[1] ?? cells[2] ?? "");
-    if (cellNumber(text) !== null && (unit === "°C" || unit === "K")) found.push({value: text.trim(), unit, evidence: `${row(i)} states ${text.trim()} ${unit}`});
+/** Every filled row that is not imported as data, the names and units rows included. */
+const outside = (grid: string[][], layout: HeaderLayout) => grid.map((cells, i) => ({i, cells: cells.map(c => c.trim())}))
+  .filter(({i, cells}) => (i < layout.dataRow || i >= (layout.endRow ?? grid.length)) && cells.some(Boolean));
+const KEYWORD = /(?<!\p{L})temp(?:erature)?s?(?!\p{L})|°\s?C|℃|degC/iu;
+const STATED = /^(?:test |set |isothermal |measurement )?temp(?:erature|\.)?\s*(?:[([]\s*(.+?)\s*[)\]])?\s*[:=]?\s*(.*)$/i;
+/** The temperature that one line states, or a doubt when the line speaks of a temperature with a number that cannot be read safely. */
+function temperatureInRow(i: number, cells: string[]): {value?: Reading; doubt?: string; evidence: string} | null {
+  const filled = cells.filter(Boolean), line = filled.join(" "), quoted = `${row(i)} states “${line.slice(0, 60)}${line.length > 60 ? "…" : ""}”`;
+  if (!(KEYWORD.test(line) || /\d\s?C(?![\p{L}\d])/u.test(line)) || !/\d/.test(line)) return null;
+  const key = STATED.exec(filled[0]), parts = key ? [key[2], ...filled.slice(1)].filter(Boolean) : [];
+  const m = /^([+\-−]?\d+(?:[.,]\d+)?)\s*(\D*)$/.exec(parts[0] ?? ""), units = [m?.[2], key?.[1], ...parts.slice(1)].map(u => u?.trim()).filter((u): u is string => !!u);
+  const named = units.map(u => u === "C" ? "°C" : knownUnit(u));
+  if (m && units.length === 1 && (named[0] === "°C" || named[0] === "K")) {
+    const value = {value: commaToPoint(m[1]).replace("−", "-").replace(/^\+/, ""), unit: named[0]};
+    return kelvin(value) > 0 ? {value, evidence: `${row(i)} states ${show(value)}`} : {doubt: `${quoted}, which is not above absolute zero`, evidence: ""};
   }
-  if (!found.length) return none;
-  const kinds = new Set(found.map(f => Number(f.value) + f.unit));
-  if (kinds.size > 1) return {...none, question: `Several temperatures are stated: ${found.map(f => f.evidence).join("; ")}. Enter the test temperature.`};
-  return {value: found[0].value, unit: found[0].unit, evidence: found.map(f => f.evidence).join("; "), question: ""};
+  return {doubt: `${quoted}, which may be another temperature`, evidence: ""};
 }
+
+/** The temperature that the filename or a line outside the table states. A file with a temperature column has no single one.
+ * One doubtful or different statement is enough to leave the value empty. */
+export function readTemperature(stem: string, grid: string[][], layout: HeaderLayout, columns: ColumnChoice[]): TemperatureChoice {
+  const none: TemperatureChoice = {value: "", unit: "°C", evidence: "", question: "", readings: []};
+  // A names row that holds numbers may be a line about the test, such as "Temperature, 150, C".
+  if (columns.some(c => c.quantity === "Temperature" || /^temp/i.test(c.name)) && !columns.some(c => /^[+\-−]?\d/.test(c.name))) return none;
+  const names = temperaturesInName(stem), rows = outside(grid, layout).flatMap(({i, cells}) => temperatureInRow(i, cells) ?? []);
+  const found = [...names.map(f => ({value: f.value, unit: f.unit, evidence: `“${f.text}” in the filename`})), ...rows.flatMap(r => r.value ? [{...r.value, evidence: r.evidence}] : [])];
+  const doubts = [...names, ...rows].flatMap(f => f.doubt ? [f.doubt] : []);
+  const readings = [...names.flatMap(f => f.doubt ? f.readings : [{value: f.value, unit: f.unit}]), ...rows.flatMap(r => r.value ? [r.value] : [])]
+    .filter((r, i, all) => all.findIndex(x => Number(x.value) === Number(r.value) && x.unit === r.unit) === i);
+  const several = new Set(found.map(f => Number(f.value) + f.unit)).size > 1 ? [`Several temperatures are stated: ${found.map(f => f.evidence).join("; ")}`] : [];
+  const reasons = [...doubts, ...several];
+  if (reasons.length) return {...none, readings, question: reasons.map(r => r[0].toUpperCase() + r.slice(1) + ".").join(" ") + " Enter the test temperature."};
+  return found.length ? {value: found[0].value, unit: found[0].unit, evidence: found.map(f => f.evidence).join("; "), question: "", readings: []} : none;
+}
+const above = (grid: string[][], layout: HeaderLayout) => outside(grid, layout).filter(({i}) => i < Math.min(layout.namesRow ?? layout.dataRow, layout.unitsRow ?? layout.dataRow, layout.dataRow));
 /** The sample a line above the table names, or the filename without its temperature when nothing else has to be left out. */
 export function readSample(stem: string, grid: string[][], layout: HeaderLayout): SampleChoice {
   for (const {i, cells} of above(grid, layout))
     if (/^(?:sample|specimen)(?: name| id)?\s*:?$/i.test(cells[0] ?? "") && cells[1] && cells.slice(2).every(c => !c)) return {value: cells[1], evidence: `${row(i)} names it`};
   const found = temperaturesInName(stem);
-  if (found.length !== 1) return {value: "", evidence: ""};
-  const trim = (s: string) => s.replace(/^[\s_\-–.,]+|[\s_\-–.,]+$/g, ""), before = trim(stem.slice(0, found[0].at)), after = trim(stem.slice(found[0].end));
+  if (found.length !== 1 || found[0].code) return {value: "", evidence: ""};
+  const trim = (s: string) => s.replace(/^[\s_\-‐-―−.,+]+|[\s_\-‐-―−.,+]+$/g, ""), before = trim(stem.slice(0, found[0].at)), after = trim(stem.slice(found[0].end));
   const value = before && after ? "" : before || after;
   return /\p{L}/u.test(value) ? {value, evidence: "the filename without its temperature"} : {value: "", evidence: ""};
 }
@@ -196,7 +249,12 @@ export const headerKey = (grid: string[][], layout: HeaderLayout) =>
 const readAll = (store: Store): Record<string, Remembered> => {
   try { const v = JSON.parse(store.getItem(KEY) ?? "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; }
 };
-const named = (grid: string[][], layout: HeaderLayout) => layout.namesRow !== null && (grid[layout.namesRow] ?? []).some(c => c.trim());
+const widthOf = (grid: string[][]) => grid.reduce((w, r) => Math.max(w, r.length), 0);
+/** Every column has a name. Only then can settings be offered for another file. */
+const named = (grid: string[][], layout: HeaderLayout) => layout.namesRow !== null && Array.from({length: widthOf(grid)}, (_, i) => grid[layout.namesRow!]?.[i]?.trim()).every(Boolean);
+/** The same named headers and as many columns, so that column B of one file is column B of the other. */
+export const sameHeaders = (a: {grid: string[][]; layout: HeaderLayout}, b: {grid: string[][]; layout: HeaderLayout}) =>
+  named(a.grid, a.layout) && named(b.grid, b.layout) && widthOf(a.grid) === widthOf(b.grid) && headerKey(a.grid, a.layout) === headerKey(b.grid, b.layout);
 export function remember(store: Store, grid: string[][], layout: HeaderLayout, columns: ColumnChoice[], at: string) {
   if (!named(grid, layout) || !columns.some(c => c.quantity.trim())) return;
   const key = headerKey(grid, layout), {[key]: _, ...others} = readAll(store);

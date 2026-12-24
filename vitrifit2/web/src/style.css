@@ -797,7 +797,9 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .wb-files .results td,.wb-columns td{vertical-align:top;padding:6px 8px;font-size:12px}.wb-files .results th,.wb-columns th{padding:5px 8px;font-size:11px;position:sticky;top:0;background:#eff5f6;z-index:1}
 .wb-files tbody tr,.wb-columns tbody tr{cursor:default}.wb-files tr.sr-active td{background:#ecf8f6}
 .wb-files .link-button{text-align:left;overflow-wrap:anywhere}.wb-files .wb-check{min-width:190px;max-width:340px}
-.wb-files .wb-decide{white-space:nowrap}.wb-decide .link-button{margin-left:8px}
+.wb-files .wb-decide{white-space:nowrap}.wb-confirm{position:sticky;bottom:0;z-index:2;margin:6px 0 0;padding:7px 0;background:#fcfdff;border-top:1px solid #e0e8f2}
+.wb-files button,.wb-files input,.wb-files select{scroll-margin:36px 0 64px}.wb-temp .link-button{display:block;margin-top:3px}.wb-queue h3:focus{outline:none}
+.wb-decide .link-button{margin-left:8px}
 .wb-files .wb-temp{max-width:190px}.wb-temp input,.wb-temp select,.wb-columns input{border:1px solid #cedde1;border-radius:5px;padding:4px 6px;font-size:12px;background:#fff;min-width:0}
 .wb-temp .sr-temp{width:70px}.wb-files .wb-temp>input{width:120px}.wb-columns input{max-width:190px}
 .wb-queue .sr-line,.sr-fitbar{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}.wb-queue .sr-line h3{margin:0}
