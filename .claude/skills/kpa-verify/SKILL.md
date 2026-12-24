@@ -33,7 +33,7 @@ Dependencies (`node_modules`, `.venv`, `dist`) are not shared between worktrees.
 ## Rules
 
 1. Choose the smallest command that answers the question. Do not run the underlying test commands again to confirm it.
-2. Long checks (`browser`, `full`): run them in the background and wait for the result.
+2. Name several sets in one command (`quick browser`). Allow 10 minutes for `browser` and `full`, or run them in the background and wait.
 3. On FAIL, read the excerpt first, then search the log file it names. Do not print the whole log.
 4. A failure may be older than the change. Before blaming the change, run the same check on the base commit in a separate `git worktree`.
 5. INCOMPLETE is not a pass. Name what did not run and why. If only set-up is missing, do the set-up it prints and run again.

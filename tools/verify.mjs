@@ -107,7 +107,9 @@ function external(id, c) {                   // a gate this machine cannot run: 
   if (!c.ci || state().dirty) return r;
   const slug = git('remote', 'get-url', 'origin')?.match(/([^/:]+\/[^/]+?)(?:\.git)?$/)?.[1];
   let runs; try { runs = JSON.parse(sh('gh', 'api', `repos/${slug}/commits/${git('rev-parse', 'HEAD')}/check-runs?per_page=100`)).check_runs; } catch { return r; }
-  const mine = runs.filter(x => new RegExp(c.ci).test(x.name));
+  // one job name can have several runs, for a push and for a pull request: the newest counts, and a cancelled one only when it is alone
+  const newest = new Map(); for (const x of runs.filter(x => new RegExp(c.ci).test(x.name)).sort((a, b) => (a.conclusion === 'cancelled' ? 0 : 1) - (b.conclusion === 'cancelled' ? 0 : 1) || a.id - b.id)) newest.set(x.name, x);
+  const mine = [...newest.values()];
   if (!mine.length) return r;
   const bad = mine.find(x => x.status === 'completed' && !['success', 'cancelled', 'skipped', 'neutral'].includes(x.conclusion));
   const done = mine.every(x => x.status === 'completed' && x.conclusion === 'success');
