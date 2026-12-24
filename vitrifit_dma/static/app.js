@@ -2,6 +2,7 @@
 // displays them and sends confirmed recipes. Temperature display unit changes display only.
 import {dataToImagePoint, imagePointToData, dragExceeded} from './vendor/kpa_plot_geometry.mjs';
 import {nearestCurve} from './vendor/kpa_curve_picking.mjs';
+import {renderProtocols, resetProtocols} from './protocols.js';
 
 const $ = s => document.querySelector(s);
 const K0 = 273.15;
@@ -108,6 +109,9 @@ async function setRecipe(sid, recipe, msg) {
   return true;
 }
 const recipeOf = sid => JSON.parse(JSON.stringify(sample(sid).recipe));
+// Protocol workflows (protocols.js) use the same helpers and the studio state; numbers come from the engine.
+const PROTOCOL_CTX = {el, btn, field, fmt, status, guard, api, download, modal, closeModal, toB64, splitLine, state: () => S.state,
+  refreshStudio: async () => { S.traces = {}; await refresh(); }};
 
 // ------------------------------------------------------------------ render root
 function render() {
@@ -117,13 +121,14 @@ function render() {
   $('#statusRight').textContent = `Engines ${st.engine_version}, ${st.tensile.engine_version} · local only`;
   $('#body').classList.toggle('no-explorer', !S.explorer);
   for (const b of document.querySelectorAll('#tabs [role=tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === S.tab));
-  $('#settingsBtn').hidden = S.tab === 'figure';
+  $('#settingsBtn').hidden = S.tab === 'figure' || S.tab === 'protocols';
   $('#settingsBtn').classList.toggle('active', S.drawer);
   $('#settingsBtn').setAttribute('aria-expanded', String(S.drawer));
   renderExplorer();
   const main = $('#main'); main.replaceChildren();
   const showDrawer = S.drawer && S.tab !== 'figure' && curSel();
   $('#content').classList.toggle('with-drawer', !!showDrawer);
+  if (S.tab === 'protocols') { $('#content').classList.remove('with-drawer'); renderDrawer(false); renderProtocols(main, PROTOCOL_CTX); return; }
   if (!K().samples.length) { main.append(emptyView()); renderDrawer(false); return; }
   if (S.tab === 'data') (S.kind === 'tensile' ? renderTensileData : renderData)(main);
   else if (S.tab === 'figure') renderFigure(main);
@@ -138,7 +143,7 @@ function emptyView() {
     el('p', {text: 'Import CSV, TXT or XLSX exports of temperature ramps (E′, E″ and/or tan δ versus temperature).'}),
     el('div', {class: 'row'}, [btn('Import files…', openImport, 'primary'), S.state.tensile.samples.length ? null : btn('Load synthetic demo', loadDemo, 'outline')])])]);
 }
-async function loadDemo() { const st = await guard(() => api('demo', {}), 'Synthetic demo loaded (DMA and tensile) · generated curves, not measurements.'); if (st) { S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; if (S.tab !== 'tensile') S.tab = 'dma'; await refresh(st); } }
+async function loadDemo() { resetProtocols(); const st = await guard(() => api('demo', {}), 'Synthetic demo loaded (DMA and tensile) · generated curves, not measurements.'); if (st) { S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; if (S.tab !== 'tensile') S.tab = 'dma'; await refresh(st); } }
 
 // ------------------------------------------------------------------ explorer
 function renderExplorer() {
@@ -1170,12 +1175,12 @@ $('#settingsBtn').onclick = () => { S.drawer = !S.drawer; render(); };
 $('#explorerToggle').onclick = () => { S.explorer = !S.explorer; if (window.innerWidth <= 780) $('#body').classList.toggle('mobile-open', S.explorer); render(); };
 $('#modalClose').onclick = closeModal;
 $('#saveBtn').onclick = () => guard(() => download('project'), n => `Project saved as ${n} (original files, settings and windows; results are recomputed on open).`);
-$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Unsaved changes in the current project will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; await guard(async () => refresh(await api('new', {})), 'Empty project.'); }, 'primary')]);
+$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Unsaved changes in the current project will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => refresh(await api('new', {})), 'Empty project.'); }, 'primary')]);
 $('#openBtn').onclick = () => $('#openFile').click();
 $('#openFile').onchange = async () => {
   const f = $('#openFile').files[0]; $('#openFile').value = ''; if (!f) return;
-  await guard(async () => { const r = await api('project', JSON.parse(await f.text())); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; S.fig.preview = null; await refresh(r.state);
-    const changed = r.report.filter(x => !x.data_identical); return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
+  await guard(async () => { const r = await api('project', JSON.parse(await f.text())); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; S.fig.preview = null; await refresh(r.state);
+    const changed = r.report.filter(x => !x.data_identical); return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
 };
 window.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || $('#dialog').open) return;

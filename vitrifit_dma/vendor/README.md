@@ -21,3 +21,10 @@ Browser module (served by the app, same rules):
 |---|---|---|
 | `../static/vendor/kpa_plot_geometry.mjs` | GI-GEOMETRY-01 (experimental, MIT notice inside) | Pixel ↔ data mapping on linear/log axes in the interactive graph |
 | `../static/vendor/kpa_curve_picking.mjs` | GI-PICK-01 (experimental, Zlib notice inside) | Picking the measured break point on the tensile curve |
+
+Protocol workflows (isothermal hold, cycles, multifrequency) pin a separate copy, recorded in
+`protocol_pins.json` because it comes from a Library draft PR, not from the commit above:
+
+| File | Library ID | Used for |
+|---|---|---|
+| `kpa_dma_protocols.py` | DMA-PROTO-01 (experimental, Library PR #63 at `84dc187ce600e12e4b70ac825f99b0fe3641ac9f`) | Gap-aware value lookup, isothermal-hold metrics, frequency Arrhenius line |
