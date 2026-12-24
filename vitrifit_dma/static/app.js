@@ -948,7 +948,7 @@ function renderFigure(main) {
   const width = el('select', {'aria-label': 'Width preset'}); [['single', 'ACS single column (82.55 mm)'], ['double', 'ACS double column (177.8 mm)'], ['custom', 'Custom width']].forEach(([v, l]) => width.append(el('option', {value: v, text: l, selected: v === preset})));
   width.onchange = () => { if (width.value !== 'custom') set('width_mm', S.state.width_presets[width.value]); else render(); };
   const samplesBox = el('div', {class: 'checklist'});
-  for (const s of C.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const ids = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : chosen.includes(id)); updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
+  for (const s of C.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const now = figSamples(), ids = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : now.includes(id)); K().figure_samples = ids; updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
   body.append(el('div', {class: 'drawer-section'}, [el('div', {class: 'subtle', text: tens ? 'Tensile figures (switch to DMA in the explorer)' : 'DMA figures (switch to Tensile in the explorer)'}),
     field('Template', sel('template', Object.entries(templates))),
     el('span', {class: 'subtle', text: f.template === 'T3' ? 'One representative curve per material (★, set in Materials…), labelled with the material name.' : f.template === 'T4' ? 'One bar per material: mean ± SD (n−1) with each specimen as a point. Needs materials and “Calculate mean ± SD”.' : f.template === 'T1' ? 'All ticked specimens; curves end at each selected break unless changed in Advanced settings.' : f.template === 'T2' ? (C.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped specimens shown alone.' : 'One point per specimen (turn on mean ± SD in the explorer to show groups).') : f.template === 'F1' || f.template === 'F3' ? 'Uses the first ticked sample.' : f.template === 'F4' ? (S.state.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped samples shown alone.' : 'One point per sample (turn on mean ± SD in the explorer to show groups).') : 'All ticked samples, shared temperature axis.'}),
@@ -962,6 +962,7 @@ function renderFigure(main) {
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'ACS preflight (warnings only)'}), field('Journal profile', sel('journal', [['macromolecules', 'Macromolecules'], ['acs-ami', 'ACS Appl. Mater. Interfaces'], ['acs-macro-letters', 'ACS Macro Letters']])), checks]));
   const exportBtn = (k, l) => btn(l, () => guard(() => download('figure/export', {format: f, samples: chosen, kind: k, figure_kind: S.kind}), n => `Exported ${n} · ${S.fig.checks.filter(c => c.status === 'FAIL').length} preflight warning(s).`), 'outline');
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'Export'}), el('div', {class: 'export-row'}, [exportBtn('svg', 'SVG'), exportBtn('pdf', 'PDF'), exportBtn('tiff', 'TIFF'), exportBtn('png', 'PNG'), exportBtn('csv', 'Data CSV')]),
+    sendButton(f, chosen),
     el('p', {class: 'drawer-note', text: 'SVG keeps editable text; PDF embeds TrueType fonts; TIFF/PNG are RGB at the chosen dpi. Data CSV holds the exact plotted numbers.'})]));
   const colors = el('div', {class: 'fields2'});
   if (f.template === 'T3' || f.template === 'T4') C.groups.forEach((g, i) => { const i2 = el('input', {type: 'color', value: f.colors?.[g.name] || S.state.palette[i % S.state.palette.length]}); i2.onchange = () => { f.colors = {...f.colors, [g.name]: i2.value}; updateFigure(f, chosen); }; colors.append(field(g.name, i2)); });
@@ -998,17 +999,29 @@ function renderFigure(main) {
   body.append(el('div', {class: 'drawer-section'}, [adv]));
   if (!S.fig.preview && !S.fig.busy && !S.fig.error) updateFigure(f, chosen, 0);
 }
+// Inside VitriFit the plotted values go to Figure Studio directly. The standalone app has no such target.
+const inVitriFit = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
+function sendButton(f, samples) {
+  if (!inVitriFit) return null;
+  return el('div', {class: 'side-actions'}, [btn('Send to Figure Studio', () => guard(async () => {
+    const transfer = await api('figure/transfer', {format: f, samples, figure_kind: S.kind});
+    sessionStorage.setItem('vitrifit-studio-figure', S.kind);
+    window.parent.postMessage({type: 'vitrifit-figure-transfer', transfer}, location.origin);
+  }), 'primary', {disabled: !S.fig.preview, title: 'Copies the plotted values, statistics and sources. This project stays as it is.'})]);
+}
 function updateFigure(f, samples, delay = 250) {
   clearTimeout(S.fig.timer);
+  const run = S.fig.run = (S.fig.run || 0) + 1;  // a slower, earlier preview must not replace this one
   S.fig.timer = setTimeout(async () => {
     S.fig.busy = true;
     try {
       const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: S.kind});
+      if (run !== S.fig.run) return;
       S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used; S.fig.notes = r.caption_notes || [];
       K().figure_format = r.format; K().figure_samples = samples;
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
       status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
-    } catch (e) { S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
+    } catch (e) { if (run !== S.fig.run) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
     S.fig.busy = false;
     if (S.tab === 'figure') render();
   }, delay);
@@ -1192,4 +1205,6 @@ window.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || $('#dialog').open) return;
   if (S.pending || S.onsetGlassy || S.tpending || S.tbreak != null) { S.pending = null; S.onsetGlassy = null; S.tpending = null; S.tbreak = null; render(); status('Proposal discarded.'); }
 });
+const returning = inVitriFit && sessionStorage.getItem('vitrifit-studio-figure');
+if (returning) { sessionStorage.removeItem('vitrifit-studio-figure'); S.kind = returning; S.tab = 'figure'; }
 refresh().then(() => status(S.state.samples.length || S.state.tensile.samples.length ? 'Ready.' : 'Import DMA or tensile files, or load the synthetic demo to start.')).catch(e => status(e.message, true));

@@ -5,6 +5,7 @@
  * researcher entered, and an empty one stays "not set". Cells that are not one finite number are shown as invalid
  * and plotted as gaps. Strict numeric CSV v1 remains available for complete tables. */
 import type {PlotDataset} from "./axisControls.ts";
+import type {PlotDraft} from "./genericPlot.ts";
 
 export type WbColumn = {key: string; name: string; quantity: string; unit: string};
 export type WbPlot = {x: string | null; y: string[]; y2: string[]};
@@ -16,7 +17,7 @@ export type WbDataset = {key: string; title: string; columns: WbColumn[]; cells:
   headers?: Record<string, string[]>;
   logX?: boolean; logY?: boolean; overlays?: string[];
   source: string; saved: WbSaved | null; dirty: boolean; rev: number};
-export type Workbook = {datasets: WbDataset[]; active: string};
+export type Workbook = {datasets: WbDataset[]; active: string; plotDraft?: PlotDraft};
 export type ContractColumn = {id: string; name: string; unit: string; quantity?: string};
 export type ContractDataset = {format: string; columns: ContractColumn[]; rows: (number | null | string)[][];
   workbook?: {id: string; source?: WorkbookSource; headers?: Record<string, string[]>}; display: {x: string; y1: string; y2: string | null}};
@@ -100,10 +101,16 @@ export function suggestLayout(source: string[][]): HeaderLayout {
   const cut = last > layout.dataRow && tail && cellState(firstCell(tail)) === "invalid";
   return {...layout, ...(cut ? {endRow: last} : {}), ...(decimalComma ? {decimalComma} : {})};
 }
+/** A row of values with a name in a text column, such as a sample or a batch: that column holds text down to the last row. */
+function isNamedValues(grid: string[][], i: number) {
+  const later = grid.slice(i + 1).filter(r => r.some(c => c.trim()));
+  return numbers(grid[i]) > 0 && later.length > 0 && grid[i].every((c, j) => cellState(c) !== "invalid" ||
+    later.every(r => !r[j]?.trim() || cellState(r[j]) === "invalid") && later.some(r => r[j]?.trim()));
+}
 function headerRows(grid: string[][]): HeaderLayout {
   if (grid[0]?.[0]?.trim() === TEMPLATE_MAGIC) return {namesRow: 1, unitsRow: 2, dataRow: 3, splitUnits: false};
   let lead = 0;
-  while (lead < grid.length && lead < 6 && isTextRow(grid[lead])) lead++;
+  while (lead < grid.length && lead < 6 && isTextRow(grid[lead]) && !isNamedValues(grid, lead)) lead++;
   if (lead === 0) return {namesRow: null, unitsRow: null, dataRow: 0, splitUnits: false};
   if (lead === 1) return {namesRow: 0, unitsRow: null, dataRow: 1, splitUnits: false};
   // Instrument sheets put a single title cell above the names and units.

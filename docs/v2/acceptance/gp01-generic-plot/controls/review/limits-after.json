@@ -1,0 +1,14 @@
+{
+ "seen": {
+  "Workbook, bars, X 0 to 2.5": [
+   "⚠ Height · 3 of 5 bar(s) outside the axis limits, not drawn. Source data retained."
+  ],
+  "preflight, bars": true,
+  "saved with the figure": true,
+  "Workbook, bins of 2, Y to 1.5": [
+   "⚠ Pairs · 3 of 3 bin(s) with values are cut at the axis limits. Source data retained."
+  ],
+  "preflight, bins": true
+ },
+ "wrong": []
+}

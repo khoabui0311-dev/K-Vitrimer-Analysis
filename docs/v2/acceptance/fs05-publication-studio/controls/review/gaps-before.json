@@ -1,0 +1,20 @@
+{
+ "seen": {
+  "markers with spacing 1": 29,
+  "markers with spacing 10": 4,
+  "isolated point has a marker in SVG": false,
+  "in PNG": false,
+  "in TIFF": false,
+  "same line": true,
+  "separate lines": 3,
+  "says that every point is on the line": true,
+  "rows in Data JSON": 31
+ },
+ "wrong": [
+  "markers with spacing 10",
+  "isolated point has a marker in SVG",
+  "in PNG",
+  "in TIFF",
+  "says that every point is on the line"
+ ]
+}

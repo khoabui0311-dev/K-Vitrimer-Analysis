@@ -308,7 +308,7 @@ def sizes(u, fixture):
     u.ask().get_by_role("button", name="Discard changes").click()
     u.b("(c) workbook").wait_for()
     u.ready()
-    assert u.draft() == ("Film", three["design"]) and u.size() == [170, 90]
+    assert u.draft() == (three["name"], three["design"]) and u.size() == [170, 90]
     data = [[p["snapshot"]["traces"][0][k] for k in "xy"] for p in three["design"]["panels"]]
     assert data == [columns] * 3 and three["design"]["panels"][:2] == chosen["design"]["panels"]
     print("Chosen 170 × 90 mm kept through save, reopen, add and remove; four formats measured", flush=True)

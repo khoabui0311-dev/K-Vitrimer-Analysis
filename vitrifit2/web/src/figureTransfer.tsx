@@ -1,30 +1,56 @@
 import {createContext, useContext} from "react";
 import type {Data,PlotData} from "plotly.js";
 import type {PlotController} from "./AxisProperties";
+import {sourceView} from "./sourceView";
 import {axisDefaults, overlayUnits, unitChoices, type AxisChoice, type PlotDataset} from "./axisControls";
 import type {WbDataset} from "./workbookModel";
 import type {Fit} from "./relaxationSeries";
 import type {Regression} from "./RelaxationResults";
+import {canJoin,type BarOptions,type ErrorColumn,type Inset,type HistogramOptions} from "./genericPlot";
 
 // Composer panels hold copies of the original displayed series, never a request to refit.
-export type Axis = Omit<AxisChoice,"variables"> & {title:string};
-export type CurveStyle = {color:string; width:number; size:number; marker:string; dash:string};
+export type YSide="y1"|"y2"|"y3";
+export type AxisSide="x"|YSide;
+export type Axis = Omit<AxisChoice,"variables"> & {title:string;
+  // Plots of workbook columns only: place of a Y axis, its distance (mm, empty = automatic), and where its bars start.
+  side?:"left"|"right"; offset?:number|null; color?:string; base?:string};
+export type CurveStyle = {color:string; width:number; size:number; marker:string; dash:string;
+  markEvery?:number; // Markers at every nth point. The line keeps every point.
+  fill?:"open"|"filled"};
 export type Trace = CurveStyle & {
-  x:(number|null)[]; y:(number|null)[]; rows:number[]; label:string; axis:"y1"|"y2"; visible:boolean;
+  x:(number|null)[]; y:(number|null)[]; rows:number[]; label:string; axis:YSide; visible:boolean;
   xUnit:string; yUnit:string; xQuantity:string; yQuantity:string; inLegend:boolean;
   role:string; pin:Record<string,unknown>;
   auto_label?:string; // Default label written by the composer. A different label was typed by a person.
+  stats?:{n:number;mean:number;sd:number|null}; // Group statistics as reported by the source.
   offset?:number; // Drawing only. The coordinates stay those of the saved result.
+  // Plots of workbook columns only.
+  plot?:"curve"|"bar"|"histogram"; step?:"after"|"before"|"middle"; categories?:(string|null)[]; cap?:number; hatch?:string;
+  errors?:{y?:ErrorColumn;yMinus?:ErrorColumn;x?:ErrorColumn};
 };
-export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"; axes:{x:Axis; y1:Axis; y2?:Axis};
-  traces:Trace[]; kinetics?:Omit<Regression,"csv">};
-export type Transfer = {plot:Snapshot; name:string};
+export type Snapshot = {kind:"workbook"|"relaxation"|"Arrhenius"|"VFT"|"DMA"|"DSC"|"TGA"|"FTIR"|"Mechanical"|"Statistics"|"plot"; axes:{x:Axis; y1:Axis; y2?:Axis; y3?:Axis};
+  x_mode?:"number"|"category"|"histogram"; bars?:BarOptions; inset?:Inset; histogram?:HistogramOptions;
+  traces:Trace[]; kinetics?:Omit<Regression,"csv">; statistics?:{display:"bar"|"points";points:boolean}};
+/** Part of the source plot that was on screen, in the units of the transferred axes. Offered as limits, never applied by itself. */
+export type SourceView=Partial<Record<AxisSide,[number,number]>>;
+export type Transfer = {plot:Snapshot; name:string; more?:Snapshot[]; notes?:string[]; view?:SourceView}; // "more" are further panels of one source figure.
+export const transferPlots=(t:Transfer)=>[t.plot,...(t.more??[])];
+/** Checks the shape of a message from the embedded DMA & Tensile Studio. The server validates every value again. */
+export function studioTransfer(data:unknown):Transfer|null {
+  const t=(data as {type?:string;transfer?:{name?:unknown;panels?:unknown;notes?:unknown}}|null);
+  if(t?.type!=="vitrifit-figure-transfer"||!t.transfer)return null;
+  const {name,panels,notes}=t.transfer;
+  const valid=(p:Snapshot)=>["Mechanical","Statistics"].includes(p?.kind)&&Array.isArray(p.traces)&&p.traces.length>0&&Boolean(p.axes?.x&&p.axes.y1);
+  if(typeof name!=="string"||!Array.isArray(panels)||!panels.length||!panels.every(valid))return null;
+  return {name,plot:panels[0],more:panels.slice(1),notes:Array.isArray(notes)?notes.map(String):[]};
+}
 export const SendPlot = createContext<((t:Transfer)=>void)|null>(null);
 
 // Keep separate regressions in independent panels. For overlays, require a
 // declared match on both axes before offering the existing panel as a target.
 export function canOverlay(target:Snapshot, next:Snapshot) {
   if(target.kind!==next.kind || target.kinetics || target.traces.length+next.traces.length>80)return false;
+  if(target.kind==="plot")return canJoin(target,next);
   if(["DMA","DSC","TGA"].includes(target.kind)){
     const convention=(t:Trace)=>{
       const cfg=t.pin.config as {direction?:string;sign?:string;derivative?:string}|undefined;
@@ -32,15 +58,28 @@ export function canOverlay(target:Snapshot, next:Snapshot) {
     };
     if(next.traces.some(t=>convention(t)!==convention(target.traces[0])))return false;
   }
+  if(target.kind==="Statistics" && target.statistics?.display!==next.statistics?.display)return false;
+  const units=(unit:string)=>unit==="J/m³"?[unit,"kJ/m³","MJ/m³"]:unitChoices(unit);
   return next.traces.every(t=>t.xQuantity && t.yQuantity &&
-    overlayUnits(t.xUnit,t.role).includes(target.axes.x.unit) && unitChoices(t.yUnit).includes(target.axes[t.axis]?.unit??"") &&
+    (target.kind==="Mechanical"&&t.xUnit==="fraction"?["%","fraction"]:overlayUnits(t.xUnit,t.role)).includes(target.axes.x.unit) && units(t.yUnit).includes(target.axes[t.axis]?.unit??"") &&
     target.traces.some(v=>t.axis===v.axis && v.xQuantity.toLowerCase()===t.xQuantity.toLowerCase() &&
       v.yQuantity.toLowerCase()===t.yQuantity.toLowerCase()));
 }
 
+/** The Plotly graph that stands last before the button, in the closest part of the page that has one. */
+function plotBefore(button:Element):any {
+  for(let part=button.parentElement;part;part=part.parentElement){
+    const plots=Array.from(part.querySelectorAll(".js-plotly-plot")).filter(p=>p.compareDocumentPosition(button)&Node.DOCUMENT_POSITION_FOLLOWING);
+    if(plots.length)return plots[plots.length-1];
+  }
+  return null;
+}
 export function SendToStudio({capture}:{capture:()=>Transfer}) {
   const send=useContext(SendPlot);
-  return send?<button className="subtle fs-send" onClick={()=>send(JSON.parse(JSON.stringify(capture())))}>Send to Figure Studio</button>:null;
+  return send?<button className="subtle fs-send" onClick={e=>{
+    const t=capture(), view=sourceView(plotBefore(e.currentTarget),t.plot);
+    send(JSON.parse(JSON.stringify(view?{...t,view}:t)));
+  }}>Send to Figure Studio</button>:null;
 }
 const axis=(title:string,unit:string):Axis=>({...axisDefaults(),title,unit});
 const base={width:1.2,size:3,visible:true,inLegend:true,axis:"y1" as const};

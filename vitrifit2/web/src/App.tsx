@@ -3,7 +3,7 @@ import {REASONS} from "./relaxationSeries";
 import {useTimeAxis} from "./useTimeAxis";
 import {clickedRow} from "./relaxationPick";
 import {SendPlot, type Transfer} from "./figureTransfer";
-import {useStudioTransfer} from "./studioTransfer"; // Tensile Studio extension: iframe → Figure Studio
+import {useStudioTransfer} from "./studioTransfer";
 import {trimRegion} from "./trimRegion";
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -141,8 +141,9 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     openTab("Multi-panel Studio");
     window.scrollTo(0,0);
   }
-  const studioFrame=useRef<HTMLIFrameElement>(null); // Tensile Studio extension
-  useStudioTransfer(studioFrame, alpha?null:sendPlot);
+  // Plots sent by the embedded DMA & Tensile Studio, from its Figure tab or its Tensile methods tab.
+  const mechanicalFrame=useRef<HTMLIFrameElement>(null);
+  useStudioTransfer(mechanicalFrame, alpha?null:sendPlot);
   const [formulationBatch,setFormulationBatch]=useState<BatchRef|null>(null);
   const [formulationDirty,setFormulationDirty]=useState(false);
   // Unsaved formulation edits are never discarded silently by in-app navigation (CL-60).
@@ -740,7 +741,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           </div>}
         </section>}
         {!alpha&&tab==="Mechanical Studio"&&<section className="card" style={{padding:0,overflow:"hidden"}}>
-          <iframe ref={studioFrame} title="DMA and Tensile Studio" src="/api/mechanical-studio/" style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
+          <iframe ref={mechanicalFrame} title="DMA and Tensile Studio" src="/api/mechanical-studio/" style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
         </section>}
         <SendPlot.Provider value={alpha?null:sendPlot}>
         <div hidden={studioOpen}>
@@ -992,7 +993,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         {tab==="Network Density"&&<NetworkDensity/>}
         {tab==="LCE Actuation"&&<Actuation/>}
         {(studioOpen || composerVisited) && <div hidden={!studioOpen}>
-          <FigureComposer visible={studioOpen} runs={runs} presets={presets} incoming={incoming} received={()=>setIncoming(null)}
+          <FigureComposer visible={studioOpen} runs={runs} presets={presets} reloadPresets={refreshPresets} incoming={incoming} received={()=>setIncoming(null)}
             back={figureSource?()=>{openTab(figureSource);requestAnimationFrame(()=>window.dispatchEvent(new Event("resize")));}:undefined}/>
         </div>}
         {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>

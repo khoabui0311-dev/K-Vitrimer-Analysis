@@ -1,7 +1,8 @@
-// Tensile Studio extension: receive frozen curves from the embedded DMA & Tensile Studio iframe and hand them
-// to the existing Figure Studio transfer (SendPlot). No rendering here; Figure Studio validates as usual.
+// Receive frozen curves from the embedded DMA & Tensile Studio iframe and hand them to the existing Figure Studio
+// transfer (SendPlot). No rendering here; Figure Studio validates as usual. One listener serves both senders:
+// the Figure tab sends panels (figureTransfer.studioTransfer), Tensile methods sends one workbook plot (below).
 import {useEffect, useRef, type RefObject} from "react";
-import type {Transfer} from "./figureTransfer";
+import {studioTransfer, type Transfer} from "./figureTransfer";
 
 export const STUDIO_TRANSFER = "vitrifit-figure-transfer";
 
@@ -22,7 +23,7 @@ export function useStudioTransfer(frame:RefObject<HTMLIFrameElement|null>, send:
     function onMessage(e:MessageEvent){
       // Only the same-origin studio frame may send; any other window is ignored.
       if(e.origin!==window.location.origin||!frame.current||e.source!==frame.current.contentWindow||!latest.current)return;
-      const t=acceptStudioTransfer(e.data);
+      const t=acceptStudioTransfer(e.data)??studioTransfer(e.data);
       if(t)latest.current(JSON.parse(JSON.stringify(t)));
     }
     window.addEventListener("message",onMessage);

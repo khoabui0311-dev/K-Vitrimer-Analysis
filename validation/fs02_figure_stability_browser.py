@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation.fs01_figure_browser import EX, seed  # noqa: E402
 
 OUT = Path(os.environ.get("OUT", "shots"))
+SCALE = 1
 PORTS = {"identity": 5173, "drafts": 8000}  # the app accepts these origins only
 DMA = ["Temperature", "Storage modulus", "Loss modulus", "Loss factor"]
 
@@ -92,7 +93,9 @@ class Studio:
 
     def save(self):
         self.ready()
-        return self.saving(self.b("Save new figure"))
+        """Store an independent figure. The button is called Save copy once a saved figure is open."""
+        copy = self.b("Save copy")
+        return self.saving(copy if copy.count() else self.b("Save new figure"))
 
     def saving(self, button):
         with self.p.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/figure-compositions")) as reply:
@@ -291,7 +294,7 @@ def drafts(u, fixture):
     u.ask().get_by_role("button", name="Cancel").click()
     assert u.draft() == changed and u.f("Reopen composition").input_value() == second["id"]
     u.reopen(first)
-    third = u.saving(u.ask().get_by_role("button", name="Save as new figure"))
+    third = u.saving(u.ask().get_by_role("button", name="Save copy"))
     u.p.locator(".fs-status").filter(has_text=first["id"][:8]).wait_for()
     assert u.draft() == ("First", first["design"])
     assert third["design"]["panels"][0]["snapshot"]["traces"][0]["color"] == "#654321" and len(u.saved()) == 3
@@ -354,7 +357,7 @@ def run(part):
                     time.sleep(.25)
             with sync_playwright() as driver:
                 browser = driver.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"))
-                page = browser.new_page(viewport={"width": 1500, "height": 1000}, accept_downloads=True)
+                page = browser.new_page(viewport={"width": 1500, "height": 1000}, accept_downloads=True, device_scale_factor=SCALE)
                 u = Studio(page, base)
                 try:
                     globals()[part](u, fixture)

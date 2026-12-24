@@ -1,0 +1,16 @@
+{
+ "seen": {
+  "Workbook, bars, X 0 to 2.5": [],
+  "preflight, bars": false,
+  "saved with the figure": false,
+  "Workbook, bins of 2, Y to 1.5": [],
+  "preflight, bins": false
+ },
+ "wrong": [
+  "Workbook, bars, X 0 to 2.5",
+  "preflight, bars",
+  "saved with the figure",
+  "preflight, bins",
+  "Workbook, bins of 2, Y to 1.5"
+ ]
+}

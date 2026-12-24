@@ -1,0 +1,12 @@
+{
+ "seen": {
+  "X error cut and missing": [],
+  "preflight": false,
+  "bar error below zero, log Y": []
+ },
+ "wrong": [
+  "X error cut and missing",
+  "preflight",
+  "bar error below zero, log Y"
+ ]
+}

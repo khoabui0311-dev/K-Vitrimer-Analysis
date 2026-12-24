@@ -83,7 +83,8 @@ def demonstrate(browser, project, sample, series):
     def save():
         ready()
         with page.expect_response(lambda r: r.request.method=="POST" and r.url.endswith("/api/figure-compositions")) as response:
-            button("Save new figure").click()
+            copy = button("Save copy")  # the name of the button while a saved figure is open
+            (copy if copy.count() else button("Save new figure")).click()
         assert response.value.status == 201, response.value.text()[:400]
         page.locator(".fs-status").first.wait_for()
         return response.value.json()
@@ -112,11 +113,11 @@ def demonstrate(browser, project, sample, series):
         label("Curve color").fill("#be5017")
         label("Marker style").select_option("none")
         label("Legend position").select_option("upper right")
-        page.locator(".fs-type summary").click()
+        page.locator(".fs-type > summary").click()
         label("Preset name").fill("Polymer • article")
         button("Save style").click()
         page.get_by_text("Style saved without data", exact=False).wait_for()
-        page.locator(".fs-type summary").click()
+        page.locator(".fs-type > summary").click()
         label("Curve color").fill("#121212")
         label("Style preset").select_option(label="Polymer • article")
         assert label("Curve color").input_value() == "#be5017"

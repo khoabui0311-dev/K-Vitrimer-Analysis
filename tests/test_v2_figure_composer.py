@@ -68,6 +68,32 @@ def test_four_panel_render_dimensions_and_provenance(fixture):
     assert mime=="application/pdf" and pdf.startswith(b"%PDF")
 
 
+@pytest.mark.parametrize("name, family, able", [("漢", "DejaVu Sans", None), ("⋒", "STIXGeneral", "DejaVu Sans"),
+                                                ("$⋒$", "STIXGeneral", None), ("$漢$", "DejaVu Sans", None)])
+def test_calculated_panels_check_the_drawn_names(fixture, name, family, able):
+    store,runs,_,_=fixture
+    t=np.geomspace(.02,300,160)
+    curve=store.import_experiment(store.create_sample(store.create_project("Names"),name),"n.csv",b"n",
+        [{"source_curve_id":"0","temperature_c":120,"time_s":t.tolist(),"modulus_mpa":np.exp(-t/9).tolist()}])["curve_ids"][0]
+    panel={"kind":"relaxation","run_ids":[fit_saved_curve(store,curve,"Maxwell")["run_id"],runs[1][1]],"legend":True}
+    cfg={"columns":1,"style":{"pub_relfont_family":family},"panels":[panel]}
+    formats=("svg","pdf","png","tiff")
+    if name=="$⋒$":  # The formula font of older figures is DejaVu Sans, whatever the text font.
+        assert not render_composition(store,cfg,"png",preview=True)[3]["panels"][0].get("disclosures")
+        return
+    symbol=name.strip("$")
+    for fmt in formats:
+        with pytest.raises(ValueError,match=f"{family} cannot draw {symbol} correctly") as error:
+            render_composition(store,cfg,fmt)
+        assert ("Choose "+able in str(error.value)) if able else "No available font can" in str(error.value)
+    # Preview and saving go on, with a notice.
+    notes=render_composition(store,cfg,"png",preview=True)[3]["panels"][0]["disclosures"]
+    assert len(notes)==1 and "export is refused" in notes[0]
+    panel["legend"]=False
+    for fmt in formats:
+        assert "disclosures" not in render_composition(store,cfg,fmt)[3]["panels"][0]
+
+
 def test_shift_and_reconstruction_panels_and_cmyk(fixture):
     store,_,_,sessions=fixture
     cfg={"columns":2,"style":{"pub_colorspace":"CMYK"},
