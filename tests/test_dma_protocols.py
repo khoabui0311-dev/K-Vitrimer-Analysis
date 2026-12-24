@@ -541,6 +541,219 @@ def test_batch_hold_pools_equivalent_mixed_unit_settings():
     assert _csv_summary(P.batch_csv(rep), "retention at t = 1800 s")["n"] == "3"
 
 
+# ------------------------------------------------------------------ F1: measured hold temperature
+
+def _temp_ds(ws, name, temperature, *, k_per_min=6e-3, temp_unit="°C"):
+    """E′ = 2000 MPa (1 − k t), 0–60 min on a 1 min grid; temperature(minute) is the measured column, None = no column."""
+    rows = [(m, *(() if temperature is None else (temperature(m),)), 2000 * (1 - k_per_min * m)) for m in range(61)]
+    names = (["Time (min)"] + ([] if temperature is None else [f"Temperature ({temp_unit})"])
+             + ["Storage modulus E' (MPa)"])
+    roles = ["time"] + ([] if temperature is None else ["temperature"]) + ["storage"]
+    ws.protocols.add_dataset(table(names, rows), filename=f"{name}.csv", label=name, dataset_id=name,
+                             mapping={r: i for i, r in enumerate(roles)},
+                             units={"time": "min", "storage": "MPa",
+                                    **({} if temperature is None else {"temperature": temp_unit})},
+                             options=TEXT, modulus_kind="tensile")
+
+
+def _at(value):
+    return lambda minute: value
+
+
+def _noisy(mean, seed):
+    """A realistic controlled hold: readings to 0.01 °C within ±0.2 °C of the mean."""
+    values = np.round(mean + np.random.default_rng(seed).uniform(-0.2, 0.2, 61), 2)
+    return lambda minute: float(values[minute])
+
+
+def _temp_ws(**samples):
+    ws = Workspace()
+    for (name, temperature), k in zip(samples.items(), (6e-3, 5e-3, 4e-3)):
+        _temp_ds(ws, name, temperature, k_per_min=k)
+    return ws
+
+
+def _temp_spec(*ids, **extra):
+    recipe = {**HOLD60, **({"temperature_setpoint": extra.pop("setpoint")} if "setpoint" in extra else {})}
+    return {"kind": "hold", "sample_ids": list(ids), "recipe": recipe, **extra}
+
+
+END = "retention at end of hold"
+
+
+@pytest.mark.parametrize("setpoint", [{}, {"setpoint": 150}])
+def test_batch_hold_withholds_unequal_measured_temperatures(setpoint):
+    """Review F1, remaining part: 150 °C and 180 °C gave mean 67, SD 4.243, n = 2 without a word."""
+    ws = _temp_ws(H150=_at(150.0), H180=_at(180.0))
+    rep = ws.protocols.batch_preview(ws, _temp_spec("H150", "H180", **setpoint))
+    assert rep["counts"]["valid"] == 2
+    for s in rep["summaries"]:
+        assert (s["valid"], s["mean"], s["sd"], s["n"]) == (False, None, None, None), s["label"]
+        for text in ("H150 mean 150 °C", "H180 mean 180 °C", "largest difference 30 °C", "no tolerance was entered"):
+            assert text in s["reason"]
+    assert [i["value"] for i in _summary(rep, END)["individual"]] == pytest.approx([64, 70])
+
+
+def test_batch_hold_tolerance_is_the_researchers_and_is_recorded():
+    ws = _temp_ws(H150=_at(150.0), H180=_at(180.0))
+
+    def end(tolerance):
+        return _summary(ws.protocols.batch_preview(ws, _temp_spec("H150", "H180", temperature_tolerance_c=tolerance)), END)
+    for tolerance in (None, 0, 1, 29.999):
+        assert not end(tolerance)["valid"], tolerance
+    assert "the researcher's tolerance is 29.999 °C" in end(29.999)["reason"]
+    for tolerance in (30, 30.5):                                          # exactly at the limit, and above it
+        s = end(tolerance)
+        assert (s["valid"], s["n"]) == (True, 2)
+        assert s["mean"] == pytest.approx(67) and s["sd"] == pytest.approx(18 ** .5)
+        assert s["temperature"]["status"] == "within_tolerance" and s["temperature"]["tolerance_c"] == tolerance
+        assert f"the researcher's tolerance is {tolerance:g} °C" in s["temperature"]["text"]
+    a, b = (ws.protocols.batch_preview(ws, _temp_spec("H150", "H180", temperature_tolerance_c=t)) for t in (30, 31))
+    assert a["preview_sha256"] != b["preview_sha256"] and a["settings"]["temperature_tolerance_c"] == 30
+    with pytest.raises(P.ProtocolError, match="out of date"):             # a changed tolerance needs a new preview
+        ws.protocols.batch_apply(ws, _temp_spec("H150", "H180", temperature_tolerance_c=31), a["preview_sha256"], "B")
+
+
+def test_batch_hold_tolerance_covers_all_samples_together_not_neighbours():
+    ws = _temp_ws(A=_at(150.0), B=_at(151.0), C=_at(152.0))
+    rep = {t: _summary(ws.protocols.batch_preview(ws, _temp_spec("A", "B", "C", temperature_tolerance_c=t)), END)
+           for t in (1, 2)}
+    assert not rep[1]["valid"] and "largest difference 2 °C" in rep[1]["reason"]
+    assert rep[2]["valid"] and rep[2]["n"] == 3
+    order = _summary(ws.protocols.batch_preview(ws, _temp_spec("B", "C", "A", temperature_tolerance_c=1)), END)
+    assert not order["valid"]
+
+
+def test_batch_hold_same_mean_with_different_drift_does_not_match():
+    ws = _temp_ws(FLAT=_at(150.0), DRIFT=lambda m: 120.0 + m)             # both have mean 150 °C
+    s = _summary(ws.protocols.batch_preview(ws, _temp_spec("FLAT", "DRIFT", temperature_tolerance_c=29)), END)
+    assert not s["valid"] and "DRIFT mean 150 °C, range 120–180 °C" in s["reason"]
+    assert s["temperature"]["spread_c"] == pytest.approx({"mean": 0, "min": 30, "max": 30})
+    assert _summary(ws.protocols.batch_preview(ws, _temp_spec("FLAT", "DRIFT", temperature_tolerance_c=30)), END)["valid"]
+
+
+def test_batch_hold_compares_celsius_and_kelvin_files_as_temperatures():
+    """The same drifting hold in °C and K matches; a tolerance is a difference, so 1 means 1 °C = 1 K."""
+    ws = Workspace()
+    drift = lambda m: round(150.1 + 0.01 * m, 2)
+    _temp_ds(ws, "C", drift)
+    _temp_ds(ws, "K", lambda m: round(drift(m) + 273.15, 2), temp_unit="K", k_per_min=5e-3)
+    _temp_ds(ws, "K1", lambda m: round(drift(m) + 274.15, 2), temp_unit="K", k_per_min=5e-3)
+    s = _summary(ws.protocols.batch_preview(ws, _temp_spec("C", "K")), END)
+    assert s["valid"] and s["n"] == 2 and s["mean"] == pytest.approx(67) and s["temperature"]["status"] == "equal"
+    off = _summary(ws.protocols.batch_preview(ws, _temp_spec("C", "K1")), END)
+    assert not off["valid"] and "largest difference 1 °C" in off["reason"]
+    for tolerance, ok in ((0.99, False), (1, True)):
+        assert _summary(ws.protocols.batch_preview(ws, _temp_spec("C", "K1", temperature_tolerance_c=tolerance)),
+                        END)["valid"] is ok
+    _temp_ds(ws, "C2", lambda m: drift(m) + 1e-6)                         # small but real: not hidden as roundoff
+    assert not _summary(ws.protocols.batch_preview(ws, _temp_spec("C", "C2")), END)["valid"]
+
+
+def test_batch_hold_with_missing_measured_temperature():
+    ws = _temp_ws(A=_at(150.0), N1=None, N2=None)
+    s = _summary(ws.protocols.batch_preview(ws, _temp_spec("A", "N1", temperature_tolerance_c=500)), END)
+    assert not s["valid"] and s["mean"] is None and "no measured hold temperature for N1" in s["reason"]
+    rep = ws.protocols.batch_preview(ws, _temp_spec("N1", "N2"))          # none measured: pooled as before, and said
+    s = _summary(rep, END)
+    assert s["valid"] and s["n"] == 2 and s["mean"] == pytest.approx(73)
+    assert "not available" in s["temperature"]["text"] and "not compared" in s["temperature"]["text"]
+    row = _csv_summary(P.batch_csv(rep), END)
+    assert row["n"] == "2" and "not compared" in row["measured_temperature_check"]
+
+
+@pytest.mark.parametrize("bad", [-1, -1e-12, float("nan"), float("inf"), "1", "abc", "", True, [1],
+                                 pytest.param(10 ** 400, id="huge")])
+def test_batch_hold_refuses_an_invalid_tolerance(bad):
+    ws = _temp_ws(H150=_at(150.0), H180=_at(180.0))
+    with pytest.raises(P.ProtocolError, match="tolerance must be a finite number"):
+        ws.protocols.batch_preview(ws, _temp_spec("H150", "H180", temperature_tolerance_c=bad))
+
+
+def test_batch_hold_realistic_noisy_holds():
+    """±0.2 °C control: nothing is pooled by an invented cutoff, and the researcher's 0.5 °C pools only true replicates."""
+    ws = _temp_ws(R1=_noisy(150.0, 1), R2=_noisy(150.0, 2), R3=_noisy(150.0, 3))
+    _temp_ds(ws, "R4", _noisy(155.0, 4))
+    rep = ws.protocols.batch_preview(ws, _temp_spec("R1", "R2", "R3"))
+    assert not _summary(rep, END)["valid"] and "no tolerance was entered" in _summary(rep, END)["reason"]
+    s = _summary(ws.protocols.batch_preview(ws, _temp_spec("R1", "R2", "R3", temperature_tolerance_c=0.5)), END)
+    assert s["valid"] and s["n"] == 3 and s["mean"] == pytest.approx(70) and s["sd"] == pytest.approx(6)
+    s = _summary(ws.protocols.batch_preview(ws, _temp_spec("R1", "R2", "R4", temperature_tolerance_c=0.5)), END)
+    assert not s["valid"] and "R4 mean 15" in s["reason"]
+
+
+def test_measured_hold_temperature_is_in_preview_and_every_export():
+    import csv
+    import io
+    ws = _temp_ws(H150=_at(150.0), H180=lambda m: 178.0 + m / 15)
+    recipe = {**HOLD60, "start": 15, "duration": 30, "reference_time": 15}  # hold rows only: 179–181 °C, not 178–182
+    spec = {**_temp_spec("H150", "H180", temperature_tolerance_c=40), "recipe": recipe}
+    rep = ws.protocols.batch_preview(ws, spec)
+    t = rep["rows"][1]["measured_temperature"]
+    assert (t["mean_c"], t["min_c"], t["max_c"]) == pytest.approx((180, 179, 181))
+    assert (t["row_start"], t["row_end"], t["n"], t["n_rows"]) == ("line-17", "line-47", 31, 31)
+    assert t["text"] == "mean 180 °C, range 179–181 °C, hold rows line-17–line-47"
+    out = ws.protocols.batch_apply(ws, spec, rep["preview_sha256"], "B")
+    single = next(a for a in ws.protocols.analysis_order if ws.protocols.get(a)["name"].endswith("H180"))
+    text = ws.protocols.export(ws, out["analysis_id"], "csv")[0].decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(text)))
+    head = next(i for i, r in enumerate(rows) if r and r[0] == "sample_id")
+    line = next(dict(zip(rows[head], r)) for r in rows[head + 1:] if r and r[0] == "H180")
+    assert [float(line[f"measured_temperature_{k}_c"]) for k in ("mean", "min", "max")] == pytest.approx([180, 179, 181])
+    assert line["measured_temperature_rows"] == "line-17–line-47 (31 of 31 rows)"
+    assert ["# measured-temperature tolerance (°C, researcher's choice)", "40.0"] in rows
+    end = _csv_summary(text, END)
+    assert end["n"] == "2" and end["measured_temperature_tolerance_c"] == "40.0"
+    assert "H180 mean 180 °C, range 179–181 °C" in end["measured_temperature_check"]
+    body = json.loads(ws.protocols.export(ws, out["analysis_id"], "json")[0])
+    assert body["result"]["rows"][1]["measured_temperature"] == t
+    assert body["analysis"]["spec"]["temperature_tolerance_c"] == 40
+    assert _summary(body["result"], END)["temperature"]["tolerance_c"] == 40
+    one = json.loads(ws.protocols.export(ws, single, "json")[0])
+    assert one["result"]["measured_temperature"] == t
+    text = ws.protocols.export(ws, single, "csv")[0].decode("utf-8-sig")
+    found = {r["quantity"]: r for r in csv.DictReader(io.StringIO("\n".join(
+        x for x in text.splitlines() if not x.startswith(("#", '"#')))))}
+    assert float(found["measured_temperature_mean"]["value"]) == pytest.approx(180)
+    assert float(found["measured_temperature_max"]["value"]) == pytest.approx(181)
+    assert found["measured_temperature_min"]["source_rows"] == "line-17–line-47"
+
+
+def _saved_by_old_code(ws, spec, name):
+    """Save a hold batch and drop the tolerance key: the exact record layout written up to 942b890."""
+    aid = ws.protocols.save(ws, "batch", spec, name)["id"]
+    ws.protocols.analyses[aid]["spec"].pop("temperature_tolerance_c", None)
+    return aid
+
+
+def test_old_batch_that_pooled_different_temperatures_is_withheld_not_current():
+    ws = _temp_ws(H150=_at(150.0), H180=_at(180.0), E150=_at(150.0))
+    bad = _saved_by_old_code(ws, _temp_spec("H150", "H180"), "different")
+    good = _saved_by_old_code(ws, _temp_spec("H150", "E150"), "equal")
+    no_mean = {**_temp_spec("H150", "H180"), "overrides": {"H180": {"duration": 10}}}     # already withheld then
+    other = _saved_by_old_code(ws, no_mean, "no mean before")
+    new = Workspace()
+    new.load_project(json.loads(json.dumps(ws.to_project())))
+    before = json.dumps(new.to_project()["protocols"]["analyses"], sort_keys=True)
+    state = {a["id"]: a for a in new.protocols.state(new)["analyses"]}
+    assert state[bad]["stale_reason"] is None and "H180 mean 180 °C" in (state[bad]["withheld_reason"] or "")
+    view = new.protocols.view(new, bad)
+    assert view["result"] is None and "Saved before measured hold temperatures were compared" in view["error"]
+    for fmt in ("csv", "json"):
+        with pytest.raises(P.ProtocolError, match="Saved before measured hold temperatures"):
+            new.protocols.export(new, bad, fmt)
+    assert state[good]["withheld_reason"] is None and state[other]["withheld_reason"] is None
+    assert _summary(new.protocols.view(new, good)["result"], END)["mean"] == pytest.approx(70)
+    # Looking at the records changes nothing in them.
+    assert json.dumps(new.to_project()["protocols"]["analyses"], sort_keys=True) == before
+    # Only the researcher's Review & confirm brings it back, with the mean still withheld.
+    a = new.protocols.get(bad)
+    new.protocols.save(new, a["kind"], a["spec"], a["name"], bad)
+    assert new.protocols.withheld(new, new.protocols.get(bad)) is None
+    s = _summary(new.protocols.view(new, bad)["result"], END)
+    assert not s["valid"] and [i["value"] for i in s["individual"]] == pytest.approx([64, 70])
+
+
 # ================================================================== persistence, stale results and HTTP
 
 def full_ws():
