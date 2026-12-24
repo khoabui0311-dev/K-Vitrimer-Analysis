@@ -46,6 +46,10 @@ const python = process.env.PYTHON || (venv ? path.resolve(venv) : sh('python', '
 const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', NO_COLOR: '1', FORCE_COLOR: '0' };
 const chromium = [process.env.CHROMIUM_PATH, process.env.CHROMIUM_EXECUTABLE, '/opt/pw-browsers/chromium', '/usr/bin/chromium'].find(p => p && existsSync(p));
 if (chromium) env.CHROMIUM_PATH = env.CHROMIUM_EXECUTABLE = chromium;
+if (cfg.pythonpath) {                         // these folders and all below them, as tools/run_tests.sh of the Library does
+  const below = d => [d, ...readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && e.name !== '__pycache__').flatMap(e => below(path.join(d, e.name)))];
+  env.PYTHONPATH = cfg.pythonpath.filter(p => existsSync(p)).flatMap(below).join(path.delimiter);
+}
 const seen = {};
 // "path/in/repo", "py:module" (importable) or "cmd:name" (on PATH)
 const has = n => seen[n] ??= n.startsWith('py:') ? sh(python, '-c', `import ${n.slice(3)}`) !== null
@@ -78,7 +82,8 @@ async function run(id, c, log, files) {
   if (gone.length) return { ...base, status: 'NOT_RUN', detail: `not on this commit: ${gone.join(', ')}` };
   const need = [].concat(c.needs || []).filter(n => !has(n));
   if (need.length) return { ...base, status: 'NOT_RUN', detail: `missing ${need.join(', ')}; set-up: ${c.setup || cfg.setup}` };
-  let command = c.run.replaceAll('{python}', /\s/.test(python) ? `"${python}"` : python);
+  let command = c.run.replaceAll('{python}', /\s/.test(python) ? `"${python}"` : python)
+    .replaceAll('{out}', `"${path.join(store, 'out')}"`);        // a place for build products, outside the checkout; .git is a file in a worktree
   if (files) command = command.replaceAll('{files}', files.map(f => `"${f}"`).join(' '));
   const at = Date.now(); let text = '';
   const child = spawn(command, { shell: true, cwd: c.cwd || '.', env: { ...env, ...cfg.env, ...c.env }, detached: !WIN, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -93,7 +98,7 @@ async function run(id, c, log, files) {
   const own = c.steps ? [...out.matchAll(new RegExp(c.steps, 'gm'))].map(m => +m[1]) : [], steps = own.reduce((a, b) => a + b, 0);
   const empty = (c.tests && !n?.tests) || (c.steps && !steps);
   r.status = late || exit !== 0 || empty ? 'FAIL' : 'PASS';
-  r.detail = late ? `stopped after ${limit / 1000} s` : [c.steps ? steps && `${steps} steps passed${own.length > 1 ? ` in ${own.length} parts` : ''}` : n?.text, empty && 'no test ran', exit !== 0 && `exit ${exit}`].filter(Boolean).join(', ') || 'exit 0';
+  r.detail = late ? `stopped after ${limit / 1000} s` : [c.steps ? steps && `${steps} steps passed${own.length > 1 ? ` in ${own.length} parts` : ''}` : n?.text, empty && exit === 0 && 'no test ran', exit !== 0 && `exit ${exit}`].filter(Boolean).join(', ') || 'exit 0';
   if (r.status === 'FAIL') r.excerpt = excerpt(text);
   return r;
 }
@@ -263,5 +268,5 @@ if (cmd === 'list') {
 } else if (cmd === 'handoff') handoff();
 else if (cmd === 'resume') resume(argv[0]);
 else if (cmd === 'stale') stale();
-else if (cmd === '--help' || cmd === '-h' || cmd === 'help') console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 17).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
+else if (cmd === '--help' || cmd === '-h' || cmd === 'help') console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 15).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
 else process.exitCode = CODE[await verify([cmd, ...argv].join(' '), select([cmd, ...argv]))];

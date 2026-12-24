@@ -16,7 +16,7 @@
     "numeric": {
       "run": "{python} -m pytest -q --tb=short -p no:cacheprovider tests/test_v2_scientific_ground_truth.py tests/test_v2_benchmark_suite.py tests/test_synthetic_validation.py tests/test_prony.py tests/test_v2_spectrum_solver.py tests/test_v2_network_density.py tests/test_v2_tensile_physics.py tests/test_tensile.py tests/test_dma_engine.py tests/test_cl17_ftir_band_analysis.py tests/test_cl19_integral_viscosity.py tests/test_cl22_maxwell_equivalent_threshold.py",
       "tests": true, "needs": ["py:pytest", "py:scipy"], "about": "synthetic data with closed-form answers; tests/test_literature.py is left out because its dataset is uncited" },
-    "pytest": { "run": "{python} -m pytest -q --tb=short -p no:cacheprovider {files}", "glob": "tests/test_*.py", "shards": 4, "lane": "pytest", "timeout": 1800, "tests": true, "needs": ["py:pytest", "py:fastapi", "py:streamlit"] },
+    "pytest": { "run": "{python} -m pytest -q --tb=short -p no:cacheprovider {files}", "glob": "tests/test_*.py", "shards": 4, "env": { "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1" }, "lane": "pytest", "timeout": 1800, "tests": true, "needs": ["py:pytest", "py:fastapi", "py:streamlit"] },
     "web-build": { "run": "npm run -s build", "cwd": "vitrifit2/web", "needs": "vitrifit2/web/node_modules", "about": "browser checks use dist/, so it is always rebuilt first" },
     "web-smokes": { "run": "npm run -s test:ftir", "cwd": "vitrifit2/web", "needs": "vitrifit2/web/node_modules" },
     "studio-shell": { "run": "{python} -m validation.studio_shell_browser", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"], "about": "all browser checks use port 8000: one at a time" },
