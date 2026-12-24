@@ -20,22 +20,23 @@ VitriFit analyses stress relaxation, DMA, tensile, rheology, FTIR, TGA and DSC d
 - `node tools/verify.mjs quick` before each commit, `focus` for a change, `numeric` for numbers, `browser` for screens, `full` for a release gate. `list` shows them all. Report the VERDICT line and the commit. INCOMPLETE is not a pass, and a PASS is your self-check, not an independent review.
 - To stop or continue work, use `handoff` and `resume` (a short checkpoint in the PR description). The kpa-verify skill has the details.
 
-<!-- kpa-principles v2: same text in every KPA repository; change it in the Library first -->
+<!-- kpa-principles v3: same text in every KPA repository; change it in the Library first -->
 ## Shared principles
 
 **Product.** Local-first tools for researchers. Raw files stay unchanged and stay on the user's computer. Say what was calculated, from which data, by which method. Reuse a Library tool before writing a new one.
 
 **Science.**
 - Never change raw values, signs, units, row identity or acquisition order. No silent averaging, guessing, unit conversion or refitting.
-- Unknown stays unknown: refuse or warn, and show the warning to the user.
-- The researcher chooses the model, the fit window, which parameters are free or fixed, and what a result means physically. A tool or an agent may suggest, visibly. It never selects or switches one of these silently.
+- Unknown stays unknown: refuse or warn, and show the warning to the user. A missing value stays missing: never replace, fill or drop it silently.
+- The owner chooses scientific models, parameters and methods; in an app, the researcher who uses it does. This includes the fit window, which parameters are free or fixed, and what a result means physically. A tool or an agent may suggest, visibly. It never selects or switches one of these silently.
 - A test may take its expected value from a formula, a cited source or a separate calculation. Output copied from the engine is a regression pin; call it that.
 
 **Self-check and independent review.**
 - Test your own work and report it. That is a self-check: it shows that the code does what the tests say, and it does not validate a method. Never call it a review, and never approve your own scientific change.
-- A change needs independent qualification when it affects numerical correctness (method, formula, threshold, tolerance, expected value), units, provenance, pooling or aggregation, the integrity of saved records, or a scientific default. Say in the PR which of these it affects, or "none", and that the qualification is pending.
+- A scientific change needs independent qualification when it affects numerical results (method, formula, default, threshold, tolerance, expected value), units, provenance, comparisons (also pooling and aggregation) or the integrity of saved data. Say in the PR which of these it affects, or "none", and that the qualification is pending.
 - Independent means a person, or a fresh session that did not write the change. When a review is asked for, do it on the exact commit and report briefly: verdict, findings, what was not checked.
-- A Library tool that was independently accepted does not have to be qualified again. Its `validation` field says so; "usable" alone does not. The app that uses it still needs its own integration tests: input mapping, units, options, warnings, saving and reopening, display.
+- A Library tool without an independent review may be used experimentally if its status is shown to the user. It is not scientifically qualified. The `validation` field of the tool gives the status; "usable" alone does not mean reviewed. A reviewed tool does not have to be qualified again in each app.
+- With either kind, the app still needs its own integration tests: input mapping, units, options, warnings, saving and reopening, display.
 
 **Design.** One shared graph and interaction system. Changing the view never changes a result. Every value shows its unit and basis; stale results are marked. Keep keyboard use and contrast working.
 

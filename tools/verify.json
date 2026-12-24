@@ -16,20 +16,25 @@
     "numeric": {
       "run": "{python} -m pytest -q --tb=short -p no:cacheprovider tests/test_v2_scientific_ground_truth.py tests/test_v2_benchmark_suite.py tests/test_synthetic_validation.py tests/test_prony.py tests/test_v2_spectrum_solver.py tests/test_v2_network_density.py tests/test_v2_tensile_physics.py tests/test_tensile.py tests/test_dma_engine.py tests/test_cl17_ftir_band_analysis.py tests/test_cl19_integral_viscosity.py tests/test_cl22_maxwell_equivalent_threshold.py",
       "tests": true, "needs": ["py:pytest", "py:scipy"], "about": "synthetic data with closed-form answers; tests/test_literature.py is left out because its dataset is uncited" },
-    "pytest": { "run": "{python} -m pytest -q --tb=short -p no:cacheprovider {files}", "glob": "tests/test_*.py", "shards": 4, "env": { "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1" }, "lane": "pytest", "timeout": 1800, "tests": true, "needs": ["py:pytest", "py:fastapi", "py:streamlit"] },
+    "pytest": { "run": "{python} -m pytest -q --tb=short -p no:cacheprovider {files}", "glob": "tests/test_*.py", "shards": 4, "env": { "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1" }, "lane": "pytest", "timeout": 1800, "tests": true, 
+      "expect": ["^tests/test_cl51_lab_workflow\\.py::test_wg2_rheology_and_tensile_revisions_carry_parent_links( |$)", "^tests/test_cl51_data_model\\.py::test_g3_sample_note_history_is_retained( |$)", "^tests/test_cl51_data_model\\.py::test_g5_tga_ftir_results_are_saved_in_the_hierarchy\\[(tga|ftir)\\]( |$)"],
+      "needs": ["py:pytest", "py:fastapi", "py:streamlit"] },
     "web-build": { "run": "npm run -s build", "cwd": "vitrifit2/web", "needs": "vitrifit2/web/node_modules", "about": "every browser check uses dist/, so the runner rebuilds it first" },
     "web-smokes": { "run": "npm run -s test:ftir", "cwd": "vitrifit2/web", "needs": "vitrifit2/web/node_modules" },
-    "studio-shell": { "run": "{python} -m validation.studio_shell_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"], "about": "all browser checks use port 8000: one at a time" },
-    "mechanical": { "run": "{python} -m validation.mechanical_studio_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"] },
-    "thermal": { "run": "{python} -m validation.thermal_workspace_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"] },
-    "thermal-import": { "run": "{python} -m validation.thermal_import_studio_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"] },
-    "ftir": { "run": "{python} -m validation.ftir_workspace_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"] },
-    "ftir-comparison": { "run": "{python} -m validation.ftir_comparison_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"] },
-    "ftir-guided": { "run": "{python} -m validation.ftir_guided_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"] },
-    "tga": { "run": "{python} -m validation.tga_workspace_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"] },
-    "publication": { "run": "{python} -m validation.guided_publication_browser", "after": "web-build", "needs": ["py:playwright", "py:fastapi", "vitrifit2/web/dist/index.html"] },
-    "windows-tests": { "external": "Windows and Python 3.11 tests run only in CI (tests.yml)", "ci": ["^tests \\(windows-latest, 3\\.11\\)$", "^tests \\(windows-latest, 3\\.13\\)$", "^tests \\(ubuntu-latest, 3\\.11\\)$", "^tests \\(ubuntu-latest, 3\\.13\\)$"] },
-    "windows-native": { "external": "WebView2 host and installer run only in CI (v2-native-compatibility.yml, v2-windows-preview.yml)", "ci": ["native-compatibility$", "^windows-preview$"] }
+    "studio-shell": { "run": "{python} -m validation.studio_shell_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"], "about": "all browser checks use port 8000: one at a time" },
+    "mechanical": { "run": "{python} -m validation.mechanical_studio_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "thermal": { "run": "{python} -m validation.thermal_workspace_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "thermal-import": { "run": "{python} -m validation.thermal_import_studio_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "ftir": { "run": "{python} -m validation.ftir_workspace_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "ftir-comparison": { "run": "{python} -m validation.ftir_comparison_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "ftir-guided": { "run": "{python} -m validation.ftir_guided_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "tga": { "run": "{python} -m validation.tga_workspace_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "publication": { "run": "{python} -m validation.guided_publication_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "windows-tests": { "external": "Windows and Python 3.11 tests run only in CI (tests.yml)", "ci": [
+      [{ "workflow": "tests.yml", "job": "^tests \\(windows-latest, 3\\.11\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(windows-latest, 3\\.13\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(ubuntu-latest, 3\\.11\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(ubuntu-latest, 3\\.13\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(" }],
+      [{ "workflow": "tests.yml", "job": "^tests \\(ubuntu-latest, 3\\.11, 1/1\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(windows-latest, 3\\.11, 1/2\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(windows-latest, 3\\.11, 2/2\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(ubuntu-latest, 3\\.13, 1/1\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(windows-latest, 3\\.13, 1/2\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(windows-latest, 3\\.13, 2/2\\)$" }, { "workflow": "tests.yml", "job": "^tests \\(" }]
+    ] },
+    "windows-native": { "external": "WebView2 host and installer run only in CI (job windows-preview of v2-windows-preview.yml, started by the owner; it includes every step of native-compatibility)", "ci": [{ "workflow": "v2-windows-preview.yml", "job": "^windows-preview$" }, { "job": "native-compatibility$", "optional": true }] }
   },
   "focus": {
     "ignore": "\\.(md|cff|png|svg|gitignore)$|^(archive|docs|shared_review|examples|\\.github|\\.claude|\\.agents)/|^tools/verify\\.",
