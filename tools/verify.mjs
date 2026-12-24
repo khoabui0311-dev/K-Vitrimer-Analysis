@@ -16,7 +16,7 @@
 // The same file is used in every KPA repository; change it in the Library (tests/verify-runner.test.mjs), then copy it.
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
@@ -116,11 +116,14 @@ function count(text) {                       // test counts of pytest, node --te
 function leftOut(out, n, c, files) {
   const open = [], known = t => [].concat(c.expect || []).some(e => new RegExp(e).test(t)), short = t => t.length > 110 ? `${t.slice(0, 110)}…` : t;
   const lines = n?.kind === 'pytest' ? [...out.slice(Math.max(0, out.lastIndexOf('short test summary info'))).matchAll(/^(SKIPPED|XFAIL|XPASS) (?:\[(\d+)\] )?(.+)$/gm)].map(m => [{ SKIPPED: 'skipped', XFAIL: 'xfailed', XPASS: 'xpassed' }[m[1]], +(m[2] || 1), m[3]])
-    : n?.kind === 'node' ? [...out.matchAll(/^\s*(?:not )?ok \d+ - (.*) # (SKIP|TODO)\b(.*)$/gm)].map(m => [m[2] === 'SKIP' ? 'skipped' : 'todo', 1, `${m[1]} ${m[3]}`]) : [];
-  for (const [kind, all] of Object.entries(n?.n || {})) {
-    if (/^(passed|warnings?|subtests passed)$/.test(kind)) continue;
+    : n?.kind === 'node' ? [...[...out.matchAll(/^\s*(?:not )?ok \d+ - (.*) # (SKIP|TODO)\b(.*)$/gm)].map(m => [m[2] === 'SKIP' ? 'skipped' : 'todo', 1, `${m[1]} ${m[3]}`]),
+      ...[...out.matchAll(/^\s*([^\w\s]) (.*) \([\d.]+ms\) # (.*)$/gm)].map(m => [m[1] === '﹣' ? 'skipped' : 'todo', 1, `${m[2]} ${m[3]}`])] : [];   // the two reporters of Node, "tap" and "spec"
+  // Node does not count a skipped group (describe) in its totals, so each line is judged, also when the total is 0
+  for (const kind of new Set([...Object.keys(n?.n || {}), ...lines.map(l => l[0])])) {
+    const all = n.n[kind] || 0; if (/^(passed|warnings?|subtests passed)$/.test(kind)) continue;
     const mine = lines.filter(l => l[0] === kind), bad = mine.filter(l => !known(l[2])), told = mine.reduce((a, l) => a + l[1], 0);
     if (bad.length || told < all) open.push(`${bad.reduce((a, l) => a + l[1], 0) + Math.max(0, all - told)} ${kind} and not expected${bad.length ? `: ${short(bad[0][2])}` : ''}`);
+    else if (told > all) n.text += `, ${told - all} ${kind} group(s), expected`;
   }
   if (n?.kind === 'pytest' || n?.kind === 'vitest') {          // each file that was asked for must have its own result line
     const seen = out.replaceAll('\\', '/'), lost = files.filter(f => { const q = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); return !new RegExp(n.kind === 'pytest' ? `^(?:${q} +[.sxXFEu,-]|SKIPPED \\[\\d+\\] ${q}:)` : `^\\W*${q} \\(\\d+ test`, 'm').test(seen); });
@@ -133,6 +136,7 @@ function excerpt(text) {                     // at most 16 short lines: where it
   const hit = lines.filter(l => /^(FAILED|ERROR)\b|^E\s{2,}\S|not ok \d|node FAIL|✖ |✗ |× |[\w.]*Error(:| \[)|error TS\d+|AssertionError/.test(l.trim()));
   return [...new Set([...hit.slice(0, 11), ...lines.slice(-5)])].map(l => l.length > 200 ? `${l.slice(0, 200)}…` : l);
 }
+const live = new Map();                      // the running checks, and what each has printed so far
 function kill(child) { if (WIN) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']); else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } }
 async function run(id, c, log, files, s) {
   const base = { id, command: null, seconds: 0 };
@@ -154,10 +158,10 @@ async function run(id, c, log, files, s) {
   const child = spawn(command, { shell: true, cwd: c.cwd || '.', env: { ...env, ...cfg.env, ...c.env }, detached: !WIN, stdio: ['ignore', 'pipe', 'pipe'] });
   for (const s of [child.stdout, child.stderr]) { s.setEncoding('utf8'); s.on('data', d => { text += d; }); }
   let late = false; const limit = (c.timeout || 600) * 1000, timer = setTimeout(() => { late = true; kill(child); }, limit);
-  const stop = () => { kill(child); setTimeout(() => process.exit(130), 50); }; process.on('SIGINT', stop); process.on('SIGTERM', stop);
+  live.set(child, () => writeFileSync(log, text));
   const exit = await new Promise(r => { child.on('close', (n, sig) => r(n ?? sig)); child.on('error', e => { text += e; r(-1); }); });
   if (!WIN) kill(child);                      // what the check left running (a server, a browser) must not serve the next one
-  clearTimeout(timer); process.off('SIGINT', stop); process.off('SIGTERM', stop);
+  clearTimeout(timer); live.delete(child);
   writeFileSync(log, text);
   const out = clean(text), n = count(out), r = { ...base, command, cwd: c.cwd, exit, seconds: (Date.now() - at) / 1000, log, bytes: Buffer.byteLength(text), tests: n?.tests };
   // a runner that collects nothing can still end with 0: that is not a pass
@@ -193,6 +197,14 @@ function external(id, c, s) {
     const pr = f.pull_requests?.length === 1 && f.pull_requests[0]; if (!pr) return false;
     return (behind[pr.base.ref] ??= api(`compare/${pr.base.ref}...${s.sha}`).behind_by) === 0 && !changed(pr.number).some(t => !(t < f.created_at));
   };
+  // GitHub stores a job that ran into its time limit as "cancelled", like one that a newer run replaced. Only its own message tells
+  // them apart. The first is a failed attempt, the second says nothing about this commit, and any other reason stays open.
+  const reason = {}, why = x => reason[x.id] ??= (() => {
+    const all = [], n = x.output?.annotations_count; for (let page = 1; n !== 0; page++) { const a = api(`check-runs/${x.id}/annotations?per_page=100&page=${page}`); all.push(...a); if (a.length < 100) break; }
+    if (n > all.length) throw new Error(`GitHub announced ${n} messages of a cancelled job and gave ${all.length}`);
+    const told = re => all.some(a => a.annotation_level === 'failure' && a.path === '.github' && re.test(a.message));
+    return told(/^The job (running on runner .* )?has exceeded the maximum execution time of /) ? 'limit' : told(/^Canceling since a higher priority waiting request for /) ? 'replaced' : 'open';
+  })();
   const says = x => (['cancelled', 'skipped'].includes(x.conclusion) ? 0 : 1);
   let found; try {
     const jobs = get(`commits/${s.sha}/check-runs?filter=all&`, 'check_runs'), flows = new Map(get(`actions/runs?head_sha=${s.sha}&`, 'workflow_runs').map(f => [String(f.id), f]));
@@ -202,14 +214,16 @@ function external(id, c, s) {
       const keys = [...new Set(mine.filter(here).map(x => JSON.stringify([x.flow.path, x.name])))];
       if (!keys.length) return optional ? [] : [{ status: 'NOT_RUN', text: `no job ${job}${workflow ? ` in ${workflow}` : ''}` }];
       return keys.flatMap(key => {
-        const [file, name] = JSON.parse(key), all = mine.filter(x => x.flow.path === file && x.name === name), use = all.filter(x => exact(x.flow));
+        const [file, name] = JSON.parse(key), all = mine.filter(x => x.flow.path === file && x.name === name), use = all.filter(x => exact(x.flow)).map(x => (x.conclusion === 'cancelled' && why(x) === 'limit' ? { ...x, conclusion: 'timed_out' } : x));
         if (!use.length) return optional ? [] : [{ status: 'NOT_RUN', text: `${name}: ran only on a merge with another base` }];
         // The newest result counts. A cancelled or skipped run says nothing, so it counts only when it is alone
         const x = use.sort((a, b) => says(a) - says(b) || a.id - b.id).at(-1);
         const going = [...flows.values()].some(f => f.path === file && f.head_sha === s.sha && f.status !== 'completed' && exact(f)), done = x.status === 'completed';
         if (optional && done && ['skipped', 'cancelled', 'neutral'].includes(x.conclusion)) return [];
-        const bad = done && !['success', 'cancelled', 'skipped', 'neutral'].includes(x.conclusion), again = use.filter(y => y !== x && !['success', 'cancelled', 'skipped', 'neutral', null].includes(y.conclusion)).length;
-        return [{ status: bad ? 'FAIL' : done && x.conclusion === 'success' && !going ? 'PASS' : 'NOT_RUN', text: `${name}: ${going && !bad ? 'a run is not finished' : x.conclusion || x.status}${again ? ` (${again} earlier attempt(s) failed)` : ''}`, again, url: x.html_url }];
+        const bad = done && !['success', 'cancelled', 'skipped', 'neutral'].includes(x.conclusion), rest = use.filter(y => y !== x);
+        const late = rest.filter(y => y.conclusion === 'timed_out').length, again = rest.filter(y => !['success', 'cancelled', 'skipped', 'neutral', 'timed_out', null].includes(y.conclusion)).length, open = rest.filter(y => y.conclusion === 'cancelled' && why(y) === 'open').length;
+        const past = [again && `${again} earlier attempt(s) failed`, late && `${late} earlier attempt(s) ran into the time limit`, open && `${open} other attempt(s) cancelled, GitHub gives no clear reason`].filter(Boolean).join('; ');
+        return [{ status: bad ? 'FAIL' : done && x.conclusion === 'success' && !going ? 'PASS' : 'NOT_RUN', text: `${name}: ${going && !bad ? 'a run is not finished' : x.conclusion || x.status}${past ? ` (${past})` : ''}`, again: again + late, url: x.html_url }];
       });
     };
     const ways = (Array.isArray(c.ci?.[0]) ? c.ci : [[].concat(c.ci)]).map(way => way.flatMap(one)), verdict = w => ['FAIL', 'NOT_RUN'].find(k => w.some(x => x.status === k)) || (w.length ? 'PASS' : 'NOT_RUN');
@@ -231,23 +245,40 @@ function split(j) {
 
 /* ---------- run a set, print a short table, keep the evidence ---------- */
 const read = f => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+const whole = (f, text) => {                 // the old record or the new one, never half of one
+  const part = `${f}.${process.pid}.tmp`; writeFileSync(part, text, { flush: true });
+  for (let wait = 10; ; wait *= 2) try { return renameSync(part, f); } catch (e) {   // Windows refuses while another program reads the file
+    if (wait > 3000 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); }
+};
 async function verify(title, jobs, notes = []) {
   const before = state(), started = new Date().toISOString(), dir = path.join(store, before.id); mkdirSync(dir, { recursive: true });
   console.log(`VERIFY ${title} | ${cfg.name} | ${label(before)}`);
   // the same command at the same state keeps one record, and that record lists the earlier results: a pass after a failure must show
   const args = process.argv.slice(2), asked = args.join(' '), short = asked.replace(/[^\w.-]+/g, '-').slice(0, 60);
-  const name = short === asked ? short : `${short}-${createHash('sha256').update(JSON.stringify(args)).digest('hex').slice(0, 6)}`, file = path.join(dir, `${name}.json`), last = read(file);
-  const earlier = last ? [...(last.earlier || []), { started: last.started, verdict: last.verdict, failed: last.results.filter(r => r.status === 'FAIL').map(r => r.id) }] : [];
-  const results = [], at = Date.now();
+  const name = short === asked ? short : `${short}-${createHash('sha256').update(JSON.stringify(args)).digest('hex').slice(0, 6)}`, file = path.join(dir, `${name}.json`), me = `${started} ${process.pid}`, earlier = [];
+  const left = r => (r.finished === false ? [...new Set(r.left)] : undefined), key = e => e.run || e.started;
+  const learn = r => { for (const e of [...(r?.earlier || []), ...(r ? [{ run: r.run, started: r.started, verdict: r.verdict, failed: r.results.filter(x => x.status === 'FAIL').map(x => x.id), left: left(r) }] : [])]) {
+    const i = earlier.findIndex(x => key(x) === key(e)), old = earlier[i]; if (key(e) === me) continue;
+    if (!old) earlier.push(e); else earlier[i] = { ...e, verdict: old.verdict === 'FAIL' ? 'FAIL' : e.verdict, failed: [...new Set([...old.failed, ...e.failed])], left: old.left && e.left }; } };
+  learn(read(file)); const nth = earlier.length, results = [], at = Date.now(), system = { platform: process.platform, node: process.version, python: sh(python, '--version') };
   jobs = jobs.flatMap(split); const running = [];
+  // The record is written before the first check, after each one, and at the end. A run that is stopped keeps every result it had,
+  // and the check it was stopped in has none. Another run of the same command may have written in the meantime: keep its results too.
+  const save = (verdict, finished) => {
+    learn(read(file)); const got = running.filter(Boolean);
+    whole(file, JSON.stringify({ kind: 'self-check', run: me, title, args, earlier, name: cfg.name, state: before, started, finished, verdict: verdict || (got.some(r => r.status === 'FAIL') ? 'FAIL' : 'INCOMPLETE'), left: jobs.filter((_, i) => !running[i]).map(j => j.id), notes, system, results: got }, null, 1));
+  };
+  const stop = () => { save(null, false); for (const [child, log] of live) { kill(child); log(); } console.log(`VERDICT ${running.some(r => r?.status === 'FAIL') ? 'FAIL' : 'INCOMPLETE'} | stopped before the end | ${file}`); process.exit(130); };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']; for (const x of signals) process.on(x, stop);
+  save(null, false);
   const start = (j, i) => {
     const broken = [].concat(j.check.after || []).filter(id => results.some(r => r.id === id && r.status !== 'PASS'));
-    return broken.length ? { id: j.id, command: null, seconds: 0, status: 'NOT_RUN', detail: `needs ${broken.join(', ')} to pass first` } : run(j.id, j.check, path.join(dir, `${name}-${earlier.length ? `run${earlier.length + 1}-` : ''}${i}-${j.id.replace('/', 'of')}.log`), j.files, before);
+    return broken.length ? { id: j.id, command: null, seconds: 0, status: 'NOT_RUN', detail: `needs ${broken.join(', ')} to pass first` } : run(j.id, j.check, path.join(dir, `${name}-${nth ? `run${nth + 1}-` : ''}${i}-${j.id.replace('/', 'of')}.log`), j.files, before);
   };
   // neighbours with the same "lane" run side by side (at most one per processor, four in all); everything else runs alone
   for (let i = 0; i < jobs.length;) {
     let end = i + 1; while (jobs[i].check.lane && jobs[end]?.check.lane === jobs[i].check.lane) end++;
-    let next = i; const worker = async () => { while (next < end) { const k = next++; running[k] = await start(jobs[k], k); } };
+    let next = i; const worker = async () => { while (next < end) { const k = next++; running[k] = await start(jobs[k], k); save(null, false); } };
     const workers = Array.from({ length: Math.min(end - i, 4, availableParallelism()) }, worker); await Promise.all(workers);
     for (; i < end; i++) report(running[i]);
   }
@@ -261,11 +292,13 @@ async function verify(title, jobs, notes = []) {
   if (before.steering.length) notes.push(`Git hides files that can change which tests run: ${before.steering.slice(0, 3).join(', ')}`);
   for (const n of notes) console.log(`NOTE    ${n}`);
   const after = state(); if (after.id !== before.id) notes.push('files changed while the checks ran') && console.log('NOTE    files changed while the checks ran: run again');
-  if (results.some(r => r.retried)) console.log('NOTE    a CI job failed at first and passed when it was run again: find out why before relying on it');
+  if (results.some(r => r.retried)) console.log('NOTE    a CI job failed at first or ran into its time limit, and passed when it was run again: find out why before relying on it');
   const verdict = results.some(r => r.status === 'FAIL') ? 'FAIL' : !results.length || notes.length || results.some(r => r.status !== 'PASS') ? 'INCOMPLETE' : 'PASS';
-  const wrong = earlier.filter(e => e.verdict === 'FAIL');
+  learn(read(file)); const wrong = earlier.filter(e => e.verdict === 'FAIL');
   if (wrong.length && verdict !== 'FAIL') console.log(`NOTE    failed ${wrong.length} time(s) before at this same state (${[...new Set(wrong.flatMap(e => e.failed))].join(', ')}): find out why before relying on this result`);
-  writeFileSync(file, JSON.stringify({ kind: 'self-check', title, args, earlier, name: cfg.name, state: before, started, verdict, notes, system: { platform: process.platform, node: process.version, python: sh(python, '--version') }, results }, null, 1));
+  const cut = earlier.filter(e => e.left);
+  if (cut.length) console.log(`NOTE    stopped ${cut.length} time(s) before the end at this same state${cut.some(e => e.left.length) ? `, without a result for ${[...new Set(cut.flatMap(e => e.left))].slice(0, 6).join(', ')}` : ''}`);
+  save(verdict, true); for (const x of signals) process.off(x, stop);
   console.log(`VERDICT ${verdict} | ${results.filter(r => r.status === 'PASS').length}/${results.length} passed | ${((Date.now() - at) / 1000).toFixed(0)}s | ${file}`);
   return verdict;
 }
@@ -340,7 +373,7 @@ function handoff() {
   if (!done || !next) die('handoff needs --done "..." and --next "..."');
   if (s.dirty) die('commit first: a checkpoint names one exact commit');
   const branch = git('branch', '--show-current') || '(detached)', pushed = git('branch', '-r', '--contains', s.sha), one = t => t.replace(/<!--|-->/g, '').replace(/\s+/g, ' ').trim();
-  const lines = records(s).map(r => `  - ${r.verdict} \`node tools/verify.mjs ${r.args.map(a => /^[\w./,:=-]+$/.test(a) ? a : JSON.stringify(a)).join(' ')}\`: ${r.results.filter(x => x.status !== 'NOT_RUN').map(x => `${x.id} ${x.status === 'PASS' ? '' : `${x.status} `}${x.detail}`).join('; ') || 'nothing ran'}${r.results.some(x => x.status === 'NOT_RUN') ? `; not run: ${r.results.filter(x => x.status === 'NOT_RUN').map(x => x.id).join(', ')}` : ''}${r.notes.length ? `; ${r.notes.join('; ')}` : ''}${r.earlier?.some(e => e.verdict === 'FAIL') ? `; the same command FAILED ${r.earlier.filter(e => e.verdict === 'FAIL').length} time(s) before at this commit` : ''}`);
+  const lines = records(s).map(r => `  - ${r.verdict} \`node tools/verify.mjs ${r.args.map(a => /^[\w./,:=-]+$/.test(a) ? a : JSON.stringify(a)).join(' ')}\`: ${r.results.filter(x => x.status !== 'NOT_RUN').map(x => `${x.id} ${x.status === 'PASS' ? '' : `${x.status} `}${x.detail}`).join('; ') || 'nothing ran'}${r.results.some(x => x.status === 'NOT_RUN') ? `; not run: ${r.results.filter(x => x.status === 'NOT_RUN').map(x => x.id).join(', ')}` : ''}${r.notes.length ? `; ${r.notes.join('; ')}` : ''}${r.earlier?.some(e => e.verdict === 'FAIL') ? `; the same command FAILED ${r.earlier.filter(e => e.verdict === 'FAIL').length} time(s) before at this commit` : ''}${r.finished === false ? `; not finished${r.left.length ? `, no result for ${[...new Set(r.left)].join(', ')}` : ''}` : ''}${r.earlier?.some(e => e.left) ? `; stopped before the end ${r.earlier.filter(e => e.left).length} time(s) before` : ''}`);
   console.log([OPEN, `**Checkpoint** \`${branch}\` @ \`${s.sha}\``, `- Done: ${one(done)}`, lines.length ? `- Self-check at this commit (${process.platform}; run by the author's session, not an independent review):` : '- Self-check at this commit: nothing was verified', ...lines, ...(open ? [`- Open: ${one(open)}`] : []), `- Next: ${one(next)}`, CLOSE].join('\n'));
   if (!pushed) console.error('WARNING: this commit is on no remote branch yet; push it or the checkpoint cannot be resumed.');
 }
