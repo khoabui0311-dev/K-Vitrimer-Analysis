@@ -1,6 +1,6 @@
 """Independent review probes for PR #68. Synthetic data, temporary library. Run from a checkout with its web build:
 
-    OUT=shots python probes.py ftir stalekin figstale race2 heldedit newrace scopes scale
+    OUT=shots python probes.py ftir stalekin figstale race3 race4 ftir2 ftir3 keptkin figdel compat2 heldedit newrace chooser
 
 The REVIEW_SIDE=base setting selects the baseline steps.
 """
@@ -214,6 +214,86 @@ def scale(u,fx):
             v.sheet(EX/"th01"/"DMA-A.csv",fs02.DMA); rec("sheet"); v.p.get_by_role("toolbar",name="Workbook actions").get_by_role("button",name="DMA",exact=True).click(); q.wait_for_timeout(900); rec("dma")
             v.b("Figure Studio").first.click(); q.wait_for_timeout(500); rec("composer"); v.b("Quick Analysis").click(); q.locator('[data-technique="tensile"] .studio-technique').click(); q.wait_for_timeout(1000); rec("studio")
             say(W,z,json.dumps(out)); say("errors",v.errors) if v.errors else None; c.close()
+
+def analyzed_ftir(u,saved):
+    u.p.goto(u.base); u.b("Workbook").first.click(); u.sheet(EX/"ftir01"/"Before.csv",["Wavenumber","Absorbance"])
+    tool(u,"FTIR"); u.p.locator(".ft-work .js-plotly-plot").wait_for(); u.p.wait_for_timeout(500)
+    u.b("Integration limits").click(); drag(u,".ft-work .js-plotly-plot",1760,1640); u.b("Analyze").click(); u.f("FTIR results").wait_for(); lib(u)
+    u.f("New FTIR specimen").fill("F1")
+    if saved: u.b("Save revision").click(); u.p.get_by_text("Saved 1 revision").wait_for()
+def fl(u): return u.p.locator(".ft-spectrum").inner_text().replace("\n"," | ")
+def ftir2(u,fx):
+    analyzed_ftir(u,False); say("unsaved:",fl(u)); back(u); edit(u,"9.9"); tool(u,"FTIR"); u.p.wait_for_timeout(500); say("unsaved, edited:",fl(u))
+    if not u.f("New FTIR specimen").input_value(): u.f("New FTIR specimen").fill("F1")
+    u.b("Save revision").click(); u.p.wait_for_timeout(1500); say("save of stale result: alerts",u.p.locator("[role=alert]:visible").all_inner_texts(),"|",fl(u))
+    u.b("Edit selections").click(); u.p.wait_for_timeout(700); u.b("Analyze").click(); u.f("FTIR results").wait_for(); say("analyzed again:",fl(u))
+    say("new numbers",u.f("FTIR results").inner_text()[:120].replace("\n"," "))
+def ftir3(u,fx):
+    analyzed_ftir(u,True); back(u)
+    t=u.p.locator(".workbook input").evaluate_all("e=>e.map(x=>x.getAttribute('aria-label')).filter(Boolean).slice(0,6)"); say(t)
+    u.p.get_by_label(re.compile("^Dataset (title|name)$|^Title$",re.I)).first.fill("Renamed"); u.p.wait_for_timeout(300); tool(u,"FTIR"); u.p.wait_for_timeout(400); say("only renamed:",fl(u))
+
+def dsc_held(u,fail=False):
+    held=[]; u.p.goto(u.base); u.b("Workbook").first.click(); u.sheet(EX/"th01"/"DSC-Step.csv",["Temperature","Heat flow"]); lib(u)
+    tool(u,"DSC"); u.b("Analyze").wait_for(); u.p.wait_for_timeout(1200); u.p.route("**/thermal/analyze",lambda r: held.append(r)); u.b("Analyze").click(); u.p.wait_for_timeout(300); return held
+def pick(u,n): quick(u); u.p.locator(f'[data-technique="{n}"] .studio-technique').click(); u.p.wait_for_timeout(400)
+def h2(u): return u.p.locator(".sr h2:visible").all_inner_texts()
+def st(u): return [x for x in u.p.locator("[role=status]:visible,[role=alert]:visible").all_inner_texts()]
+def race3(u,fx):
+    held=dsc_held(u); pick(u,"tga"); say("waiting:",h2(u),st(u)); held.pop().continue_(); u.p.wait_for_timeout(1500); say("after reply:",h2(u),"Tg",u.p.get_by_text("Tg midpoint").count(),st(u))
+    back(u); tool(u,"DSC"); u.p.wait_for_timeout(900); say("DSC reopened: result kept",u.p.get_by_text("Tg midpoint").count())
+    # last choice wins; card of the running tool keeps its result
+    u.b("Analyze").click(); u.p.wait_for_timeout(300); pick(u,"tga"); pick(u,"rheology"); say(st(u)); pick(u,"dsc"); say("same tool chosen last:",st(u)); held.pop().continue_(); u.p.wait_for_timeout(1500); say("after:",h2(u),"Tg",u.p.get_by_text("Tg midpoint").count())
+def race4(u,fx):
+    held=dsc_held(u); pick(u,"plot"); held.pop().abort(); u.p.wait_for_timeout(1200); say("failed analysis, plot chosen:",st(u),"plot builder",u.p.locator(".pb").count())
+    back(u); tool(u,"DSC"); u.p.wait_for_timeout(1200); u.b("Analyze").click(); u.p.wait_for_timeout(300)
+    quick(u); u.p.wait_for_timeout(200); held.pop().continue_(); u.p.wait_for_timeout(1000); u.b("Workbook").first.click(); say("nothing chosen, returned:",h2(u),"Tg",u.p.get_by_text("Tg midpoint").count())
+    # a choice made while a save runs
+    u.p.route("**/thermal",lambda r: held.append(r) if r.request.method=="POST" else r.continue_()); u.f("New specimen label").fill("S1"); u.b("Save result").click(); u.p.wait_for_timeout(700); pick(u,"tga"); say("during save:",h2(u),st(u),"held",len(held)); held.pop().continue_(); u.p.wait_for_timeout(1500); say("after save:",h2(u)); 
+    items=json.loads(urlopen(u.base+"/api/v2/numeric/samples/"+fx[1]+"/thermal").read()); say("library",[(x["technique"],x["specimen"]) for x in items])
+
+def region(u,run,path,body):
+    c=json.loads(urlopen(u.base+"/api/v2/numeric/relaxation-fits/"+run).read())["curve_id"]
+    urlopen(Request(u.base+"/api/curves/"+c+"/"+path,json.dumps(body).encode(),{"Content-Type":"application/json","Origin":u.base})).read()
+def keptkin(u,fx):
+    k=fx[2]; r=k["run_ids"][0]; p=u.p; p.goto(u.base); u.b("Workbook").first.click(); lib(u); tool(u,"Stress relaxation"); p.wait_for_timeout(700); u.f("Saved kinetics").select_option(k["id"]); p.wait_for_timeout(1500)
+    s=lambda: [x.split(":")[0] for x in labels(u,".sr-detail")]; ea=p.locator(".sr-stats").inner_text(); rows=lambda:[x.split(":")[0] for x in labels(u,"tbody")]
+    say("open:",s(),rows()); quick(u); region(u,r,"region",{"mode":"keep","start_s":0,"end_s":600}); wbtab(u); p.wait_for_timeout(1200); say("superseded elsewhere:",s(),rows(),"Ea same",p.locator(".sr-stats").inner_text()==ea)
+    quick(u); region(u,r,"undo",{}); wbtab(u); p.wait_for_timeout(1200); say("undone elsewhere:",s(),rows(),"Ea same",p.locator(".sr-stats").inner_text()==ea)
+
+def figdel(u,fx):
+    p=u.p; p.goto(u.base); u.b("Figure Studio").first.click(); p.wait_for_timeout(1000); p.locator(".composer-source input[type=checkbox]").first.check(); u.b("Remove").last.click(); u.f("Figure project name").fill("Comp"); u.b("Save new figure project").click(); p.wait_for_timeout(1200); lab=lambda:[x.split(":")[0] for x in labels(u,".card-head")]
+    say("saved:",lab()); u.f("Figure project name").fill("Comp 2"); quick(u); region(u,fx[2]["run_ids"][0],"region",{"mode":"keep","start_s":0,"end_s":600}); u.b("Figure Studio").first.click(); p.wait_for_timeout(1000); say("unsaved edit + superseded:",lab(),"draft name kept",u.f("Figure project name").input_value())
+    p.get_by_text("Manage saved figures").click(); p.wait_for_timeout(300); d=p.get_by_role("button",name=re.compile("Delete|Remove figure",re.I)); say("delete buttons",d.count()); d.first.click(); p.wait_for_timeout(900)
+    c=p.get_by_role("dialog").get_by_role("button",name=re.compile("Delete",re.I))
+    if c.count(): c.first.click(); p.wait_for_timeout(800)
+    quick(u); u.b("Figure Studio").first.click(); p.wait_for_timeout(1000); say("deleted figure, return: alerts",p.locator("[role=alert]:visible").all_inner_texts(),lab(),u.f("Figure project name").input_value(),"in list",[x["name"] for x in u.saved()])
+
+def compat2(u,fx):
+    p=u.p; s=p.frame_locator('iframe[title="DMA and Tensile Studio"]'); go=lambda:(u.b("DMA & Tensile").first.click(),p.wait_for_timeout(1300)); tag=lambda:s.locator("#compatTag").is_visible()
+    p.goto(u.base); go(); say("empty:",tag()); s.get_by_role("tab",name="Protocols",exact=True).click(); s.locator("#protoDemo").click(); s.get_by_text("Protocol datasets (2)").wait_for(); say("2.1 part added, not saved:",tag())
+    p.reload(); go(); say("reload:",tag()); s.locator("#newBtn").click(); s.get_by_role("button",name="New project").click(); p.wait_for_timeout(700); say("New:",tag()); p.reload(); go(); say("New + reload:",tag())
+    s.locator("#openFile").set_input_files("tests/fixtures/tensile_v45_demo.vdma"); p.wait_for_timeout(2500); say("2.0 file:",tag()); p.reload(); go(); say("2.0 file + reload:",tag(),"|",s.locator("#status").inner_text())
+
+def chooser(u,fx):
+    """Enter on Open CSV / Excel, many times: does the app always ask the browser for a file?"""
+    p=u.p; early=[]
+    for mode in("late","early"):
+        ok=clicks=0
+        if mode=="early": p.on("filechooser",lambda c: early.append(1))
+        for n in range(12):
+            p.goto(u.base); u.b("Workbook").first.click(); b=u.b("Open CSV / Excel\u2026"); b.wait_for(); p.wait_for_timeout(120)
+            p.evaluate("()=>{window.__c=[];const i=document.querySelector('input[type=file][aria-label=\"Open data file\"]');i.addEventListener('click',e=>window.__c.push([e.defaultPrevented,navigator.userActivation.isActive]))}")
+            b.focus()
+            if mode=="late":
+                try:
+                    with p.expect_file_chooser(timeout=1500): p.keyboard.press("Enter")
+                    ok+=1
+                except Exception: pass
+            else:
+                k=len(early); p.keyboard.press("Enter"); p.wait_for_timeout(500); ok+=len(early)>k
+            c=p.evaluate("window.__c"); clicks+=len(c)==1 and c[0]==[False,True]
+        say(mode,"listener: chooser seen",ok,"of 12; file input activated by the key",clicks,"of 12")
 for n,f in list(globals().items()):
     if callable(f) and getattr(f,"__module__",0)=="__main__": setattr(fs02,"p_"+n,f)
 if __name__=="__main__":
