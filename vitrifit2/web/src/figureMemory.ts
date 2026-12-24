@@ -51,8 +51,9 @@ export function grownFrom(style:Style,panels:number,next:number,memory:Remembere
 }
 
 // ------------------------------------------------------------------ unsaved drafts
-/** An edited figure as it was left. Coordinates can be large, so drafts are kept in the browser database. */
-export type Draft={window:string;at:number;name:string;design:unknown;saved?:string};
+/** An edited figure as it was left. Coordinates can be large, so drafts are kept in the browser database.
+ * `saved` is the saved figure it changes, with the name of that figure. `window` is its key: a window, or a figure kept for later. */
+export type Draft={window:string;at:number;name:string;design:unknown;saved?:string;savedName?:string};
 const DB="vitrifit-figure-drafts", TABLE="drafts";
 const result=<T>(r:IDBRequest<T>)=>new Promise<T>((ok,bad)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error);});
 let opened:Promise<IDBDatabase>|undefined;

@@ -814,16 +814,19 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-artwork>.fs-preview{flex:1 1 0}
 .fs-artwork>.fs-preview>.warning{position:absolute;inset:auto 8px 8px;margin:0;z-index:2}
 .fs-strip{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:none;font-size:12px}
-.fs-strip-state{margin-left:auto;color:#46636b}
+.fs-strip-state{flex:1 1 56px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:#46636b}
 .fs-tools{display:flex;gap:3px}
 .fs-tools button{display:inline-flex;gap:4px;align-items:center;min-height:0;height:27px;padding:2px 8px;font-size:13px}.fs-tools small{font-size:12px;white-space:nowrap}
+.fs-notes-toggle,.fs-focus-toggle{height:27px;min-height:0;padding:2px 9px;border:1px solid #c9d8dc;border-radius:5px;background:white;color:#28454d;font-size:12px;font-weight:600;white-space:nowrap}
+.fs-notes-toggle.some{border-color:#dcb98f;background:#fff8ee;color:#8a4a10}.fs-focus-toggle[aria-pressed=true]{background:#126664;color:white}
+.studio-app:has(.studio-main>div:not([hidden]) .fs-composer.focus) :is(.studio-topbar,.studio-toolbar){display:none}
 .fs-tool-hint{color:#0b6560}
 .fs-views{display:flex}.fs-views button{height:29px;min-height:0;padding:2px 11px;font-size:12.5px;border-radius:0}.fs-views button[aria-pressed=true]{background:#126664;color:white}
 .fs-strip .primary{height:29px;min-height:0;padding:2px 12px;font-size:12.5px}
 .fs-messages{flex:none;max-height:27%;overflow:auto;scrollbar-width:thin;font-size:12px}
 .fs-messages:empty{display:none}
 @media(max-height:620px){.fs-messages{max-height:none}}
-.fs-messages>*,.fs-file-notes p{margin:2px 0}
+.fs-messages>*,#fs-notes>*,.fs-file-notes p{margin:2px 0}
 .fs-messages .fs-status{padding:5px 9px;font-size:12px}.fs-messages .warning{padding:6px 9px;font-size:12px}.fs-messages .fs-caption{padding:4px 9px}
 .fs-messages .link-button{font-size:12px}
 .fs-foot{display:flex;gap:14px;align-items:center;flex:none;font-size:12px;border-top:1px solid #e2eaec;padding-top:4px}
@@ -864,7 +867,10 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .fs-tip{position:absolute;transform:translate(12px,-26px);pointer-events:none;background:#173a40;color:white;font-size:11.5px;padding:2px 7px;border-radius:4px;white-space:nowrap;max-width:300px;overflow:hidden;text-overflow:ellipsis;z-index:3}
 .fs-tip.left{transform:translate(calc(-100% - 8px),-26px)}
 .fs-drafts{border-top:1px solid var(--studio-line);padding-top:8px;font-size:13px}
-@container(max-width:960px){.fs-tools small{display:none}.fs-tools button{min-width:32px;justify-content:center}}
+@container(max-width:960px){.fs-layout{grid-template-columns:clamp(150px,var(--left),19cqw) 14px minmax(0,1fr) 14px clamp(228px,var(--right),29cqw)}
+  .fs-layout.no-left{grid-template-columns:0 14px minmax(0,1fr) 14px clamp(228px,var(--right),29cqw)}.fs-layout.no-right{grid-template-columns:clamp(150px,var(--left),19cqw) 14px minmax(0,1fr) 14px 0}
+  .fs-layout.no-left.no-right{grid-template-columns:0 14px minmax(0,1fr) 14px 0}
+  .fs-tools small{display:none}.fs-tools button{min-width:32px;justify-content:center}}
 @container(max-width:700px){
   .fs-workspace.full{height:auto}.fs-bar{position:sticky;top:0;z-index:5;background:white;padding:4px 0}
   .fs-layout,.fs-layout.no-left,.fs-layout.no-right,.fs-layout.no-left.no-right{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:8px}

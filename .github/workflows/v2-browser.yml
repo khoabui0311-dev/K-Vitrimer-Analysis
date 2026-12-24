@@ -14,6 +14,7 @@ on:
       - "validation/ftir_guided_browser.py"
       - "validation/tga_workspace_browser.py"
       - "validation/guided_publication_browser.py"
+      - "validation/fs06_recovery_browser.py"
       - "requirements*.txt"
       - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
@@ -31,6 +32,7 @@ on:
       - "validation/ftir_guided_browser.py"
       - "validation/tga_workspace_browser.py"
       - "validation/guided_publication_browser.py"
+      - "validation/fs06_recovery_browser.py"
       - "requirements*.txt"
       - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
@@ -91,3 +93,6 @@ jobs:
       - name: Exercise guided thermal multi-panel publication
         working-directory: .
         run: python -m validation.guided_publication_browser
+      - name: Exercise recovery of unsaved figures and the figure size
+        working-directory: .
+        run: python -m validation.fs06_recovery_browser

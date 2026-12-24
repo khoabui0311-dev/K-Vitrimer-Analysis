@@ -4,7 +4,7 @@ import {canOverlay,transferPlots,type Snapshot,type SourceView,type Trace,type T
 import {autoSize,chosenSize,overlayTraces,sharedNames,transferTraces} from "./figureDraft";
 import {UnsavedFigure} from "./UnsavedFigure";
 import {exportFileName,sendToDownloads,sha256,type ExportFormat} from "./figureExport";
-import {useEffect,useMemo,useRef,useState,type KeyboardEvent as Keys} from "react";
+import {Fragment,useEffect,useMemo,useRef,useState,type KeyboardEvent as Keys} from "react";
 import Remembered from "./Remembered";
 import StatusLabel from "./StatusLabel";
 import {FigureCanvas} from "./FigureCanvas";
@@ -14,14 +14,15 @@ import type {Pick} from "./figurePick";
 import {FigureLibrary} from "./FigureLibrary";
 import {AnnotationEditor,AnnotationList,AnnotationTools,NumberField} from "./AnnotationEditor";
 import {FigureParts,type PartRow} from "./FigureParts";
-import {FigureWorkspace} from "./FigureWorkspace";
+import {FigureWorkspace,useLowWindow} from "./FigureWorkspace";
 import {sideNames,usedSides} from "./genericPlot";
 import {dropDraft,forgetStyle,grownFrom,keepDraft,keepLeaving,readDrafts,remember,remembered,styleFor,windowId,type Draft} from "./figureMemory";
 import {usePreview} from "./usePreview";
 import {plain,type Annotation,type AnnotationType,type PanelGeometry} from "./figureAnnotations";
 import {LayoutFields,Preflight,ExportNotes,PT_PER_MM,SymbolBar,useLastInput,type Check,type StudioOptions} from "./FigureLayout";
 import {record,redo,start,undo} from "./figureHistory";
-import {api,figureExport,errorMessage} from "./api";
+import {api,figureExport,errorMessage,errorStatus} from "./api";
+import {LinkNote,linkText,type Link} from "./FigureLink";
 
 type Artwork={file:string;format:string;dpi?:number;sha256?:string;warnings?:string[]};
 type Advisory = {column:string; checks:{rule:string;status:string;detail:string}[]};
@@ -186,6 +187,10 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   const [templateId,setTemplateId]=useState("");
   const [templateName,setTemplateName]=useState("");
   const [saved,setSaved]=useState<Saved|null>(null);
+  // The saved figure an unsaved one belongs to, until its record was read. Only a person detaches the two.
+  const [link,setLink]=useState<Link|null>(null);
+  const wanted=useRef<Link|null>(null);
+  const relink=(next:Link|null)=>{wanted.current=next;setLink(next);};
   const [busy,setBusy]=useState(false);
   const [feedback,setFeedback]=useState("");
   const [error,setError]=useState("");
@@ -281,29 +286,31 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     setHistory(h=>({...h,present:next,path:""}));setClean(state(next,result.name));setRestored(false);
   });}
   async function reopen(id:string){
-    if(!id){setSaved(null);return;}
-    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);setSaved(result);
+    if(!id)return;
+    await action(async()=>{const result=await api<Saved>("/figure-compositions/"+id);relink(null);setSaved(result);
       const next=editorDesign(result);
       openDesign(next);setClean(state(next,result.name));
       setName(result.name);drawing.reset();activate(0);setPending(null);setFeedback("");setRestored(false);setFollowed(false);
       if(result.design.panels[0].snapshot)setFmt("svg");else{setLive(true);setView("figure");}});
   }
   function startNew(){
-    openDesign(initial);setSaved(null);setName("");setClean(state(initial,""));drawing.reset();setLive(false);setView("sources");setRestored(false);setFollowed(false);activate(0);
+    setFocus(false);
+    openDesign(initial);relink(null);setSaved(null);setName("");setClean(state(initial,""));drawing.reset();setLive(false);setView("sources");setRestored(false);setFollowed(false);activate(0);
     setPending(null);setZoomed(null);setTool(null);setFeedback("");setError("");setFmt("tiff");setTemplateId("");
   }
   const newFigure=<button type="button" className="subtle" title="Start an empty figure. Saved figures stay in the library." onClick={()=>guard(startNew)}>New figure</button>;
-  const pristine=!transferred&&!saved&&!dirty&&!preview;
+  const pristine=!link&&!transferred&&!saved&&!dirty&&!preview;
   const nameField=useRef<HTMLInputElement>(null);
   // A saved figure can be changed and have older sources at the same time. Both are said.
   // Only fits can be compared with their source, so other saved figures are not called current.
   const superseded=!!saved?.stale_run_ids.length;
   const compared=!!saved&&saved.provenance.panels.every(p=>isFit(p.kind)&&p.run_ids?.length>0);
   const status=<>{!saved||dirty?<StatusLabel status="draft"/>:compared&&!superseded&&<StatusLabel status="current"/>}{superseded&&<> <StatusLabel status="stale"/></>}</>;
-  const canSave=(transferred?valid:ready)&&Boolean(name.trim());
-  const saveNew=<button className={saved?"subtle":transferred?"primary":"subtle"} title="Save an independent figure to the Research Library" disabled={!canSave}
+  const canSave=!link&&(transferred?valid:ready)&&Boolean(name.trim());
+  const saveNew=!link&&<button className={saved?"subtle":transferred?"primary":"subtle"} title="Save an independent figure to the Research Library" disabled={!canSave}
     onClick={()=>void save("new")}>{saved?"Save copy":transferred?"Save new figure":"Save new figure project"}</button>;
-  const saveChanges=()=>saved&&!saved.removed&&<button className="primary" title={"Adds version "+(saved.versions.length+1)+". Earlier versions are kept. (Ctrl+S)"} disabled={!canSave||(!dirty&&saved.id===saved.latest_id)}
+  // One button from the wait for the saved figure to its reply: a press at that moment can never become "Save copy".
+  const saveChanges=()=>(link||saved&&!saved.removed)&&<button key="changes" className="primary" title={!saved?"Saving waits until the saved figure was read. Your changes are kept.":"Adds version "+(saved.versions.length+1)+". Earlier versions are kept. (Ctrl+S)"} disabled={!canSave||!saved||(!dirty&&saved.id===saved.latest_id)}
     onClick={()=>void save("changes")}>Save changes</button>;
   const versions=()=>saved&&saved.versions.length>1&&<select title="Version" aria-label="Version" value={saved.id} onChange={e=>{const id=e.target.value;guard(()=>void reopen(id));}}>
     {[...saved.versions].reverse().map(v=><option key={v.id} value={v.id}>{v.version} · {new Date(v.created_at).toLocaleString()}</option>)}</select>;
@@ -330,7 +337,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     if(design.panels.some(p=>sourceIds(p).length)&&!window.confirm("Apply layout and clear current draft source selections? Saved figures are unchanged."))return;
     await action(async()=>{
       const template=await api<Template>("/figure-templates/"+templateId);
-      openDesign(template.design);setSaved(null);setName("");drawing.reset();setLive(false);setView("sources");setRestored(false);activate(0);
+      openDesign(template.design);relink(null);setSaved(null);setName("");drawing.reset();setLive(false);setView("sources");setRestored(false);activate(0);
     });
   }
   async function importTemplate(file:File){
@@ -425,7 +432,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
     setZoomed(t.view?{view:t.view,pin:added[0].snapshot.traces[0].pin}:null);
     setPicked(null);setHover(null);setTool(null);
     setError("");setPending(null);setFeedback((t.notes??[]).join(" "));drawing.reset();setRestored(false);
-    if(!append)setSaved(null); // a panel added to a saved figure is an edit of that figure
+    if(!append){relink(null);setSaved(null);} // a panel added to a saved figure is an edit of that figure
     if(append){
       const size=design.panels.length+added.length, columns=Math.min(2,size);
       setDesign({...design,columns,panels:[...design.panels,...added],style:{...design.style,...grownFrom(design.style,design.panels.length,size,remembered())}});
@@ -443,40 +450,85 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   const [unkept,setUnkept]=useState(false);
   const [others,setOthers]=useState<Draft[]>([]);
   const [followed,setFollowed]=useState(false); // size and type came from an earlier figure
-  async function recover(d:Draft){
+  // Low windows show the number of warnings and unfold them on request. Focus view leaves the window to the figure.
+  const low=useLowWindow();
+  const [notesOpen,setNotesOpen]=useState<boolean|null>(null);
+  const notesShown=notesOpen??!low;
+  const [focus,setFocus]=useState(false);
+  const focusButton=<button type="button" className="fs-focus-toggle" aria-pressed={focus} title={focus?"Show the page, the part list and the settings again":"Fold the part list and the settings and give the window to the figure"}
+    onClick={()=>setFocus(!focus)}>{focus?"Exit focus":"Focus figure"}</button>;
+  const [found,setFound]=useState<Draft|null>(null); // the draft of this window, found when another figure was already open
+  const untouched=useRef(true);
+  untouched.current=!saved&&!link&&!dirty&&!transferred&&!busy;
+  const titleOf=(d:Draft)=>d.name||"Without a name";
+  const draftNow=():Draft=>({window:windowId(),at:Date.now(),name,design,saved:saved?.id??link?.id,savedName:saved?.name??link?.name});
+  const laterKey=()=>windowId()+"-"+Date.now().toString(36);
+  /** Reads the saved figure of the open draft. A reply counts only while that draft is still open and waiting for it,
+   * and it never touches the draft itself. */
+  function readRecord(id:string,savedName?:string){
+    const mine:Link={id,name:savedName,state:"reading"};
+    relink(mine);
+    api<Saved>("/figure-compositions/"+id).then(base=>{
+      if(wanted.current!==mine)return;
+      relink(null);setSaved(base);setClean(state(editorDesign(base),base.name));
+    },e=>{
+      if(wanted.current===mine)relink({...mine,state:errorStatus(e)===404?"missing":"failed",text:errorMessage(e)});
+    });
+  }
+  /** Opens a draft at once. Its saved figure is read afterwards. */
+  function recover(d:Draft){
     const next=d.design as Design;
-    if(!Array.isArray(next?.panels)||!next.panels.length)return;
-    const base=d.saved?await api<Saved>("/figure-compositions/"+d.saved).catch(()=>null):null;
-    setSaved(base);setClean(base?state(editorDesign(base),base.name):"");
+    if(!Array.isArray(next?.panels)||!next.panels.length)return false;
+    setSaved(null);setClean("");drawing.reset();setPending(null);setZoomed(null);setTool(null);setError("");
+    if(d.saved)readRecord(d.saved,d.savedName);else relink(null);
     openDesign(next);setName(d.name);activate(0);setFeedback("");setRestored(true);setFollowed(false);
     if(next.panels[0].kind==="snapshot")setFmt("svg");
     else if(next.panels.every(p=>sourceIds(p).length>0)){setLive(true);setView("figure");}
+    else{setLive(false);setView("sources");}
+    return true;
+  }
+  /** A listed draft becomes the figure of this window. Its old entry goes only after the new one is stored. */
+  function openDraft(d:Draft){
+    if(!recover(d)){setError("The unsaved figure “"+titleOf(d)+"” cannot be read.");return;}
+    setFound(null);setOthers(o=>o.filter(v=>v!==d));
+    keepDraft({...d,window:windowId()}).then(()=>dropDraft(d.window)).catch(()=>setUnkept(true));
+  }
+  async function keepForLater(){
+    const later={...draftNow(),window:laterKey()};
+    try{await keepDraft(later);}catch{setError("This browser could not keep the figure. Nothing was closed.");return false;}
+    setOthers(o=>[later,...o]);
+    return true;
   }
   useEffect(()=>{
     let here=true;
     void readDrafts().then(async list=>{
       const own=list.find(d=>d.window===windowId());
       if(!here)return;
-      setOthers(list.filter(d=>d!==own).sort((a,b)=>b.at-a.at));
-      if(own)await recover(own);
+      const rest=list.filter(d=>d!==own).sort((a,b)=>b.at-a.at);
+      setOthers(rest);
+      if(!own)return;
+      if(untouched.current){recover(own);return;}
+      // Another figure was opened first. It stays, and the found one is offered under a name of its own.
+      const later={...own,window:laterKey()};
+      await keepDraft(later);
+      if(here){setOthers([later,...rest]);setFound(later);}
     }).catch(()=>{}).finally(()=>{if(here)setRestoring(false);});
     return ()=>{here=false;};
   },[]);
   useEffect(()=>{
-    if(!incoming||restoring) return; // a restored draft is never replaced without a question
+    if(!incoming||restoring||busy) return; // a restored draft, or a figure that is just being opened, is never replaced without a question
     if(transferred) setPending(incoming); else guard(()=>accept(incoming));
     received();
-  },[incoming,restoring]);
+  },[incoming,restoring,busy]);
   const unsavedWork=dirty||transferred&&!saved;
   useEffect(()=>{
     if(restoring)return;
     if(!unsavedWork){dropDraft(windowId()).catch(()=>{});setUnkept(false);return;}
-    const draft=()=>({window:windowId(),at:Date.now(),name,design,saved:saved?.id});
-    const write=()=>{keepDraft(draft()).then(()=>setUnkept(false),()=>setUnkept(true));};
-    const timer=setTimeout(write,400), leave=()=>{clearTimeout(timer);keepLeaving(draft());};
+    const write=()=>{keepDraft(draftNow()).then(()=>setUnkept(false),()=>setUnkept(true));};
+    const timer=setTimeout(write,400), leave=()=>{clearTimeout(timer);keepLeaving(draftNow());};
     window.addEventListener("pagehide",leave);
     return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",leave);};
-  },[restoring,unsavedWork,design,name,saved?.id]);
+  },[restoring,unsavedWork,design,name,saved?.id,link?.id]);
   function saveStyle(){
     void action(async()=>{
       const {pub_size_mode,...look}=design.style;
@@ -498,7 +550,8 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
       return {...p,snapshot:{...p.snapshot,traces:p.snapshot.traces.map((t,j)=>curves[j]?{...t,...plotStyle(curves[j])}:t)}};
     })}));
   }
-  const unsaved=leaving && <UnsavedFigure name={name} saved={Boolean(saved&&!saved.removed)} busy={busy} canSave={ready&&Boolean(name.trim())}
+  const unsaved=leaving && <UnsavedFigure name={name} saved={Boolean(saved&&!saved.removed)} busy={busy} canSave={!link&&ready&&Boolean(name.trim())}
+    keep={link?()=>{void keepForLater().then(done=>{setLeaving(null);if(done)leaving.go();});}:undefined}
     cancel={()=>setLeaving(null)} discard={()=>{setLeaving(null);leaving.go();}}
     save={async mode=>{const done=await save(mode);setLeaving(null);if(done)leaving.go();}}/>;
 
@@ -590,12 +643,12 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   const bar=(actions:React.ReactNode)=><>
     {back && <button className="subtle" title="Return to where this plot was made. This figure stays here." onClick={back}>← Back to source</button>}
     {newFigure}
-    {!pristine&&<select className="fs-open" title="Open a saved figure" aria-label="Reopen composition" value={saved?.id??""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));else void reopen(id);}}>
+    {!pristine&&<select className="fs-open" title="Open a saved figure" aria-label="Reopen composition" value={saved?.id??""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));}}>
       <option value="">Open saved…</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}</select>}
     <input ref={nameField} className="fs-name" aria-label={nameText} title={nameText} placeholder={transferred?"Name this figure":"Name this figure project"} maxLength={200} value={name} onChange={e=>setName(e.target.value)}/>
     <button className="subtle fs-icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!history.past.length} onClick={()=>step(undo)}>↶</button>
     <button className="subtle fs-icon" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled={!history.future.length} onClick={()=>step(redo)}>↷</button>
-    {versions()}{saveChanges()}{saveNew}
+    {versions()}{saveChanges()}{saveNew&&<Fragment key="new">{saveNew}</Fragment>}
     <span className="fs-bar-gap"/>{actions}</>;
   const parts=<FigureParts active={index} target={target} select={choose} setHover={setHover} page={width.toFixed(0)+" × "+height.toFixed(0)+" mm"+(journal?" · "+journal.name:"")}
     panels={design.panels.map((p,i)=>({name:letter(i)+" "+(p.snapshot?p.snapshot.kind:kinds[p.kind]),detail:about(p),curves:i===index?curveRows(p,i):[],others:i===index?otherRows(p,i):[]}))}
@@ -608,6 +661,9 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   };
   const messages=<>
     {error && <p role="alert" className="warning">{error}</p>}
+    {link&&<LinkNote link={link} retry={()=>readRecord(link.id,link.name)} detach={()=>{relink(null);setFeedback("This is a new figure now. Save it to keep it in the Research Library.");}}/>}
+    {found&&<p className="fs-gap" role="status">An unsaved figure from before the reload was found: “{titleOf(found)}”. The open figure was not changed.{" "}
+      <button className="link-button" onClick={()=>guard(()=>openDraft(found))}>Open it</button> <button className="link-button" onClick={()=>setFound(null)}>Later</button></p>}
     {restored&&<p className="fs-status" role="status">Your unsaved figure is open again as you left it. <button className="link-button" onClick={()=>setRestored(false)}>OK</button></p>}
     {unkept&&<p className="fs-gap" role="status">This browser does not keep unsaved figures. Save the figure before you close or reload the page.</p>}
     {feedback && <p className="fs-status" role="status">{feedback}</p>}
@@ -687,10 +743,14 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
         Math.round(width/25.4*resolution)+" × "+Math.round(height/25.4*resolution)+" pixels.":"RGB vector output preserves text."}</p>
       <p className="hint">Send another plot to add a panel or overlay matching quantities. Figures use frozen coordinates. No scientific fit runs here.</p>
     </section>;
-    return <section className="card fs-composer" aria-label="Figure Composer" onFocus={lastInput.onFocus}>
+    const warnings=[...(valid?preview!.notices:[]),...design.panels.flatMap((p,i)=>{
+      const {missing,log}=gaps(p.snapshot!);
+      return missing+log>0?[letter(i)+" "+log+" nonpositive point(s) hidden on log axes · "+missing+" missing point(s). Original rows remain in JSON."]:[];
+    }),...[...sharedNames(plot.traces)].map(n=>"“"+n+"” names more than one dataset here. Default labels add part of each dataset ID, listed under Curve source and units.")];
+    return <section className={"card fs-composer"+(focus&&visible?" focus":"")} aria-label="Figure Composer" onFocus={lastInput.onFocus}>
       {unsaved}
       <fieldset className="composer-fields" disabled={busy}>
-        <FigureWorkspace full visible={visible} left={parts} bar={bar(<>
+        <FigureWorkspace full focus={focus} visible={visible} left={parts} bar={bar(<>
           <select aria-label="Export format" title="File format" value={fmt} onChange={e=>setFmt(e.target.value)}>
             {["svg","pdf","png","tiff"].map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select>
           <select aria-label="Resolution" title="Resolution of copies, PNG and TIFF" value={resolution} onChange={e=>style("pub_dpi",+e.target.value)}>
@@ -701,7 +761,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
             <PlotProperties key={index+"-"+plot.kind+(target.kind==="axis"?target.side:"")} name={letter(index)} plot={plot} view={geometry?.[index]} change={snapshot=>update(index,{snapshot})}
               legend={current} setLegend={p=>update(index,p)} shared={shared} title={current.title} setTitle={title=>update(index,{title})} sameSizes={sameSizes} part={target} picked={picked}>{order}</PlotProperties>}{symbols}</div>}
           foot={<><p className={saved?"fs-status":"hint"} role="status">{status} {saved?<>Research Library · {saved.name} · {saved.id.slice(0,8)}{saved.versions.length>1?" · version "+saved.version+" of "+saved.versions.length:""}{saved.stale_run_ids.length?" · Historical revisions retained":""}. {saved.removed?"This figure was deleted from the list. Save a copy to keep your draft, or restore it below.":saved.id!==saved.latest_id?"An earlier version. Saving changes adds a new version and keeps all others.":"Changes stay in this draft until you save."}</>:
-              "Temporary figure · Export directly or save a copy to the Research Library."}</p>
+              link?linkText(link):"Temporary figure · Export directly or save a copy to the Research Library."}</p>
             {toFix>0&&<button className="link-button fs-fix" onClick={()=>pick({panel:index,kind:"page"})}>Preflight · {toFix} to fix</button>}
             <label className="fs-check"><input type="checkbox" checked={transparent} onChange={e=>style("pub_transparent",e.target.checked)}/> Transparent</label>
             <button className="link-button" title="Values, sources, settings and warnings of this figure" onClick={()=>void dataFile()}>Data JSON</button></>}>
@@ -717,28 +777,28 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
             <button type="button" className="subtle" onClick={()=>{update(zoomPanel,{snapshot:withView(design.panels[zoomPanel].snapshot!,zoomed.view)});setZoomed(null);}}>Use as limits</button>
             <button type="button" className="link-button" onClick={()=>setZoomed(null)}>Keep all</button></div>}
           <div className="fs-strip"><AnnotationTools {...notes} tool={tool} setTool={setTool}/>
-            <span className="fs-strip-state">{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":previewError?"Correct settings":"Rendering…"}</span></div>
+            <span className="fs-strip-state">{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":previewError?"Correct settings":"Rendering…"}</span>
+            <button type="button" className={"fs-notes-toggle"+(warnings.length?" some":"")} aria-expanded={notesShown} aria-controls="fs-notes" title={(notesShown?"Hide":"Show")+" warnings and caption notes"}
+              onClick={()=>setNotesOpen(!notesShown)}>{warnings.length?"⚠ "+warnings.length+(warnings.length===1?" warning":" warnings"):"Notes"} {notesShown?"▾":"▸"}</button>
+            {focusButton}</div>
           <div className={"fs-preview"+(transparent?" transparent":"")}>
             {preview?<FigureCanvas url={preview.url} alt="Publication rendering" valid={valid} width={width} height={height} geometry={geometry} describe={describePick} {...canvas}/>:!previewError&&<span>Preparing the print layout…</span>}
             {previewError&&<p className="warning" role="alert">{preview?previewError.replace(/[.\s]*$/,". ")+"The last valid preview is shown. Your draft is kept.":previewError}</p>}
           </div>
           <div className="fs-messages">
             {messages}
-            {valid && preview!.notices.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
-            {design.panels.map((p,i)=>{
-              const {missing,log}=gaps(p.snapshot!);
-              return (missing+log)>0?<p className="fs-gap" key={i}>{letter(i)} {log} nonpositive point(s) hidden on log axes · {missing} missing point(s). Original rows remain in JSON.</p>:null;
-            })}
-            {[...sharedNames(plot.traces)].map(n=><p className="fs-gap" key={n}>“{n}” names more than one dataset here. Default labels add part of each dataset ID, listed under Curve source and units.</p>)}
             {blocked && <p className="warning">{transparent&&fmt==="tiff"?"TIFF needs an opaque background.":"Reduce the dimensions or DPI to stay below 40 megapixels."}</p>}
             {exported?.key===fingerprint && <p className="fs-status" role="status">{exported.copied?"Copied as PNG, "+exported.artwork.dpi+" DPI":"Exported "+exported.artwork.file}{exported.artwork.warnings?" with "+exported.artwork.warnings.length+" warning(s), kept in its record":""}.{" "}
               {exported.copied&&"The picture carries no source information. "}<button className="link-button" onClick={()=>void dataFile(exported.artwork)}>Download its provenance record</button></p>}
-            {valid && preview!.notices.length>0 && <p className="fs-gap">⚠ {preview!.notices.length} warning(s) above are not printed on the artwork. Data JSON records them with the sources. No save is needed.</p>}
-            {valid && preview!.caption.length>0 && <details className="fs-caption" open><summary>For the caption (not printed on the artwork)</summary>
-              {preview!.caption.map(n=><p key={n}>{n}</p>)}
-              <button className="link-button" onClick={()=>void navigator.clipboard.writeText(preview!.caption.join("\n")).then(()=>setFeedback("Caption text copied."),()=>setFeedback("Copying was refused. Select the text instead."))}>Copy caption text</button>
-            </details>}
-            <ExportNotes fmt={fmt} checks={valid?preview!.checks:undefined} outlines={Boolean(design.style.pub_svg_outlines)}/>
+            {notesShown&&<div id="fs-notes">
+              {warnings.map(n=><p className="fs-gap" role="status" key={n}>⚠ {n}</p>)}
+              {valid && preview!.notices.length>0 && <p className="fs-gap">⚠ {preview!.notices.length} warning(s) above are not printed on the artwork. Data JSON records them with the sources. No save is needed.</p>}
+              {valid && preview!.caption.length>0 && <details className="fs-caption" open><summary>For the caption (not printed on the artwork)</summary>
+                {preview!.caption.map(n=><p key={n}>{n}</p>)}
+                <button className="link-button" onClick={()=>void navigator.clipboard.writeText(preview!.caption.join("\n")).then(()=>setFeedback("Caption text copied."),()=>setFeedback("Copying was refused. Select the text instead."))}>Copy caption text</button>
+              </details>}
+              <ExportNotes fmt={fmt} checks={valid?preview!.checks:undefined} outlines={Boolean(design.style.pub_svg_outlines)}/>
+            </div>}
           </div>
         </FigureWorkspace>
       </fieldset>
@@ -796,13 +856,13 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
       </div>
       <div className="controls"><label className="field">Open a saved figure<select aria-label="Open a saved figure" value="" disabled={busy||!choices.length} onChange={e=>{if(e.target.value)void reopen(e.target.value);}}>
         <option value="">{choices.length?"Choose saved composition":"No saved figures yet"}</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label></div>
-      {others.length>0&&<div className="fs-drafts"><strong>Unsaved figures from other windows</strong>{others.map(d=><div className="fs-row" key={d.window}><span>{d.name||"Without a name"} · {new Date(d.at).toLocaleString()}</span>
-        <button type="button" className="subtle" onClick={()=>void recover(d).then(()=>{setOthers(o=>o.filter(v=>v!==d));return dropDraft(d.window);}).catch(e=>setError(errorMessage(e)))}>Open</button>
-        <button type="button" className="link-button" onClick={()=>{if(window.confirm("Delete the unsaved figure “"+(d.name||"Without a name")+"”? It cannot be restored."))void dropDraft(d.window).then(()=>setOthers(o=>o.filter(v=>v!==d)));}}>Delete…</button></div>)}</div>}
+      {others.length>0&&<div className="fs-drafts"><strong>Unsaved figures from other windows or kept for later</strong>{others.map(d=><div className="fs-row" key={d.window}><span>{titleOf(d)} · {new Date(d.at).toLocaleString()}</span>
+        <button type="button" className="subtle" disabled={busy} onClick={()=>openDraft(d)}>Open</button>
+        <button type="button" className="link-button" onClick={()=>{if(window.confirm("Delete the unsaved figure “"+titleOf(d)+"”? It cannot be restored."))void dropDraft(d.window).then(()=>{setOthers(o=>o.filter(v=>v!==d));setFound(f=>f===d?null:f);});}}>Delete…</button></div>)}</div>}
     </section>}
-    <section className="card fs-composer" aria-label="Figure from saved analyses" onFocus={lastInput.onFocus}>
+    <section className={"card fs-composer"+(focus&&visible?" focus":"")} aria-label="Figure from saved analyses" onFocus={lastInput.onFocus}>
       <fieldset disabled={busy} className="composer-fields">
-      <FigureWorkspace full={!pristine} visible={visible} left={parts} bar={bar(saved?<>
+      <FigureWorkspace full={!pristine} focus={focus} visible={visible} left={parts} bar={bar(saved?<>
           <select aria-label="Export format" title="File format" value={fmt} onChange={e=>setFmt(e.target.value)}><option value="tiff">TIFF</option><option value="pdf">PDF</option>
             <option value="svg">SVG</option><option value="png">PNG</option><option value="jpeg">JPEG</option></select>
           <select aria-label="Resolution" title="Resolution" value={dpi} onChange={e=>setDpi(Number(e.target.value))}>{[300,600,1200].map(v=><option key={v} value={v} disabled={rasterTooLarge(saved.design.style,fmt,v)}>{v} DPI{rasterTooLarge(saved.design.style,fmt,v)?" (over 40 MP)":""}</option>)}</select>
@@ -812,7 +872,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
           geometry?.[index]&&preview?<CalculatedInspector key={index+current.kind+(target.kind==="axis"?target.side:"")} panel={current} view={geometry[index]} drawn={preview.sources[index]} change={p=>update(index,p)} shared={shared}
             name={letter(index)} part={target} picked={picked}>{order}</CalculatedInspector>:
           <section className="fs-inspector" aria-label="Panel properties"><h3>Panel {letter(index)}</h3>{order}<p className="hint">Choose its sources, then preview the figure to edit curves, axes and legend.</p></section>}{symbols}</div>}
-        foot={<><p className="hint" role="status">{status} {saved?<><strong>Saved publication project</strong> · {saved.name}. Exports use the frozen saved design, not unsaved draft changes.</>:"Not saved. Save the figure project to export it."}</p>
+        foot={<><p className="hint" role="status">{status} {saved?<><strong>Saved publication project</strong> · {saved.name}. Exports use the frozen saved design, not unsaved draft changes.</>:link?linkText(link):"Not saved. Save the figure project to export it."}</p>
           {toFix>0&&<button className="link-button fs-fix" onClick={()=>pick({panel:index,kind:"page"})}>Preflight · {toFix} to fix</button>}
           {saved&&<button className="link-button" onClick={downloadManifest}>Download provenance JSON</button>}</>}>
         <div className="fs-strip"><div className="fs-views" role="group" aria-label="Show">
@@ -821,7 +881,8 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
             {saved&&<button type="button" className="subtle" aria-pressed={view==="saved"} onClick={()=>setView("saved")}>Saved version</button>}</div>
           {view==="figure"&&<AnnotationTools {...notes} tool={tool} setTool={setTool}/>}
           {view==="sources"&&<button className="primary" disabled={!ready} title={ready?undefined:"Choose sources for every panel"} onClick={drawNow}>Preview composition</button>}
-          {view==="figure"&&<span className="fs-strip-state">{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":!ready?"Choose sources for every panel.":previewError?"Correct settings":"Rendering…"}</span>}</div>
+          {view==="figure"&&<span className="fs-strip-state">{valid?"Rendered · "+width.toFixed(1)+" × "+height.toFixed(1)+" mm":!ready?"Choose sources for every panel.":previewError?"Correct settings":"Rendering…"}</span>}
+          {(focus||view!=="sources")&&focusButton}</div>
         <div className="fs-sources" hidden={view!=="sources"}>
           <p className="muted">Compose up to six independent panels from saved DMA/DSC windows, legacy thermal and tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Figures made in Legacy publication figures stay unchanged.</p>
           {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions} materials={materials}

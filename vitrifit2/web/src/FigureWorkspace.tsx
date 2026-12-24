@@ -4,11 +4,23 @@ type Panes={left:number;right:number;hideLeft?:boolean;hideRight?:boolean};
 const KEY="vitrifit-figure-panes", START:Panes={left:206,right:316}, LIMITS={left:[150,360],right:[230,520]} as const;
 const read=():Panes=>{try{return {...START,...JSON.parse(localStorage.getItem(KEY)??"{}")};}catch{return START;}};
 
+/** True while the window is too low to show the warnings below the figure without making it small. */
+export function useLowWindow():boolean {
+  const [query]=useState(()=>window.matchMedia("(max-height:700px)"));
+  const [low,setLow]=useState(query.matches);
+  useEffect(()=>{const change=()=>setLow(query.matches);query.addEventListener("change",change);return ()=>query.removeEventListener("change",change);},[query]);
+  return low;
+}
+
 /** The figure in the middle, its parts on the left and the settings of the selected part on the right. The three areas
  * scroll on their own, so the bar above them and the line below them stay in view. */
-export function FigureWorkspace({bar,left,right,children,foot,full,visible}:{bar:ReactNode;left:ReactNode;right:ReactNode;children:ReactNode;foot?:ReactNode;full:boolean;visible:boolean}) {
-  const [panes,setPanes]=useState(read), root=useRef<HTMLDivElement>(null);
-  const set=(p:Partial<Panes>)=>setPanes(old=>{
+export function FigureWorkspace({bar,left,right,children,foot,full,visible,focus=false}:{bar:ReactNode;left:ReactNode;right:ReactNode;children:ReactNode;foot?:ReactNode;full:boolean;visible:boolean;/** Both sides start folded. What is folded here is not remembered. */focus?:boolean}) {
+  const [kept,setPanes]=useState(read), root=useRef<HTMLDivElement>(null);
+  const FOLDED={hideLeft:true,hideRight:true}, [folds,setFolds]=useState(FOLDED);
+  useEffect(()=>setFolds(FOLDED),[focus]);
+  const panes:Panes=focus?{...kept,...folds}:kept;
+  const set=(p:Partial<Panes>)=>focus&&("hideLeft" in p||"hideRight" in p)?setFolds(old=>({...old,...p})):keep(p);
+  const keep=(p:Partial<Panes>)=>setPanes(old=>{
     const next={...old,...p};
     try{localStorage.setItem(KEY,JSON.stringify(next));}catch{/* private window: not remembered */}
     return next;
