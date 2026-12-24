@@ -9,6 +9,7 @@ and confirmations from an empty workbook to a calculated Arrhenius result. Synth
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -28,7 +29,7 @@ def curve(t_c):
 
 
 def files(style):
-    folder = fs02.OUT / ("data-" + style)
+    folder = fs02.OUT / f"data-{os.getpid()}-{style}"   # the parts run side by side
     folder.mkdir(parents=True, exist_ok=True)
     paths = [folder / f"PolymerA_{t}C.csv" for t in TEMPS]
     for path, t in zip(paths, TEMPS):
@@ -109,6 +110,25 @@ def after(u, me, paths, style):
     me.tick(u.p.get_by_role("button", name="Accept all", exact=False), "Accept all")
     me.tick(u.p.get_by_role("button", name="Import accepted files", exact=False), "Import accepted files")
     me.click("Continue to Stress relaxation →")
+
+
+KEYS = re.compile(r"\b[dk][0-9a-z]{9,}\b")
+
+
+def recorder(u):
+    """Each fit request and its result, with the random sheet and column keys numbered in order of appearance."""
+    found = []
+
+    def heard(r):
+        if r.url.endswith("/relaxation/preview"):
+            names, body = {}, r.json()
+            # These two digests cover the random keys. The data and settings they stand for are compared as they are.
+            for key in ("fit_digest", "revision_id", "dataset_sha256", "source_sha256"):
+                body.pop(key, None)
+            text = json.dumps([r.request.post_data_json, body], sort_keys=True)
+            found.append(KEYS.sub(lambda m: names.setdefault(m[0], f"<key {len(names) + 1}>"), text))
+    u.p.on("response", heard)
+    return found
 
 
 def analyse(u, me):
@@ -204,7 +224,7 @@ def batch(u): return u.f("Open data file").evaluate("e=>e.multiple")
 
 
 def routes(u, fixture):
-    record = {"routes": {}, "steps": {}}
+    record = {"routes": {}, "steps": {}, "fits": {}}
     browser = u.p.context.browser
     # First use, then the same work again in the same browser: preferences are kept, the sheets are not.
     for style in ("names", "rows", "unclear"):
@@ -212,12 +232,13 @@ def routes(u, fixture):
         for use in ("first", "repeat"):
             v = fs02.Studio(context.new_page(), u.base)
             PREFIX[0] = f"{style}-{use}-"
-            me = begin(v)
+            me, fits = begin(v), recorder(v)
             (after if batch(v) else before)(v, me, files(style), style)
             fs02_shot(v, "prepare")
             ea, fit, kinetics = analyse(v, me)
             record["routes"][f"{style}, {use}"] = {**me.n, "total": me.total(), "Ea": ea, "fit plot in view": fit, "kinetic plot in view": kinetics}
             record["steps"][f"{style}, {use}"] = me.log
+            record["fits"][f"{style}, {use}"] = fits
             assert not v.errors, v.errors
             v.p.close()
         context.close()
@@ -241,7 +262,7 @@ def kept(u, fixture):
 
 def write(name, record):
     (fs02.OUT / f"speed-{name}.json").write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({k: v for k, v in record.items() if k != "steps"}, ensure_ascii=False), flush=True)
+    print(json.dumps({k: v for k, v in record.items() if k not in ("steps", "fits")}, ensure_ascii=False), flush=True)
 
 
 def compare(a, b):
@@ -250,6 +271,8 @@ def compare(a, b):
         y = b["routes"][name]
         print(f"{name}: " + "; ".join(f"{k} {x[k]} -> {y[k]}" for k in x))
         assert math.isclose(x["Ea"], y["Ea"], rel_tol=1e-12) and y["total"] < x["total"], name
+        assert len(a["fits"][name]) == 3 and a["fits"][name] == b["fits"][name], name + ": fit requests or results differ"
+    print("The 18 fit requests, with all cells, names, units, headers and settings, and their results are identical")
     print("150 %:", a["150 %"], "->", b["150 %"])
     print("temperatures lost of 3:", a["temperatures lost of 3"], "->", b["temperatures lost of 3"])
     assert not any(b["temperatures lost of 3"].values())

@@ -69,7 +69,7 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
   const display = useMemo(()=>{
     if(!visible || !d || step!==0) return {};
     try {return {curve:prepare(d,p)};} catch(e) {return {message:errorMessage(e)};}
-  },[visible,step,d,p]);
+  },[visible,step,d,d&&preps[d.key]]); // p is derived from these
   useEffect(()=>{
     let live=true;
     setHistory([]);
