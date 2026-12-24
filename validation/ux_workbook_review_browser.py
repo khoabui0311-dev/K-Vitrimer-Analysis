@@ -4,6 +4,8 @@
 
 Every case is run and listed, also after a failure, so that one run on an old version shows all of its findings.
 """
+import base64
+import hashlib
 import subprocess
 import sys
 from pathlib import Path
@@ -182,6 +184,15 @@ def doubts(u, fixture):
     c.same("just above can", u.f("Accept PDMS-50C.csv").is_disabled(), False)
     u.f("Temperature unit of PDMS-50C.csv").select_option("K")
     c.same("the unit counts", u.f("Accept PDMS-50C.csv").is_disabled(), True)
+    # The chosen sign reaches the settings, and the file is stored as it is on the disk.
+    if minus.count() or u.f("Temperature of PDMS-40C.csv").input_value() == "-40":
+        u.f("Accept PDMS-40C.csv").click()
+        press(u, "Import accepted files (1)")
+        u.p.get_by_text("1 file imported.", exact=False).wait_for()
+        wb, original = workbook(u), (fs02.OUT / "review-files" / "PDMS-40C.csv").read_bytes()
+        d = wb["datasets"][0]
+        c.same("imported temperature", [wb["relaxation"][d["key"]][k] for k in ("temp", "unit")], ["-40", "°C"])
+        c.same("cells, bytes and hash of the file", [d["cells"], base64.b64decode(d["sourceBase64"]), d["file"]["sha256"]], [[x.split(",") for x in FIRST], original, hashlib.sha256(original).hexdigest()])
     c.end()
 
 

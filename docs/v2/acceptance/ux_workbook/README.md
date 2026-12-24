@@ -39,10 +39,26 @@ After Calculate the page also scrolls to the result; the numbers above are witho
   included in "Accept all without notes".
 - **Memory.** Settings confirmed for exactly the same headers are offered with a button. They are never applied on their own.
   Temperatures and sample names are not remembered.
-- **Settings stay.** They are kept beside the sheets in the browser tab. A fit is still dropped when its sheet changes. Row limits and
-  excluded rows are cleared, with a message, when rows were inserted or deleted, and the interval when its time column or unit changed.
+- **Settings stay.** They are kept beside the sheets in the browser tab. A fit is still dropped when its sheet changes. Row limits, excluded
+  rows and the interval belong to measurements. They are cleared, with a message beside the dataset name, when a pasted block replaces time or
+  modulus values or when another time or modulus column is used. Inserted or deleted rows clear the row numbers; another time unit clears the interval.
 - **Missing items** are named beside their control, instead of "Ready to prepare". A blank quantity or unit can be declared there.
 - **Compact relaxation page.** The model and Fit are on the Prepare page too; table and overlay stand side by side. Defaults are unchanged.
+
+## Fixes after the independent review of `2e813ef`
+
+| Finding | Now |
+|---|---|
+| Exclusions and interval moved to other measurements | Cleared with the reason, on both relaxation pages and for every selected dataset. The temperature, single-cell edits, renames, pasting equal values, and pasting into other columns or below keep them |
+| Doubtful temperature in a filename: joined or unusual hyphen, U+2212, range, `+`, "minus", kelvin, at or below absolute zero | Empty, with the reason in the Check column. Not part of "Accept all without notes" |
+| Another temperature in the file | Every line outside the data is read, also one the layout takes as names or units. Different or unreadable statements give a question |
+| Unknown unit in a name (`ms`, `psi`, …) against the units row | Compared as text; the unit stays empty with a question |
+| Typed temperature at or below absolute zero | The file cannot be accepted |
+| Blank page for files without headers | Columns are shared, and remembered, only when every column is named and the headers and number of columns are the same |
+| Keyboard focus lost | Goes to Undo or Accept of the same file, to Import after "Accept all", and to the open sheet after the import |
+| "Accept all" below the window | The buttons stay at the bottom edge of the window |
+
+`ux_workbook_review_browser.py` states its expected values as literals. At `2e813ef` all four parts fail; now all 102 checks pass (`review-fixes.txt`).
 
 ## Results are unchanged
 
@@ -56,7 +72,7 @@ After Calculate the page also scrolls to the result; the numbers above are witho
 
 1. The SR-01 example said "the workbook never interprets the filename as an experimental condition". The task asks for filename proposals.
    The rule is now: never applied without acceptance. The README of that example says so.
-2. `Arrhenius-160C` is proposed as 160 °C. The note beside it says that the hyphen is read as a separator. `_-40C` is −40 °C, `140-160C` gives nothing.
+2. `Arrhenius-160C` gives no value. The Check column asks, and "Use -160 °C" and "Use 160 °C" set it for that file only. `_-40C` is −40 °C.
 3. "Accept all without notes" is one confirmation for all listed values of those files.
 4. Accepted proposals, their evidence and the sample name are not written to the saved dataset, because that would change the stored format.
    The original headers and file are stored as before.
@@ -64,13 +80,15 @@ After Calculate the page also scrolls to the result; the numbers above are witho
 ## Checks
 
 - Fail at the baseline and pass here: every sheet edit and the reload in `ux_workbook_speed.py`.
-- New: `tests/js/workbook_import_proposals.test.mjs` (in pytest through `tests/test_workbook_import_proposals.py`), `validation/ux_workbook_browser.py`.
+- New: `tests/js/workbook_import_proposals.test.mjs` (in pytest through `tests/test_workbook_import_proposals.py`), `validation/ux_workbook_browser.py`,
+  `validation/ux_workbook_review_browser.py`.
 - Existing browser scripts that pass: `ux_21` (7 parts), `sr01`, `th01`, `th03`, `ftir01`, `fs01`, `fs03` (labels, records, sizes), `fs04` (publication, transfer), `gp01`, `integration_21`.
-  On the final source `faab261d4bb9`: `sr01`, `th03`, `ux_21` states, `ux_21_parity` and both new scripts. The others ran one or two commits
-  earlier; the source changes since then are two display texts and when the preview curve is recalculated.
+  All of them, the two parity scripts and the three new scripts ran again on the source with the review fixes.
 
 ## Not tested
 
 - Native Windows window, installer, real display scaling (150 % was emulated), high contrast, screen readers, real instrument files, real users.
+- At 150 % the buttons can cover file rows below the first; the number in "Accept all without notes (3)" says how many files it takes.
+- A name such as `A160C` or `22,5C` gives no temperature and no question. A curve retyped cell by cell is not recognized as another measurement.
 - At 150 % the fit table scrolls sideways to show τ, β and R².
 - `wb02_workbook` and `actuation_cycle_comparison`, which fail at the baseline already, `cp15_unit_evidence` and the other parts of `fs03` and `fs04` were not run.
