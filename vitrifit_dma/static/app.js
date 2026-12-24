@@ -2,6 +2,7 @@
 // displays them and sends confirmed recipes. Temperature display unit changes display only.
 import {dataToImagePoint, imagePointToData, dragExceeded} from './vendor/kpa_plot_geometry.mjs';
 import {nearestCurve} from './vendor/kpa_curve_picking.mjs';
+import {mustChooseAgain, renderTensileExt} from './tensile_ext.js';  // Tensile Studio extension (methods, corrections, cyclic, compare)
 
 const $ = s => document.querySelector(s);
 const K0 = 273.15;
@@ -124,6 +125,7 @@ function render() {
   const main = $('#main'); main.replaceChildren();
   const showDrawer = S.drawer && S.tab !== 'figure' && curSel();
   $('#content').classList.toggle('with-drawer', !!showDrawer);
+  if (S.tab === 'tmech') { renderTensileExt(main, {S, api, download, guard, refresh, el, btn, field, fmt, status, openImport, render}); renderDrawer(false); return; }  // extension
   if (!K().samples.length) { main.append(emptyView()); renderDrawer(false); return; }
   if (S.tab === 'data') (S.kind === 'tensile' ? renderTensileData : renderData)(main);
   else if (S.tab === 'figure') renderFigure(main);
@@ -434,7 +436,9 @@ async function setTRecipe(sid, recipe, msg) {
   S.ttraces[sid] = r.trace;
   await refresh(r.state);
   const s = tsample(sid);
-  status(s.errors.length ? 'Saved · ' + s.errors.join(' · ') : (msg || 'Results recomputed.'), s.errors.length > 0);
+  const again = mustChooseAgain(s.mechanics_result) ? ['Offset yield withheld: the crossings have changed. Choose the crossing again in Tensile methods.'] : [];
+  const bad = [...s.errors, ...again];
+  status(bad.length ? 'Saved · ' + bad.join(' · ') : (msg || 'Results recomputed.'), bad.length > 0);
   return true;
 }
 function tHint() {
@@ -1104,11 +1108,12 @@ function importForm(files, bufs, p) {
     for (let i = 0; i < files.length; i++) {
       const label = tens ? perFile[i].label : files.length === 1 ? labelIn.value : files[i].name.replace(/\.[^.]+$/, '');
       const {label: _l, ...geometry} = perFile[i];
-      try { last = await api(tens ? 'tensile/import' : 'import', tens ? {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, geometry, sources, material: $('#importMaterial')?.value.trim() || null}
+      try { last = await api(tens ? (S.cyclicImport ? 'tensile/cyclic/import' : 'tensile/import') : 'import', tens ? {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, geometry, sources, material: $('#importMaterial')?.value.trim() || null}
         : {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, tan_delta_source: tanSrc.value}); }
       catch (e) { err.textContent = `${files[i].name}: ${e.message}`; if (last) await refresh(last.state); return; }
     }
     closeModal();
+    if (tens && S.cyclicImport) { S.cyclicImport = false; S.tab = 'tmech'; S.extSection = 'cyclic'; await refresh(last.state); status(`${files.length} cyclic file(s) imported · propose and confirm the cycles.`); return; }  // extension
     if (tens) { S.tsel = last.sample_id; S.tab = 'tensile'; S.tmode = 'select'; S.tmethod = 'modulus'; await refresh(last.state);
       status(`${files.length} file(s) imported · zoom into the initial region and drag the linear part for E; then pick the break point.`); return; }
     S.sel = last.sample_id; S.tab = 'dma'; S.mode = 'select'; await refresh(last.state);
@@ -1163,6 +1168,7 @@ function openGroups() {
 for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => {
   S.tab = b.dataset.tab;
   if (S.tab === 'dma' || S.tab === 'tensile') S.kind = S.tab;
+  if (S.tab === 'tmech') S.kind = 'tensile';  // extension tab
   if (S.tab === 'figure' || S.tab === 'dma' || S.tab === 'tensile') { S.fig.preview = null; S.fig.error = null; S.fig.checks = []; }
   render();
 };

@@ -1,0 +1,25 @@
+{
+ "seen": {
+  "no notice at first": true,
+  "CSV of the shown result": true,
+  "cyclic, excluded": {
+   "notice": false,
+   "a file with other numbers was written": true
+  },
+  "cyclic, material": {
+   "notice": false,
+   "a file with other numbers was written": true
+  },
+  "monotonic, excluded elsewhere: a file with other numbers was written": true,
+  "monotonic, groups changed elsewhere: a file with other numbers was written": true,
+  "settings typed, not compared: notice": false,
+  "page errors": []
+ },
+ "wrong": [
+  "cyclic, excluded",
+  "cyclic, material",
+  "monotonic, excluded elsewhere: a file with other numbers was written",
+  "monotonic, groups changed elsewhere: a file with other numbers was written",
+  "settings typed, not compared: notice"
+ ]
+}

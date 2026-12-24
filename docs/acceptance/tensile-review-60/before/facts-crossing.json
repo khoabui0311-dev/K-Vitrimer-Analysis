@@ -1,0 +1,23 @@
+{
+ "seen": {
+  "yield with crossing 2": "28.93",
+  "state after the window edit": 400,
+  "DMA specimens after a reload": 0,
+  "tensile specimens after a reload": 0,
+  "reopened": false,
+  "page errors": []
+ },
+ "wrong": [
+  "state after the window edit",
+  "DMA specimens after a reload",
+  "tensile specimens after a reload",
+  "reopened",
+  "yield is withheld",
+  "asks to choose again",
+  "secant is still there",
+  "old number is not filled in",
+  "still withheld after applying other settings",
+  "value after choosing again",
+  "earlier choice is kept"
+ ]
+}

@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import dataio, engine, figures
+from . import dataio, engine, figures, tensile_routes
 from .workspace import Workspace, WorkspaceError, dumps
 
 STATIC = Path(__file__).with_name("static")
@@ -129,6 +129,9 @@ class WorkspaceRoutes:
 
     def _tensile(self, method, parts):
         ws, ts = self.app.ws, self.app.ws.tensile
+        ext = tensile_routes.dispatch(self, method, parts)  # Tensile Studio extension routes
+        if ext is not tensile_routes.NOT_MATCHED:
+            return ext
         if method == "GET" and parts[0] == "trace":
             return self._json(ts.trace_view(parts[1]))
         if method == "GET" and parts == ["results.csv"]:
