@@ -97,7 +97,8 @@ def combined(u, fixture):
     assert [s["data_sha256"] for s in now["tensile"]["samples"]] == [s["data_sha256"] for s in old["tensile"]["samples"]]
     assert not state(u, "protocols/state")["analyses"] and not now["tensile"]["cyclic"]["samples"]
     m.s.locator("#openFile").set_input_files(str(path))
-    u.p.wait_for_function("async()=>(await (await fetch('/api/mechanical-studio/api/protocols/state')).json()).analyses.length===1")
+    m.s.locator("#status").filter(has_text="Opened all-parts.vdma").wait_for()
+    assert len(state(u, "protocols/state")["analyses"]) == 1
     again = state(u)
     for key in ("samples", "tensile", "groups"):
         assert again[key] == before[key], key
