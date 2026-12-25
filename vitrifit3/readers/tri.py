@@ -119,7 +119,8 @@ def _sheet(title, signals, first, start, size, film):
             notes.append("The modulus is not given, because it can be calculated only for a film clamp with a known width and thickness. "
                          "Export this test from TRIOS to Excel.")
     else:
-        notes.append("Stress and strain are not given. They depend on the length and the cross-section that you choose.")
+        notes.append("A tensile analysis calculates engineering stress and strain from the force, the length and the size. A TRIOS export shows the same "
+                     "stress only when “Use constant volume (true stress/strain)” is off. A .tri file does not say whether it was on.")
     left = len(set(signals) - {c for c, *_ in SIGNALS} - {TIME, *PHASES})
     if left:
         notes.append(f"{left} more signals are in the file. Their meaning is not known, so they are left out.")

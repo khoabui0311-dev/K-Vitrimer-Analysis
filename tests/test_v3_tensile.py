@@ -121,6 +121,17 @@ def test_known_answers():
     assert found["toughness"] == pytest.approx((.5 * 2 * .04 + .5 * (2 + top) * .56) * 1e6, rel=1e-9)
 
 
+@pytest.mark.parametrize("kind,text", [("engineering", "Stress is engineering stress, force / initial cross-section."), ("true", "Stress is the true stress σ(1 + ε) at constant volume.")])
+def test_the_figure_says_which_stress_it_shows(kind, text):
+    from vitrifit3.methods.tensile import figures, specimens
+    src = source("a.csv", ONE[0])
+    a = specimens.Tensile(**analysis((src, specimen(src, ONE[1])), measures={"stress": kind}))
+    axes = {"x": {"title": "Strain"}, "y": {"title": "Stress"}}
+    fig = figures.Figure(width_mm=84, height_mm=70, font="DejaVu Sans", label_size=8, tick_size=7, legend_size=6, line_width=1, marker_size=3, curve_axes=axes,
+                         bar_axes=axes, specimens={"s1": {"color": "#000000", "label": "A1"}})
+    assert text in figures.panels(a, fig)[1]
+
+
 def test_nothing_is_chosen_for_the_researcher():
     src = source("a.csv", ONE[0])
     found = {i["quantity"]: i for i in analysis((src, specimen(src, None, modulus=None)))["results"]["s1"]["raw"]["items"]}
