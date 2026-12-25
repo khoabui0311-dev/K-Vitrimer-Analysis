@@ -14,7 +14,10 @@ import {parseRows, showRows} from "../../trim.tsx";
 export type Found = {at: number; name: string; unit: string};
 /** Names and units of the columns, as the file states them. */
 export function columnsOf(cells: string[][]): {layout: HeaderLayout; columns: Found[]} {
-  const layout = suggestLayout(cells);
+  let layout = suggestLayout(cells);
+  // A title or a comment above the names fills one cell. It names no column.
+  const filled = (row: number | null) => row === null ? 0 : (cells[row] ?? []).filter(c => c.trim()).length;
+  if (filled(layout.namesRow) === 1 && filled(layout.unitsRow) > 1) layout = {...layout, namesRow: layout.unitsRow, unitsRow: null};
   return {layout, columns: readColumns(cells, layout).map((c, at) => ({at, name: c.name.trim(), unit: c.unit}))};
 }
 /** The first column whose name fits. A unit that this quantity does not have is left open, so the researcher chooses it. */

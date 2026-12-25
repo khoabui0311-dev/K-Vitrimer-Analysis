@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from vitrifit3.tables import csv_text
 
+from . import cyclic
 from .specimens import Tensile, basis_of, rows_of, summary
 
 
@@ -42,3 +43,22 @@ def curves_csv(a: Tensile, source_names: dict) -> str:
     return csv_text(["material", "specimen", "curve", "file_row", "strain", "stress_pa"],
                     [[s.material, s.name, a.basis, *point] for s, _, part in _included(a)
                      for point in zip(part["curve"]["rows"], part["curve"]["strain"], part["curve"]["stress_pa"])])
+
+
+def cycles_csv(a: Tensile, source_names: dict) -> str:
+    rows = cyclic.table(a, source_names)
+    if not rows:
+        raise ValueError("Confirm the cycles of at least one specimen first")
+    return csv_text(cyclic.HEADER, rows)
+
+
+def cycle_means_csv(a: Tensile, source_names: dict) -> str:
+    found, c = cyclic.compare(a), a.cycle_compare
+    if not found["rows"]:
+        raise ValueError("No specimen has this cycle")
+    rows = [["specimen", r["name"], r["label"], r["quantity"], r["value"], None, None, r["unit"], None, _text(r["parameters"]), r["reason"], " | ".join(r["warnings"])] for r in found["rows"]]
+    rows += [["mean", m["material"], m["label"], m["quantity"], m["mean"], m["sd"], m["n"], m["unit"], " | ".join(m["samples"]), m["parameters"], m["reason"],
+              " | ".join(m["warnings"])] for m in found["means"]]
+    rows += [["not compared", x["name"], None, None, None, None, None, None, None, None, x["reason"], None] for x in found["excluded"]]
+    return csv_text(["row", "name", "label", "quantity", "value", "sd", "n", "unit", "specimens", "settings", "reason", "warnings", "cycle", "target_peak_strain", "peak_tolerance",
+                     "engine"], [[*r, c.cycle, c.target_peak_strain, c.peak_tolerance, found["version"]] for r in rows])

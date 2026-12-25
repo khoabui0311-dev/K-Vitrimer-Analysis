@@ -1,9 +1,10 @@
-import {useMemo, useState} from "react";
+import {useMemo, useState, type ReactNode} from "react";
 import type {Data} from "plotly.js";
 import {download, light, post} from "../../files.ts";
 import {Chart, Check, Chip, Field, NumberInput, Select, TextInput} from "../../ui.tsx";
 import type {Step as Frame} from "../../method.ts";
 import {itemsOf, labelsOf, looks, sampleRequest, stateOf, type Analysis, type FigureSettings, type Modulus, type Peak, type Recipe, type Sample} from "./model.ts";
+import HoldAnalyse from "./HoldAnalyse.tsx";
 import {LeftOut, Means, ProblemText, Range, heading, shown, useAnalyses, useSummary, windowShapes, type Mean, type Window} from "./studio.tsx";
 
 const COLORS = {tan: "#5556a8", loss: "#ae3c74", glassy: "#0f5c63", rubbery: "#b4501b", onset: "#8a6a00"};
@@ -19,7 +20,14 @@ function ModulusField({label, value, onChange, span}: {label: string; value: Mod
     {value?.mode === "window" && <Range label={`${label}, °C`} low={value.t_low} high={value.t_high} onChange={(side, v) => v !== null && set(side === "low" ? {t_low: v} : {t_high: v})}/>}</>;
 }
 
-export default function AnalyseStep({doc, setAnalysis, go, fail}: Frame<Analysis, FigureSettings>) {
+/** The ramps, the holds, or a choice when the analysis has both. */
+export default function AnalyseStep(step: Frame<Analysis, FigureSettings>) {
+  const {samples, holds} = step.doc.analysis, ramps = samples.some(s => s.confirmed), held = holds.some(h => h.confirmed), [kind, setKind] = useState<"ramps" | "holds">("ramps");
+  const tabs = ramps && held && <div className="choice" role="group" aria-label="Kind of test">{([["ramps", "Ramps"], ["holds", "Holds"]] as const).map(([v, t]) => <button key={v} aria-pressed={kind === v} onClick={() => setKind(v)}>{t}</button>)}</div>;
+  return held && (!ramps || kind === "holds") ? <HoldAnalyse step={step} tabs={tabs}/> : <Ramps step={step} tabs={tabs}/>;
+}
+
+function Ramps({step: {doc, setAnalysis, go, fail}, tabs}: {step: Frame<Analysis, FigureSettings>; tabs: ReactNode}) {
   const a = doc.analysis, look = useMemo(() => looks(doc), [doc]), [selected, setSelected] = useState(""), [loss, setLoss] = useState(false), [log, setLog] = useState(true), [alone, setAlone] = useState(false), [means, setMeans] = useState(false);
   const ready = a.samples.filter(s => s.confirmed), s = ready.find(x => x.id === selected) ?? ready[0], result = s && a.results[s.id];
   const edit = (id: string, patch: Partial<Sample>) => setAnalysis(x => ({...x, samples: x.samples.map(o => o.id === id ? {...o, ...patch} : o)}));
@@ -72,7 +80,7 @@ export default function AnalyseStep({doc, setAnalysis, go, fail}: Frame<Analysis
 
   if (!s || !rec) return <main><p className="empty">Confirm the data first. <button className="link" onClick={() => go("Data")}>Check the data</button></p></main>;
   return <main className="split"><section>
-    <header className="title"><div><h1>Analyse the ramps</h1><p>Choose what to measure at the right. The dashed lines on the plot can be dragged. Results follow the settings.</p></div></header>
+    <header className="title"><div><h1>Analyse the ramps</h1><p>Choose what to measure at the right. The dashed lines on the plot can be dragged. Results follow the settings.</p></div>{tabs}</header>
     <div className="toolbar"><Check label="Log modulus" checked={log} onChange={setLog}/><Check label="Show E″" checked={loss} onChange={setLoss}/>{ready.length > 1 && <Check label={`Only ${s.name}`} checked={alone} onChange={setAlone}/>}</div>
     {data.length ? <Chart data={data} layout={layout} label="Storage modulus and tan δ against temperature. The results are in the table below." onShape={(i, x) => region.move[i]?.(x)} onPoint={curve => owners[curve] && setSelected(owners[curve])}/>
       : <p className="empty">{problem(tasks.find(t => t.id === s.id)!) ? "This sample cannot be drawn yet. See below." : "Reading the curves…"}</p>}
@@ -109,6 +117,7 @@ export default function AnalyseStep({doc, setAnalysis, go, fail}: Frame<Analysis
     <details><summary>Rows and use</summary><LeftOut rows={s.excluded_rows} first={s.pick.first_row} last={s.pick.last_row} onChange={excluded_rows => edit(s.id, {excluded_rows})}/>
       <Check label="Use in figures and means" checked={s.included} onChange={included => edit(s.id, {included})}/></details>
     <button className="primary" disabled={!current} onClick={() => go("Figure")}>Continue to figure</button>
+    {current && ((result?.segments.length ?? 0) > 1 || ready.some(x => x.pick.frequency !== null)) && <button onClick={() => go("Compare")}>Compare runs or frequencies</button>}
     <details><summary>Method and source files</summary><p>All values come from the DMA engine of VitriFit 2.1. Nothing is smoothed. E′ at a temperature is read between the two neighbouring rows.</p>
       <ul>{Object.entries(doc.sources).map(([sha, f]) => <li key={sha}>{f.name}<small>SHA-256 {sha.slice(0, 16)}…</small></li>)}</ul></details>
   </aside></main>;

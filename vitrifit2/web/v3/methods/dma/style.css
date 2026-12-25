@@ -2,3 +2,5 @@
 .dma-more { display: flex; flex-wrap: wrap; gap: 12px 24px; padding-top: 6px; }
 .size { display: grid; grid-template-columns: 74px 84px; gap: 6px; align-items: center; margin-bottom: 5px; font-size: 13px; color: var(--muted); }
 .data td > select { margin-bottom: 6px; }
+caption:not(.sr) { padding: 18px 10px 6px; font-weight: 700; text-align: left; }
+.doubt.wide { max-width: none; }
