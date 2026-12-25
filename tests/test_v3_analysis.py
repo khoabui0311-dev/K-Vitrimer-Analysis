@@ -395,7 +395,7 @@ def test_a_workbook_is_read_as_the_21_reader_reads_it():
     assert "could not be opened" in refusal("read", source("broken.xls", b"no workbook"))
 
 
-def test_time_counts_from_the_loading():
+def test_time_counts_from_the_chosen_zero():
     from validation.v3_interval_export import LOADING, export, tau
     src = source("run.csv", export((160,)))
     cells = post("read", src).json()["sheets"][0]["cells"]
@@ -409,7 +409,13 @@ def test_time_counts_from_the_loading():
     late = {**c, "pick": {k: v for k, v in c["pick"].items() if k != "time_zero"}}
     wrong = post("fit", {"source": src, "curve": late, "method": KWW}).json()
     assert "time_zero" not in wrong["request"]["pick"] and wrong["workbook_id"] != fitted["workbook_id"]
-    assert f"File row {first} was measured before" in refusal("points", {"source": src, "pick": {**c["pick"], "time_zero": 56.}})
+    # A later t0 leaves the points before it out, as the first VitriFit did with its loading origin
+    later = {**c, "pick": {**c["pick"], "time_zero": 56.}}
+    times = post("points", {"source": src, "pick": later["pick"]}).json()["time_s"]
+    cut = post("fit", {"source": src, "curve": later, "method": KWW}).json()
+    assert min(times) < 0 and cut["mapping"]["start_s"] == min(t for t in times if t >= 0) and cut["selection"]["count"] == sum(t >= 0 for t in times)
+    assert "starts before t₀" in refusal("fit", {"source": src, "curve": {**later, "start_s": -.5}, "method": KWW})
+    assert "Every point lies before t₀" in refusal("fit", {"source": src, "curve": {**c, "pick": {**c["pick"], "time_zero": 1e6}}, "method": KWW})
     a = {**analysis([(src, c)], kinetics=False)}
     back = client.post("/api/open", content=post("save", document_of([(src, c)], a)).content)
     assert back.status_code == 200 and back.json()["analysis"]["curves"][0]["pick"]["time_zero"] == LOADING

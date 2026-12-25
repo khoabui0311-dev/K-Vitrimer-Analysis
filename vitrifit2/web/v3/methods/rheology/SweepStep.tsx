@@ -5,7 +5,7 @@ import {fmt, same} from "../../common.ts";
 import {download, light, post, postJson} from "../../files.ts";
 import {Chart, Check, Chip, Field, NumberInput, Select, TextInput} from "../../ui.tsx";
 import type {Step as Frame} from "../../method.ts";
-import {parseRows, showRows} from "../stress_relaxation/FitStep.tsx";
+import {TrimTools, boxRows, parseRows, showRows, useHistory, type Drag} from "../../trim.tsx";
 import "./rheology.css";
 import {PLOTS, STATUS, UNITS, checkRequest, currentCheck, currentResult, factor, fileRow, kindName, kindsOf, looks, ordered, resultState, sweepRequest, temperatureText,
   type Analysis, type Conditions, type FigureSettings, type Kind, type LvrCheck, type Plot, type Result, type Screening, type Sweep} from "./model.ts";
@@ -15,7 +15,6 @@ type Points = {rows: number[]; x: (number | null)[]; storage: (number | null)[];
 /** What the researcher leaves out of a sweep and the reference. The source file keeps every point. */
 type Trim = Pick<Sweep, "id" | "pick" | "excluded_rows" | "reference">;
 const trims = (sweeps: Sweep[]): Trim[] => sweeps.map(({id, pick, excluded_rows, reference}) => ({id, pick, excluded_rows, reference}));
-type Drag = "zoom" | "remove" | "back";
 const FLAGS = ["Noise floor", "Instrument limit", "Slippage", "Damage", "Drift", "Nonmonotonic response"];
 const percent = (v: number) => +(v * 100).toPrecision(12);
 
@@ -28,23 +27,11 @@ export default function SweepStep({doc, setAnalysis, setFigure, go, fail}: Step)
   const current = sweeps.find(s => s.id === selected), change = (f: (s: Sweep) => Sweep) => setAnalysis(x => ({...x, sweeps: x.sweeps.map(f)}));
   const edit = (id: string, patch: Partial<Sweep>) => change(s => s.id === id ? {...s, ...patch} : s);
 
-  const [drag, setDrag] = useState<Drag>("zoom"), [past, setPast] = useState<Trim[][]>([]), [future, setFuture] = useState<Trim[][]>([]);
+  const [drag, setDrag] = useState<Drag>("zoom");
   /** Changes removed points or a reference, so that it can be undone. */
-  const trim = (patches: Record<string, Partial<Trim>>) => { setPast(p => [...p.slice(-99), trims(a.sweeps)]); setFuture([]); change(s => s.id in patches ? {...s, ...patches[s.id]} : s); };
-  const step = (from: Trim[][], setFrom: typeof setPast, setTo: typeof setPast) => {
-    const to = from[from.length - 1];
-    if (!to) return;
-    setFrom(from.slice(0, -1)); setTo(t => [...t, trims(a.sweeps)]);
-    // Row numbers mean nothing after another column or row range was chosen, so such a sweep stays as it is.
-    change(s => { const t = to.find(o => o.id === s.id && same(o.pick, s.pick)); return t ? {...s, ...t} : s; });
-  };
-  const undo = () => step(past, setPast, setFuture), redo = () => step(future, setFuture, setPast), keys = useRef({undo, redo});
-  keys.current = {undo, redo};
-  useEffect(() => { const k = (e: KeyboardEvent) => {
-    const key = e.key.toLowerCase();
-    if (!(e.ctrlKey || e.metaKey) || key !== "z" && key !== "y" || (e.target as HTMLElement).matches?.("input:not([type=checkbox]), textarea, select")) return;
-    e.preventDefault(); if (key === "y" || e.shiftKey) keys.current.redo(); else keys.current.undo();
-  }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, []);
+  const trim = (patches: Record<string, Partial<Trim>>) => { history.remember(); change(s => s.id in patches ? {...s, ...patches[s.id]} : s); };
+  // Row numbers mean nothing after another column or row range was chosen, so such a sweep stays as it is.
+  const history = useHistory(() => trims(a.sweeps), to => change(s => { const t = to.find(o => o.id === s.id && same(o.pick, s.pick)); return t ? {...s, ...t} : s; }));
 
   // The results follow the settings on this screen. A saved one with the same request is kept as it is.
   const asked = useRef<Record<string, string>>({}), key = (s: Sweep) => JSON.stringify([s.kind, s.pick]);
@@ -116,16 +103,7 @@ export default function SweepStep({doc, setAnalysis, setFigure, go, fail}: Step)
     if (hit.id !== selected) return setSelected(hit.id);
     if (row && current) trim({[current.id]: {excluded_rows: current.excluded_rows.includes(row) ? current.excluded_rows.filter(r => r !== row) : [...current.excluded_rows, row].sort((x, y) => x - y)}});
   };
-  /** Rows inside the box: of the selected sweep, or of every sweep shown when none is selected. */
-  const boxed = (points: {curve: number; point: number}[]) => {
-    const rows: Record<string, Set<number>> = {}, patches: Record<string, Partial<Trim>> = {};
-    for (const {curve, point} of points) { const hit = clickable[curve], row = hit?.rows[point]; if (row !== undefined && (!selected || hit.id === selected)) (rows[hit.id] ??= new Set()).add(row); }
-    for (const s of sweeps) if (rows[s.id]) {
-      const excluded_rows = drag === "remove" ? [...new Set([...s.excluded_rows, ...rows[s.id]])].sort((x, y) => x - y) : s.excluded_rows.filter(r => !rows[s.id].has(r));
-      if (excluded_rows.length !== s.excluded_rows.length) patches[s.id] = {excluded_rows};
-    }
-    if (Object.keys(patches).length) trim(patches);
-  };
+  const boxed = (points: {curve: number; point: number}[]) => { const out = boxRows(points, clickable, sweeps, selected, drag); if (Object.keys(out).length) trim(out); };
   const [rowText, setRowText] = useState("");
   useEffect(() => setRowText(showRows(current?.excluded_rows ?? [])), [selected, current?.excluded_rows]);
   const rows = parseRows(rowText), rowsBad = !rows || Boolean(current && rows.some(r => r < current.pick.first_row || r > current.pick.last_row));
@@ -144,10 +122,7 @@ export default function SweepStep({doc, setAnalysis, setFigure, go, fail}: Step)
     <div className="toolbar"><label>Show <select aria-label="Signal shown" className="rheo-pick" value={view} onChange={e => { setView(e.target.value as Plot); if (e.target.value !== "moduli" && drag === "back") setDrag("zoom"); }}>{PLOTS.filter(([p]) => p !== "moduli_tan" && (p !== "viscosity" || frequency)).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
       <label>{frequency ? "Frequency" : "Amplitude"} <select aria-label="Unit of the X axis" className="rheo-pick" value={xUnit} onChange={e => setUnits({...units, [kind]: e.target.value})}>{UNITS[kind].map(u => <option key={u}>{u}</option>)}</select></label>
       <label>Modulus <select aria-label="Unit of the modulus" className="rheo-pick" value={modulus} onChange={e => setUnits({...units, modulus: e.target.value})}>{UNITS.stress.map(u => <option key={u}>{u}</option>)}</select></label></div>
-    <div className="toolbar tools"><div className="choice" role="group" aria-label="Dragging on the plot">{([["zoom", "Zoom"], ["remove", "Remove points"], ["back", "Take points back"]] as const).map(([v, t]) =>
-      <button key={v} aria-pressed={drag === v} disabled={v === "back" && view !== "moduli"} onClick={() => setDrag(v)}>{t}</button>)}</div>
-      <button disabled={!past.length} onClick={undo}>Undo</button><button disabled={!future.length} onClick={redo}>Redo</button>
-      <small>{drag === "zoom" ? "Drag to zoom, double-click to see everything." : `Drag a box over the points to ${drag === "remove" ? "remove them from" : "take them back into"} ${current ? "the selected sweep" : "the sweeps shown"}. The source file keeps every point.`}</small></div>
+    <TrimTools drag={drag} setDrag={setDrag} history={history} one="the selected sweep" all="the sweeps shown" selected={Boolean(current)} noBack={view !== "moduli"}/>
     {data.length ? <Chart data={data} layout={layout} label={`${kindName(kind)} of ${sweeps.length} data sets. The results are in the table below.`} onPoint={toggle} onSelect={boxed} onShape={(i, x) => { const side = region.trimHandles[i]; if (side) boundary(side, x); }}/>
       : <p className="empty">{sweeps.some(s => s.confirmed) ? "Reading the sweeps…" : "Confirm the data first."}</p>}
     <div className="scroll"><table><thead><tr><th>Sweep</th>{frequency ? <><th className="n">G′ = G″ at ({xUnit})</th><th>Crossover</th></> : <><th className="n">Reference G′ ({modulus})</th><th className="n">Last in range ({xUnit})</th><th className="n">First departure ({xUnit})</th></>}<th>Status</th></tr></thead>

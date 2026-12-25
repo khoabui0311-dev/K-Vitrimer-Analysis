@@ -58,12 +58,12 @@ function fromIntervals(file: ReadFile, sheet: Sheet, found: Interval[], stem: st
     // The clock of the instrument runs on from interval to interval, so the loading is where the interval before ends.
     const before = found[i - 1], start = values(t)[0], last = before && before.result === v.result && column(before, TIME) === t ? values(t, before, sheet.cells.slice(before.first_row - 1, before.last_row)).pop() : undefined;
     const zero = last !== undefined && last <= start && before.units[t] === v.units[t] ? last : undefined;
-    if (zero === undefined && start > (values(t)[1] - start) * 10) doubts.push(`The time starts at ${start} ${v.units[t]}. If the loading was later than time 0, open Rows and enter the time of loading.`);
+    if (zero === undefined && start > (values(t)[1] - start) * 10) doubts.push(`The time starts at ${start} ${v.units[t]}. If the loading was later than time 0, choose t₀ in the Fit step.`);
     const same = curves.some(c => c.name === v.result);
     curves.push({id: id(), name: (v.result || `${stem} · ${i + 1}`).slice(0, 180) + (same && v.number ? `, interval ${v.number}` : ""), series: (v.test || stem).slice(0, 80).trim(),
       pick: {source: file.sha256, sheet: sheet.sheet, first_row: v.first_row, last_row: v.last_row, time_column: t, modulus_column: g, time_unit: TIME_UNITS.includes(v.units[t]) ? v.units[t] : "",
         modulus_unit: MODULUS_UNITS.includes(v.units[g]) ? v.units[g] : "", decimal_comma: v.decimal_comma, ...(zero !== undefined ? {time_zero: zero} : {})},
-      temperature: steady ? whole : null, temperature_unit: unit, start_s: null, end_s: null, excluded_rows: [], in_kinetics: true, confirmed: false,
+      temperature: steady ? whole : null, temperature_unit: unit, start_s: null, end_s: null, excluded_rows: [], in_kinetics: true, confirmed: false, ...(zero !== undefined ? {loading: zero} : {}),
       evidence: steady ? `the temperature column, ${low === high ? low : `${low} to ${high}`} ${unit}` : "", doubts});
   }
   if (!curves.length) return {curves, notes: []};

@@ -29,7 +29,7 @@ class Pick(Strict):
     time_unit: StrictStr
     modulus_unit: StrictStr
     decimal_comma: StrictBool = False
-    time_zero: float | None = None  # time of loading as the file counts it, in the unit of the file; None: the file counts from loading
+    time_zero: float | None = None  # t0 chosen by the researcher, in the time and unit of the file; None: the zero of the file
 
 
 class Curve(Strict):
@@ -45,6 +45,7 @@ class Curve(Strict):
     in_kinetics: StrictBool = True
     evidence: StrictStr = Field(default="", max_length=2000)  # what the file states about this curve, for display
     doubts: list[StrictStr] = Field(default_factory=list, max_length=20)  # what was read but needs the researcher's look
+    loading: float | None = None  # where the file itself shows the start of the loading, as a suggestion for time_zero
     confirmed: StrictBool = False  # the researcher accepted columns, units and temperature
 
 
@@ -66,11 +67,9 @@ def dataset(source: Source, pick: Pick) -> dict:
     if pick.time_zero is None:
         return ds
     zero, rows = Decimal(repr(pick.time_zero)), []
-    for i, (t, g) in enumerate(ds["rows"]):
+    for t, g in ds["rows"]:
         if isinstance(t, float):
             t = float(Decimal(repr(t)) - zero)  # decimal, so that 1005.698 - 1005.598 is 0.1
-            if t < 0:
-                raise ValueError(f"File row {pick.first_row + i} was measured before the time of loading, {pick.time_zero:g} {pick.time_unit}")
         rows.append([t, g])
     return nd.check_dataset({**ds, "rows": rows, "workbook": {**ds["workbook"], "id": digest([ds["workbook"]["id"], pick.time_zero])}})
 
@@ -116,7 +115,12 @@ def mapping(source: Source, req: dict) -> tuple[dict, dict]:
     times = [t for _, t, _ in kept]
     if not times:
         raise ValueError("All rows are excluded")
-    start = min(times) if req["start_s"] is None else req["start_s"]
+    after = [t for t in times if t >= 0] if pick.time_zero is not None else times
+    if not after:
+        raise ValueError("Every point lies before t₀. Choose an earlier t₀.")
+    start = min(after) if req["start_s"] is None else req["start_s"]
+    if pick.time_zero is not None and start < 0:
+        raise ValueError("The time window starts before t₀")
     end = max(times) if req["end_s"] is None else req["end_s"]
     window = [(r, g) for r, t, g in kept if start <= t <= end]
     bad = [r for r, g in window if g is None or g <= 0]

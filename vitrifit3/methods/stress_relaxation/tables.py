@@ -15,7 +15,7 @@ def _parameters(f):
 def fits_csv(a: Relaxation, source_names: dict) -> str:
     fits = a.current()
     header = ["series", "curve", "source_file", "sheet", "source_sha256", "temperature_c", "model", "tau_definition", "plateau_mode",
-              "plateau_mpa", "time_of_loading_in_file", "time_unit_in_file", "window_start_s", "window_end_s", "points", "excluded_file_rows", "tau_s", "beta", "r2", "aicc", "bic",
+              "plateau_mpa", "time_zero_in_file", "time_unit_in_file", "window_start_s", "window_end_s", "points", "excluded_file_rows", "tau_s", "beta", "r2", "aicc", "bic",
               "reference_modulus_mpa", "tau_1e_observed_s", "parameters", "flags", "warnings", "qualification", "engine", "fit_digest"]
     rows = []
     for c in a.curves:

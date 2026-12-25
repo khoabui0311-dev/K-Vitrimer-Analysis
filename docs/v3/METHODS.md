@@ -37,6 +37,7 @@ browser does. Compare and sign results with it only.
 - A result holds the request it was made from. It is current while `same(result.request, request of the settings on screen)`;
   otherwise show it as stale and keep it out of figures and CSV.
 - Shared parts: `common.ts` (colours, numbers), `ui.tsx` (fields, `Chart`), `columns.tsx` (columns, units, rows), `files.ts` (requests), `intervals.ts` (RheoCompass exports),
+  `trim.tsx` (removing points, undo),
   `FigureFrame.tsx` (preview, size, text, export). Reading proposals of 2.1 in `vitrifit2/web/src` can be imported when they are pure functions.
 - Put styles that only one method needs in its own folder.
 
