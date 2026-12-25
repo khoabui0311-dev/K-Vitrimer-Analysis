@@ -1322,7 +1322,10 @@ $('#openBtn').onclick = () => $('#openFile').click();
 $('#openFile').onchange = async () => {
   const f = $('#openFile').files[0]; $('#openFile').value = ''; if (!f) return;
   await guard(async () => { const project = JSON.parse(await f.text()); const r = await api('project', project); showParts21(parts21(project)); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; forgetFigure(); await refresh(r.state);
-    const changed = r.report.filter(x => !x.data_identical); return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
+    const changed = r.report.filter(x => !x.data_identical);
+    // The status line soon shows the next preview, so this stays until it is closed.
+    if (changed.length) modal('Data differ from the saved project', [el('p', {text: `The stored files of ${changed.map(x => x.sample_id || x.dataset_id).join(', ')} no longer give the data that were saved. Results are recalculated from the files. Check them before you use them.`})], [btn('Close', closeModal, 'primary')]);
+    return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
 };
 window.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || $('#dialog').open) return;

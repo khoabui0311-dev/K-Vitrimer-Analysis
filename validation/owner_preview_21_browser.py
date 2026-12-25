@@ -99,8 +99,9 @@ def session(u, fixture, size):
     d.value.save_as(path)
     project = json.loads(path.read_text("utf-8"))
     assert project["schema"] == "vitrifit-dma-project-2" and len(project["tensile"]["figure"]["samples"]) == 5
-    m.s.locator("#openFile").set_input_files(str(path))
-    m.s.locator("#status").filter(has_text="Opened").wait_for()
+    with p.expect_response(lambda r: r.url.endswith("/mechanical-studio/api/project") and r.request.method == "POST") as opened:
+        m.s.locator("#openFile").set_input_files(str(path))
+    assert opened.value.ok and all(x["data_identical"] for x in opened.value.json()["report"])
     m.figure("Tensile", "T1")
     ticks = m.s.locator(".drawer-section .checklist").first.locator("label")
     assert [x.inner_text().strip() for x in ticks.all() if x.locator("input").is_checked()] == names

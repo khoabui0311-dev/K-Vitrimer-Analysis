@@ -27,6 +27,13 @@ class Export(Figure):
     def button(self, kind): return self.s.locator(".export-row").get_by_role("button", name=kind, exact=True)
     def press(self, kind): self.button(kind).evaluate("b => b.click()")  # reaches the page also when a person's click would not
     def height(self, value): self.s.get_by_label("Height (mm)").evaluate(CHANGE, value)
+    def load(self, path):
+        """Open a project. The next preview can replace the message "Opened" at once, so the reply is awaited."""
+        with self.p.expect_response(lambda r: r.url.endswith("/mechanical-studio/api/project") and r.request.method == "POST") as reply:
+            self.s.locator("#openFile").set_input_files(path)
+        assert reply.value.ok and all(x["data_identical"] for x in reply.value.json()["report"])
+        self.p.wait_for_timeout(300)
+
     def say(self, text): self.s.locator("#status").filter(has_text=text).wait_for()
 
     def release(self):
@@ -135,8 +142,7 @@ def save(u, fixture):
     assert len(figure["samples"]) == 5 and figure["format"]["height_mm"] == 80, (figure["samples"], figure["format"]["height_mm"])
     f.tick("Film A-2")
     f.settle()
-    f.s.locator("#openFile").set_input_files(str(path))
-    f.say("Opened")
+    f.load(str(path))
     f.settle()
     assert f.ticked() == ALL[1:] and f.specimens() == ALL[1:]
     print("Save: the newest ticks and settings are in the file", flush=True)
@@ -176,7 +182,7 @@ def project(u, fixture):
     assert not f.transfer.seen and not f.exports.seen and not f.arrived(), "left while the project was being replaced"
     f.s.get_by_text("Waiting for the changed project").wait_for()
     held[0][0].fulfill(response=held[0][1])
-    f.say("Opened")
+    f.p.wait_for_timeout(600)                 # "Opened" can be replaced by the next preview at once
     f.settle()
     assert f.ticked() == ALL[2:] and f.specimens() == ALL[2:]
     f.send.click()
@@ -311,10 +317,16 @@ def gone(u, fixture):
     f.p.wait_for_timeout(900)
     path, saved = f.project()
     assert saved["tensile"]["figure"]["samples"] == []
-    f.s.locator("#openFile").set_input_files(str(path))
-    f.say("Opened")
+    f.load(str(path))
     f.p.wait_for_timeout(900)
     assert f.ticked() == [] and f.button("PNG").is_disabled(), f.ticked()
+    # A stored hash that does not fit is told until it is closed, not only in the status line.
+    other = json.loads(path.read_text("utf-8"))
+    other["tensile"]["samples"][0]["data_sha256"] = "0" * 64
+    (fs02.OUT / "differs.vdma").write_text(json.dumps(other), "utf-8")
+    f.s.locator("#openFile").set_input_files(str(fs02.OUT / "differs.vdma"))
+    f.p.wait_for_timeout(1500)
+    f.s.get_by_role("dialog").filter(has_text=other["tensile"]["samples"][0]["sample_id"]).filter(has_text="Data differ from the saved project").wait_for()
     print("Gone: removed specimens, late ticks and no ticks are never saved or opened as something else", flush=True)
 
 
@@ -336,8 +348,7 @@ def late_project(u, fixture):
     f.preview.on = f.exports.on = False
     f.s.get_by_role("tab", name="DMA ramp", exact=True).click()
     f.p.wait_for_timeout(300)
-    f.s.locator("#openFile").set_input_files(str(path))
-    f.say("Opened")
+    f.load(str(path))
     f.p.wait_for_timeout(900)
     refused = []
     f.p.on("response", lambda r: refused.append(r.status) if r.status == 409 else None)

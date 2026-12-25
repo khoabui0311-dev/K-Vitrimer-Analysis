@@ -19,6 +19,7 @@ All tests are self-checks by the author. Rows marked **Q** change numbers, units
 | CP2 | FTIR failures were not named after another tool was opened | Named with sheet and reason | `validation/ux_21_browser.py states` |
 | CP4 | Saving changes brought back an old figure name (P2-16); copied SVG text had `∞` before `g` (P2-17) | A name given elsewhere is kept unless another is typed; the subscript is read first | `tests/test_fs05_library.py`, `tests/test_final_21_figures.py` |
 | CP5 | Open warnings shrank the figure to 292 × 188 px at 125 and 150 % | They lie over its lower part and scroll; the figure keeps 473 × 304 and 370 × 238 px | `validation/fs06_recovery_browser.py canvas` |
+| CP1 | "Opened · data differ for …" could be replaced by the next preview message before it was read | A dialog that stays until it is closed | part `gone` |
 | CP7 | `wb02_workbook_browser` and `actuation_cycle_comparison_browser` failed | The scripts were outdated, not the app: alpha profile, port, route, labels. Both pass with their value checks unchanged | the scripts |
 | CP7 | Send, Export and the owner session were not in all checks | In the browser workflow and in `tools/verify.json` | |
 | CP8 | | One session: five files, Arrhenius (Ea against the closed form), DMA, tensile, cyclic, 3Y, five panels, undo, recovery, project and figure reopened, SVG, PDF, PNG, TIFF. 1366, 1093 and 911 px | `validation/owner_preview_21_browser.py` |
@@ -43,3 +44,11 @@ Already fixed before this branch, so not repeated: #52 glyph fallback, the n = 1
 
 No real instrument data, no comparison with commercial software, no person on a Windows PC. Dual KWW is not qualified and fit uncertainties are too small.
 The basic DMA and tensile engine, TTS and spectra still need their qualification. The four strict expected failures of the test suite are unchanged.
+
+## Local checks on the candidate
+
+| Check | Result |
+|---|---|
+| Full Python suite, four workers | 3590 passed, 1 failed, 3 skipped, 4 expected failures. The failure: the installer notice had lost a required sentence. The sentence is back and that test passes; CI runs the whole suite on the final head |
+| Session parity with #72 (`ux_21_parity`, itself equal to #68) | All 20 requests and 12 files identical, apart from the new `project_token` field in three replies |
+| 36 browser scripts, four at a time | 35 passed. `studio_export_browser` part `gone` failed: it waited for the message "Opened", which the next preview can replace at once. The script now waits for the reply; the part then passed 8 of 8 times in parallel |

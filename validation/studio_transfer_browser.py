@@ -172,8 +172,10 @@ def settings(u, fixture):
     d.value.save_as(fs02.OUT / "project.vdma")
     saved = json.loads((fs02.OUT / "project.vdma").read_text("utf-8"))["tensile"]["figure"]
     assert len(saved["samples"]) == 5 and saved["format"]["height_mm"] == 80
-    f.s.locator("#openFile").set_input_files(str(fs02.OUT / "project.vdma"))
-    f.s.locator("#status").filter(has_text="Opened").wait_for()
+    with f.p.expect_response(lambda r: r.url.endswith("/mechanical-studio/api/project") and r.request.method == "POST") as opened:
+        f.s.locator("#openFile").set_input_files(str(fs02.OUT / "project.vdma"))                 # "Opened" can be replaced by the next preview at once
+    assert opened.value.ok
+    f.p.wait_for_timeout(300)
     f.settle()
     assert f.ticked() == names
     f.send.click()
