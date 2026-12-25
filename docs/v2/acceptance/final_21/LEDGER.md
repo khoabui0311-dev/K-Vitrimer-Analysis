@@ -15,3 +15,31 @@ All tests are self-checks by the author. Rows marked **Q** change numbers, units
 | CP4 **Q** | Histogram counts in h and min could differ from the same data in ms or s | Times that are whole milliseconds are compared as such. Older figures tell when their counts change | `tests/test_final_21_figures.py` |
 | CP4 | Single points between gaps vanish on a line without markers; equal names in the shared legend; caps counted as points (P2-18, P2-19) | Told; numbered; counted as error bars | same file |
 | CP6 **Q** | 2.0 opened a 2.1 `.vdma` and dropped protocols, corrections and cyclic tests on save | 2.0 refuses such a file. A copy for 2.0 is a separate file that lists what it leaves out | `tests/test_project_safety.py`, checked with the 2.0 code of `develop` |
+| CP2 **Q** | Measured rows beside a text column that holds one number were taken for header rows (told, but not imported) | They are data, as written. A units row with `1` stays a units row | `tests/js/workbook_import_proposals.test.mjs` |
+| CP2 | FTIR failures were not named after another tool was opened | Named with sheet and reason | `validation/ux_21_browser.py states` |
+| CP4 | Saving changes brought back an old figure name (P2-16); copied SVG text had `∞` before `g` (P2-17) | A name given elsewhere is kept unless another is typed; the subscript is read first | `tests/test_fs05_library.py`, `tests/test_final_21_figures.py` |
+| CP5 | Open warnings shrank the figure to 292 × 188 px at 125 and 150 % | They lie over its lower part and scroll; the figure keeps 473 × 304 and 370 × 238 px | `validation/fs06_recovery_browser.py canvas` |
+| CP7 | `wb02_workbook_browser` and `actuation_cycle_comparison_browser` failed | The scripts were outdated, not the app: alpha profile, port, route, labels. Both pass with their value checks unchanged | the scripts |
+| CP7 | Send, Export and the owner session were not in all checks | In the browser workflow and in `tools/verify.json` | |
+| CP8 | | One session: five files, Arrhenius (Ea against the closed form), DMA, tensile, cyclic, 3Y, five panels, undo, recovery, project and figure reopened, SVG, PDF, PNG, TIFF. 1366, 1093 and 911 px | `validation/owner_preview_21_browser.py` |
+
+Already fixed before this branch, so not repeated: #52 glyph fallback, the n = 1 error bar, the 1e308 histogram, #68 renamed sheets, #70 web tests in CI.
+
+## Deferred
+
+| Item | Why |
+|---|---|
+| Library N1 to N6 | No accepted newer DMA tool exists, so nothing is re-pinned. N2 to N4 are caught in the app; N1 and N6 (multifrequency windows) wait for the Library |
+| Projects saved by Owner Previews 1 to 3 | 2.0 still opens them and drops the 2.1 parts. Open and save them once in this version |
+| Selected rows left out can be joined by a line, without a note (#64) | Display choice for the owner |
+| An older histogram loses its "counts have changed" notice when one of its options is edited (#64) | The edit is a new choice, computed with the present rule |
+| The error-bar count of the export check includes bars whose point is outside the other axis (#64) | It says more, not less |
+| 0 mm margin: the unit warning can touch an axis label (#67) | Default margin leaves 1.06 mm |
+| "+10 rows" marks an FTIR result Stale; one extra draft copy after two failed reads | Safe side, nothing is lost |
+| Five panels at 1366 × 768: the whole page is about 232 px wide while warnings are open | Fold the warnings or use "Focus figure" |
+| `results_identical` of a reopened cyclic test compares the inputs, not the numbers | Results are recalculated on opening; a changed engine would not be named here |
+
+## Scientific limits
+
+No real instrument data, no comparison with commercial software, no person on a Windows PC. Dual KWW is not qualified and fit uncertainties are too small.
+The basic DMA and tensile engine, TTS and spectra still need their qualification. The four strict expected failures of the test suite are unchanged.
