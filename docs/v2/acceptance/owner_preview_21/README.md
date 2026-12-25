@@ -1,4 +1,4 @@
-# VitriFit 2.1 Owner Preview 1: candidate record
+# VitriFit 2.1 Owner Preview 2: candidate record
 
 For restricted testing by the owner. Not a release. Synthetic data only. CI results, installer and checksum are in the pull request.
 
@@ -37,12 +37,18 @@ d286440  #68, contains #67
 3. **Save project, Save format.** Ticks and settings that no preview has stored yet are stored first. Before, the file silently held the earlier ones.
 4. **Temperatures in filenames** (`importProposals.ts`). One end of a range, a second number (`P_140_160C`, `P_4 0C`) and a value relative to Tg are
    questions. A labelled index, a single digit, a date, a time and a composition such as `EP50` are still no reason to ask.
-5. **Installer.** Version `2.1.0-owner-preview.1` in the app and the setup, an own file and artifact name, a warning before the installation, a
+5. **Installer.** Version `2.1.0-owner-preview.2` in the app and the setup, an own file and artifact name, a warning before the installation, a
    manifest with source commit, pins and the SHA-256 of every file, and a Start Menu entry with a separate test library. Product ID and
    default library stay as decided in B-6, so it **replaces an installed VitriFit 2 Preview**.
 6. **CI.** The browser workflow also runs the Send and Export scripts.
 
 No application Python, method, unit, schema, pin or dependency was changed.
+
+## First CI cycle, and why this is preview 2
+
+Head `8086a2b` was built as Owner Preview 1. `test_manifest_states_source_version_pins_and_files` failed in every Windows job that ran it, because
+Windows sorts paths without case and the package manifest therefore had another order. No other test failed. The manifest now has one order on every
+system; the test is unchanged. Preview 1 must not be used. The app differs from it only in its version text. The screenshots show preview 1.
 
 ## Local checks
 
@@ -81,7 +87,7 @@ OUT=a python validation/ux_21_parity.py      # also at d286440, then: compare a 
 ## Owner checklist
 
 1. Download a library backup in the installed preview and keep its installer. Compare the SHA-256 of the setup file.
-2. Install. Start **VitriFit 2.1 Owner Preview (separate test library)**. The page footer shows `2.1.0-owner-preview.1` and the commit of `source-commit.txt`.
+2. Install. Start **VitriFit 2.1 Owner Preview (separate test library)**. The page footer shows `2.1.0-owner-preview.2` and the commit of `source-commit.txt`.
 3. Import several relaxation files at once, one with a range in its name. Check every temperature, then fit and calculate Arrhenius.
 4. Open a **copy** of a DMA or tensile project. Untick a curve and at once press Send, an export format and Save project. Check the curves in each result.
 5. Build a five-panel figure with a three-axis plot. Undo, close the app without saving, reopen, save, and export SVG, PDF, PNG and TIFF.

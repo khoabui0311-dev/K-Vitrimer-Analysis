@@ -393,7 +393,7 @@ def studio_part(u, fixture):
     same = lambda p: {k: v for k, v in p.items() if k != "saved_at"}
     assert same(again) == same(full)
     # The application names itself, and says what each kind of save covers.
-    u.b("Local library · 2.1.0-owner-preview.1 Where is my work saved?").click()
+    u.b("Local library · 2.1.0-owner-preview.2 Where is my work saved?").click()
     box = u.p.get_by_role("dialog", name="Where your work is saved")
     text = box.inner_text()
     for part in ("Research project", ".vdma", "In the library backup", "protocols, tensile corrections and cyclic tests"):
@@ -455,7 +455,7 @@ def keyboard(u, fixture):
     p.goto(u.base)
     title(u, "Quick Analysis")
     # The explanation opens, closes and gives the focus back.
-    tab_to("Local library · 2.1.0-owner-preview.1 Where is my work saved?")
+    tab_to("Local library · 2.1.0-owner-preview.2 Where is my work saved?")
     assert visible()
     p.keyboard.press("Enter")
     p.get_by_role("dialog", name="Where your work is saved").wait_for()
