@@ -82,9 +82,6 @@ def kinetics(a: Relaxation, source_names: dict) -> dict:
         raise ValueError("Kinetics needs at least two fitted temperatures")
     if len({r["curve_id"] for r in records}) != len(records):
         raise ValueError("The same measurement is in this analysis twice. Leave one out of the kinetics.")
-    fixed = {fits[i["curve"]]["mapping"]["fixed_plateau_mpa"] for i in req["inputs"]}
-    if len({r["plateau_mode"] for r in records}) != 1 or len(fixed) != 1:
-        raise ValueError("Use one plateau setting for all curves")
     report = compare_records(records, "kinetics", kinetic_model=req["model"], arrhenius_policy=req["policy"],
                              exploratory=req["exploratory"])
     return {"request": req, "records": records, "report": json.loads(canonical(report)), "engine_identity": engine_identity()}
