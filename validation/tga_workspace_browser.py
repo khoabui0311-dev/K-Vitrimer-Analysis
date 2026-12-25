@@ -25,6 +25,7 @@ import time
 from urllib.request import urlopen
 
 from playwright.sync_api import sync_playwright
+from validation.workspace_nav import open_older_viewer
 
 BASE = "http://127.0.0.1:8000"
 MAIN = [(30, "10.000", "N2"), (60, "9.950", "N2"), (90, "9.860", "N2"), (120, "9.800", "N2"), (150, "9.800", "N2"),
@@ -58,7 +59,7 @@ def main():
                 browser = p.chromium.launch(**opts)
                 page = browser.new_page(viewport={"width": 1440, "height": 1300}, accept_downloads=True)
                 page.goto(BASE)
-                page.get_by_role("button", name="TGA", exact=True).click()
+                open_older_viewer(page, "TGA")
                 choose = lambda name, value: page.get_by_role("combobox", name=name, exact=True).select_option(value)
                 warnings = lambda: page.locator("p.warning").all_inner_texts()
 

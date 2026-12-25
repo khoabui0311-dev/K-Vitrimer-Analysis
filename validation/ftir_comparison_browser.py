@@ -10,6 +10,7 @@ import time
 from decimal import Decimal as D
 from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
+from validation.workspace_nav import open_older_viewer
 
 
 def spectrum(scale):
@@ -38,7 +39,7 @@ def main():
                 if os.environ.get("CHROMIUM_EXECUTABLE"): opts["executable_path"]=os.environ["CHROMIUM_EXECUTABLE"]
                 browser=p.chromium.launch(**opts)
                 page=browser.new_page(viewport={"width":1440,"height":1000},accept_downloads=True)
-                page.goto(base);page.get_by_role("button",name="IR / FTIR",exact=True).click()
+                page.goto(base);open_older_viewer(page, "FTIR")
                 def choose(label,value):
                     if label in ("Encoding","Delimiter","Decimal mark","Axis unit","Signal"):
                         drawer=page.locator(".source-drawer")

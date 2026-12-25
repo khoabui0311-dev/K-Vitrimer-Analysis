@@ -11,6 +11,7 @@ import time
 from urllib.request import urlopen
 
 from playwright.sync_api import sync_playwright
+from validation.workspace_nav import open_older_viewer
 
 
 def main():
@@ -38,7 +39,7 @@ def main():
                 browser=p.chromium.launch(**opts)
                 page=browser.new_page(viewport={"width":1440,"height":1000})
                 page.goto(base)
-                page.get_by_role("button",name="IR / FTIR",exact=True).click()
+                open_older_viewer(page, "FTIR")
                 page.get_by_label("Spectrum file").set_input_files({"name":"synthetic.csv","mimeType":"text/csv","buffer":b"axis,abs\n100,0.1\n101,0.12\n102,0.14\n103,0.14\n104,0.14\n"})
                 for label,value in (("Encoding","utf-8"),("Delimiter",","),("Decimal mark","."),("Axis unit","cm-1"),("Signal","absorbance")):
                     page.get_by_role("combobox",name=label,exact=True).select_option(value)
@@ -67,7 +68,7 @@ def main():
                 # midpoint mapping, exact results, refusals and v1 session reopening.
                 for endian, descending in (("le", False), ("be", True)):
                     page.goto(base)
-                    page.get_by_role("button", name="IR / FTIR", exact=True).click()
+                    open_older_viewer(page, "FTIR")
                     points=["100,0.1", "101,0.12", "102,0.14", "103,0.14", "104,0.14"]
                     if descending:
                         points.reverse()

@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "./api";
 import RelaxationImport from "./RelaxationImport";
+import type {OlderViewer} from "./techniques";
 
 // CL-67: guided New measurement — technique and method → specimen → file import.
 // It only calls the existing create endpoints after an explicit click; nothing is preselected,
 // and no specimen, batch or material is inferred from names or files.
 type Specimen = { specimen_id: string; label: string; measurements: { technique: string; method: string }[] };
-type Choice = { key: string; label: string; detail: string; group: "specimen" | "sample" | "tool";
-  technique?: string; method?: string; tab?: "LCE Actuation" | "FTIR" | "TGA" };
+type Choice = { key: string; label: string; detail: string; group: "specimen" | "sample" | "workbook" | "tool";
+  technique?: string; method?: string; workbook?: OlderViewer; tab?: "LCE Actuation" };
 
 export const CHOICES: Choice[] = [
   { key: "dma", label: "DMA · temperature ramp", detail: "E′, E″ and tan δ against temperature", group: "specimen", technique: "DMA", method: "temperature_ramp" },
@@ -17,14 +18,14 @@ export const CHOICES: Choice[] = [
   { key: "tensile", label: "Tensile · tensile test", detail: "Force against displacement", group: "specimen", technique: "Tensile", method: "tensile_test" },
   { key: "relaxation", label: "Stress relaxation runs", detail: "Imported for the sample; link curves to specimens afterwards", group: "sample" },
   { key: "lce", label: "LCE actuation", detail: "Needs a specimen with a DMA / other measurement first", group: "tool", tab: "LCE Actuation" },
-  { key: "ftir", label: "IR / FTIR (Quick Analysis)", detail: "Results are not saved to the library in Beta 1", group: "tool", tab: "FTIR" },
-  { key: "tga", label: "TGA (Quick Analysis)", detail: "Results are not saved to the library in Beta 1", group: "tool", tab: "TGA" },
+  { key: "ftir", label: "FTIR", detail: "Spectra, bands, areas and overlays", group: "workbook", workbook: "FTIR" },
+  { key: "tga", label: "TGA", detail: "Mass loss, onset and DTG peaks", group: "workbook", workbook: "TGA" },
 ];
 
-export default function NewMeasurement({ sample, context, samples, onOpenMeasurement, onRelaxationSaved, onOpenTool }: {
+export default function NewMeasurement({ sample, context, samples, onOpenMeasurement, onRelaxationSaved, onOpenTool, onOpenWorkbook }: {
   sample: { id: string; name: string } | null; context: string; samples: { id: string; name: string }[];
   onOpenMeasurement: (specimenId: string, measurementId: string) => void;
-  onRelaxationSaved: () => void; onOpenTool: (tab: "LCE Actuation" | "FTIR" | "TGA") => void;
+  onRelaxationSaved: () => void; onOpenTool: (tab: "LCE Actuation") => void; onOpenWorkbook: (tool: OlderViewer) => void;
 }) {
   const [choice, setChoice] = useState("");
   const [specimens, setSpecimens] = useState<Specimen[] | null>(null);
@@ -60,7 +61,7 @@ export default function NewMeasurement({ sample, context, samples, onOpenMeasure
     <ol className="wizard-steps" aria-label="Steps">
       <li className={picked ? "done" : "current"}>Technique and method</li>
       <li className={picked?.group === "specimen" ? (ready ? "done" : picked ? "current" : "") : ""}>Specimen</li>
-      <li className={ready || picked?.group === "sample" ? "current" : ""}>Import file</li>
+      <li className={ready || picked?.group === "sample" || picked?.group === "workbook" ? "current" : ""}>Import file</li>
     </ol>
     <p className="hint" aria-label="Measurement context">Sample: <strong>{sample ? sample.name : "none selected"}</strong>{sample ? ` · ${context}` : ""}</p>
 
@@ -102,10 +103,14 @@ export default function NewMeasurement({ sample, context, samples, onOpenMeasure
       <RelaxationImport key={sample.id} samples={samples} defaultSampleId={sample.id} onSaved={onRelaxationSaved} />
     </div>}
 
+    {picked?.group === "workbook" && sample && <div className="wizard-import"><h3>2 · Import and analyze in the Workbook</h3>
+      <p>This opens the Workbook of <strong>{sample.name}</strong>. Open your file there and check its columns and units. Nothing is saved until you save the result. You choose the specimen then.</p>
+      <button className="primary" onClick={() => onOpenWorkbook(picked.workbook!)}>Open {picked.label} in Workbook</button>
+    </div>}
+
     {picked?.group === "tool" && <div className="wizard-import">
-      {picked.tab !== "LCE Actuation" && <p className="warning" role="note">Quick Analysis results are not saved to the library or to backups in Beta 1. Export them before closing.</p>}
-      {picked.tab === "LCE Actuation" && <p className="hint">LCE actuation is project-linked: it reads a specimen with a DMA / other measurement.</p>}
-      <button className="primary" onClick={() => onOpenTool(picked.tab!)}>Open {picked.label.replace(" (Quick Analysis)", "")}</button>
+      <p className="hint">LCE actuation is project-linked: it reads a specimen with a DMA / other measurement.</p>
+      <button className="primary" onClick={() => onOpenTool(picked.tab!)}>Open {picked.label}</button>
     </div>}
     {error && <p className="error" role="alert">{error}</p>}
   </section>;

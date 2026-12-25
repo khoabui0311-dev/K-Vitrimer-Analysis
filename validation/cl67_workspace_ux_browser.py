@@ -118,8 +118,14 @@ def main():
                 radios = wizard.get_by_role("radiogroup", name="Technique and method").get_by_role("radio")
                 for i in range(radios.count()):
                     expect(radios.nth(i)).not_to_be_checked()
-                wizard.get_by_role("radio", name="IR / FTIR (Quick Analysis)").check()
-                expect(wizard.get_by_role("note")).to_contain_text("not saved to the library")
+                for tool in ("FTIR", "TGA"):   # both open the Workbook of the chosen sample, where the result can be saved
+                    wizard.get_by_role("radio", name=tool).check()
+                    wizard.get_by_role("button", name=f"Open {tool} in Workbook").click()
+                    expect(page.get_by_role("heading", level=1, name="Workbook", exact=True)).to_be_visible()
+                    expect(page.get_by_role("region", name="Workbook", exact=True)).to_have_attribute("data-context", "research")
+                    expect(page.get_by_role("region", name="Workbook", exact=True)).to_contain_text("A-1 bars")
+                    expect(page.get_by_role("note", name="Next step")).to_contain_text(tool)
+                    page.get_by_role("button", name="+ New measurement").first.click()
                 wizard.get_by_role("radio", name="DMA · temperature ramp").check()
                 spec = wizard.get_by_role("radiogroup", name="Specimen")
                 expect(spec.get_by_role("radio")).to_have_count(3)

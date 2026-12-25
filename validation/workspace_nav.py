@@ -21,3 +21,11 @@ def open_explorer_details(page):
     """Open the collapsed details/formulation/history and batch-assignment sections in the explorer."""
     # Tree nodes and the CL-67 collapsible sections only; history disclosures keep their own state.
     page.evaluate("document.querySelectorAll('.mb-explorer details:not(.mb-history)').forEach(d=>d.open=true)")
+
+
+def open_older_viewer(page, technique):
+    """The FTIR and TGA file viewers are in no menu. The Workbook links to them, with or without data."""
+    page.get_by_role("button", name="Quick Analysis", exact=True).click()
+    page.locator(f'[data-technique="{technique.lower()}"] .studio-technique').click()
+    page.get_by_role("button", name=f"Open the older {technique} viewer", exact=True).click()
+    page.get_by_role("heading", level=1, name=f"Older {technique} viewer", exact=True).wait_for()

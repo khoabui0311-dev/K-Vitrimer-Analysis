@@ -16,7 +16,7 @@ export default function SaveScopes({alpha}:{alpha:boolean}) {
         <tr><th scope="row">Quick Analysis workbook</th><td>This window only. Closing it discards datasets and results that were not saved to the library.</td><td>No, until saved</td></tr>
         <tr><th scope="row">Research project</th><td>The local library: samples, specimens, saved datasets with their original files, saved results{alpha?"":", figures and styles"}.</td><td>Yes</td></tr>
         {!alpha&&<><tr><th scope="row">DMA &amp; Tensile Studio project</th><td>A .vdma file that you save yourself. Until then it is only in memory and is lost when VitriFit closes.</td><td><strong>No.</strong> Keep a copy of the .vdma files</td></tr>
-        <tr><th scope="row">IR / FTIR and TGA file previews</th><td>This window only. Export what you need.</td><td>No</td></tr>
+        <tr><th scope="row">Older FTIR and TGA viewers</th><td>This window only. Export what you need, or use the Workbook to save.</td><td>No</td></tr>
         <tr><th scope="row">Figure drafts</th><td>This window only, until you save the figure.</td><td>No, until saved</td></tr></>}
       </tbody></table>
       <p><a href="/api/backup" download>Download library backup</a> <span className="hint">One ZIP with the database and the original files.</span></p>
