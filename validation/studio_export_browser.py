@@ -1,6 +1,6 @@
 """Exports and saving from the Figure tab of the DMA & Tensile Studio: they hold the ticks and settings on the screen, or nothing.
 
-    OUT=shots python validation/studio_export_browser.py [quick|late|empty|reset|save|kinds|project|recover|order|unsaved]
+    OUT=shots python validation/studio_export_browser.py [quick|late|empty|reset|save|kinds|project|recover|order|unsaved|gone]
 
 Synthetic data in a temporary library. Replies are held and released by the test. Without an argument all parts run.
 """
@@ -273,7 +273,52 @@ def order(u, fixture):
     print("Order: requests that arrive late never bring older ticks back", flush=True)
 
 
-PARTS = {"quick": quick, "late": late, "empty": empty, "reset": reset, "save": save, "kinds": kinds, "project": project, "recover": recover, "order": order, "unsaved": unsaved}
+def gone(u, fixture):
+    """A ticked specimen is removed after overlapping requests, and ticks change while the project is being saved."""
+    f = Export(u)
+    f.preview.on = True
+    f.tick("Film A-2")
+    f.hold(f.preview, 1)
+    f.tick("Film A-3")
+    f.hold(f.preview, 2)
+    f.preview.release(1)
+    f.p.wait_for_timeout(700)
+    f.preview.on = False
+    f.preview.release()
+    f.settle()
+    f.s.get_by_role("tab", name="Data table", exact=True).click()
+    f.s.get_by_role("button", name="Remove specimen").click()
+    f.s.get_by_role("button", name="Remove", exact=True).click()
+    f.say("Sample removed")
+    f.open("Tensile", "T1")
+    assert f.ticked() == ALL[3:], f.ticked()
+    assert len(f.project()[1]["tensile"]["figure"]["samples"]) == 3
+    f.say("Project saved as")
+    held = []
+    f.p.route("**/mechanical-studio/api/project", lambda r: held.append((r, r.fetch())))  # the server has answered, the page waits
+    f.s.locator("#saveBtn").evaluate("b => b.click()")
+    for _ in range(100):
+        if held:
+            break
+        f.p.wait_for_timeout(50)
+    f.tick("Blend B-1")
+    with f.p.expect_download() as d:
+        held[0][0].fulfill(response=held[0][1])
+    assert len(json.loads(Path(d.value.path()).read_text("utf-8"))["tensile"]["figure"]["samples"]) == 3
+    f.say("WITHOUT your last figure change")
+    f.p.unroute("**/mechanical-studio/api/project")
+    f.tick("Blend B-2", "Blend B-3")
+    f.p.wait_for_timeout(900)
+    path, saved = f.project()
+    assert saved["tensile"]["figure"]["samples"] == []
+    f.s.locator("#openFile").set_input_files(str(path))
+    f.say("Opened")
+    f.p.wait_for_timeout(900)
+    assert f.ticked() == [] and f.button("PNG").is_disabled(), f.ticked()
+    print("Gone: removed specimens, late ticks and no ticks are never saved or opened as something else", flush=True)
+
+
+PARTS = {"quick": quick, "late": late, "empty": empty, "reset": reset, "save": save, "kinds": kinds, "project": project, "recover": recover, "order": order, "unsaved": unsaved, "gone": gone}
 for part, work in PARTS.items():
     setattr(fs02, "export_" + part, work)
     fs02.PORTS["export_" + part] = 8000

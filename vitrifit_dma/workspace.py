@@ -83,6 +83,8 @@ class Workspace:
         self.order.remove(sid)
         for g in self.groups:
             g["members"] = [m for m in g["members"] if m != sid]
+        if self.figure_samples:
+            self.figure_samples = [x for x in self.figure_samples if x != sid]
 
     def update_meta(self, sid, *, label=None, visible=None, included=None):
         s = self.get(sid)
@@ -273,7 +275,8 @@ class Workspace:
         new.set_groups(obj.get("averaging", False), obj.get("groups", []))
         fig = obj.get("figure") or {}
         new.figure_format = figures.validate_format(fig.get("format"))
-        new.figure_samples = [x for x in (fig.get("samples") or []) if x in new.samples] or None
+        saved = fig.get("samples")  # None: all included samples. An empty list was chosen and stays empty.
+        new.figure_samples = saved if saved in (None, []) else [x for x in saved if x in new.samples] or None
         new.tensile, tensile_report = TensileSet.from_project(obj.get("tensile"))
         report.extend(tensile_report)
         new.protocols, protocol_report = ProtocolSet.from_project(obj.get("protocols"))

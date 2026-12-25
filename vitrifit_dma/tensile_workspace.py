@@ -103,7 +103,7 @@ class TensileSet:
             if g.get("representative") == sid:  # the app proposes again from the remaining specimens
                 g["representative"] = None
         if self.figure_samples:
-            self.figure_samples = [x for x in self.figure_samples if x != sid] or None
+            self.figure_samples = [x for x in self.figure_samples if x != sid]
 
     def update_meta(self, sid, *, label=None, visible=None, included=None):
         s = self.get(sid)
@@ -335,7 +335,8 @@ class TensileSet:
         report.extend(cyc_report)
         fig = (obj or {}).get("figure") or {}
         new.figure_format = figures.validate_format(fig.get("format"), kind="tensile")
-        new.figure_samples = [x for x in (fig.get("samples") or []) if x in new.samples] or None
+        saved = fig.get("samples")  # None: all included samples. An empty list was chosen and stays empty.
+        new.figure_samples = saved if saved in (None, []) else [x for x in saved if x in new.samples] or None
         return new, report
 
     # ------------------------------------------------------------- demo

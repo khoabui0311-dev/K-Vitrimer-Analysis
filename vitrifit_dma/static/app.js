@@ -15,7 +15,7 @@ const TEMP_QUANTITIES = new Set(['tan_delta_peak_temperature', 'loss_modulus_pea
 const S = {state: null, tab: 'dma', sel: null, traces: {}, method: 'talpha', pending: null, onsetGlassy: null,
   zoom: null, mode: 'inspect', tempUnit: '°C', logE: true, showLoss: false, showCandidates: true,
   drawer: false, resultTab: 'parameters', results: 'open', explorer: true, page: 0, hover: null,
-  fig: {preview: null, checks: [], timer: null, error: null, rev: figureRevisions(), picked: {}, failed: {}, open: new Set(), overlap: false, zoom: 1.5, font: null, notes: []},
+  fig: {preview: null, checks: [], timer: null, error: null, rev: figureRevisions(), picked: {}, asked: {}, open: new Set(), overlap: false, zoom: 1.5, font: null, notes: []},
   // tensile
   kind: 'dma', tsel: null, ttraces: {}, tmethod: 'modulus', tpending: null, tbreak: null, tzoom: null, tmode: 'inspect',
   strainUnit: '%'};
@@ -1036,7 +1036,7 @@ const exportFigure = what => leaving(S.fig.rev.export(({format, samples, kind}) 
 async function leaving(work) {
   S.fig.refused = S.fig.tell = '';
   showSend();
-  try { return await work; } catch (e) { S.fig.refused = S.fig.tell = e.message; throw e; } finally { showSend(); }
+  try { return await work; } catch (e) { S.fig.refused = e.message; if (!S.fig.rev.figure) S.fig.tell = e.message; throw e; } finally { showSend(); }
 }
 /** Send and Export are available only for the drawn figure of the current selection. */
 function showSend(root = document) {
@@ -1057,17 +1057,18 @@ function keepPicked() {
   }
 }
 /** Another project is loaded. Ticks and late previews of the last one do not apply. */
-function forgetFigure() { clearTimeout(S.fig.timer); S.fig.flush = null; S.fig.refused = S.fig.tell = ''; S.fig.rev.forget(); S.fig.picked = {}; S.fig.failed = {}; }
+function forgetFigure() { clearTimeout(S.fig.timer); S.fig.flush = null; S.fig.refused = S.fig.tell = ''; S.fig.rev.forget(); S.fig.picked = {}; S.fig.asked = {}; }
 function updateFigure(f, samples, delay = 250) {
   clearTimeout(S.fig.timer);
   const rev = S.fig.rev, run = rev.ask(), kind = S.kind;  // a slower, earlier preview must not replace this one
+  const change = S.fig.asked[kind] = {format: f, samples, failed: false};  // until its preview arrives
   showSend();
   let drawing = null;
   const draw = async () => {
     try {
       const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: kind});
       if (!rev.isLastAsked(run)) return;
-      delete S.fig.failed[kind];
+      if (S.fig.asked[kind] === change) delete S.fig.asked[kind];
       const C = kind === 'tensile' ? S.state.tensile : S.state;
       C.figure_format = r.format; S.fig.picked[kind] = samples; keepPicked();
       if (!S.fig.overlap) delete S.fig.picked[kind];  // otherwise the project may still hold older ones
@@ -1077,7 +1078,7 @@ function updateFigure(f, samples, delay = 250) {
       // The buttons may be out of sight, so the reason of a refusal stays here for one more preview.
       if (S.fig.tell) { status(S.fig.tell, true); S.fig.tell = ''; }
       else status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
-    } catch (e) { if (rev.isLastAsked(run)) S.fig.failed[kind] = {format: f, samples}; if (!rev.isLatest(run)) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
+    } catch (e) { change.failed = true; if (!rev.isLatest(run)) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
     if (S.tab === 'figure') render();
   };
   S.fig.flush = () => { clearTimeout(S.fig.timer); return drawing ??= draw(); };
@@ -1089,22 +1090,28 @@ async function storeFigure() {
   for (const [kind, samples] of Object.entries(S.fig.picked)) {  // ticked just before the other kind was opened, or during another request
     const C = kind === 'tensile' ? S.state.tensile : S.state;
     // The ticks are stored before the drawing, so a selection that cannot be drawn is kept too.
-    await api('figure/preview', {format: C.figure_format, samples, dpi: 50, figure_kind: kind}).catch(() => {});
+    const left = samples.filter(id => C.samples.some(s => s.sample_id === id));  // one may have been removed since
+    if (left.length || !samples.length) await api('figure/preview', {format: C.figure_format, samples: left, dpi: 50, figure_kind: kind}).catch(() => {});
   }
 }
-/** What a saved file lacks of the last change of each figure kind. The preview stores ticks and settings, so after a failed one the
- * file may hold the earlier ones. The content of the file decides; it is never changed here. */
+/** What a saved file lacks of the figures on the screen. The preview stores ticks and settings, so after a failed one, or one that is
+ * still under way, the file may hold earlier ones. The content of the file decides; it is never changed here. */
 function missingIn(figures) {
-  return [...new Set(Object.entries(S.fig.failed).flatMap(([kind, wanted]) => {
-    const C = kind === 'tensile' ? S.state.tensile : S.state;
-    return figures[kind] ? unsaved({...wanted, shown: C.figure_format, specimens: C.samples}, figures[kind]) : [];
-  }))];
+  const missing = new Set();
+  for (const kind of ['dma', 'tensile']) {
+    const C = kind === 'tensile' ? S.state.tensile : S.state, change = S.fig.asked[kind];
+    if (!figures[kind] || !C.samples.length) continue;
+    const samples = change?.samples ?? S.fig.picked[kind] ?? C.figure_samples ?? C.samples.filter(s => s.included).map(s => s.sample_id);
+    for (const what of unsaved({format: change?.format ?? C.figure_format, samples, shown: C.figure_format, specimens: C.samples}, figures[kind])) missing.add(what);
+  }
+  return [...missing];
 }
 /** Saves the file in any case. If it lacks the last change, the message says so and is shown as a warning. */
 async function saveChecked(path, figures, said, also = () => '') {
   await storeFigure();
   const file = await fetchFile(path), content = JSON.parse(await file.blob.text()), missing = missingIn(figures(content)), name = saveFile(file), more = also(content);
-  if (missing.length) throw Error(`Saved as ${name} WITHOUT your last figure change: its preview failed, so the file holds the earlier ${missing.join(' and ')}. Check the Figure tab and save again.${more}`);
+  const why = Object.values(S.fig.asked).some(c => c.failed) ? 'its preview failed, so the file' : 'the file';
+  if (missing.length) throw Error(`Saved as ${name} WITHOUT your last figure change: ${why} holds the earlier ${missing.join(' and ')}. Check the Figure tab and save again.${more}`);
   return said(name) + more;
 }
 function loadFormat() {
