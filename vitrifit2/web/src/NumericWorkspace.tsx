@@ -160,13 +160,23 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     setThermal(next === "relaxation" || next === "rheology" || next === "plot" ? null : next);
     setGuide(null); setNotice(""); setError("");
   }
+  // Why the last task failed. It is still said when another tool opens right after it.
+  const failure = useRef(""), waited = useRef(false);
+  function toolBusy(on: boolean, why?: string) {
+    if (on) failure.current = ""; else if (why) failure.current = why;
+    setSeriesBusy(on);
+  }
   useEffect(() => {
     // A running calculation, save or import finishes in its own tool first. Its result never lands under another technique.
-    if (!request || alpha || seriesBusy || busy) return;
+    if (!request || alpha) return;
+    if (seriesBusy || busy) { waited.current = true; return; }
+    const failed = waited.current ? failure.current : "";
+    waited.current = false;
     opened?.();
     if (request === tool) return;
     if (wb.datasets.length && !reviewing) openTool(request);
     else { closeTool(); setGuide(request); }
+    if (failed) setError(`${tool ? TOOL_GUIDE[tool].label : "Workbook"} did not finish: ${failed}`);
   }, [request, seriesBusy, busy]);
   const technique = thermal ?? (held && held.datasets === wb.datasets && held.active === wb.active ? held.technique : null);
 
@@ -184,8 +194,8 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   }
   async function run(task: (isCurrent: () => boolean) => Promise<void>) {
     const isCurrent = guard.begin();
-    setBusy(true); setError(""); setNotice("");
-    try { await task(isCurrent); } catch (e) { if (isCurrent()) setError(errorMessage(e)); } finally { if (isCurrent()) setBusy(false); }
+    setBusy(true); setError(""); setNotice(""); failure.current = "";
+    try { await task(isCurrent); } catch (e) { if (isCurrent()) { setError(errorMessage(e)); failure.current = errorMessage(e); } } finally { if (isCurrent()) setBusy(false); }
   }
 
   // ---------------------------------------------------------------- import
@@ -422,17 +432,17 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     </fieldset>
     {!alpha && <WorkbookThermal visible={!!thermal&&thermal!=="FTIR"} technique={technique==="FTIR"?null:technique} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
       initialId={revision?.technique==="FTIR"?undefined:revision?.id} consumed={consumed}
-      setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
+      setBusy={toolBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
       chooseLibrary={()=>setShowLibrary(true)} edit={key=>{closeTool();setHeld(h=>h&&{...h,active:key});setWb(w=>({...w,active:key}));}}/>}
     {!alpha && <WorkbookFtir visible={thermal==="FTIR"} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
-      initialId={revision?.technique==="FTIR"?revision.id:undefined} consumed={consumed} setBusy={setSeriesBusy} updateSheet={update}
+      initialId={revision?.technique==="FTIR"?revision.id:undefined} consumed={consumed} setBusy={toolBusy} updateSheet={update}
       saveSheet={saveSheet} loadSheets={loadSheets} chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setThermal(null);}}/>}
     {!alpha && <WorkbookRelaxation visible={relaxation} datasets={wb.datasets} active={wb.active}
       preps={wb.relaxation ?? {}} savePreps={savePreps}
-      sampleId={sampleId} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets} setBusy={setSeriesBusy}
+      sampleId={sampleId} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets} setBusy={toolBusy}
       chooseLibrary={() => setShowLibrary(true)} edit={key => {setWb(w => ({...w, active:key})); setRelaxation(false);}}/>}
     {!alpha && <WorkbookRheology visible={rheology} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
-      setBusy={setSeriesBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
+      setBusy={toolBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
       chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setRheology(false);}}/>}
     {plotting && <PlotBuilder datasets={wb.datasets} active={wb.active} draft={wb.plotDraft} setDraft={plotDraft=>setWb(w=>({...w,plotDraft}))}/>}
     {!tool && <>

@@ -12,7 +12,7 @@ import {RheologyPlot, RheologyPreview} from "./RheologyPlot";
 const ROOT = "/v2/numeric/rheology";
 type Props = {
   visible:boolean; datasets:WbDataset[]; active:string; sampleId:string;
-  setBusy:(v:boolean)=>void; chooseLibrary:()=>void; updateSheet:(d:WbDataset)=>void;
+  setBusy:(v:boolean,failure?:string)=>void; chooseLibrary:()=>void; updateSheet:(d:WbDataset)=>void;
   saveSheet:(d:WbDataset)=>Promise<string>; loadSheets:(ids:string[])=>Promise<WbDataset[]>; edit:(key:string)=>void;
 };
 type Specimen = {specimen_id:string; label:string};
@@ -223,7 +223,7 @@ export default function WorkbookRheology({visible,datasets,active,sampleId,setBu
   const overlays=pins.filter(p=>entry && identity(p)!==identity(entry) && p.report.results.x_unit===entry.report.results.x_unit);
   async function run(task:()=>Promise<void>){
     working(true);setBusy(true);setError("");
-    try {await task();} catch (e) {setError(errorMessage(e));}
+    try {await task();} catch (e) {setError(errorMessage(e));setBusy(false,errorMessage(e));}
     finally {working(false);setBusy(false);}
   }
   function focus(sheet:string,next=mode) {

@@ -17,7 +17,7 @@ type Analysis = {id:string; name:string; model:string; count:number};
 type Entry = {rev:number; fit?:Fit; request?:ReturnType<typeof fitRequest>["mapping"]; token?:string};
 type Props = {
   datasets:WbDataset[]; preps:Record<string,StoredPrep>; savePreps:(p:Record<string,StoredPrep>)=>void; visible:boolean; active:string; sampleId:string;
-  updateSheet:(d:WbDataset)=>void; edit:(key:string)=>void; setBusy:(v:boolean)=>void; chooseLibrary:()=>void;
+  updateSheet:(d:WbDataset)=>void; edit:(key:string)=>void; setBusy:(v:boolean,failure?:string)=>void; chooseLibrary:()=>void;
   saveSheet:(d:WbDataset,token:string)=>Promise<string>; loadSheets:(ids:string[])=>Promise<WbDataset[]>;
 };
 const asEntry = (d:WbDataset,fit:Fit):Entry => ({rev:d.rev,fit});
@@ -147,7 +147,7 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
   }
   async function run(label:string, task:()=>Promise<void>) {
     setDoing(label); setBusy(true); setError("");setNotice("");
-    try {await task();} catch(e) {setError(errorMessage(e));} finally {setBusy(false);setDoing("");}
+    try {await task();} catch(e) {setError(errorMessage(e));setBusy(false,errorMessage(e));} finally {setBusy(false);setDoing("");}
   }
   function batch() {
     void run("Checking selection",async()=>{
