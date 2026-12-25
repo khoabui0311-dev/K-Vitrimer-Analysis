@@ -17,6 +17,9 @@ on:
       - "validation/fs06_recovery_browser.py"
       - "validation/studio_transfer_browser.py"
       - "validation/studio_export_browser.py"
+      - "validation/actuation_cycle_comparison_browser.py"
+      - "validation/wb02_workbook_browser.py"
+      - "validation/owner_preview_21_browser.py"
       - "requirements*.txt"
       - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
@@ -37,6 +40,9 @@ on:
       - "validation/fs06_recovery_browser.py"
       - "validation/studio_transfer_browser.py"
       - "validation/studio_export_browser.py"
+      - "validation/actuation_cycle_comparison_browser.py"
+      - "validation/wb02_workbook_browser.py"
+      - "validation/owner_preview_21_browser.py"
       - "requirements*.txt"
       - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
@@ -81,6 +87,12 @@ jobs:
         run: |
           python validation/studio_transfer_browser.py
           python validation/studio_export_browser.py
+      - name: One owner session from import to the five-panel figure
+        working-directory: .
+        run: |
+          python validation/owner_preview_21_browser.py 1366
+          python validation/wb02_workbook_browser.py
+          python -m validation.actuation_cycle_comparison_browser
       - name: Exercise real thermal workspace
         working-directory: .
         run: python -m validation.thermal_workspace_browser

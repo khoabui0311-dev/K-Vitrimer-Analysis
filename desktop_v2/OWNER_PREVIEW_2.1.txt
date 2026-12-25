@@ -4,8 +4,8 @@ This is not a release. It is unsigned, so Windows may warn about an unknown publ
 
 USE COPIES ONLY
 - Work on copies of your projects, libraries and data files.
-- VitriFit 2.0 cannot safely save a 2.1 project again. If 2.0 opens a 2.1 .vdma file and saves it, the DMA protocols, tensile corrections and cyclic tests are lost without a warning.
-- Never save a 2.1 project with VitriFit 2.0 or an earlier preview.
+- This preview saves a DMA & Tensile project that holds protocols, tensile corrections or cyclic tests in a form that VitriFit 2.0 and Owner Previews 1 to 3 refuse, so they cannot drop these parts. For 2.0, the studio can save a separate copy without them.
+- .vdma files saved by Owner Previews 1 to 3 are not protected. VitriFit 2.0 opens them and loses these parts without a warning when it saves. Open and save them once in this preview.
 
 IF "VITRIFIT 2 PREVIEW" IS ALREADY INSTALLED
 - This installer replaces its program files. Your library folder is not changed by the installer.
