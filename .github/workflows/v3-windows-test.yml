@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/project-thread-sa7riy']
-    paths: ['desktop_v3/**', '.github/workflows/v3-windows-test.yml']
+    paths: ['desktop_v3/**', 'validation/v3_*', 'validation/v3_methods/**', '.github/workflows/v3-windows-test.yml']
 permissions:
   contents: read
 concurrency:

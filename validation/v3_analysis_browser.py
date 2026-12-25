@@ -354,7 +354,7 @@ def run(browser, shots):
     shot(page, "7-time-zero")
     button(page, "Continue to kinetics").click()
     ea = page.locator("tbody tr").first.locator("td").nth(1)
-    expect(ea).to_have_text(re.compile(r"\d"))
+    expect(ea).to_have_text(re.compile(r"^[\d.]+$"))  # the first table is another one until the result is there
     assert math.isclose(float(ea.inner_text()), EA / 1000, rel_tol=2e-3), ea.inner_text()
     context.close()
     assert not problems, problems
