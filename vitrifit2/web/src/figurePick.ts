@@ -2,7 +2,7 @@ import type {PanelGeometry,Point} from "./figureAnnotations";
 import type {AxisSide} from "./figureTransfer";
 
 // What a person picked on the figure. The preview reports where the drawn parts lie.
-export type Pick={panel:number;kind:"annotation"|"legend"}&{id?:string}|{panel:number;kind:"curve";index:number}|{panel:number;kind:"axis";side:AxisSide};
+export type Pick={panel:number;kind:"annotation"|"legend"|"panel"|"page"}&{id?:string}|{panel:number;kind:"curve";index:number}|{panel:number;kind:"axis";side:AxisSide};
 export const REACH=6; // screen pixels around a curve that still count as the curve
 
 type Box=[number,number,number,number];
@@ -44,6 +44,12 @@ export function pickAt(geometry:PanelGeometry[],p:Point,w:number,h:number):Pick|
   }
   return null;
 }
+/** What a click selects. An empty plot area selects its panel, and the paper around the panels selects the page. */
+export function selectAt(geometry:PanelGeometry[],p:Point,w:number,h:number,active:number):Pick {
+  const part=pickAt(geometry,p,w,h), panel=geometry.findIndex(g=>inside(g.box,p));
+  return part??(panel>=0?{panel,kind:"panel"}:{panel:active,kind:"page"});
+}
+export const samePick=(a:Pick|null,b:Pick|null)=>a===b||JSON.stringify(a)===JSON.stringify(b);
 /** Legend corner in fractions of the plot area, from its place on the page. */
 export function legendCorner(g:PanelGeometry,left:number,top:number):[number,number] {
   const [l,t,r,b]=g.box, round=(v:number)=>Math.round(Math.min(2,Math.max(-1,v))*1e4)/1e4;

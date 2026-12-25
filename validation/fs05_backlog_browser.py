@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation import fs02_figure_stability_browser as fs02  # noqa: E402
 from validation.fs04_publication_browser import Mechanical, settle, watch  # noqa: E402
+from validation.studio_parts import select_part  # noqa: E402
 
 IMG = "document.querySelector('.fs-canvas img')"
 
@@ -21,6 +22,7 @@ def visible_part(u):
 
 
 def choice(u, label):
+    select_part(u.p, label)
     return u.p.locator("label.field").filter(has_text=re.compile("^" + label)).locator("select")
 
 
@@ -49,14 +51,14 @@ def mechanical(u, fixture):
     box, g = u.p.locator(".fs-canvas img").bounding_box(), u.geometry[1]["box"]
     u.p.mouse.click(box["x"] + (g[0] + g[2]) / 2 * box["width"], box["y"] + (g[3] + .03) * box["height"])
     u.p.wait_for_timeout(200)
-    out["P2-2 click below panel (b) opens its X axis"] = u.p.locator(".fs-axis details[open] summary").all_inner_texts()
+    out["P2-2 click below panel (b) opens its X axis"] = u.p.locator(".fs-axis h3, .fs-inspector h3").all_inner_texts()
     out["P2-2 legend handle"] = u.p.get_by_role("button", name=re.compile("[Mm]ove legend")).count()
     out["P2-2 click changed the design"] = u.design()["design"] != first
     ratio = u.p.evaluate("()=>{const i=%s;return [i.naturalWidth,i.clientWidth]}" % IMG)
     out["P2-9 picture px per CSS px"] = round(ratio[0] / ratio[1], 2)
     # Manual range.
-    u.p.locator(".fs-tabs button").first.click()
-    u.p.locator(".fs-axis summary").filter(has_text="Left Y").click()
+    u.p.locator(".fs-tabs > div > button").first.click()
+    u.part("Edit Left Y axis")
     choice(u, "Left Y range").select_option("manual")
     shown = u.p.locator(".fs-canvas img").count()
     settle(u)
@@ -71,8 +73,7 @@ def mechanical(u, fixture):
     settle(u)
     out["P2-3 second switch keeps the current view"] = [drawn, [u.geometry[0]["y1"][k] for k in ("min", "max")]]
     # Sticky preview.
-    last = u.p.locator(".fs-axis summary").filter(has_text="Right Y")
-    (last if last.count() else u.p.locator(".fs-source summary")).first.scroll_into_view_if_needed()
+    u.part("Edit curve 1")
     u.p.locator(".fs-source summary").scroll_into_view_if_needed()
     out["P2-4 share of the preview visible at the last control"] = round(visible_part(u), 2)
     out["P2-6 legend positions"] = u.p.get_by_label("Legend position").first.locator("option").all_inner_texts() if u.p.get_by_label("Legend position").count() else []
@@ -122,7 +123,7 @@ def calculated(u, fixture):
     u.p.get_by_alt_text("Rendered multi-panel figure preview").wait_for()
     out["P2-1 undo in the calculated editor"] = u.b("Undo").count()
     out["P2-2 direct editing of calculated panels"] = u.p.locator(".fs-layer").count()
-    out["calculated preview shows server notices"] = u.p.locator(".saved-figure-preview [role=status]").count()
+    out["calculated preview shows server notices"] = u.p.locator(".fs-messages [role=status]").count()
     u.p.screenshot(path=fs02.OUT / "backlog-calculated.png", full_page=True)
     return out
 

@@ -1,5 +1,5 @@
 // Cross-platform runner: use only the locked local TypeScript compiler.
-const {mkdtempSync,rmSync}=require("node:fs");
+const {mkdtempSync,readdirSync,rmSync}=require("node:fs");
 const {tmpdir}=require("node:os");
 const {resolve,join}=require("node:path");
 const {execFileSync}=require("node:child_process");
@@ -14,6 +14,8 @@ try{
   node(["--experimental-strip-types","--test",join(web,"src","thermalBinding.test.mjs")]);
   node([join(__dirname,"axis_controls_smoke.cjs"),join(tmp,"axisControls.js")]);
   node(["--experimental-strip-types","--test",join(root,"tests","js","cl49_axis_contract.test.mjs")]);
+  const units=join(web,"tests");
+  node(["--experimental-strip-types","--test",...readdirSync(units).filter(f=>f.endsWith(".test.mjs")).map(f=>join(units,f))]);
   for(const [test,compiled] of [["ftir_wavenumber_selection_smoke.cjs","ftirWavenumberSelection.js"],["ftir_comparison_smoke.cjs","ftirComparison.js"],["ftir_session_smoke.cjs","ftirSession.js"],["thermal_routes_smoke.cjs","thermalRoutes.js"],["dma_figure_smoke.cjs","dmaFigure.js"],["thermal_export_smoke.cjs","thermalExport.js"]]){
     node([join(__dirname,test),join(tmp,compiled)]);
   }

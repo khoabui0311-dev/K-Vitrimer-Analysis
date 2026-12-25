@@ -1,4 +1,4 @@
-import {useEffect,useRef,type ReactNode} from "react";
+import type {ReactNode} from "react";
 import {AnnotationLayer} from "./AnnotationLayer";
 import {NumberField} from "./AnnotationEditor";
 import type {Annotation,AnnotationType,PanelGeometry} from "./figureAnnotations";
@@ -6,12 +6,12 @@ import {legendCorner,type Pick} from "./figurePick";
 
 export type LegendPlace={legend:boolean;legend_position:string;legend_at?:[number,number]};
 /** Preview with everything that can be clicked, dragged or typed on it. Transferred and calculated panels share it. */
-export function FigureCanvas({url,alt,valid,width,height,geometry,annotations,active,picked,tool,pick,setTool,annotate,place}:{
-  url:string;alt:string;valid:boolean;width:number;height:number;geometry?:PanelGeometry[];annotations:Annotation[][];active:number;picked:Pick|null;tool:AnnotationType|null;
+export function FigureCanvas({url,alt,valid,width,height,geometry,annotations,active,picked,tool,hover,setHover,describe,pick,setTool,annotate,place}:{
+  url:string;alt:string;valid:boolean;width:number;height:number;geometry?:PanelGeometry[];annotations:Annotation[][];active:number;picked:Pick|null;tool:AnnotationType|null;hover:Pick|null;setHover:(p:Pick|null)=>void;describe:(p:Pick)=>string;
   pick:(p:Pick|null,panel:number)=>void;setTool:(t:AnnotationType|null)=>void;annotate:(panel:number,list:Annotation[])=>void;place:(panel:number,at:[number,number])=>void}) {
   return <div className="fs-canvas" style={{aspectRatio:width+"/"+height,["--ratio" as string]:width/height}}>
-    <img style={{opacity:valid?1:.35}} alt={alt} src={url} draggable={false}/>
-    {geometry&&<AnnotationLayer geometry={geometry} annotations={annotations} active={active} picked={picked} tool={tool} pick={pick} moveLegend={place} endTool={()=>setTool(null)}
+    <img style={{opacity:valid?1:.55}} alt={alt} src={url} draggable={false}/>
+    {geometry&&<AnnotationLayer geometry={geometry} annotations={annotations} active={active} picked={picked} tool={tool} hover={hover} setHover={setHover} describe={describe} pick={pick} moveLegend={place} endTool={()=>setTool(null)}
       change={(i,next)=>annotate(i,annotations[i].map(a=>a.id===next.id?next:a))}
       remove={(i,id)=>{annotate(i,annotations[i].filter(a=>a.id!==id));pick(null,i);}}
       add={(i,a)=>{annotate(i,[...annotations[i],a]);pick({panel:i,kind:"annotation",id:a.id},i);}}/>}
@@ -42,18 +42,7 @@ export function LegendFields({panel,view,set,shared,children}:{panel:LegendPlace
   </div>;
 }
 
-/** Brings the controls of the part picked on the figure into view. */
-export function useShowPart(picked:Pick|null) {
-  const root=useRef<HTMLElement>(null);
-  useEffect(()=>{
-    if(!picked||picked.kind==="annotation")return;
-    const part=root.current?.querySelector(`[data-part="${picked.kind==="axis"?"axis-"+picked.side:picked.kind}"]`);
-    if(!part)return;
-    if(picked.kind==="axis")part.querySelector("details")?.setAttribute("open","");
-    part.scrollIntoView({block:"nearest"});
-  },[picked]);
-  return root;
-}
+/** The controls of the selected part are shown alone. */
 export const partClass=(picked:Pick|null,kind:Pick["kind"],side?:string)=>picked?.kind===kind&&(picked.kind!=="axis"||picked.side===side)?" fs-chosen":"";
 
 export const PanelTitle=({value,change}:{value?:string;change:(v?:string)=>void})=><div className="fs-row"><label className="field fs-grow">Panel title

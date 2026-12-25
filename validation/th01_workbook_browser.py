@@ -12,6 +12,9 @@ from xml.etree import ElementTree
 
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from validation.studio_parts import select_part  # noqa: E402
+
 BASE = "http://127.0.0.1:5173"
 EX = Path("examples/workbook/th01")
 OUT = Path(os.environ.get("OUT", "shots"))
@@ -29,6 +32,7 @@ def demonstrate(browser):
         return page.get_by_role("button", name=name, exact=True)
 
     def label(name):
+        select_part(page, name)
         return page.get_by_label(name, exact=True)
 
     def ready():

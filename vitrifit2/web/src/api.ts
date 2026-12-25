@@ -9,7 +9,7 @@ async function request(url: string, method = "GET", body?: unknown, signal?:Abor
   if (!response.ok) {
     const data = await response.json().catch(()=>null);
     const message = typeof data?.detail === "string" ? data.detail : JSON.stringify(data?.detail);
-    throw new Error(message || `Request failed (HTTP ${response.status})`);
+    throw Object.assign(new Error(message || `Request failed (HTTP ${response.status})`),{status:response.status});
   }
   return response;
 }
@@ -36,4 +36,6 @@ export async function apiBlob(url: string, method = "GET", body?: unknown, signa
   return (await request(url,method,body,signal)).blob();
 }
 
+/** HTTP status of a refused request. Undefined if no reply came. */
+export const errorStatus = (e: unknown) => (e as {status?:number}|null)?.status;
 export const errorMessage = (e: unknown) => e instanceof Error ? e.message : String(e);

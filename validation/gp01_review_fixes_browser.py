@@ -69,6 +69,7 @@ def rest(u):
 
 def checks(u):
     rest(u)
+    u.part("Page and style")
     u.p.wait_for_function("()=>document.querySelector('.fs-preflight li')")
     return next(t for t in u.p.locator(".fs-preflight li").all_text_contents() if "data inside the axes" in t.lower())
 
@@ -145,9 +146,9 @@ def errors(u, _):
     drawn(u)
     studio(u)
     fields = panel(u)
-    fields.locator("summary", has_text=re.compile("^Left Y")).first.click()
+    u.fold("Side, colour and bar start", "Left Y bar start")
     fields.get_by_label("Left Y bar start", exact=True).fill("0.1")
-    fields.get_by_label("Left Y logarithmic", exact=True).check()
+    fields.get_by_label("Left Y scale").select_option("log")
     rest(u)
     facts["bar error below zero, log Y"] = [re.sub(r"^\W*(a\) )?", "", n) for n in u.notices() if not any(o in n for o in OWN)]
     picture(u, "errors-bar-log")

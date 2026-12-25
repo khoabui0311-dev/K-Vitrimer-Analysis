@@ -18,28 +18,35 @@ export function NumberField({label,text:shown,value,change,suffix="",min,max,opt
     }}/></label>;
 }
 
-export function AnnotationEditor({panel,geometry,annotations,selected,tool,setTool,select,change,statistics}:{
-  panel:string;geometry?:PanelGeometry;annotations:Annotation[];selected:string|null;tool:AnnotationType|null;statistics:boolean;
-  setTool:(t:AnnotationType|null)=>void;select:(id:string|null)=>void;change:(list:Annotation[])=>void}) {
+type List={panel:string;geometry?:PanelGeometry;annotations:Annotation[];selected:string|null;select:(id:string|null)=>void;change:(list:Annotation[])=>void};
+/** Buttons that place an object on the active panel. */
+export function AnnotationTools({geometry,annotations,select,change,tool,setTool}:List&{tool:AnnotationType|null;setTool:(t:AnnotationType|null)=>void}) {
+  return <>
+    <div className="fs-tools" role="group" aria-label="Annotate">{(Object.keys(typeNames) as AnnotationType[]).map(t=><button key={t} type="button" className="subtle" aria-label={"+ "+typeNames[t]} title={"Add "+typeNames[t].toLowerCase()} aria-pressed={tool===t}
+      disabled={!geometry||annotations.length>=40} onClick={e=>{
+        // A keyboard click has no pointer to place with, so the object starts in the centre.
+        if(e.detail===0&&geometry){const next=create(t,geometry,{x:.5,y:.5},undefined,annotations.map(v=>v.id));change([...annotations,next]);select(next.id);}
+        else setTool(tool===t?null:t);
+      }}>{({text:"T",arrow:"↗",hline:"―",vline:"│"} as const)[t]}<small>{({text:"Text",arrow:"Arrow",hline:"Horizontal line",vline:"Vertical line"} as const)[t]}</small></button>)}</div>
+    {tool&&<span className="fs-tool-hint" role="status">{tool==="arrow"?"Drag from the tail to the point of interest.":"Click in a panel to place it."} Escape cancels.</span>}
+  </>;
+}
+export function AnnotationList({annotations,selected,select,change}:List) {
+  return annotations.length?<div className="fs-traces" aria-label="Annotations">{annotations.map(v=><div key={v.id} className={v.id===selected?"picked":""}>
+    <button type="button" aria-pressed={v.id===selected} aria-label={"Edit annotation "+v.id} onClick={()=>select(v.id)}>
+      <span style={{background:v.color}}/>{plain(v.text)||typeNames[v.type]}</button>
+    <button type="button" className="fs-delete" aria-label={"Remove annotation "+v.id} onClick={()=>{change(annotations.filter(o=>o!==v));if(v.id===selected)select(null);}}>✕</button></div>)}</div>:null;
+}
+/** Settings of the selected annotation. */
+export function AnnotationEditor({panel,geometry,annotations,selected,change,statistics}:Omit<List,"select">&{statistics:boolean}) {
   const a=annotations.find(v=>v.id===selected);
   const edit=(patch:Partial<Annotation>)=>change(annotations.map(v=>v.id===selected?{...v,...patch}:v));
   const number=(key:"x"|"y"|"x2"|"y2",label:string)=>{
     const unit=a!.space==="axes"?"fraction":key.startsWith("x")?statistics?"category, 1 = first":a!.xUnit:a!.yUnit;
     return <NumberField key={key} label={label} suffix={unit==="1"?"":unit} value={a![key]} {...(a!.space==="axes"?{min:0,max:1}:{})} change={v=>edit({[key]:v})}/>;
   };
-  return <section className="fs-inspector fs-notes" aria-label="Annotations">
-    <div className="fs-row"><h3>Annotations {panel}</h3></div>
-    <div className="fs-row fs-tools">{(Object.keys(typeNames) as AnnotationType[]).map(t=><button key={t} type="button" className="subtle" aria-pressed={tool===t}
-      disabled={!geometry||annotations.length>=40} onClick={e=>{
-        // A keyboard click has no pointer to place with, so the object starts in the centre.
-        if(e.detail===0&&geometry){const next=create(t,geometry,{x:.5,y:.5},undefined,annotations.map(v=>v.id));change([...annotations,next]);select(next.id);}
-        else setTool(tool===t?null:t);
-      }}>+ {typeNames[t]}</button>)}</div>
-    {tool&&<p className="hint" role="status">{tool==="arrow"?"Drag from the tail to the point of interest.":"Click in a panel to place it."} Escape cancels.</p>}
-    {annotations.length>0&&<div className="fs-traces">{annotations.map(v=><div key={v.id} className={v.id===selected?"picked":""}>
-      <button type="button" aria-pressed={v.id===selected} aria-label={"Edit annotation "+v.id} onClick={()=>select(v.id===selected?null:v.id)}>
-        <span style={{background:v.color}}/>{plain(v.text)||typeNames[v.type]}<small>{v.space==="data"?"data":"plot area"}</small></button>
-      <button type="button" className="fs-delete" aria-label={"Remove annotation "+v.id} onClick={()=>{change(annotations.filter(o=>o!==v));if(v.id===selected)select(null);}}>✕</button></div>)}</div>}
+  return <section className="fs-inspector fs-notes" aria-label="Annotation settings">
+    <h3>{a?typeNames[a.type]:"Annotation"} {panel}</h3>
     {a&&<>
       <div className="fs-row"><label className="field fs-grow">{a.type==="text"?"Annotation text":"Label (optional)"}<input aria-label="Annotation text" maxLength={400} value={a.text}
         onChange={e=>edit({text:e.target.value})}/></label></div>

@@ -115,6 +115,7 @@ def main():
                         page.get_by_role("button",name="Figure Composer",exact=True).click()
                         page.get_by_label("Open a saved figure").select_option(saved_id)
                         expect(page.get_by_text("Saved publication project",exact=True)).to_be_visible(timeout=45_000)
+                        page.get_by_role("group",name="Show",exact=True).get_by_role("button",name="Sources",exact=True).click()
                         expect(page.locator(".composer-panel").nth(0).get_by_role("checkbox",name="Pinned child",exact=False)).to_be_checked()
                         exercise_comparison(page, base)
                         assert not errors,errors

@@ -19,6 +19,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation.fs01_figure_browser import EX, seed  # noqa: E402
+from validation.studio_parts import ORDER, choose, select_part, unfold  # noqa: E402
 
 OUT = Path(os.environ.get("OUT", "shots"))
 SCALE = 1
@@ -38,8 +39,28 @@ class Studio:
             d.accept() if self.accept else d.dismiss()
         page.on("dialog", answer)
 
-    def b(self, name): return self.p.get_by_role("button", name=name, exact=True)
-    def f(self, name): return self.p.get_by_label(name, exact=True)
+    def b(self, name):
+        if name in ORDER:
+            select_part(self.p, name)
+        return self.p.get_by_role("button", name=name, exact=True)
+
+    def f(self, name):
+        select_part(self.p, name)
+        return self.p.get_by_label(name, exact=True)
+
+    def part(self, name): choose(self.p, name)
+
+    def fold(self, title, field="Journal size"):
+        """Open the folded settings with this title. They stand beside `field`, in Page and style by default."""
+        select_part(self.p, field)
+        unfold(self.p, title)
+
+    def view(self, name):
+        """Sources, Figure or Saved version of a figure from saved analyses."""
+        button = self.p.get_by_role("group", name="Show").get_by_role("button", name=name, exact=True)
+        if button.get_attribute("aria-pressed") != "true":
+            button.click()
+
     def ask(self): return self.p.get_by_role("dialog", name="Save changes to this figure?")
 
     def ready(self):
@@ -239,7 +260,7 @@ def drafts(u, fixture):
     assert any("Unit not set" in n for n in u.notices()) and any("not saved in the Research Library: no_units" in n for n in u.notices())
     assert not any("outside" in n for n in u.notices())
     before = u.draft()[1]["panels"][0]["snapshot"]["traces"]
-    u.p.locator(".fs-axis summary").first.click()
+    u.part("Edit X axis")
     axis = u.p.locator(".fs-axis").first
     axis.locator("label.field").filter(has_text="X range").locator("select").select_option("manual")
     for i, limit in enumerate(("50", "100")):

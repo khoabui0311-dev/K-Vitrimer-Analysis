@@ -1,11 +1,13 @@
-import {useContext,useEffect,useMemo,useState} from "react";
+import {useContext,useMemo,useState} from "react";
 import {AxisFields} from "./AxisProperties";
-import {errorMessage,studioPreview,type StudioPreview} from "./api";
+import {errorMessage} from "./api";
+import {remembered,styleFor} from "./figureMemory";
+import {usePreview} from "./usePreview";
 import {autoSize} from "./figureDraft";
 import {initial} from "./FigureComposer";
 import {SendPlot,type Axis,type AxisSide,type YSide} from "./figureTransfer";
 import {BarFields,HistogramFields,PlacementFields} from "./PlotFields";
-import {barsOn,buildPlotFromColumns,newDraft,newSeries,nextId,sideNames,splitBy,typeNames,usedRows,usedSides,Y_SIDES,type PlotDraft,type PlotType,type SeriesDraft} from "./genericPlot";
+import {barsOn,buildPlotFromColumns,newDraft,newSeries,nextId,proposeAxes,sideNames,splitBy,typeNames,usedRows,usedSides,withProposal,Y_SIDES,type PlotDraft,type PlotType,type SeriesDraft} from "./genericPlot";
 import {columnLabel,type WbDataset} from "./workbookModel";
 
 const TYPES:PlotType[]=["line","scatter","linesymbol","step","bar","histogram"];
@@ -17,22 +19,13 @@ export default function PlotBuilder({datasets,active,draft:kept,setDraft}:{datas
   const [first]=useState(()=>newDraft(sheet));
   const draft=kept??first;
   const [note,setNote]=useState("");
-  const [seen,setSeen]=useState<{key:string;preview:StudioPreview}|null>(null);
-  const [failed,setFailed]=useState<{key:string;text:string}|null>(null);
   const built=useMemo(()=>buildPlotFromColumns(draft,datasets),[draft,datasets]);
   const {plot}=built, histogram=draft.type==="histogram", categories=!histogram&&draft.positions==="category";
   const design=useMemo(()=>plot&&JSON.parse(JSON.stringify({columns:1,panels:[{kind:"snapshot",snapshot:plot,legend:plot.traces.length>1,legend_position:"best"}],
-    style:{...initial.style,...autoSize(1),pub_text_mode:"scientific",pub_dpi:300,pub_transparent:false}})),[plot]);
-  const key=JSON.stringify(design)??"", valid=!!plot&&seen?.key===key;
-  useEffect(()=>{
-    if(!design||seen?.key===key)return;
-    const stop=new AbortController();
-    const timer=setTimeout(()=>studioPreview(design,stop.signal)
-      .then(preview=>{if(stop.signal.aborted)URL.revokeObjectURL(preview.url);else{setSeen({key,preview});setFailed(null);}})
-      .catch(e=>{if(!stop.signal.aborted)setFailed({key,text:errorMessage(e)});}),350);
-    return ()=>{clearTimeout(timer);stop.abort();};
-  },[key]);
-  useEffect(()=>()=>{if(seen)URL.revokeObjectURL(seen.preview.url);},[seen]);
+    style:{...initial.style,...autoSize(1),pub_text_mode:"scientific",pub_dpi:300,pub_transparent:false,...styleFor(1,remembered())}})),[plot]);
+  const key=JSON.stringify(design)??"";
+  const {seen,error:problem,valid:fresh}=usePreview(design??undefined,key,!!plot), valid=!!plot&&fresh;
+  const proposal=useMemo(()=>proposeAxes(draft,datasets),[draft,datasets]);
 
   const patch=(p:Partial<PlotDraft>)=>{setNote("");setDraft({...draft,...p});};
   const edit=(id:string,p:Partial<SeriesDraft>)=>patch({series:draft.series.map(s=>s.id===id?{...s,...p}:s)});
@@ -41,13 +34,13 @@ export default function PlotBuilder({datasets,active,draft:kept,setDraft}:{datas
   const type=(value:PlotType)=>patch({type:value,series:draft.series.map(s=>({...s,type:""})),
     // Limits, scales and units belong to the axes of the old plot type.
     ...((value==="histogram")!==histogram?{axes:{}}:{})});
-  const problem=failed?.key===key&&plot?failed.text:"";
   return <section className="pb" aria-label="Plot columns">
     <div className="pb-top fs-row">
       <label className="field">Plot type<select aria-label="Plot type" value={draft.type} onChange={e=>type(e.target.value as PlotType)}>{TYPES.map(t=><option key={t} value={t}>{typeNames[t]}</option>)}</select></label>
       {!histogram&&<label className="field">X values<select aria-label="X values" value={draft.positions} onChange={e=>patch({positions:e.target.value as PlotDraft["positions"],axes:{...draft.axes,x:undefined}})}>
         <option value="number">Numbers, at their value</option><option value="category">Categories, evenly spaced</option></select></label>}
       <button type="button" className="link-button" onClick={()=>patch(newDraft(sheet))}>Start again from “{sheet?.title}”</button>
+      {send&&<button type="button" className="primary pb-open" title="Style, save and export it there. This selection stays here." disabled={!valid} onClick={()=>send({plot:design!.panels[0].snapshot,name:datasets.find(d=>d.key===draft.series[0].sheet)?.title||"Plot"})}>Open in Figure Studio</button>}
     </div>
     <div className="pb-table"><table><thead><tr><th>Sheet</th>{!histogram&&<th>{categories?"Category":"X"}</th>}<th>{histogram?"Values":"Y"}</th>{!histogram&&<th>Error</th>}<th>Rows</th>{!histogram&&<><th>Draw as</th><th>Y axis</th></>}<th>Label</th><th/></tr></thead>
       <tbody>{draft.series.map((s,i)=>{
@@ -80,16 +73,19 @@ export default function PlotBuilder({datasets,active,draft:kept,setDraft}:{datas
     {histogram&&<HistogramFields options={draft.histogram} unit={plot?.histogram?.unit??datasets.find(d=>d.key===draft.series[0]?.sheet)?.columns.find(c=>c.key===draft.series[0].y)?.unit??""}
       change={p=>patch({histogram:{...draft.histogram,...p},...(p.measure?{axes:{...draft.axes,y1:undefined}}:{})})}/>}
     {note&&<p className="warning" role="alert">{note}</p>}
+    {proposal&&<div className="pb-proposal" role="group" aria-label="Proposed axes">
+      {proposal.axes.length>1?<><span><strong>These curves have different units.</strong> Proposed axes: {proposal.axes.map(a=>sideNames[a.side]+": "+a.names.join(", ")+(a.unit==="1"?" (no unit, 1)":" ("+a.unit+")")).join(" · ")}. You can also choose each Y axis in the table.</span>
+        <button type="button" className="primary" onClick={()=>patch(withProposal(draft,proposal))}>Use these axes</button></>:
+        proposal.units>3?<span><strong>These curves have {proposal.units} different units.</strong> A plot has three Y axes. Remove a curve or make a second plot.</span>:null}
+      {proposal.unset.length>0&&<span>Without a unit: {proposal.unset.join(", ")}. Set the unit in the sheet, or choose an axis of its own in the table. Nothing is assumed.</span>}</div>}
     {built.errors.map(e=><p className="pb-note" role="status" key={e}>{e}</p>)}
     {built.warnings.map(e=><p className="pb-note" role="status" key={e}>⚠ {e}</p>)}
     <div className="pb-body">
       <div>
         <div className={"pb-preview"+(valid?"":" old")}>{seen?<img alt="Plot preview" data-valid={valid} src={seen.preview.url}/>:<span className="muted">{plot?"Drawing…":"The plot appears here when its columns are chosen."}</span>}</div>
         {problem&&<p className="warning" role="alert">{problem}</p>}
-        {valid&&seen.preview.notices.map(n=><p className="pb-note" role="status" key={n}>⚠ {n.replace(/^\(a\) /,"")}</p>)}
-        {valid&&seen.preview.caption.length>0&&<details className="fs-caption" open><summary>What the plot shows</summary>{seen.preview.caption.map(n=><p key={n}>{n.replace(/^\(a\) /,"")}</p>)}</details>}
-        {send&&<div className="fs-row"><button type="button" className="primary" disabled={!valid} onClick={()=>send({plot:design.panels[0].snapshot,name:datasets.find(d=>d.key===draft.series[0].sheet)?.title||"Plot"})}>Open in Figure Studio</button>
-          <span className="hint">Style, save and export it there. This selection stays here.</span></div>}
+        {valid&&seen!.preview.notices.map(n=><p className="pb-note" role="status" key={n}>⚠ {n.replace(/^\(a\) /,"")}</p>)}
+        {valid&&seen!.preview.caption.length>0&&<details className="fs-caption" open><summary>What the plot shows</summary>{seen!.preview.caption.map(n=><p key={n}>{n.replace(/^\(a\) /,"")}</p>)}</details>}
       </div>
       <div className="pb-axes" aria-label="Axes">{plot&&usedSides(plot).map(side=>{
         const a=plot.axes[side]!, label=sideNames[side], spaced=side==="x"&&categories;

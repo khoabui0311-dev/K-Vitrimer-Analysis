@@ -126,7 +126,8 @@ def labels(u, fixture):
     relaxation_sheets(u, films)
     total = u.p.locator("input[aria-label^='Use ']").count()
     fitted(u, [total - 2, total - 1])
-    u.send()
+    u.send("Start new figure")  # the unsaved overlay is open again after the page load
+    u.ask().get_by_role("button", name="Discard changes").click()
     expected = [("Film [{}] · 120 °C", f[1]) for f in films]
     traces = check(u, "same-name", expected)
     assert u.p.get_by_text("“Film” names more than one dataset here", exact=False).count() == 1
@@ -165,8 +166,8 @@ def records(u, fixture):
     u.send()
     u.ready()
     for i, limits in ((0, ("50", "100")), (1, ("30", "90"))):
-        axis = u.p.locator(".fs-axis").nth(i)
-        axis.locator("summary").click()
+        u.part(("Edit X axis", "Edit Left Y axis")[i])
+        axis = u.p.locator(".fs-axis")
         axis.locator("label.field").filter(has_text=" range").locator("select").select_option("manual")
         for j, limit in enumerate(limits):
             axis.locator(".axis-limits input").nth(j).fill(limit)
@@ -207,6 +208,7 @@ def records(u, fixture):
     assert r["state"] == "draft" and "id" not in r
     assert u.p.get_by_text("Download its provenance record").count() == 0
     # The record is still available while the limits are wrong.
+    u.part("Edit X axis")
     u.p.locator(".fs-axis").first.locator(".axis-limits input").first.fill("500")
     u.p.locator(".fs-preview [role=alert]").wait_for()
     r = record(u)[1]
@@ -269,7 +271,7 @@ def sizes(u, fixture):
         u.send("Start new figure")
         if u.ask().count():
             u.ask().get_by_role("button", name="Discard changes").click()
-        u.p.wait_for_function("()=>document.querySelectorAll('.fs-tabs button').length===1")
+        u.p.wait_for_function("()=>document.querySelectorAll('.fs-tabs > div').length===1")
         u.ready()
 
     def reopened(record):
@@ -313,7 +315,9 @@ def sizes(u, fixture):
     assert data == [columns] * 3 and three["design"]["panels"][:2] == chosen["design"]["panels"]
     print("Chosen 170 × 90 mm kept through save, reopen, add and remove; four formats measured", flush=True)
 
-    # Without a choice the size still follows the panels, also after reopening.
+    # Without a choice the size still follows the panels, also after reopening. A new figure takes the last chosen size
+    # (FS-06), which is forgotten here.
+    u.p.evaluate("localStorage.removeItem('vitrifit-figure-style')")
     fresh()
     auto = u.save()
     fresh()
@@ -329,7 +333,9 @@ def sizes(u, fixture):
     u.p.goto("about:blank")
     u.p.goto(u.base)
     u.b("Workbook").click()
-    u.send()
+    u.send("Start new figure")  # the unsaved figure from before the reload is open again
+    u.ask().get_by_role("button", name="Discard changes").click()
+    u.p.wait_for_function("()=>document.querySelectorAll('.fs-tabs > div').length===1")
     u.ready()
     reopened(older)
     add_panel("b")

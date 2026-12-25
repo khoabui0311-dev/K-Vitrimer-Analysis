@@ -88,7 +88,7 @@ def editing(u, fixture):
     press(u, *middle(c["curves"][1]["box"]))
     assert u.f("Curve label").input_value() == "Blend B"
     press(u, *middle(b["axes"]["x"]))
-    assert chosen(u, "axis-x") and u.f("X title").input_value() == "Strain" and u.p.locator("[data-part=axis-x] details[open]").count() == 1
+    assert chosen(u, "axis-x") and u.f("X title").input_value() == "Strain" and choice(u, "X range").is_visible()
     press(u, *middle(a["axes"]["y2"]))
     assert chosen(u, "axis-y2")
     press(u, *middle(a["legend"]))
@@ -131,7 +131,6 @@ def editing(u, fixture):
     print("Legend: dragged, typed and moved by keyboard; refused values stay out of the draft", flush=True)
 
     # Manual limits keep the current view, also after the view has changed.
-    u.p.locator("[data-part=axis-y1] summary").click()
     for _ in range(2):
         before = u.geometry[0]
         choice(u, "Left Y range").select_option("manual")
@@ -143,7 +142,8 @@ def editing(u, fixture):
         choice(u, "Left Y range").select_option("auto")
         settle(u)
         assert u.geometry[0]["y1"] == a["y1"]
-        u.f("Left Y logarithmic").click()
+        scale = choice(u, "Left Y scale")
+        scale.select_option("log" if scale.input_value() == "linear" else "linear")
         settle(u)
         a = u.geometry[0]
     print("Manual limits start from the drawn view on linear and logarithmic axes", flush=True)
@@ -151,7 +151,7 @@ def editing(u, fixture):
     # The preview stays in view, sharp and quick.
     shares = []
     u.p.locator(".fs-composer").evaluate("e=>e.scrollIntoView({block:'start'})")
-    for spot in u.p.locator(".fs-layout>div:last-child>*").all():
+    for spot in u.p.locator(".fs-right .fs-inspector>*, .fs-foot>*, .fs-messages>*").all():
         spot.scroll_into_view_if_needed()
         shares.append(round(visible_part(u), 3))
     assert min(shares) >= .9, shares
@@ -250,14 +250,14 @@ def layout(u, fixture):
     """Figure legend, exact plot areas, ticks, marker spacing, titles and a style used again."""
     three_panels(u)
     source = u.design()["design"]
-    u.p.locator(".fs-tabs button").nth(1).click()
+    u.p.locator(".fs-tabs > div > button").nth(1).click()
     u.f("Legends").select_option("below")
     u.f("Panel title").fill("Tensile")
     u.f("Marker style").select_option("circle")
     u.f("Marker fill").select_option("open")
     u.f("Marker spacing").fill("25")
     u.b("Use this line width and marker size for all curves").click()
-    u.p.get_by_text("Spacing, panel letters and axis lines").click()
+    u.fold("Spacing, panel letters and axis lines")
     u.f("Plot area width").fill("55")
     u.f("Plot area height").fill("50")
     u.f("Tick direction").select_option("out")
@@ -283,8 +283,8 @@ def layout(u, fixture):
     print(f"Layout: plot areas 55 × 50 mm, one legend, 1 marker in 25 and all {len(trace['x'])} points in the file", flush=True)
 
     # The style carries over to another figure without data or names.
-    u.p.locator(".fs-tabs button").nth(1).click()  # curve looks come from the active panel
-    u.p.get_by_text("Typography and reusable style").click()
+    u.p.locator(".fs-tabs > div > button").nth(1).click()  # curve looks come from the active panel
+    u.fold("Typography and reusable style")
     u.f("Preset name").fill("House style")
     u.b("Save style").click()
     u.p.get_by_text("Style saved without data or source labels.").wait_for()
@@ -296,7 +296,7 @@ def layout(u, fixture):
         u.b("Undo").click()
     settle(u)
     assert u.design()["design"] == source
-    u.p.locator(".fs-tabs button").nth(1).click()
+    u.p.locator(".fs-tabs > div > button").nth(1).click()
     u.f("Style preset").select_option(label="House style")
     settle(u)
     again = u.design()["design"]
@@ -388,6 +388,7 @@ def exports(u, fixture):
     note.scroll_into_view_if_needed()
     u.p.evaluate("window.scrollBy(0,320)")
     u.p.screenshot(path=out / "exports.png")
+    u.fold("Spacing, panel letters and axis lines")
     u.p.get_by_text("SVG text as outlines").click()
     settle(u)
     outlined = u.export("outlined", "svg")
@@ -565,7 +566,7 @@ def calculated(u, fixture):
     u.f("Material A minimum temperature").fill("110")
     u.b("Preview composition").click()
     u.p.get_by_alt_text("Rendered multi-panel figure preview").wait_for()
-    shown = u.p.locator(".saved-figure-preview [role=status]").all_inner_texts()
+    shown = u.p.locator(".fs-messages [role=status]").all_inner_texts()
     assert any("Excluded from the fit: 100" in n for n in shown), shown
     u.p.get_by_label("Figure project name").fill("Windowed fit")
     u.saving(u.b("Save new figure project"))
@@ -573,7 +574,7 @@ def calculated(u, fixture):
     with u.p.expect_download(), u.p.expect_response(lambda r: "/export?fmt=svg" in r.url) as reply:
         u.b("Export saved figure").click()
     assert reply.value.headers.get("x-vitrifit-notices")
-    u.p.locator("section").filter(has_text="Saved publication project").locator("p[role=status]").filter(has_text="Excluded from the fit").wait_for()
+    u.p.get_by_role("group", name="Warnings of the saved file").locator("p[role=status]").filter(has_text="Excluded from the fit").wait_for()
     u.p.screenshot(path=fs02.OUT / "calculated-warnings.png", full_page=True)
     print("Calculated figure: warnings shown in the preview, sent with the export and shown again after it", flush=True)
 
