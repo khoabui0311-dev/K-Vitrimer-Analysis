@@ -18,7 +18,7 @@ results table or `.vdma` fields. Everything new is additive and opt-in.
 ## Numerical source
 
 All new numerical functions come from the Library tool **MECH-TENSILE-01**
-(`toolbox/kpa_tensile_mech.py`, repository `khoabui0311-dev/Library`, branch `claude/mech-tensile-01`). It is
+(`toolbox/kpa_tensile_mech.py`, repository `khoabui0311-dev/Library`, PR #69). It is
 vendored here unmodified and pinned by commit and git blob in `vitrifit_dma/vendor/mechanics_pins.json`
 (`tests/test_tensile_extension.py::test_library_tool_is_pinned_unmodified`). References, closed-form tests and
 provenance are in the Library component README.
@@ -83,6 +83,10 @@ the accepted 2.0 baseline open with identical data hashes and identical results;
 (no methods, no corrections, no cyclic specimens). See `tests/fixtures/tensile_v45_*`, created with commit
 `4338d906` in a separate checkout.
 
+Each specimen with methods or corrections also names the rules they were applied with (`mechanics_version`). A project
+without it, or with an older one, is recalculated, and the tangent modulus and observed yield are marked until the
+settings are applied again. Cycles with a declared tolerance are marked in the same way.
+
 ## Shared wiring (for a later integration)
 
 These are the only edits outside new files, each marked in the code:
@@ -114,4 +118,4 @@ OUT=shots CHROMIUM_EXECUTABLE=/path/to/chrome python -m validation.tensile_revie
 * Cyclic labels are not checked like monotonic ones: a specimen named `A/B` imports, but its trace and *Remove*
   routes answer 404.
 * The description of Library #64 lists unsorted time as refused, while `analyze_cycles` only warns.
-* `results_identical` in the project report compares the inputs hash, not the results.
+* `results_identical` in the project report compares the inputs hash and the rules of declared tolerances, not the results.

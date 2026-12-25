@@ -18,7 +18,7 @@ from . import engine, tensile, tensile_mechanics as tm
 from .engine import DMAError, digest
 from .vendor import kpa_tensile_mech as mech
 
-COMPARE_VERSION = "vitrifit-tensile-compare-2"
+COMPARE_VERSION = "vitrifit-tensile-compare-3"
 MAX_TRANSFER_POINTS = 100_000
 PALETTE = ["#176b73", "#c2571a", "#4b5fa8", "#8a3b7a", "#5c7f2a", "#a33b3b", "#6b5a2e", "#2f6f9f"]
 
@@ -123,7 +123,7 @@ def compare_monotonic(ts, *, sample_ids=None, window=None, basis="raw", averagin
             excluded.append({**info, "reason": str(exc)})
             continue
         an = s["analysis"] if basis == "raw" else tm.corrected_analysis(tr, s["recipe"])
-        mres = tm.analyze(s["trace"], s["recipe"], s["mechanics"])
+        mres = tm.analyze(s["trace"], s["recipe"], s["mechanics"], saved_with=s["mechanics_version"])
         meth = mres["raw"]["methods"] if basis == "raw" else mres["corrected"]["methods"]
         info.update(data_sha256=tr["data_sha256"], raw_data_sha256=s["trace"]["data_sha256"],
                     corrections=[h["kind"] for h in tr.get("corrections", [])], recipe=s["recipe"],
@@ -252,7 +252,7 @@ def compare_cyclic(cs, *, sample_ids=None, cycle=1, target_peak_strain=None, pea
         matched = {**basis, "matched strain": "not chosen" if em is None else tm.percent(em)}
         unequal = [] if ser.get("same_strain_range", True) else ["Cycle 1 has another peak strain: unequal strain ranges"]
         used = f"{cyc['start_row_id']}–{cyc['end_row_id']}"
-        warn = list(cyc["warnings"])
+        warn = list(cyc["warnings"]) + an["outdated"]
         for q, sym, unit, val, reason, params, strains, more in (
                 ("net_cycle_work", "W net", "J/m³", cyc["net_work"], None, basis, peak, []),
                 ("loading_work", "W load", "J/m³", cyc["loading_work"], None, basis, peak, []),

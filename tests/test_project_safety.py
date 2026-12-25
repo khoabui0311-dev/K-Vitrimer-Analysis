@@ -44,7 +44,7 @@ def test_a_full_project_survives_the_round_trip_and_the_copy_changes_nothing():
     assert SAME(ws.to_project()) == before
     assert out["schema"] == PROJECT_SCHEMA and len(out["compatible_copy"]["left_out"]) >= 3
     assert out["samples"] == saved["samples"] and "protocols" not in out and "cyclic" not in out["tensile"]
-    assert [{k: v for k, v in s.items() if k != "mechanics"} for s in saved["tensile"]["samples"]] == out["tensile"]["samples"]
+    assert [{k: v for k, v in s.items() if k not in ("mechanics", "mechanics_version")} for s in saved["tensile"]["samples"]] == out["tensile"]["samples"]
     again = Workspace()
     assert all(r["data_identical"] for r in again.load_project(json.loads(json.dumps(saved))))
     assert SAME(again.to_project()) == before

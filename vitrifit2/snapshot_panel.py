@@ -422,6 +422,11 @@ def prepare_snapshot(snap, index, remaining):
     if len(clipped) > 4:
         disclosures.append(f"{len(clipped)-4} more curve(s) · {sum(n for _, n, _ in clipped[4:])} point(s) "
                            "outside the axis limits, not drawn. Source data retained.")
+    earlier = [t["label"] for t, _, _ in visible if t["pin"].get("source") == "dma_protocols" and t["pin"].get("kind") == "hold"
+               and t["pin"].get("protocol_version") == "vitrifit-dma-protocols-1"]
+    if earlier:
+        disclosures.append("Outdated: " + _names(earlier) + " came from an earlier preview, whose hold could miss a row at its end. "
+                           "The figure is unchanged. Send the hold again to use the corrected rule.")
     disclosures += hidden_alone[:4]
     if len(hidden_alone) > 4:
         disclosures.append(f"{len(hidden_alone) - 4} more curve(s) have measured points between gaps that a line cannot show.")

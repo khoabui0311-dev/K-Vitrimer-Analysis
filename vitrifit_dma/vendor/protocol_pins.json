@@ -2,11 +2,13 @@
   "DMA-PROTO-01": {
     "tool_id": "DMA-PROTO-01",
     "repository": "khoabui0311-dev/Library",
-    "pull_request": 63,
-    "commit": "84dc187ce600e12e4b70ac825f99b0fe3641ac9f",
+    "pull_request": 69,
+    "commit": "256244236aae17645baef3b618c29299989c0cc4",
     "file": "toolbox/kpa_dma_protocols.py",
-    "blob": "fb487cc9a8480faa8658112d1ea429d41f445b1b",
+    "blob": "5ae752ecae65f54104cd29b963c9db78e3af2665",
     "local": "vitrifit_dma/vendor/kpa_dma_protocols.py",
-    "status": "experimental; Library draft PR, not merged"
+    "status": "experimental; Library draft PR, not merged; this file accepted in an independent review",
+    "sha256": "d72d79a4d725d831f97227e16e7a8bec4e75337a26b04eddce7142bcb6fd1f8e",
+    "review": "https://github.com/khoabui0311-dev/Library/pull/69#issuecomment-8066135718"
   }
 }

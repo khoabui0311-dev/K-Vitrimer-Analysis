@@ -3,6 +3,26 @@
 Working checkpoint of the final branch. Base: #72 `0fedb5d` (Owner Preview 3, kept as fallback). Also in: #66 `0584b22` (tooling) and #73 (export and save of the current ticks).
 All tests are self-checks by the author. Rows marked **Q** change numbers, units, comparisons or saved data: **independent qualification pending**.
 
+## Owner Preview 5: re-pin only
+
+Base: `85a5b3a` (Preview 4). Two Library files at Library #69 `2562442`, accepted in an [independent review](https://github.com/khoabui0311-dev/Library/pull/69#issuecomment-8066135718), and what the app needs for them. No other pin, feature or method. **Q: independent qualification of the app side pending.**
+
+| Point | Before | Now | Evidence |
+|---|---|---|---|
+| Pins | DMA-PROTO-01 `fb487cc9`, MECH-TENSILE-01 `9b206b67` | `5ae752ec` and `4b5e83c9`, with SHA-256 and review link in the pin files | `tests/test_repin_21.py`; the blobs equal the reviewed ones |
+| N2, tensile windows | A row at the typed end of a hold, tangent window or tolerance could be lost to rounding | It belongs to the window. 180 holds in s, min and h and 40 tangent windows, raw and corrected, against exact fractions | same file; 13 of its 16 tests fail with the old files |
+| N1 | A measured row was read although the curve reaches that time or temperature again | Told beside the value, in the warnings and in the exports; between rows the value is withheld | same file |
+| N3 | The app worked out the covered part of a slope itself | The Library reports it. Shown on the page and, new, for each sample of a batch and in its CSV | same file |
+| N4 | The app checked double samples | The Library check is used as well: empty names are refused. A frequency selected twice defers the fit | same file |
+| N6 | The Arrhenius fit did not say that windows differ between frequencies | The window of each point is shown and exported, and a difference is named in a warning. The windows stay the researcher's choice | same file |
+| Older projects: protocols | Would have been recalculated without a word | Holds, hold batches and cycles read at a temperature are **withheld as outdated** until *Review & confirm*. Others stay current. The record is not changed | same file, `validation/dma_protocols_browser.py`; also a project written by the Preview 4 code |
+| Older projects: tensile | Same | Tangent modulus, observed yield and cycles with a tolerance are recalculated and **marked** until their settings are applied or confirmed again, also after saving | same file, `validation/tensile_extension_browser.py` |
+| Figures with a hold from an earlier preview | | Unchanged. A warning says that the hold is outdated | same file |
+
+Versions: `vitrifit-dma-protocols-2`, `vitrifit-tensile-mechanics-3`, `vitrifit-tensile-compare-3`, `vitrifit-tensile-cyclic-2`.
+
+Known limits: a project file holds settings, not old numbers, so the app cannot say whether a value really changed. A Preview 5 project opened in Preview 1 to 4 is calculated with the old rules there. Frequency windows on the page still exist for Tα only (rest of N6).
+
 ## Resolved
 
 | Area | What was wrong | Now | Evidence |
@@ -30,7 +50,8 @@ Already fixed before this branch, so not repeated: #52 glyph fallback, the n = 1
 
 | Item | Why |
 |---|---|
-| Library N1 to N6 | No accepted newer DMA tool exists, so nothing is re-pinned. N2 to N4 are caught in the app; N1 and N6 (multifrequency windows) wait for the Library |
+| Library N6, page | Windows per frequency for the loss peak, and the E′ onset, are not on the page. They would be a new feature |
+| Library `kpa_sciplot.py` (#68) | Only `fit_line` changed, which the app does not call |
 | Projects saved by Owner Previews 1 to 3 | 2.0 still opens them and drops the 2.1 parts. Open and save them once in this version |
 | Selected rows left out can be joined by a line, without a note (#64) | Display choice for the owner |
 | An older histogram loses its "counts have changed" notice when one of its options is edited (#64) | The edit is a new choice, computed with the present rule |
@@ -38,14 +59,22 @@ Already fixed before this branch, so not repeated: #52 glyph fallback, the n = 1
 | 0 mm margin: the unit warning can touch an axis label (#67) | Default margin leaves 1.06 mm |
 | "+10 rows" marks an FTIR result Stale; one extra draft copy after two failed reads | Safe side, nothing is lost |
 | Five panels at 1366 × 768: the whole page is about 232 px wide while warnings are open | Fold the warnings or use "Focus figure" |
-| `results_identical` of a reopened cyclic test compares the inputs, not the numbers | Results are recalculated on opening; a changed engine would not be named here |
 
 ## Scientific limits
 
 No real instrument data, no comparison with commercial software, no person on a Windows PC. Dual KWW is not qualified and fit uncertainties are too small.
 The basic DMA and tensile engine, TTS and spectra still need their qualification. The four strict expected failures of the test suite are unchanged.
 
-## Local checks on the candidate
+## Local checks on Preview 5
+
+| Check | Result |
+|---|---|
+| Full Python suite, four workers | 3607 passed, 3 skipped, 4 expected failures |
+| 36 browser scripts, four at a time | 36 passed |
+| `tests/test_repin_21.py` with the two old Library files | 13 of 16 fail, as they should |
+| Project written by the Preview 4 code (`85a5b3a`) and one by Preview 3 | Data identical; the hold, the tangent modulus and the cycles with a tolerance are named as outdated |
+
+## Local checks on Preview 4 (`85a5b3a`)
 
 | Check | Result |
 |---|---|

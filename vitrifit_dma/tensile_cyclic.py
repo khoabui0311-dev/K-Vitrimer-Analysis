@@ -21,7 +21,7 @@ from . import dataio, engine, tensile_mechanics as tm
 from .engine import DMAError, digest
 from .vendor import kpa_tensile_mech as mech
 
-CYCLIC_VERSION = "vitrifit-tensile-cyclic-1"
+CYCLIC_VERSION = "vitrifit-tensile-cyclic-2"     # 2: declared tolerances read as decimals (Library #69)
 MAX_CYCLIC = 30
 STRESS_UNITS = tm.STRESS_UNITS
 
@@ -78,11 +78,21 @@ def validate_recipe(recipe):
     return r
 
 
-def analyze(trace, recipe):
-    """Per-cycle metrics on the engineering curve (corrected if declared)."""
+def _outdated(recipe, saved_with):
+    """The one thing a corrected rule can change here: a difference of exactly the declared tolerance. Zero stays equal."""
+    if saved_with in (None, CYCLIC_VERSION) or not recipe["cycles"] or not (
+            recipe["closure_strain_tolerance"] or recipe["peak_strain_tolerance"] or _stress(recipe["closure_stress_tolerance"], "tol")):
+        return []
+    return [f"Outdated setting: saved with {saved_with}. {CYCLIC_VERSION} reads the declared tolerances exactly, so a loop or a "
+            "peak that lies exactly on a tolerance can now count as closed or equal. Check it, then confirm the cycles again"]
+
+
+def analyze(trace, recipe, saved_with=None):
+    """Per-cycle metrics on the engineering curve (corrected if declared). saved_with: version of stored settings."""
     r = validate_recipe(recipe)
     out = {"version": CYCLIC_VERSION, "engine": mech.ENGINE, "recipe": r, "data_sha256": trace["data_sha256"],
-           "basis": "raw", "history": [], "cycles": None, "series": None, "errors": [], "warnings": []}
+           "basis": "raw", "history": [], "cycles": None, "series": None, "errors": [], "warnings": [],
+           "outdated": _outdated(r, saved_with)}
     base = trace
     if r["corrections"]:
         try:
@@ -125,7 +135,7 @@ def analyze(trace, recipe):
     for g in a["rests"]:
         g["first_row_id"], g["last_row_id"] = rows[g["first_row"]], rows[g["last_row"]]
     out["cycles"], out["rests"], out["drift"] = a["cycles"], a["rests"], a["drift"]
-    out["warnings"] = a["warnings"] + series["warnings"]
+    out["warnings"] = out["outdated"] + a["warnings"] + series["warnings"]
     out["series"] = series
     return out
 
@@ -148,7 +158,7 @@ class CyclicSet:
         return sid
 
     def add_sample(self, raw, *, filename, label, mapping, units, options, geometry, sources=None, recipe=None,
-                   sample_id=None, synthetic_data=False, included=True, material=None):
+                   sample_id=None, synthetic_data=False, included=True, material=None, saved_with=None):
         if len(self.samples) >= MAX_CYCLIC:
             raise CyclicError(f"At most {MAX_CYCLIC} cyclic specimens per project")
         sid = sample_id if sample_id and sample_id not in self.samples else self._id(label or filename)
@@ -166,7 +176,7 @@ class CyclicSet:
         self.samples[sid] = s
         self.order.append(sid)
         try:
-            self.set_recipe(sid, recipe or default_recipe())
+            self.set_recipe(sid, recipe or default_recipe(), saved_with)
         except CyclicError:
             self.remove(sid)
             raise
@@ -186,9 +196,10 @@ class CyclicSet:
         if material is not None:
             s["material"] = str(material).strip()[:60] or None
 
-    def set_recipe(self, sid, recipe):
+    def set_recipe(self, sid, recipe, saved_with=None):
         s = self.get(sid)
-        s["analysis"] = analyze(s["trace"], recipe)
+        s["analysis"] = analyze(s["trace"], recipe, saved_with)
+        s["saved_with"] = saved_with or CYCLIC_VERSION
         s["recipe"] = s["analysis"]["recipe"]
         return s["analysis"]
 
@@ -273,7 +284,8 @@ class CyclicSet:
              "file": {"name": s["filename"], "sha256": hashlib.sha256(s["raw"]).hexdigest(),
                       "data_base64": base64.b64encode(s["raw"]).decode("ascii")},
              "import": s["import"], "recipe": s["recipe"], "data_sha256": s["trace"]["data_sha256"],
-             "inputs_sha256": s["analysis"]["inputs_sha256"], "synthetic": s["synthetic"]}
+             "inputs_sha256": s["analysis"]["inputs_sha256"], "synthetic": s["synthetic"],
+             **({"engine_version": s["saved_with"]} if s["analysis"]["outdated"] else {})}
             for sid, s in ((sid, self.samples[sid]) for sid in self.order)]}
 
     @classmethod
@@ -288,10 +300,12 @@ class CyclicSet:
                                units=imp["units"], options=imp["options"], geometry=imp.get("geometry"),
                                sources=imp.get("sources"), recipe=item["recipe"], sample_id=item["sample_id"],
                                synthetic_data=item.get("synthetic", False), included=item.get("included", True),
-                               material=item.get("material"))
+                               material=item.get("material"),
+                               saved_with=str(item.get("engine_version") or obj.get("engine_version") or "an unnamed version"))
             report.append({"sample_id": s["sample_id"], "kind": "tensile_cyclic",
                            "data_identical": s["trace"]["data_sha256"] == item.get("data_sha256"),
-                           "results_identical": s["analysis"]["inputs_sha256"] == item.get("inputs_sha256")})
+                           "results_identical": s["analysis"]["inputs_sha256"] == item.get("inputs_sha256") and not s["analysis"]["outdated"],
+                           **({"outdated": f"{s['label']}: cycles compared with a tolerance"} if s["analysis"]["outdated"] else {})})
         return new, report
 
     # ------------------------------------------------------------- views

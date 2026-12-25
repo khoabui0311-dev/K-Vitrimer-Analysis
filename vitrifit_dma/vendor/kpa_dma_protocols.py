@@ -9,15 +9,16 @@ Do not edit the copy; fix the component in the Library and copy the regenerated 
 Entry points:
     value_at(x, y, target, *, row_ids, method, max_step=None)
     hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration, reference_time, method, max_step=None, evaluation_times=(), slope_interval=None, temperature=None, temperature_unit=None, temperature_setpoint=None, drift_limit=None)
-    frequency_arrhenius(frequency, temperature, *, frequency_unit, temperature_unit, labels=None)
+    frequency_arrhenius(frequency, temperature, *, frequency_unit, temperature_unit, labels=None, choices=None)
+    unique_ids(values, what='Sample IDs')
 
 Returns: Plain dicts: valid/reason/value with source rows; hold series in s and Pa with normalised value, retention %, absolute and relative change, evaluations, end-of-hold value, OLS slope, drift and acquisition diagnostics; Ea in J/mol with SE, Student-t 95 % interval, residuals and warnings.
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Acquisition order is kept: no sorting, smoothing, extrapolation or interpolation across a missing row or a step larger than the declared one. The caller chooses the hold, reference, lookup rule, evaluation times, slope interval and the fitted points; nothing is chosen automatically. Hold metrics are descriptive and imply no degradation chemistry. The Arrhenius line assumes that form over the chosen points, treats 1/T as exact and omits the uncertainty of the transition temperatures and of their definition.
+Limits: Acquisition order is kept: no sorting, smoothing, extrapolation or interpolation across a missing row or a step larger than the declared one. The caller chooses the hold, reference, lookup rule, evaluation times, slope interval and the fitted points; nothing is chosen automatically. Hold metrics are descriptive and imply no degradation chemistry. The Arrhenius line assumes that form over the chosen points, treats 1/T as exact and omits the uncertainty of the transition temperatures and of their definition. Limits, targets and steps are compared as decimals in the declared unit. The slope states covered_s and covers_interval next to the requested interval_s. unique_ids refuses repeated sample IDs; call it before counting replicates. frequency_arrhenius(choices=) names definitions or windows that differ between points and does not refuse them. Version string: dma-protocols-2.
 
-Validation: Closed-form synthetic tests in tests/test_dma_protocols.py (non-uniform sampling, chord interpolation of an exponential, repeated times, missing rows, gaps, drift, units, recovered Ea). No independent scientific review.
+Validation: Closed-form synthetic tests in tests/test_dma_protocols.py (non-uniform sampling, chord interpolation of an exponential, repeated times, missing rows, gaps, drift, units, recovered Ea). No independent scientific review. Fix round 5 (docs/FIX-ROUND-5.md; independent review pending): N1 to N6 of the #67 follow-up in tests/test_dma_protocols.py, with mutants in tests/test_round5_mutants.py.
 
 Example:
     from kpa_dma_protocols import value_at, hold_analysis, frequency_arrhenius
@@ -36,8 +37,9 @@ License: KPA original code (no third-party code copied). No public license asser
 
 Sources:
     components/workbook/ols.py @ git blob 3d792dda4cf366e66aef1f11fa5ca9d4b2685f5e
-    components/materials-analysis/dma/dma_protocols.py @ git blob b89cfe75c54f1220b8e5d8d62485954c69d46936
+    components/materials-analysis/dma/dma_protocols.py @ git blob 4bb05bc9c125494ec85ce3adfa20d47d215a1cc9
 """
+from fractions import Fraction
 from math import isfinite
 import hashlib
 import json
@@ -127,7 +129,7 @@ def fit_xy(x, y):
 # evaluation times, slope interval, drift limit, fitted points) is an argument; there are
 # no hidden defaults for them.
 
-VERSION = 'dma-protocols-1'
+VERSION = 'dma-protocols-2'
 GAS_CONSTANT = 8.314462618  # J mol-1 K-1 (CODATA 2018, exact)
 KELVIN_OFFSET = 273.15
 TIME_SCALES = {'s': 1.0, 'min': 60.0, 'h': 3600.0}
@@ -140,13 +142,16 @@ DEFINITIONS = {
     'value_at_v1': 'Value of y at a chosen x. exact_row: the one measured row whose x equals the target. '
                    'linear_consecutive: linear interpolation between two rows adjacent in acquisition order, '
                    'both measured, whose x values bracket the target and differ by at most the declared largest '
-                   'step. A missing row, a larger step, no bracket or more than one bracket withholds the value.',
+                   'step. A missing row, a larger step, no bracket, or a target that is reached more than once '
+                   '(a measured row at the target counts as once) withholds the value. With exact_row other '
+                   'crossings between rows do not withhold the measured row; they are listed in also_crossed.',
     'isothermal_hold_v1': 'Rows whose time lies in [start, start + duration] form the hold, one contiguous run in '
-                          'acquisition order. Reference value Mref at the chosen reference time (value_at_v1). '
+                          'acquisition order; the limits are compared as decimal numbers in the declared unit. Reference value Mref at the chosen reference time (value_at_v1). '
                           'Normalised M/Mref, retention 100·M/Mref %, absolute change M − Mref and relative change '
                           '(M − Mref)/Mref per measured row. No extrapolation, no degradation model.',
     'observed_time_slope_v1': 'Unweighted OLS slope of the chosen signal versus time over the measured rows inside a '
-                              'chosen interval of the hold (ANA-OLS-01). Descriptive; not a rate law.',
+                              'chosen interval of the hold (ANA-OLS-01). covered_s gives the first and last time that were '
+                              'actually used; interval_s is the request. Descriptive; not a rate law.',
     'temperature_drift_v1': 'Minimum, maximum, range and mean of the measured temperature over the hold; largest '
                             'absolute deviation from a declared set point when given. A declared drift limit only '
                             'adds a warning.',
@@ -215,6 +220,40 @@ def _column(values, name, ids, *, allow_missing=True):
     return out
 
 
+def unique_ids(values, what='Sample IDs'):
+    """The IDs as text, refused when one is empty or occurs twice: one sample must not count as two replicates."""
+    if isinstance(values, (str, bytes)):
+        raise ProtocolError(f'{what}: expected a list')
+    ids, seen, repeated = [], set(), []
+    for v in values:
+        t = '' if v is None else str(v)
+        if not t.strip():
+            raise ProtocolError(f'{what}: empty ID')
+        if t in seen and t not in repeated:
+            repeated.append(t)
+        seen.add(t)
+        ids.append(t)
+    if repeated:
+        raise ProtocolError(f'{what} must be unique; repeated: {", ".join(repeated[:5])}')
+    return ids
+
+
+def _decimal(v):
+    """The decimal number a float was read from (its shortest text form), exactly."""
+    return Fraction(repr(float(v)))
+
+
+def _decimal_sum(a, b):
+    """a + b as decimals: 0.1 + 4.1 is 4.2, the same float as a 4.2 read from a file."""
+    return float(_decimal(a) + _decimal(b))
+
+
+def _exceeds(a, b, step):
+    """|b − a| > step, beyond what the storage of the three numbers can resolve (one unit in the last place each)."""
+    excess = abs(Fraction(b) - Fraction(a)) - Fraction(step)
+    return excess > Fraction(math.ulp(a)) + Fraction(math.ulp(b)) + Fraction(math.ulp(step))
+
+
 def _scaled(values, scale):
     return [None if v is None else v * scale for v in values]
 
@@ -229,7 +268,8 @@ def value_at(x, y, target, *, row_ids, method, max_step=None):
     """y at x = target without crossing a gap. x and y are in acquisition order; None marks a missing cell.
 
     method 'exact_row' needs exactly one measured row at the target. 'linear_consecutive' also accepts
-    one bracket of two acquisition-adjacent measured rows whose x differ by at most max_step (required).
+    one bracket of two acquisition-adjacent measured rows whose x differ by at most max_step (required), and
+    withholds the value when the target is reached anywhere else in the rows given.
     """
     did = 'value_at_v1'
     ids = _row_ids(row_ids, len(x))
@@ -248,24 +288,39 @@ def value_at(x, y, target, *, row_ids, method, max_step=None):
     if len(exact_measured) > 1:
         return {**base, **_invalid(did, f'{len(exact_measured)} measured rows share x = {tgt:g} '
                                         f'({", ".join(ids[i] for i in exact_measured)}); restrict the rows')}
+    brackets, broken = [], []
+    last = None                      # last row before i + 1 that has an x
+    for i in range(len(xs) - 1):
+        if xs[i] is not None:
+            last = i
+        if last is None or xs[i + 1] is None:
+            continue
+        a, b = xs[last], xs[i + 1]
+        if a == b or not min(a, b) < tgt < max(a, b):
+            continue
+        if last != i:
+            broken.append((last, i + 1, 'missing x between them, no interpolation across a missing row'))
+        elif ys[i] is None or ys[i + 1] is None:
+            broken.append((i, i + 1, 'missing value'))
+        elif step is not None and _exceeds(a, b, step):
+            broken.append((i, i + 1, f'step {abs(b - a):g} exceeds the declared largest step {step:g}'))
+        else:
+            brackets.append(i)
+    elsewhere = sorted([(i, i + 1) for i in brackets] + [(i, j) for i, j, _ in broken])
     if len(exact_measured) == 1:
         i = exact_measured[0]
-        return {**base, 'valid': True, 'reason': None, 'value': ys[i], 'source_rows': [ids[i]], 'kind': 'measured'}
+        where = ', '.join(f'{ids[p]}–{ids[q]}' for p, q in elsewhere[:5])
+        if elsewhere and method == 'linear_consecutive':
+            return {**base, **_invalid(did, f'x = {tgt:g} is crossed {1 + len(elsewhere)} times (row {ids[i]} and '
+                                            f'between {where}); restrict the rows to one pass')}
+        out = {**base, 'valid': True, 'reason': None, 'value': ys[i], 'source_rows': [ids[i]], 'kind': 'measured'}
+        if elsewhere:
+            out['also_crossed'] = [[ids[p], ids[q]] for p, q in elsewhere]
+        return out
     if exact:
         return {**base, **_invalid(did, f'Row {ids[exact[0]]} at x = {tgt:g} has no measured value')}
     if method == 'exact_row':
         return {**base, **_invalid(did, f'No measured row at exactly x = {tgt:g}')}
-    brackets, broken = [], []
-    for i in range(len(xs) - 1):
-        a, b = xs[i], xs[i + 1]
-        if a is None or b is None or a == b or not min(a, b) < tgt < max(a, b):
-            continue
-        if ys[i] is None or ys[i + 1] is None:
-            broken.append((i, 'missing value'))
-        elif abs(b - a) > step:
-            broken.append((i, f'step {abs(b - a):g} exceeds the declared largest step {step:g}'))
-        else:
-            brackets.append(i)
     if len(brackets) > 1:
         return {**base, **_invalid(did, f'x = {tgt:g} is crossed {len(brackets)} times; restrict the rows to one pass')}
     if len(brackets) == 1 and not broken:
@@ -274,8 +329,8 @@ def value_at(x, y, target, *, row_ids, method, max_step=None):
         return {**base, 'valid': True, 'reason': None, 'value': ys[i] + f * (ys[i + 1] - ys[i]),
                 'source_rows': [ids[i], ids[i + 1]], 'kind': 'interpolated', 'fraction': f}
     if broken:
-        i, why = broken[0]
-        return {**base, **_invalid(did, f'Bracket {ids[i]}–{ids[i + 1]} around x = {tgt:g} not used: {why}'
+        i, j, why = broken[0]
+        return {**base, **_invalid(did, f'Bracket {ids[i]}–{ids[j]} around x = {tgt:g} not used: {why}'
                                         + ('; the target is also crossed elsewhere' if brackets or len(broken) > 1 else ''))}
     finite = [v for v in xs if v is not None]
     rng = f' ({min(finite):g} to {max(finite):g})' if finite else ''
@@ -285,14 +340,14 @@ def value_at(x, y, target, *, row_ids, method, max_step=None):
 
 # --------------------------------------------------------------------------- isothermal hold
 
-def _hold_rows(ts, start, end, ids):
+def _hold_rows(ts, start, end, ids, unit):
     idx = [i for i, v in enumerate(ts) if v is not None and start <= v <= end]
     if not idx:
-        raise ProtocolError(f'No row has a time in [{start:g}, {end:g}] s')
+        raise ProtocolError(f'No row has a time in [{start:g}, {end:g}] {unit}')
     a, b = idx[0], idx[-1]
     outside = [i for i in range(a, b + 1) if ts[i] is not None and not start <= ts[i] <= end]
     if outside:
-        raise ProtocolError(f'The hold [{start:g}, {end:g}] s is not one contiguous run of rows '
+        raise ProtocolError(f'The hold [{start:g}, {end:g}] {unit} is not one contiguous run of rows '
                             f'(row {ids[outside[0]]} lies outside it); choose one segment')
     return a, b
 
@@ -313,7 +368,9 @@ def hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration,
         raise ProtocolError('Time unit must be s, min or h')
     ids = _row_ids(row_ids, len(time))
     tsc = TIME_SCALES[time_unit]
-    ts = _scaled(_column(time, 'Time', ids), tsc)
+    # Limits, targets and steps are compared in the declared unit, as typed; seconds are for output only.
+    td = _column(time, 'Time', ids)
+    ts = _scaled(td, tsc)
     if not isinstance(signals, dict) or signal not in signals:
         raise ProtocolError('Choose the signal for the hold metrics among the mapped columns')
     cols, declared = {}, {'time': time_unit}
@@ -330,18 +387,18 @@ def hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration,
             bad = next(ids[i] for i, v in enumerate(vals) if v is not None and v <= 0)
             raise ProtocolError(f'{name} must be positive for normalisation (first at {bad})')
         cols[name], declared[name] = vals, unit
-    t0 = _finite(start, 'Hold start') * tsc
-    dur = _positive(duration, 'Hold duration') * tsc
-    t_ref = _finite(reference_time, 'Reference time') * tsc
-    t1 = t0 + dur
-    if not t0 <= t_ref <= t1:
+    start_d, dur_d = _finite(start, 'Hold start'), _positive(duration, 'Hold duration')
+    ref_d, end_d = _finite(reference_time, 'Reference time'), _decimal_sum(start_d, dur_d)
+    t0, dur, t_ref, t1 = start_d * tsc, dur_d * tsc, ref_d * tsc, end_d * tsc
+    if not start_d <= ref_d <= end_d:
         raise ProtocolError('The reference time must lie inside the hold')
-    a, b = _hold_rows(ts, t0, t1, ids)
+    a, b = _hold_rows(td, start_d, end_d, ids, time_unit)
     seg = list(range(a, b + 1))
     st = ts[a:b + 1]
     y = cols[signal][a:b + 1]
     sid = ids[a:b + 1]
-    step_s = None if max_step is None else _positive(max_step, 'Largest step') * tsc
+    step_d = None if max_step is None else _positive(max_step, 'Largest step')
+    step_s = None if step_d is None else step_d * tsc
     warnings = []
 
     # Acquisition-order diagnostics (nothing is reordered)
@@ -362,7 +419,7 @@ def hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration,
     gaps = []
     if step_s is not None:
         gaps = [[ids[i], ids[i + 1], ts[i + 1] - ts[i]] for i in range(a, b)
-                if ts[i] is not None and ts[i + 1] is not None and abs(ts[i + 1] - ts[i]) > step_s]
+                if ts[i] is not None and ts[i + 1] is not None and _exceeds(td[i], td[i + 1], step_d)]
     if missing_time:
         warnings.append(f'{len(missing_time)} row(s) without a time inside the hold: {", ".join(missing_time[:5])}')
     if missing_signal:
@@ -375,11 +432,14 @@ def hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration,
                         'not sorted')
     if gaps:
         warnings.append(f'{len(gaps)} time step(s) larger than the declared largest step; no interpolation across them')
-    lookup = dict(row_ids=sid, method=method, max_step=step_s)
     if method == 'linear_consecutive' and step_s is None:
         raise ProtocolError('linear_consecutive needs a declared largest step between bracketing rows')
 
-    ref = value_at(st, y, t_ref, **lookup)
+    def look(target):
+        r = value_at(td[a:b + 1], y, target, row_ids=sid, method=method, max_step=step_d)
+        return {**r, 'target': target * tsc, 'max_step': None if method == 'exact_row' else step_s}
+
+    ref = look(ref_d)
     if ref['valid'] and not ref['value'] > 0:
         ref = {**ref, 'valid': False, 'reason': f"Reference value {ref['value']:g} is not positive; no normalisation",
                'value': None}
@@ -398,8 +458,8 @@ def hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration,
         series.append(row)
 
     def at(tq, label):
-        r = value_at(st, y, tq, **lookup)
-        out = {'label': label, 'time_s': tq, **r}
+        r = look(tq)
+        out = {'label': label, 'time_s': tq * tsc, **r}
         if r['valid'] and ref_value is not None:
             out.update(retention_percent=100.0 * r['value'] / ref_value, absolute_change=r['value'] - ref_value,
                        relative_change=(r['value'] - ref_value) / ref_value)
@@ -407,22 +467,26 @@ def hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration,
 
     evaluations = []
     for k, tq in enumerate(evaluation_times or ()):
-        tq_s = _finite(tq, f'Evaluation time {k + 1}') * tsc
-        if not t0 <= tq_s <= t1:
-            evaluations.append({'label': f't = {tq:g} {time_unit}', 'time_s': tq_s,
+        tq = _finite(tq, f'Evaluation time {k + 1}')
+        if not start_d <= tq <= end_d:
+            evaluations.append({'label': f't = {tq:g} {time_unit}', 'time_s': tq * tsc,
                                 **_invalid('value_at_v1', 'Evaluation time lies outside the hold; no extrapolation')})
         else:
-            evaluations.append(at(tq_s, f't = {tq:g} {time_unit}'))
-    end_value = at(t1, 'end of hold')
+            evaluations.append(at(tq, f't = {tq:g} {time_unit}'))
+    end_value = at(end_d, 'end of hold')
 
     slope = None
     if slope_interval is not None:
-        lo, hi = sorted(_finite(v, 'Slope interval') * tsc for v in slope_interval)
+        limits = [_finite(v, 'Slope interval') for v in slope_interval]
+        if len(limits) != 2:
+            raise ProtocolError('Slope interval: give two times')
+        lo, hi = sorted(limits)
         did = 'observed_time_slope_v1'
-        if lo < t0 or hi > t1:
+        if lo < start_d or hi > end_d:
             slope = _invalid(did, 'Slope interval must lie inside the hold')
         else:
-            use = [k for k, tq in enumerate(st) if tq is not None and lo <= tq <= hi and y[k] is not None]
+            inside = [k for k, tq in enumerate(td[a:b + 1]) if tq is not None and lo <= tq <= hi]
+            use = [k for k in inside if y[k] is not None]
             xs, yv = [st[k] for k in use], [y[k] for k in use]
             if len(use) < 3 or len(set(xs)) < 2:
                 slope = _invalid(did, f'Slope interval holds {len(use)} measured row(s); at least three with two '
@@ -430,11 +494,17 @@ def hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration,
             else:
                 fit = fit_xy(xs, yv)
                 p = fit['parameters']
+                first, final = min(xs), max(xs)
+                covers = first == lo * tsc and final == hi * tsc
+                notes = [] if covers else [f'Measured rows cover {first / tsc:g} to {final / tsc:g} {time_unit} of the '
+                                           f'requested {lo:g} to {hi:g} {time_unit}; the slope describes the '
+                                           'covered part only']
                 slope = {'definition_id': did, 'valid': True, 'reason': None, 'value': p['slope'],
                          'unit': ('1' if declared[signal] == '1' else 'Pa') + '/s', 'slope_se': p['slope_se'],
                          'intercept': p['intercept'], 'r_squared': fit['statistics']['r_squared'], 'n': len(use),
-                         'interval_s': [lo, hi], 'rows': [sid[k] for k in use], 'residuals': fit['residual_y'],
-                         'warnings': fit['warnings'], 'assumptions': fit['assumptions']}
+                         'interval_s': [lo * tsc, hi * tsc], 'covered_s': [first, final], 'covers_interval': covers,
+                         'rows_without_value': [sid[k] for k in inside if y[k] is None], 'rows': [sid[k] for k in use], 'residuals': fit['residual_y'],
+                         'warnings': list(fit['warnings']) + notes, 'assumptions': fit['assumptions']}
                 if ref_value is not None:
                     slope['percent_of_reference_per_h'] = 100.0 * p['slope'] * 3600.0 / ref_value
                     slope['percent_of_reference_per_h_se'] = 100.0 * p['slope_se'] * 3600.0 / ref_value
@@ -496,11 +566,16 @@ def hold_analysis(time, signals, *, row_ids, time_unit, signal, start, duration,
 
 # --------------------------------------------------------------------------- frequency Arrhenius
 
-def frequency_arrhenius(frequency, temperature, *, frequency_unit, temperature_unit, labels=None):
+def frequency_arrhenius(frequency, temperature, *, frequency_unit, temperature_unit, labels=None,
+                        choices=None):
     """Apparent activation energy from transition temperatures measured at several frequencies.
 
     frequency: chosen points in 'Hz' or 'rad/s' (converted exactly to Hz); temperature: matching transition
     temperatures in '°C' or 'K'. Every point given is fitted; choose eligible points before calling.
+    labels: one unique name per point. choices (optional): one dict per point with the definition and window that
+    gave its temperature, e.g. {'definition': 'E″ peak', 'low': 40, 'high': 90}. They are returned as given; a key
+    that is not the same for every point is named in differing_choices and in a warning. Nothing is refused or
+    changed for it: a window may have to move with the transition.
     """
     did = 'frequency_arrhenius_v1'
     if frequency_unit not in FREQUENCY_UNITS:
@@ -510,9 +585,17 @@ def frequency_arrhenius(frequency, temperature, *, frequency_unit, temperature_u
     n = len(frequency)
     if len(temperature) != n:
         raise ProtocolError('Frequency and temperature counts differ')
-    labels = [str(v) for v in (labels or range(1, n + 1))]
+    labels = unique_ids(range(1, n + 1) if labels is None else labels, 'Labels')
     if len(labels) != n:
         raise ProtocolError('Label count differs from the points')
+    differing = None
+    if choices is not None:
+        if len(choices) != n or not all(isinstance(c, dict) for c in choices):
+            raise ProtocolError('choices: give one dict per point')
+        choices = [dict(c) for c in choices]
+        absent = object()
+        keys = [k for k in dict.fromkeys(k for c in choices for k in c)]
+        differing = [k for k in keys if any(c.get(k, absent) != choices[0].get(k, absent) for c in choices)]
     f = [_positive(v, f'Frequency of {lab}') for v, lab in zip(frequency, labels)]
     if frequency_unit == 'rad/s':
         f = [v / (2.0 * math.pi) for v in f]
@@ -521,6 +604,7 @@ def frequency_arrhenius(frequency, temperature, *, frequency_unit, temperature_u
     if any(v <= 0 for v in tk):
         raise ProtocolError('Absolute temperature must be positive')
     base = {'definition_id': did, 'n': n, 'labels': labels, 'frequency_hz': f, 'temperature_k': tk,
+            'choices': choices, 'differing_choices': differing,
             'assumptions': DEFINITIONS[did], 'limits': ARRHENIUS_LIMITS}
     if n < 3:
         return {**base, **_invalid(did, f'{n} point(s): at least three frequencies with a transition temperature are '
@@ -539,6 +623,11 @@ def frequency_arrhenius(frequency, temperature, *, frequency_unit, temperature_u
     dof = n - 2
     half = float(_student_t.ppf(0.975, dof)) * ea_se
     warnings = list(fit['warnings'])
+    if differing:
+        warnings.append('The points do not share the same ' + ', '.join(str(k) for k in differing) + ' ('
+                        + '; '.join(f'{lab}: ' + ', '.join(str(c.get(k, 'not given')) for k in differing)
+                                    for lab, c in zip(labels, choices)) + '): part of the shift with frequency can '
+                        'come from this choice')
     if ea <= 0:
         warnings.append('Nonpositive apparent Ea: the transition does not shift to higher temperature at higher '
                         'frequency over these points; check the definition and windows')

@@ -194,6 +194,7 @@ function methodsResults(s, res) {
     note(`Raw data ${res.corrected.raw_data_sha256.slice(0, 12)}… · corrected ${res.corrected.data_sha256.slice(0, 12)}… · the accepted results in the Tensile tab stay on the raw basis.`));
   for (const e of res.errors) kids.push(note(e, 'ext-error'));
   for (const n of res.notes) kids.push(note(n));
+  if (res.outdated?.length) kids.unshift(note(`Outdated setting: ${res.outdated.join(', ')} recalculated with a corrected rule. The notes say what changed. Check the values, then press Apply to this specimen.`, 'ext-error outdated-note'));
   kids.push(sendBox('monotonic'));
   return box('Results', kids, {id: 'mResults'});
 }

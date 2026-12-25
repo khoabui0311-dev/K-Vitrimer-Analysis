@@ -255,6 +255,7 @@ class Workspace:
         out["tensile"].pop("cyclic", None)
         for s in out["tensile"]["samples"]:
             s.pop("mechanics", None)
+            s.pop("mechanics_version", None)
         return {**out, "schema": PROJECT_SCHEMA, "name": f"{self.name} (copy for 2.0)"[:120], "compatible_copy": {"left_out": left_out}}
 
     def to_project(self):

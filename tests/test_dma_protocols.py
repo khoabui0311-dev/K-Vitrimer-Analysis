@@ -1025,20 +1025,20 @@ def test_slope_states_the_rows_it_used():
     recipe = {"signal": "storage", "start": 0, "duration": 60, "reference_time": 0, "method": "exact_row",
               "slope_interval": [15, 60]}
     r = P.analyze_hold(ws.protocols.get_dataset("S")["data"], recipe)
-    assert r["slope"]["measured_interval_s"] == [1200, 1980] and r["slope"]["interval_s"] == [900, 3600]
-    assert any("cover 1200–1980 s of the chosen 900–3600 s" in w for w in r["warnings"])
+    assert r["slope"]["covered_s"] == [1200, 1980] and r["slope"]["interval_s"] == [900, 3600]
+    assert any("cover 20 to 33 min of the requested 15 to 60 min" in w for w in r["warnings"])
     full = P.analyze_hold(ws.protocols.get_dataset("S")["data"], {**recipe, "duration": 33, "slope_interval": [0, 33]})
     assert not any("Slope" in w for w in full["warnings"])
 
 
-def test_a_row_lost_to_decimal_rounding_is_named():
+def test_a_row_at_a_decimal_end_is_in_the_hold():
     ws = Workspace()
     raw = table(HOLD_HEADER, hold_rows([0.1, 1.1, 2.1, 3.1, 4.2]))
     ws.protocols.add_dataset(raw, filename="d.csv", label="D", mapping=HOLD_MAP, units=HOLD_UNITS, options=TEXT,
                              modulus_kind="tensile")
     r = P.analyze_hold(ws.protocols.get_dataset("D")["data"], {"signal": "storage", "start": 0.1, "duration": 4.1,
                                                                "reference_time": 0.1, "method": "exact_row"})
-    assert r["hold"]["row_end"] == "line-6" or any("line-6" in w and "rounding" in w for w in r["warnings"])
+    assert r["hold"]["row_end"] == "line-6" and r["end_of_hold"]["source_rows"] == ["line-6"]
 
 
 @pytest.mark.parametrize("damage", [

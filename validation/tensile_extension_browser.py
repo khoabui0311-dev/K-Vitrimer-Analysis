@@ -211,6 +211,24 @@ def exercise(tmp):
                 print("CYC", c["data_sha256"][:10], json.dumps(c["recipe"]), json.dumps(c["geometry"]), c["analysis"]["inputs_sha256"][:10])
             raise AssertionError("round trip changed results")
         results.append("save/reopen: identical inputs and results for monotonic and cyclic specimens")
+        # --- a project of Owner Previews 1 to 4 did not name the rules: the tangent modulus is marked until applied again
+        first = project["tensile"]["samples"][0]
+        first["mechanics"]["tangent"] = {"strain_center": 0.05, "half_width": 0.02}
+        for s in project["tensile"]["samples"]:
+            s.pop("mechanics_version", None)
+        earlier = Path(tmp) / "earlier.vdma"
+        earlier.write_text(json.dumps(project), encoding="utf-8")
+        fl.locator("#openFile").set_input_files(str(earlier))
+        expect(fl.locator("#outdatedNote")).to_contain_text("E tan", timeout=30000)
+        fl.locator("#dialog").get_by_role("button", name="Close").last.click()
+        fl.get_by_role("tab", name="Tensile methods", exact=True).click()
+        fl.get_by_role("tab", name="Methods & corrections").click()
+        fl.locator("#extSpecimen").select_option(first["sample_id"])
+        expect(fl.locator(".outdated-note")).to_contain_text("E tan", timeout=20000)
+        expect(fl.locator("#mResults")).to_contain_text("vitrifit-tensile-mechanics-3")
+        fl.locator("#mApply").click()
+        expect(fl.locator(".outdated-note")).to_have_count(0, timeout=20000)
+        results.append("earlier preview: tangent modulus recalculated and marked until the methods are applied again")
         fl.locator("#openFile").set_input_files(str(OLD))
         expect(fl.locator("#status")).to_contain_text("all analyses recomputed", timeout=30000)
         old = frame.evaluate("fetch('api/state').then(r=>r.json())")

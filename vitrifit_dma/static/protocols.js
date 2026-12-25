@@ -251,12 +251,12 @@ async function holdView(body) {
   const r = st.result; if (!r) return;
   body.append(stale(st, 'hold'));
   const u = r.signal_unit === 'Pa' ? 'MPa' : '', sc = r.signal_unit === 'Pa' ? 1e-6 : 1, f = v => C.fmt(v == null ? null : v * sc);
-  const evals = [...r.evaluations, r.end_of_hold];
+  const evals = [...r.evaluations, r.end_of_hold], at = e => (e.source_rows || []).join(', ') + againText(e);
   body.append(box(`Result · ${r.label} · ${r.signal_symbol}`, [
     tableOf(['Quantity', 'Value', 'Rows'], [
-      [`${r.signal_symbol} reference at ${C.fmt(r.reference.time_s)} s`, r.reference.valid ? `${f(r.reference.value)} ${u}` : `withheld: ${r.reference.reason}`, (r.reference.source_rows || []).join(', ')],
-      ...evals.map(e => [`${r.signal_symbol} at ${e.label}`, e.valid ? `${f(e.value)} ${u} · retention ${C.fmt(e.retention_percent)} % · Δ ${f(e.absolute_change)} ${u} (${C.fmt(100 * (e.relative_change ?? NaN))} %)` : `withheld: ${e.reason}`, (e.source_rows || []).join(', ')]),
-      ...(r.slope ? [[`Observed slope ${C.fmt(r.slope.interval_s?.[0])}–${C.fmt(r.slope.interval_s?.[1])} s${r.slope.measured_interval_s ? ` (rows ${r.slope.measured_interval_s.map(C.fmt).join('–')} s)` : ''}`, r.slope.valid ? `${f(r.slope.value)} ${u}/s ± ${f(r.slope.slope_se)} (n = ${r.slope.n}; ${C.fmt(r.slope.percent_of_reference_per_h)} % of reference per h)` : `withheld: ${r.slope.reason}`, '']] : []),
+      [`${r.signal_symbol} reference at ${C.fmt(r.reference.time_s)} s`, r.reference.valid ? `${f(r.reference.value)} ${u}` : `withheld: ${r.reference.reason}`, at(r.reference)],
+      ...evals.map(e => [`${r.signal_symbol} at ${e.label}`, e.valid ? `${f(e.value)} ${u} · retention ${C.fmt(e.retention_percent)} % · Δ ${f(e.absolute_change)} ${u} (${C.fmt(100 * (e.relative_change ?? NaN))} %)` : `withheld: ${e.reason}`, at(e)]),
+      ...(r.slope ? [[`Observed slope ${C.fmt(r.slope.interval_s?.[0])}–${C.fmt(r.slope.interval_s?.[1])} s${r.slope.covers_interval === false ? ` (rows cover only ${r.slope.covered_s.map(C.fmt).join('–')} s)` : ''}`, r.slope.valid ? `${f(r.slope.value)} ${u}/s ± ${f(r.slope.slope_se)} (n = ${r.slope.n}; ${C.fmt(r.slope.percent_of_reference_per_h)} % of reference per h)` : `withheld: ${r.slope.reason}`, '']] : []),
       ['Measured temperature in the hold', `${r.measured_temperature.text}${r.temperature_drift?.max_abs_deviation_c != null ? ` · max deviation from set point ${C.fmt(r.temperature_drift.max_abs_deviation_c)} °C` : ''}`, '']], 'data-table proto-results'),
     notes(r.warnings),
     h('p', `Hold ${r.hold.row_start}–${r.hold.row_end} (${r.hold.n_rows} rows) · missing: ${r.diagnostics.missing_signal_rows.length + r.diagnostics.missing_time_rows.length} · repeated times: ${r.diagnostics.repeated_times.length} · gaps over the step: ${r.diagnostics.gaps.length} · source ${short(r.original_sha256)} · data ${short(r.data_sha256)} · ${r.tool.tool_id} ${short(r.tool.commit)}`, {class: 'subtle'}),
@@ -329,7 +329,7 @@ async function cyclesView(body) {
   const r = st.result; if (!r) return;
   body.append(stale(st, 'comparison'));
   const names = [...new Set(r.rows.flatMap(x => Object.keys(x.metrics || {})))];
-  const fmtM = (n, m) => m == null ? '—' : !m.valid ? `withheld: ${m.reason}` : n.startsWith('storage@') || n.startsWith('loss@') ? `${C.fmt(m.value / 1e6)} MPa` : n.startsWith('tan_delta@') ? C.fmt(m.value) : `${C.fmt(m.value)} °C`;
+  const fmtM = (n, m) => m == null ? '—' : !m.valid ? `withheld: ${m.reason}` : (n.startsWith('storage@') || n.startsWith('loss@') ? `${C.fmt(m.value / 1e6)} MPa` : n.startsWith('tan_delta@') ? C.fmt(m.value) : `${C.fmt(m.value)} °C`) + againText(m);
   const fmtD = (n, d) => !d ? '' : !d.valid ? ' (Δ —)' : ` (Δ ${n.includes('@') && !n.startsWith('tan') ? C.fmt(d.value / 1e6) + ' MPa' : C.fmt(d.value)}${d.relative != null ? `, ${C.fmt(100 * d.relative)} %` : ''})`;
   body.append(box('Comparison', [
     tableOf(['Cycle', 'Sample', 'Rows used', 'Role', 'Direction', 'Rate (°C/min)', ...names], r.rows.map(x => x.valid ? [x.cycle_label, x.sample_id, `${x.segment.row_id_start}–${x.segment.row_id_end}`, x.role || '—', x.direction, C.fmt(x.rate?.value),
@@ -404,7 +404,7 @@ async function multiView(body) {
       kids.push(tableOf(['Quantity', 'Value'], [['Model', a.model_text], ['Definition', a.definition], ['Points', a.labels.join(', ')],
         ['Apparent Ea', `${C.fmt(a.ea_kj_mol)} kJ/mol ± ${C.fmt(a.ea_se_j_mol / 1000)} (SE)`], ['95 % interval (t, n−2 = ' + a.degrees_of_freedom + ')', `${C.fmt(a.ea_ci95_j_mol[0] / 1000)} – ${C.fmt(a.ea_ci95_j_mol[1] / 1000)} kJ/mol`],
         ['ln(A/Hz)', `${C.fmt(a.ln_prefactor_hz)} ± ${C.fmt(a.ln_prefactor_se)}`], ['R²', C.fmt(a.r_squared)]], 'data-table proto-results'));
-      kids.push(tableOf(['Point', '1000/T (1/K)', 'ln(f/Hz)', 'Residual'], a.labels.map((l, i) => [l, C.fmt(1000 * a.x_inverse_k[i]), C.fmt(a.y_ln_hz[i]), C.fmt(a.residual_ln_hz[i])])));
+      kids.push(tableOf(['Point', 'Window of this point', '1000/T (1/K)', 'ln(f/Hz)', 'Residual'], a.labels.map((l, i) => [l, choiceText(a.choices?.[i]), C.fmt(1000 * a.x_inverse_k[i]), C.fmt(a.y_ln_hz[i]), C.fmt(a.residual_ln_hz[i])])));
       const xs = a.x_inverse_k.map(v => 1000 * v), x0 = Math.min(...xs), x1 = Math.max(...xs);
       kids.push(plot([{label: 'measured points', points: true, x: xs, y: a.y_ln_hz}], {xlabel: '1000/T (1/K)', ylabel: 'ln(f/Hz)', line: {x: [x0, x1], y: [a.ln_prefactor_hz + a.slope_k * x0 / 1000, a.ln_prefactor_hz + a.slope_k * x1 / 1000]}}));
       kids.push(notes(a.warnings));
@@ -466,10 +466,10 @@ async function batchView(body) {
   const r = st.result; if (!r) return;
   body.append(stale(st, 'preview'));
   const hold = r.settings.kind === 'hold';
-  body.append(box('Per-sample preview', [tableOf(['Sample', 'Status', 'Segment / hold', hold ? 'Measured temperature in the hold' : 'Windows (rows)', 'Declared units', 'Reasons'], r.rows.map(x => [x.sample_id + (x.adjusted ? ' (adjusted)' : ''), x.status,
+  body.append(box('Per-sample preview', [tableOf(['Sample', 'Status', 'Segment / hold', hold ? 'Measured temperature in the hold' : 'Windows (rows)', 'Declared units', hold ? 'Reasons and warnings' : 'Reasons'], r.rows.map(x => [x.sample_id + (x.adjusted ? ' (adjusted)' : ''), x.status,
     x.segment ? `${x.segment.segment_index}: ${x.segment.direction}, ${C.fmt(x.segment.temperature_min_c)}–${C.fmt(x.segment.temperature_max_c)} °C` : x.hold ? `${x.hold.row_start}–${x.hold.row_end} (${x.hold.n_rows} rows)` : '—',
     hold ? (x.measured_temperature?.text || '—') : (x.windows || []).map(w => w.valid ? `${w.label}: ${w.row_id_start}–${w.row_id_end} (${w.n_rows})` : `${w.label}: ${w.reason}`).join('; ') || '—',
-    x.declared_units ? Object.entries(x.declared_units).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') : '—', (x.reasons || []).join('; ') || '—']), 'data-table proto-results'), notes(r.warnings)]));
+    x.declared_units ? Object.entries(x.declared_units).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') : '—', [...(x.reasons || []), ...(hold ? x.warnings || [] : [])].join('; ') || '—']), 'data-table proto-results'), notes(r.warnings)]));
   body.append(box('Replicate summary', [hold ? h('p', `Measured-temperature tolerance: ${toleranceText(r)}`, {id: 'batchTolUsed'}) : null, tableOf(['Result', 'Mean', 'SD (n−1)', 'n', 'Unit', ...(hold ? ['Pooled conditions (s, °C)', 'Measured temperature check'] : []), 'Individual values', 'Not used'], r.summaries.map(s => [s.label, s.valid ? C.fmt(s.mean) : `withheld: ${s.reason}`, s.sd == null ? '—' : C.fmt(s.sd), s.n == null ? '—' : String(s.n), s.unit,
     ...(hold ? [conditionText(s.conditions), s.temperature.reason ? 'does not match — see reason' : s.temperature.text] : []),
     s.individual.map(i => `${i.sample_id}: ${i.valid ? C.fmt(i.value) : 'invalid'}`).join('; '), (s.skipped || []).join(', ') || '—']), 'data-table proto-results'),
@@ -514,6 +514,9 @@ function sendRow(v) {
       title: inVitriFit ? 'Copies the measured values. This analysis stays as it is.' : 'Open this studio from VitriFit to send curves'})]);
 }
 
+// The curve reaches the chosen time or temperature again between other rows than the measured one that was read.
+const againText = m => m?.valid && m.also_crossed?.length ? ` (also reached between ${m.also_crossed.map(p => p.join('–')).join(', ')})` : '';
+const choiceText = c => c ? Object.entries(c).filter(([k]) => k !== 'definition').map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map(C.fmt).join('–') : C.fmt(v)}`).join(', ') : '—';
 const COND_NAMES = {start_s: 'start', end_s: 'end', reference_s: 'reference', time_s: 'at', setpoint_c: 'set point', slope_interval_s: 'slope'};
 const toleranceText = r => r.settings.temperature_tolerance_c == null ? 'none entered' : `${r.settings.temperature_tolerance_c} °C (researcher’s choice)`;
 function conditionText(c) {
@@ -522,7 +525,7 @@ function conditionText(c) {
 }
 
 function savedSummary(kind, r) {
-  if (kind === 'hold') return [...[...r.evaluations, r.end_of_hold].map(e => `${r.signal_symbol} at ${e.label}: ${e.valid ? `retention ${C.fmt(e.retention_percent)} %` : 'withheld — ' + e.reason}`),
+  if (kind === 'hold') return [...r.warnings, ...[...r.evaluations, r.end_of_hold].map(e => `${r.signal_symbol} at ${e.label}: ${e.valid ? `retention ${C.fmt(e.retention_percent)} %` : 'withheld — ' + e.reason}`),
     `Measured temperature: ${r.measured_temperature.text}`];
   if (kind === 'cycles') return r.rows.map(x => x.valid ? `${x.sample_id} ${x.cycle_label} (${x.direction}${x.role ? ', ' + x.role : ''})` : `${x.sample_id}: ${x.reason}`);
   if (kind === 'multifrequency') return [...r.rows.map(x => `${x.label}: ${x.valid ? Object.entries(x.metrics).map(([k, m]) => `${k} ${valid(m)}`).join(', ') : x.reason}`),

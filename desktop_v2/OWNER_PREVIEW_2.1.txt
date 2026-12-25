@@ -7,6 +7,9 @@ USE COPIES ONLY
 - This preview saves a DMA & Tensile project that holds protocols, tensile corrections or cyclic tests in a form that VitriFit 2.0 and Owner Previews 1 to 3 refuse, so they cannot drop these parts. For 2.0, the studio can save a separate copy without them.
 - .vdma files saved by Owner Previews 1 to 3 are not protected. VitriFit 2.0 opens them and loses these parts without a warning when it saves. Never save a 2.1 project with VitriFit 2.0. Open and save such files once in this preview.
 
+RESULTS FROM OWNER PREVIEWS 1 TO 4
+- The rules for the ends of a DMA hold, for repeated crossings and for the window of a tangent modulus were corrected. When you open an older project, affected protocol results are withheld until you press Review & confirm, and affected tensile values are marked until you apply their settings again. Do not open a project from this preview in an older preview: it would calculate with the old rules.
+
 IF "VITRIFIT 2 PREVIEW" IS ALREADY INSTALLED
 - This installer replaces its program files. Your library folder is not changed by the installer.
 - Download a complete library backup in the old version first, and keep its installer if you want to go back.

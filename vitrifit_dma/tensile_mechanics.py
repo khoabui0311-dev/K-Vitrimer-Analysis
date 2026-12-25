@@ -20,7 +20,8 @@ from . import tensile
 from .engine import DMAError, digest
 from .vendor import kpa_tensile_mech as mech
 
-MECHANICS_VERSION = "vitrifit-tensile-mechanics-2"
+MECHANICS_VERSION = "vitrifit-tensile-mechanics-3"     # 3: window ends and declared limits read as decimals (Library #69)
+EARLIER_VERSION = "vitrifit-tensile-mechanics-2 or earlier"   # projects did not name it
 STRESS_UNITS = {"Pa": 1.0, "kPa": 1e3, "MPa": 1e6}
 STRAIN_UNITS = {"mm/mm": 1.0, "%": 0.01}
 COMPLIANCE_UNITS = {"mm/N": 1.0, "µm/N": 1e-3, "mm/kN": 1e-3}
@@ -460,8 +461,10 @@ def inputs_sha256(trace, recipe, m):
     return digest(canonical({"data": trace["data_sha256"], "recipe": recipe, "mechanics": m}))
 
 
-def analyze(trace, recipe, mechanics, strict=False):
-    """Raw-basis and (if declared) corrected-basis results. The raw monotonic analysis is the accepted one."""
+def analyze(trace, recipe, mechanics, strict=False, saved_with=None):
+    """Raw-basis and (if declared) corrected-basis results. The raw monotonic analysis is the accepted one.
+
+    saved_with: version these settings were last applied with, when it is not this one."""
     m = validate(mechanics)
     recipe = {**tensile.default_recipe(), **(recipe or {})}
     raw = {"basis": "raw", "data_sha256": trace["data_sha256"], "methods": methods(trace, m, recipe, "raw", strict)}
@@ -480,8 +483,28 @@ def analyze(trace, recipe, mechanics, strict=False):
                             "raw_data_sha256": trace["data_sha256"], "history": ct["corrections"],
                             "analysis": an, "methods": methods(ct, m, recipe, "corrected", strict)}
         _tell_other_crossing(raw["methods"], out["corrected"]["methods"])
+    out["outdated"] = []
+    if saved_with not in (None, MECHANICS_VERSION):
+        out["outdated"] = _tell_outdated(raw["methods"], saved_with)
+        if out["corrected"]:
+            _tell_outdated(out["corrected"]["methods"], saved_with)
     out["inputs_sha256"] = inputs_sha256(trace, recipe, m)
     return out
+
+
+DECIMAL_LIMITS = {"tangent_modulus": "rows at the ends of its window", "observed_yield_stress": "a drop of exactly the declared size"}
+
+
+def _tell_outdated(items, saved_with):
+    """Mark the values that a corrected rule can change, until the user applies the settings again."""
+    told = []
+    for i in items:
+        if i["quantity"] in DECIMAL_LIMITS:
+            i["warnings"] = [*(i.get("warnings") or []), f"Outdated setting: saved with {saved_with}. {i['label']} is recalculated with "
+                             f"{MECHANICS_VERSION}, which reads {DECIMAL_LIMITS[i['quantity']]} exactly, so it can differ from a value "
+                             "you noted before. Check it, then apply the methods again"]
+            told.append(i["label"])
+    return told
 
 
 def _tell_other_crossing(raw, corrected):

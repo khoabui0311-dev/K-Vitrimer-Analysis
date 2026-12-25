@@ -10,7 +10,7 @@ it has had no independent scientific review.
 |---|---|
 | App base | #45 `claude/integration-vitrifit-2.0` at `4338d906aeef3bde4b0a269a039f1cb22b4c2870` |
 | Library base | Library #58 at `a5b8d44fab4405d8740739d12459e3a679ffaa41` |
-| New Library tool | DMA-PROTO-01, Library draft PR #63, commit `84dc187ce600e12e4b70ac825f99b0fe3641ac9f`, toolbox blob `fb487cc9a8480faa8658112d1ea429d41f445b1b` |
+| New Library tool | DMA-PROTO-01, now Library draft PR #69, commit `256244236aae17645baef3b618c29299989c0cc4`, toolbox blob `5ae752ecae65f54104cd29b963c9db78e3af2665` (first PR #63, `84dc187`, blob `fb487cc9`) |
 | App pin | `vitrifit_dma/vendor/kpa_dma_protocols.py` (same blob), recorded in `vitrifit_dma/vendor/protocol_pins.json` |
 
 New files belong to this task: `vitrifit_dma/protocols.py`, `protocol_workspace.py`, `static/protocols.js`,
@@ -148,6 +148,10 @@ other analyses are unaffected. (Review R1.)
 
 ## Review backlog (not fixed here, documented)
 
+**N1 to N4 are closed** by the re-pin to Library #69 (`vitrifit-dma-protocols-2`), and N6 as far as the fit names windows that
+differ; N5 stays in Library #63. The new behaviour and the handling of older projects are in
+`docs/v2/acceptance/final_21/LEDGER.md`. The list below is the state before.
+
 From the independent review of `6c2c338` (non-blocking):
 
 - **N1. Repeated crossings with an exact row** (Library `dma_protocols.py`, `value_at`): `linear_consecutive`
@@ -166,8 +170,6 @@ From the independent review of `6c2c338` (non-blocking):
   the API. The multifrequency segment is chosen by typed number with a threshold, like cycles before F2. Its
   result JSON records the rows used, but the segment is not yet bound to a confirmed proposal.
 
-N1 and the cause of N2 are in the Library file, so fixing them needs a new, independently accepted Library commit and
-a re-pin.
 
 ## Verification (local, Linux, Python 3.13.18, numpy 2.5.5, scipy 1.18.1)
 

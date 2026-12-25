@@ -25,9 +25,9 @@ Returns: Dicts with definition_id, available/value/reason (unavailable values ca
 
 Requires: numpy, scipy  (Python >= 3.11; CI uses 3.13)
 
-Limits: Strain mm/mm, stress Pa, force N, displacement mm, compliance mm/N, time s; no unit conversion. Rows in record order; no smoothing, resampling, loop closure or extrapolation. Cycles and yield choices are the caller's (propose_reversals is a proposal). Net cycle work equals the loop area only when the closing chord does no work. No ASTM/ISO conformity claimed.
+Limits: Strain mm/mm, stress Pa, force N, displacement mm, compliance mm/N, time s; no unit conversion. Rows in record order; no smoothing, resampling, loop closure or extrapolation. Cycles and yield choices are the caller's (propose_reversals is a proposal). Net cycle work equals the loop area only when the closing chord does no work. No ASTM/ISO conformity claimed. Window ends and declared tolerances are compared as decimals: a row at exactly the limit belongs to it, and a tolerance of 0 means equal. Engine string: kpa-tensile-mech-2.
 
-Validation: Pending qualification. Closed-form synthetic cases in tests/test_tensile_mech.py; no independent scientific review.
+Validation: Pending qualification. Closed-form synthetic cases in tests/test_tensile_mech.py; no independent scientific review. Fix round 5 (docs/FIX-ROUND-5.md; independent review pending): 190 decimal windows against exact fractions, declared limits at their boundary, with mutants in tests/test_round5_mutants.py.
 
 Example:
     from kpa_tensile_mech import analyze_cycles
@@ -41,7 +41,7 @@ License: KPA original code (no third-party code copied). No public license asser
 
 Sources:
     components/workbook/ols.py @ git blob 3d792dda4cf366e66aef1f11fa5ca9d4b2685f5e
-    components/materials-analysis/mechanics/tensile_mech.py @ git blob 4d117d276a7205f22eb763b180d61aa899a4e3d3
+    components/materials-analysis/mechanics/tensile_mech.py @ git blob c908d58989d9957b173c3e73401424463ef149ec
 """
 from math import isfinite
 import math
@@ -131,7 +131,7 @@ def fit_xy(x, y):
 # Definitions follow the usual textbook forms (see the component README for references). No compliance with any
 # ASTM or ISO test standard is claimed.
 
-ENGINE = 'kpa-tensile-mech-1'
+ENGINE = 'kpa-tensile-mech-2'
 
 
 class MechError(ValueError):
@@ -232,6 +232,22 @@ def _index(value, name, n):
     if not 0 <= i < n:
         raise MechError(f'{name} {i} is outside rows 0–{n - 1}')
     return i
+
+
+def _resolution(*values):
+    """What the storage of these numbers can resolve: one unit in the last place each. Not a tolerance choice."""
+    return sum(np.spacing(np.abs(v)) for v in values)
+
+
+def _within(a, b, limit):
+    """|a − b| ≤ limit, with 0.025 within 0.005 of 0.02 as it is on paper. A limit of 0 means exactly equal."""
+    d = np.abs(a - b)
+    return d == 0 if limit == 0 else d - limit <= _resolution(a, b, limit)
+
+
+def _reaches(high, low, size):
+    """high − low ≥ size, with 10.1 − 10.0 reaching 0.1 as it does on paper."""
+    return size - (high - low) <= (_resolution(high, low, size) if size else 0)
 
 
 def _pair(strain, stress):
@@ -342,7 +358,7 @@ def propose_reversals(strain, *, min_amplitude=0.0):
         move = (e[cand] - e[k]) * direction  # > 0: strain moves back from the current extreme
         if (e[k] - e[cand]) * direction > 0:
             cand = k
-        elif move > 0 and move >= amp:
+        elif move > 0 and _reaches(e[cand] * direction, e[k] * direction, amp):
             ext.append({'row': int(cand), 'kind': 'max' if direction > 0 else 'min', 'strain': float(e[cand]),
                         'flat': bool(cand + 1 < n and e[cand + 1] == e[cand])})
             direction, cand = -direction, k
@@ -464,7 +480,7 @@ def analyze_cycles(strain, stress, cycles, *, time_s=None, reference_stress=None
         wu = signed_work(e, s, p, b)
         net = res['loading_work'] + wu
         d_e, d_s = float(e[b] - e[a]), float(s[b] - s[a])
-        closed = abs(d_e) <= tol_e and abs(d_s) <= tol_s
+        closed = _within(e[b], e[a], tol_e) and _within(s[b], s[a], tol_s)
         chord_zero = s[a] == 0 and s[b] == 0
         res.update(unloading_work=wu, recovered_energy=-wu, net_work=net,
                    loss_ratio=(net / res['loading_work']) if res['loading_work'] > 0 else None,
@@ -527,7 +543,7 @@ def compare_cycles(strain, stress, analysis, *, matched_strain=None, peak_strain
     first = cyc[0]
     rows, warnings = [], []
     peaks = [c['peak_strain'] for c in cyc]
-    unequal = max(peaks) - min(peaks) > tol
+    unequal = not _within(max(peaks), min(peaks), tol)
     if unequal:
         warnings.append('Peak strains differ by more than the tolerance: retention of peak stress and work compares '
                         'unequal strain ranges; use a matched strain')
@@ -543,7 +559,7 @@ def compare_cycles(strain, stress, analysis, *, matched_strain=None, peak_strain
              'net_work_retention': ratio(c.get('net_work'), first.get('net_work')),
              'softening': None if ratio(c['loading_work'], first['loading_work']) is None
              else 1.0 - c['loading_work'] / first['loading_work'],
-             'same_strain_range': abs(c['peak_strain'] - first['peak_strain']) <= tol}
+             'same_strain_range': bool(_within(c['peak_strain'], first['peak_strain'], tol))}
         if em is not None:
             hit = value_at(e, s, em, c['start_row'], c['peak_row'])
             r['matched_stress'] = hit['value'] if hit['available'] else None
@@ -623,7 +639,7 @@ def tangent_modulus(strain, stress, *, strain_center, half_width, end=None):
     e, s = _pair(strain, stress)
     c, h = _number(strain_center, 'strain_center'), _number(half_width, 'half_width', positive=True)
     b = _end(end, len(e))
-    idx = np.flatnonzero(np.abs(e[:b + 1] - c) <= h)
+    idx = np.flatnonzero(_within(e[:b + 1], c, h))
     info = {'strain_center': c, 'half_width': h, 'n': int(len(idx))}
     if len(idx) < 3:
         return _unavailable(did, f'Only {len(idx)} measured row(s) within ±{h:g} of {c:g} (need ≥ 3)', **info)
@@ -691,7 +707,7 @@ def observed_yield(strain, stress, *, min_drop, end=None):
     for i in range(1, b + 1):
         if s[i] > s[k]:
             k = i
-        elif s[k] - s[i] >= drop:
+        elif _reaches(s[k], s[i], drop):
             w = []
             if k + 1 < len(s) and s[k + 1] == s[k]:
                 w.append('The maximum is a run of equal stresses; its first row is used')

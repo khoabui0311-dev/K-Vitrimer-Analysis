@@ -332,6 +332,30 @@ def run(base, out_dir):
         expect(page.locator(".proto-summary")).to_contain_text("Apparent Ea 307.2 kJ/mol", timeout=10000)
         results.append("project: .vdma reopened, all four analyses current and recomputed")
 
+        # ---------------- a project of Owner Previews 1 to 4: results of the older rules are withheld until confirmed
+        earlier = json.loads(json.dumps(saved))
+        earlier["protocols"]["protocol_version"] = "vitrifit-dma-protocols-1"
+        for a in earlier["protocols"]["analyses"]:
+            a.pop("protocol_version")
+        (Path(out_dir) / "earlier.vdma").write_text(json.dumps(earlier), encoding="utf-8")
+        page.locator("#openFile").set_input_files(str(Path(out_dir) / "earlier.vdma"))
+        expect(page.locator("#outdatedNote")).to_contain_text("(P1)", timeout=20000)
+        expect(page.locator("#outdatedNote")).to_contain_text("(P2)")
+        page.locator("#dialog").get_by_role("button", name="Close").last.click()
+        page.get_by_role("tab", name="Protocols", exact=True).click()
+        page.locator('[data-sub="saved"]').click()
+        for aid in ("P1", "P2"):
+            row = page.get_by_role("row").filter(has=page.get_by_role("button", name=f"Open {aid}"))
+            expect(row).to_contain_text("Outdated: calculated with vitrifit-dma-protocols-1", timeout=10000)
+            expect(page.get_by_role("button", name=f"Export {aid} CSV")).to_be_disabled()
+        expect(page.get_by_text("current", exact=True)).to_have_count(2)          # no hold and no value at a temperature
+        page.get_by_role("button", name="Confirm P1").click()
+        expect(status).to_have_text(re.compile("P1 confirmed"), timeout=20000)
+        expect(page.get_by_role("button", name="Export P1 CSV")).to_be_enabled()
+        expect(page.get_by_text("current", exact=True)).to_have_count(3)
+        page.screenshot(path=str(Path(out_dir) / "outdated_protocols.png"))
+        results.append("earlier preview: hold and value at a temperature withheld as outdated, others current; confirmed one by one")
+
         # ---------------- R1: a cycle record saved before row binding is withheld and re-selected in place
         old = json.loads(json.dumps(saved))
         p2 = next(a for a in old["protocols"]["analyses"] if a["id"] == "P2")

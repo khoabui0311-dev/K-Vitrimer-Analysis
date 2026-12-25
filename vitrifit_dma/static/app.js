@@ -1323,8 +1323,11 @@ $('#openFile').onchange = async () => {
   const f = $('#openFile').files[0]; $('#openFile').value = ''; if (!f) return;
   await guard(async () => { const project = JSON.parse(await f.text()); const r = await api('project', project); showParts21(parts21(project)); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; forgetFigure(); await refresh(r.state);
     const changed = r.report.filter(x => !x.data_identical);
+    const outdated = r.report.filter(x => x.outdated).map(x => x.outdated), say = [];
     // The status line soon shows the next preview, so this stays until it is closed.
-    if (changed.length) modal('Data differ from the saved project', [el('p', {text: `The stored files of ${changed.map(x => x.sample_id || x.dataset_id).join(', ')} no longer give the data that were saved. Results are recalculated from the files. Check them before you use them.`})], [btn('Close', closeModal, 'primary')]);
+    if (changed.length) say.push(el('p', {text: `The stored files of ${changed.map(x => x.sample_id || x.dataset_id).join(', ')} no longer give the data that were saved. Results are recalculated from the files. Check them before you use them.`}));
+    if (outdated.length) say.push(el('p', {id: 'outdatedNote', text: `Calculation rules were corrected since this project was saved. Affected: ${outdated.join('; ')}. Saved protocol results are withheld until you press Review & confirm. Tensile values are recalculated and marked until you apply or confirm their settings again. The file was not changed.`}));
+    if (say.length) modal(changed.length ? 'Data differ from the saved project' : 'Some results are outdated', say, [btn('Close', closeModal, 'primary')]);
     return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
 };
 window.addEventListener('keydown', e => {

@@ -117,6 +117,21 @@ class ProtocolSet:
                     out[f"dataset:{sid}"] = None if d is None else d["data"]["data_sha256"]
         return out
 
+    @staticmethod
+    def outdated(a):
+        """Reason a saved analysis was calculated with other rules than these, or None.
+
+        Only analyses that read a hold or a value at a chosen temperature depend on the changed tool."""
+        spec, old = a["spec"], a.get("protocol_version")
+        if old == P.PROTOCOL_VERSION:
+            return None
+        if not (a["kind"] == "hold" or a["kind"] == "cycles" and spec.get("common_temperatures_c")
+                or a["kind"] == "batch" and spec.get("kind") == "hold"):
+            return None
+        return (f"Outdated: calculated with {old or 'an unnamed version'} of the rules, now {P.PROTOCOL_VERSION}. Rows at the ends "
+                "of a hold and values that are reached more than once can now be read differently; results withheld until "
+                "you review and confirm the settings again")
+
     def staleness(self, ws, a):
         if not isinstance(a["spec"], dict) or not isinstance(a["sources"], dict):
             return None                               # reported by withheld() and view()
@@ -126,7 +141,7 @@ class ProtocolSet:
             return None
         changed = [k for k in a["sources"] if now.get(k) != a["sources"][k]]
         if not changed:
-            return None
+            return self.outdated(a)
         names = ", ".join(k.split(":", 1)[1] for k in changed[:4])
         gone = [k for k in changed if now.get(k) is None]
         what = "was removed" if gone and len(gone) == len(changed) else "changed since this analysis was saved"
@@ -260,7 +275,8 @@ class ProtocolSet:
             self._next += 1
             self.analysis_order.append(analysis_id)
         a = {"id": analysis_id, "kind": kind, "name": str(name or kind).strip()[:120] or kind,
-             "spec": copy.deepcopy(spec), "sources": self._source_digests(ws, kind, spec), "saved_at": _now()}
+             "spec": copy.deepcopy(spec), "sources": self._source_digests(ws, kind, spec), "saved_at": _now(),
+             "protocol_version": P.PROTOCOL_VERSION}
         self.analyses[analysis_id] = a
         return a
 
@@ -337,7 +353,8 @@ class ProtocolSet:
             if arr:
                 note.append(["# arrhenius", json.dumps({k: arr.get(k) for k in (
                     "valid", "reason", "model", "definition", "points", "value", "ea_se_j_mol", "ea_ci95_j_mol",
-                    "ln_prefactor_hz", "r_squared", "degrees_of_freedom", "residual_ln_hz", "warnings")},
+                    "ln_prefactor_hz", "r_squared", "degrees_of_freedom", "residual_ln_hz", "labels", "choices", "differing_choices",
+                    "warnings")},
                     ensure_ascii=False)])
             text = P.table_csv(rows, note)
         else:
@@ -402,6 +419,10 @@ class ProtocolSet:
             if a.get("kind") not in KINDS:
                 raise P.ProtocolError(f"Unknown protocol analysis kind {a.get('kind')!r}")
             new.analyses[a["id"]] = {k: copy.deepcopy(a[k]) for k in ("id", "kind", "name", "spec", "sources", "saved_at")}
+            # Before each analysis named its rules, the project did.
+            new.analyses[a["id"]]["protocol_version"] = str(a.get("protocol_version") or obj.get("protocol_version") or "")
+            if isinstance(a["spec"], dict) and new.outdated(new.analyses[a["id"]]):
+                report.append({"analysis_id": a["id"], "data_identical": True, "outdated": f"{a['name']} ({a['id']})"})
             new.analysis_order.append(a["id"])
         new._next = int(obj.get("next") or len(new.analysis_order) + 1)
         return new, report

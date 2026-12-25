@@ -20,7 +20,7 @@ import numpy as np
 from . import dataio, engine
 from .vendor import kpa_dma_protocols as proto
 
-PROTOCOL_VERSION = "vitrifit-dma-protocols-1"
+PROTOCOL_VERSION = "vitrifit-dma-protocols-2"     # 2: limits read as decimals, every crossing told (DMA-PROTO-01, Library #69)
 DATA_SCHEMA = "vitrifit-dma-protocol-data-1"
 ROLES = ("time", "temperature", "storage", "loss", "tan_delta", "frequency", "amplitude")
 ROLE_QUANTITY = {"time": "time", "temperature": "temperature", "storage": "storage modulus",
@@ -39,7 +39,7 @@ TG_KINDS = {"tan_delta_peak": "studio_dma_tan_delta_peak_v1", "loss_peak": "dma_
 ARRHENIUS_MODELS = {"arrhenius_ln_f_inverse_t": "ln(f/Hz) = ln(A/Hz) − Ea/(R·T); both parameters free "
                                                 "(fixing a parameter is not offered)"}
 TOOL_PIN = {"tool_id": "DMA-PROTO-01", "version": proto.VERSION,
-            "commit": "84dc187ce600e12e4b70ac825f99b0fe3641ac9f", "blob": "fb487cc9a8480faa8658112d1ea429d41f445b1b"}
+            "commit": "256244236aae17645baef3b618c29299989c0cc4", "blob": "5ae752ecae65f54104cd29b963c9db78e3af2665"}
 
 DEFINITIONS = {
     **proto.DEFINITIONS,
@@ -103,7 +103,10 @@ def _once(ids, what):
     twice = sorted({i for i in ids if ids.count(i) > 1})
     if twice:
         raise ProtocolError(f"Chosen twice: {', '.join(twice)}. One measurement counts as one replicate")
-    return ids
+    try:
+        return proto.unique_ids(ids, what[0].upper() + what[1:])
+    except proto.ProtocolError as exc:
+        raise ProtocolError(str(exc)) from exc
 
 
 def _need(spec, key, what=None):
@@ -116,6 +119,15 @@ def _num(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ProtocolError(f"{name} must be a finite number")
     return float(value)
+
+
+def also_crossed(name, r):
+    """A measured row was read at x, and the curve reaches the same x again between other rows: say so, or None."""
+    pairs = r.get("also_crossed") if r and r.get("valid") else None
+    if not pairs:
+        return None
+    where = ", ".join(f"{a}–{b}" for a, b in pairs[:5]) + (f" and {len(pairs) - 5} more" if len(pairs) > 5 else "")
+    return f"{name}: read at measured row {r['source_rows'][0]}, but the curve passes there again between rows {where}"
 
 
 def _guard(fn):
@@ -233,11 +245,9 @@ def analyze_hold(data, recipe):
     ids = data["row_ids"]
     a, b = ids.index(res["hold"]["row_start"]), ids.index(res["hold"]["row_end"])
     ends = _first_last_c(temp[a:b + 1], units["temperature"]) if temp is not None else [None, None]
-    if res.get("slope") and res["slope"].get("rows"):
-        times = {x["row_id"]: x["time_s"] for x in res["series"]}
-        res["slope"]["measured_interval_s"] = [times[res["slope"]["rows"][0]], times[res["slope"]["rows"][-1]]]
-        res["warnings"] += _partial_slope(res["slope"])
-    res["warnings"] += _rounded_out(data, r, units["time"])
+    res["warnings"] += [f"Slope: {w}" for w in (res.get("slope") or {}).get("warnings") or []]
+    read = [("reference", res["reference"]), *((e["label"], e) for e in [*res["evaluations"], res["end_of_hold"]])]
+    res["warnings"] += [w for name, item in read if (w := also_crossed(f"{sym} at {name}", item))]
     if temp is None:
         res["warnings"].append("No temperature column mapped: thermal drift during the hold was not checked")
     return {"schema": "vitrifit-dma-hold-1", "protocol_version": PROTOCOL_VERSION, "tool": TOOL_PIN,
@@ -245,31 +255,6 @@ def analyze_hold(data, recipe):
             "original_sha256": data["source"]["original_sha256"], "modulus_kind": data["modulus_kind"],
             "signal_symbol": sym, "recipe": r, "recipe_sha256": digest(r),
             "measured_temperature": _hold_temperature(res, ends), **res}
-
-
-def _partial_slope(slope):
-    """Rows seldom sit exactly on the limits the researcher typed. Say so when a whole step or more has no row."""
-    (lo, hi), (a, b) = slope["interval_s"], slope["measured_interval_s"]
-    step = (b - a) / max(slope["n"] - 1, 1)
-    if min(a, b) - lo > step or hi - max(a, b) > step:
-        return [f"Slope: the measured rows cover {a:g}–{b:g} s of the chosen {lo:g}–{hi:g} s"]
-    return []
-
-
-def _rounded_out(data, recipe, unit):
-    """Rows on a hold limit that decimal rounding leaves out (start 0.1 + duration 4.1 is a little less than 4.2)."""
-    start, end = float(recipe["start"]), float(recipe["start"]) + float(recipe["duration"])
-    scale = proto.TIME_SCALES[unit]
-    lo, hi = start * scale, start * scale + float(recipe["duration"]) * scale
-    out = []
-    for rid, t in zip(data["row_ids"], data["columns"]["time"]):
-        if t is None or lo <= t * scale <= hi:
-            continue
-        for what, limit in (("start", start), ("end", end)):
-            if math.isclose(t, limit, rel_tol=1e-12, abs_tol=1e-12):
-                out.append(f"Row {rid} at {t:g} {unit} lies on the hold {what} but was left out by decimal rounding. "
-                           "Choose a limit just beyond it to include the row")
-    return out
 
 
 def _hold_temperature(res, ends):
@@ -340,7 +325,8 @@ def hold_summary_rows(res):
     s = res.get("slope")
     if s:
         add(f"d{sym}/dt", "observed_slope", s.get("value"), s.get("unit", unit + "/s"), s["valid"], s.get("reason"),
-            "observed_time_slope_v1", {"n": s.get("n"), "slope_se": s.get("slope_se")})
+            "observed_time_slope_v1", {"n": s.get("n"), "slope_se": s.get("slope_se"),
+                                       **({"covered_s": "–".join(repr(v) for v in s["covered_s"])} if s.get("covered_s") else {})})
         if s.get("percent_of_reference_per_h") is not None:
             add(f"d{sym}/dt relative", "observed_slope_relative", s["percent_of_reference_per_h"], "%/h", True, None,
                 "observed_time_slope_v1", {"slope_se": s.get("percent_of_reference_per_h_se")})
@@ -515,6 +501,8 @@ def compare_cycles(traces, spec):
     warnings = []
     if len(directions) > 1:
         warnings.append("Both heating and cooling cycles are listed; each is compared only with its own direction")
+    warnings += [w for r in rows if r["valid"] for name, m in r["metrics"].items()
+                 if (w := also_crossed(f"{r['label']} {r['cycle_label']}, {name} °C", m))]
     for d in ("heating", "cooling"):
         if d in directions and d not in ref_rows:
             warnings.append(f"No {d} reference chosen: {d} cycles are listed without differences")
@@ -709,7 +697,7 @@ def _arrhenius(rows, a, labels):
     if not isinstance(points, list) or not points:
         return {"valid": False, "deferred": True, "value": None, "reason": "Select the eligible frequencies to fit"}
     by_key = {r["key"]: r for r in rows}
-    f, t, labs, problems = [], [], [], []
+    f, t, labs, choices, problems = [], [], [], [], []
     for k in points:
         r = by_key.get(k)
         if r is None:
@@ -726,6 +714,11 @@ def _arrhenius(rows, a, labels):
                 f.append(r["conditions"]["frequency_hz"])
                 t.append(m["value"])
                 labs.append(r["label"])
+                choices.append(_point_choice(r, definition))
+    if len(set(labs)) < len(labs) and not problems:       # two samples of one name: add the ID
+        labs = [f"{lab} [{k}]" for lab, k in zip(labs, points)]
+    if len({str(k) for k in points}) < len(points):
+        problems.append("a frequency is selected twice")
     if problems:
         return {"valid": False, "deferred": True, "value": None, "model": model, "definition": definition,
                 "points": points, "reason": "Fit deferred: " + "; ".join(problems)}
@@ -733,12 +726,23 @@ def _arrhenius(rows, a, labels):
     if len(dirs) > 1:
         return {"valid": False, "deferred": True, "value": None, "reason": "Fit deferred: selected points mix heating "
                 "and cooling segments"}
-    res = proto.frequency_arrhenius(f, t, frequency_unit="Hz", temperature_unit="°C", labels=labs)
+    res = proto.frequency_arrhenius(f, t, frequency_unit="Hz", temperature_unit="°C", labels=labs, choices=choices)
     if not res["valid"]:
         res["deferred"] = True
         res["reason"] = "Fit deferred: " + res["reason"]
     res.update(model=model, model_text=ARRHENIUS_MODELS[model], definition=definition, points=points)
     return res
+
+
+WINDOW_NAMES = {"t_low": "window from (°C)", "t_high": "window to (°C)", "glassy": "glassy window (°C)",
+                "transition": "transition window (°C)"}
+
+
+def _point_choice(row, definition):
+    """Definition and window that the researcher chose for this frequency, as the tool compares and reports them."""
+    w = next(x for x in row["windows"] if x["label"] == definition)
+    return {"definition": w["label"], **{WINDOW_NAMES[k]: list(v) if isinstance(v, (list, tuple)) else v
+                                         for k, v in w["window"].items() if v is not None}}
 
 
 def multifrequency_table(res):
@@ -1035,6 +1039,7 @@ def _batch_report(kind, recipe, direction, rows, overrides, excluded, warnings, 
     (and evaluation time, slope interval) in s and the set point in °C match, and the measured hold temperatures are
     equal or within the researcher's tolerance; otherwise the mean and SD are withheld with the reason and the
     individual values are kept."""
+    _once([r["sample_id"] for r in rows], "samples")
     temps = {r["sample_id"]: r["measured_temperature"] for r in rows if r.get("measured_temperature")}
     per = {}
     for r in rows:
@@ -1108,14 +1113,15 @@ def batch_csv(report):
     w.writerow(["sample_id", "status", "adjusted", "label", "quantity", "value", "unit", "valid", "reason",
                 "definition_id", "data_sha256", "sample_reasons"]
                + (["measured_temperature_mean_c", "measured_temperature_min_c", "measured_temperature_max_c",
-                   "measured_temperature_first_c", "measured_temperature_last_c", "measured_temperature_rows"] if hold else []))
+                   "measured_temperature_first_c", "measured_temperature_last_c", "measured_temperature_rows", "sample_warnings"] if hold else []))
 
     def temperature(r):
         t = r.get("measured_temperature")
+        told = " | ".join(r.get("warnings") or [])
         if not hold or t is None:
-            return [""] * 6 if hold else []
+            return [""] * 6 + [told] if hold else []
         return ([repr(t[k]) for k in ("mean_c", "min_c", "max_c", "first_c", "last_c")] if t["available"] else [""] * 5) + [
-            f"{t['row_start']}–{t['row_end']} ({t['n']} of {t['n_rows']} rows)" if t["available"] else t["text"]]
+            f"{t['row_start']}–{t['row_end']} ({t['n']} of {t['n_rows']} rows)" if t["available"] else t["text"], told]
     for r in report["rows"]:
         if not r.get("results"):
             w.writerow([r["sample_id"], r["status"], r.get("adjusted", False), "", "", "", "", "", "", "",
