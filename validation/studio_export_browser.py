@@ -86,6 +86,7 @@ def late(u, fixture):
     f.exports.release()
     f.settle()
     f.s.locator("#sendNote").filter(has_text="changed while it was being exported. No file was saved").wait_for()
+    assert "No file was saved" in f.s.locator("#status").inner_text(), "the reason is out of sight"
     f.p.screenshot(path=fs02.OUT / "export-refused.png")
     assert not f.files
     assert f.specimens() == ALL[1:]

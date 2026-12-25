@@ -1034,9 +1034,9 @@ function sendButton() {
 const exportFigure = what => leaving(S.fig.rev.export(({format, samples, kind}) => fetchFile('figure/export', {format, samples, kind: what, figure_kind: kind}), saveFile));
 /** A refusal stays beside the buttons until the next press. The status line soon shows the next preview instead. */
 async function leaving(work) {
-  S.fig.refused = '';
+  S.fig.refused = S.fig.tell = '';
   showSend();
-  try { return await work; } catch (e) { S.fig.refused = e.message; throw e; } finally { showSend(); }
+  try { return await work; } catch (e) { S.fig.refused = S.fig.tell = e.message; throw e; } finally { showSend(); }
 }
 /** Send and Export are available only for the drawn figure of the current selection. */
 function showSend(root = document) {
@@ -1057,7 +1057,7 @@ function keepPicked() {
   }
 }
 /** Another project is loaded. Ticks and late previews of the last one do not apply. */
-function forgetFigure() { clearTimeout(S.fig.timer); S.fig.flush = null; S.fig.refused = ''; S.fig.rev.forget(); S.fig.picked = {}; S.fig.failed = {}; }
+function forgetFigure() { clearTimeout(S.fig.timer); S.fig.flush = null; S.fig.refused = S.fig.tell = ''; S.fig.rev.forget(); S.fig.picked = {}; S.fig.failed = {}; }
 function updateFigure(f, samples, delay = 250) {
   clearTimeout(S.fig.timer);
   const rev = S.fig.rev, run = rev.ask(), kind = S.kind;  // a slower, earlier preview must not replace this one
@@ -1074,7 +1074,9 @@ function updateFigure(f, samples, delay = 250) {
       if (!rev.draw(run, {kind, format: r.format, template: r.format.template, samples, included: C.samples.filter(s => s.included).map(s => s.sample_id)})) return;
       S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used; S.fig.notes = r.caption_notes || [];
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
-      status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
+      // The buttons may be out of sight, so the reason of a refusal stays here for one more preview.
+      if (S.fig.tell) { status(S.fig.tell, true); S.fig.tell = ''; }
+      else status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
     } catch (e) { if (rev.isLastAsked(run)) S.fig.failed[kind] = {format: f, samples}; if (!rev.isLatest(run)) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
     if (S.tab === 'figure') render();
   };
