@@ -1,0 +1,233 @@
+"""Real-browser gate for VitriFit 3 (synthetic data only).
+
+    python -m validation.v3_analysis_browser [folder for screenshots]
+
+Needs the built interface (npm run build:v3 in vitrifit2/web), Playwright with Chromium and a free port 8030.
+
+A  open ten files, one answer for the dash in their names, fit, set a window (typed and dragged), leave a point out,
+   stale marks, kinetics with Ea = 62 kJ/mol, export a figure, save, reopen: the same numbers, nothing fitted again
+B  Ctrl+S writes to the opened file again; a refused save leaves the mark "Unsaved changes"
+C  a closed page with unsaved work is offered again
+D  a file without units cannot be fitted before the units are chosen; "1,250" is asked about; a damaged file is refused
+E  a two-mode model needs a chosen mode, and unqualified times enter only by choice, marked as exploratory
+"""
+import json
+import math
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.request import urlopen
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).parents[1]
+SR01 = ROOT / "examples" / "workbook" / "sr01"
+BASE = "http://127.0.0.1:8030"
+# A file on disk as the save dialog gives it, kept in the page.
+DISK = """() => { window.disk = {writes: 0, fail: false}; const file = {name: 'mine.vitrifit', getFile: async () => new File([disk.blob], 'mine.vitrifit'),
+  createWritable: async () => ({write: async b => { if (disk.fail) throw new Error('The disk is full'); disk.next = b; }, close: async () => { disk.blob = disk.next; disk.writes++; }})};
+  window.showSaveFilePicker = async () => file; window.showOpenFilePicker = async () => [file]; }"""
+NO_PICKERS = "delete window.showSaveFilePicker; delete window.showOpenFilePicker;"
+
+
+def run(browser, shots):
+    problems, fits = [], []
+
+    def new_page(context):
+        page = context.new_page()
+        page.set_default_timeout(15_000)
+        page.on("pageerror", lambda e: problems.append(str(e)))
+        page.on("console", lambda m: problems.append(m.text) if m.type == "error" and "422" not in m.text else None)
+        page.on("request", lambda r: fits.append(r.url) if r.url.endswith(("/api/fit", "/api/kinetics")) else None)
+        page.goto(BASE)
+        return page
+
+    def shot(page, name):
+        if shots:
+            page.wait_for_timeout(500)
+            page.screenshot(path=str(Path(shots) / f"{name}.png"), full_page=True)
+
+    def button(page, name, **more):
+        return page.get_by_role("button", name=name, **more)
+
+    def load(page, *files):
+        page.set_input_files('input[aria-label="Data files"]', files)
+
+    context = browser.new_context(viewport={"width": 1366, "height": 860}, device_scale_factor=2 if shots else 1, accept_downloads=True)
+    context.add_init_script(NO_PICKERS)
+    page = new_page(context)
+    shot(page, "1-start")
+
+    # A
+    load(page, *[str(SR01 / f"{s}-{t}C.csv") for s in ("Arrhenius", "VFT") for t in (120, 140, 160, 180, 200)])
+    expect(button(page, "Confirm 10 curves and continue")).to_be_disabled()
+    button(page, "A separator: 120 °C").click()
+    shot(page, "2-data")
+    button(page, "Confirm 10 curves and continue").click()
+    button(page, "Fit all 10 curves").click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(10)
+    shot(page, "3-fit")
+    first = page.locator("tbody tr").first
+    tau = first.locator("td").nth(2)
+    expect(tau).to_have_text("259.4")
+    first.get_by_role("button").click()
+    page.get_by_label("End (s)").fill("500")
+    page.keyboard.press("Enter")
+    expect(first).to_contain_text("Stale")
+    expect(tau).to_have_text("259.4")
+    line = page.locator(".chart .shapelayer path[style*='cursor: move']").last.bounding_box()
+    x, y = line["x"] + line["width"] / 2, line["y"] + line["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 60, y, steps=5)
+    page.mouse.up()
+    dragged = float(page.get_by_label("End (s)").input_value())
+    assert 100 < dragged < 450, dragged
+    times = [float(r.split(",")[0]) for r in (SR01 / "Arrhenius-120C.csv").read_text().splitlines()[2:]]
+    assert any(math.isclose(dragged, t) for t in times), "the boundary is a measured time"
+    page.get_by_label("Rows left out").fill("20-22, 30")
+    page.keyboard.press("Enter")
+    expect(page.get_by_label("Rows left out")).to_have_value("20-22, 30")
+    button(page, "Kinetics", exact=True).click()
+    expect(page.get_by_text("1 included curve has no current fit.")).to_be_visible()
+    button(page, "Fit it").click()
+    button(page, "Fit 1 changed curve").click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(10)
+    button(page, "Continue to kinetics").click()
+    row = page.locator("tbody tr").first
+    expect(row.locator("td").nth(1)).to_have_text("62")
+    shot(page, "4-kinetics")
+    button(page, "Make a figure").click()
+    page.get_by_label("Plot", exact=True).select_option("both")
+    expect(page.locator("img.paper")).to_be_visible()
+    expect(page.get_by_text("Modulus divided by the first value")).to_be_visible()
+    shot(page, "5-figure")
+    with page.expect_download() as d:
+        button(page, "Export figure").click()
+    assert Path(d.value.path()).read_bytes().startswith(b"%PDF")
+    with page.expect_download() as d:
+        page.keyboard.press("Control+s")
+    expect(page.locator(".file")).to_contain_text("Saved")
+    saved = Path(tempfile.mkdtemp()) / "work.vitrifit"
+    d.value.save_as(saved)
+    count = len(fits)
+    button(page, "VitriFit").click()
+    page.set_input_files('input[aria-label="Analysis file"]', str(saved))
+    expect(page.locator(".file")).to_contain_text("work.vitrifit")
+    expect(page.locator("tbody tr").first.locator("td").nth(1)).to_have_text("62")
+    button(page, "Fit", exact=True).click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(10)
+    page.locator("tbody tr").first.get_by_role("button").click()
+    assert float(page.get_by_label("End (s)").input_value()) == dragged
+    button(page, "Figure", exact=True).click()
+    expect(page.get_by_label("Plot", exact=True)).to_have_value("both")
+    assert len(fits) == count, "opening a file must not calculate"
+
+    # C: the page goes away with unsaved work
+    page.get_by_label("Height (mm)").fill("90")
+    page.keyboard.press("Enter")
+    expect(page.locator(".file")).to_contain_text("Unsaved changes")
+    page.wait_for_timeout(1200)
+    page.close(run_before_unload=False)
+    page = new_page(context)
+    button(page, "Restore").click()
+    expect(page.locator(".file")).to_contain_text("Not saved yet")
+    button(page, "Figure", exact=True).click()
+    expect(page.get_by_label("Height (mm)")).to_have_value("90")
+    context.close()
+
+    # B
+    context = browser.new_context(viewport={"width": 1366, "height": 860})
+    context.add_init_script(f"({DISK})()")
+    page = new_page(context)
+    load(page, str(SR01 / "Prony-160C.csv"))
+    button(page, "A separator: 160 °C").click() if button(page, "A separator: 160 °C").count() else button(page, "Use 160 °C").click()
+    button(page, "Save analysis").click()
+    expect(page.locator(".file")).to_contain_text("mine.vitrifit")
+    button(page, "Confirm this curve and continue").click()
+    page.keyboard.press("Control+s")
+    expect(page.locator(".file span")).to_have_text("Saved")
+    assert page.evaluate("disk.writes") == 2
+    page.evaluate("disk.fail = true")
+    page.get_by_label("Model").select_option("Maxwell")
+    button(page, "Save analysis").click()
+    expect(page.get_by_role("alert")).to_contain_text("The analysis was not saved. The disk is full")
+    expect(page.locator(".file span")).to_have_text("Unsaved changes")
+    assert page.evaluate("disk.writes") == 2
+
+    # E
+    page.get_by_label("Model").select_option("Dual_KWW")
+    expect(button(page, "Fit this curve")).to_be_disabled()
+    page.once("dialog", lambda q: q.accept())
+    button(page, "VitriFit").click()
+    load(page, *[str(SR01 / f"Arrhenius-{t}C.csv") for t in (140, 160, 180)])
+    button(page, "A separator: 140 °C").click()
+    button(page, "Confirm 3 curves and continue").click()
+    page.get_by_label("Model").select_option("Dual_KWW")
+    page.get_by_label("Relaxation time to report").select_option("slow")
+    button(page, "Fit all 3 curves").click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(3, timeout=60_000)
+    button(page, "Continue to kinetics").click()
+    choices = page.get_by_label("Use it anyway, marked as exploratory")
+    expect(choices).to_have_count(3)
+    for i in range(3):
+        choices.nth(i).check()
+    expect(page.get_by_text("Exploratory", exact=True)).to_have_count(3)
+    expect(page.get_by_text("Exploratory: uses times")).to_be_visible()
+    context.close()
+
+    # D
+    context = browser.new_context(viewport={"width": 1366, "height": 860})
+    context.add_init_script(NO_PICKERS)
+    page = new_page(context)
+    load(page, str(ROOT / "examples" / "toy_data.csv"))
+    confirm = button(page, "Confirm 4 curves and continue")
+    expect(confirm).to_be_disabled()
+    page.get_by_label("Time unit").first.select_option("s")
+    expect(confirm).to_be_disabled()
+    page.get_by_label("Modulus unit").first.select_option("MPa")
+    expect(page.get_by_text("MPa was also set for 3 other curves")).to_be_visible()
+    expect(confirm).to_be_enabled()
+    button(page, "Paste data").click()
+    page.get_by_label("Pasted data").fill("Time (s)\tG(t) (MPa)\n" + "\n".join(f"{i}\t1,{900 - i * 60}" for i in range(12)))
+    button(page, "Use this data").click()
+    expect(page.get_by_text("The comma is read as a decimal mark: “1,900” is 1.900.")).to_be_visible()
+    damaged = json.loads(saved.read_text())
+    damaged["analysis"]["fits"][damaged["analysis"]["curves"][0]["id"]]["results"]["tau_s"] = 1
+    saved.write_text(json.dumps(damaged))
+    page.once("dialog", lambda q: q.accept())
+    page.set_input_files('input[aria-label="Analysis file"]', str(saved))
+    expect(page.get_by_role("alert")).to_contain_text("damaged or was edited outside VitriFit")
+    expect(page.get_by_role("heading", name="Check the data")).to_be_visible()
+    context.close()
+    assert not problems, problems
+
+
+def main():
+    shots = sys.argv[1] if len(sys.argv) > 1 else None
+    server = subprocess.Popen([sys.executable, "-m", "uvicorn", "vitrifit3.api:app", "--host", "127.0.0.1", "--port", "8030"],
+                              cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(120):
+            assert server.poll() is None, "The server stopped. Is port 8030 free?"
+            try:
+                urlopen(BASE, timeout=1).close()
+                break
+            except OSError:
+                time.sleep(.25)
+        with sync_playwright() as p:
+            path = os.environ.get("CHROMIUM_EXECUTABLE")
+            browser = p.chromium.launch(args=["--no-sandbox"], **({"executable_path": path} if path else {}))
+            run(browser, shots)
+            browser.close()
+    finally:
+        server.terminate()
+        server.wait(10)
+    print("PASS VitriFit 3: open, fit, kinetics, figure, save, reopen, restore, refusals")
+
+
+if __name__ == "__main__":
+    main()

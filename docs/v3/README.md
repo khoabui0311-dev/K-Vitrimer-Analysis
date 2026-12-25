@@ -1,0 +1,45 @@
+# VitriFit 3 (alpha)
+
+Open data, analyse, save the analysis, export a figure. There is no library and there are no projects or samples: one
+analysis is one file that the researcher keeps where they like. Several materials can lie in one analysis as series.
+
+This version covers stress relaxation (fit, Arrhenius and VFT). Other techniques stay in 2.1 until they are added.
+
+## Start
+
+| | |
+|---|---|
+| Windows | double-click `run_v3.bat` |
+| Elsewhere | `cd vitrifit2/web && npm ci && npm run build:v3`, then `python run_v3.py` |
+
+The app opens at <http://127.0.0.1:8030> and answers only this computer. Use Chrome or Edge to save back to the same
+file; other browsers download a copy at each save.
+
+## Where the numbers come from
+
+`vitrifit3/` calls the engine of 2.1 and holds no formula of its own: `numeric_relaxation.preview` fits,
+`comparison.compare_records` calculates Ea and VFT, `figure_composer.render_composition` draws.
+`tests/test_v3_analysis.py` compares the results with 2.1 and with the equations that generated the example files.
+
+- Columns, units and temperatures are proposals until the researcher confirms them. What a file does not state stays empty.
+- A result stays *current* while its inputs and settings are the ones it was calculated from. Otherwise it is marked stale and
+  enters no kinetics, figure or CSV.
+- One model and one plateau setting apply to all curves of an analysis.
+
+## The analysis file (`.vitrifit`, a working name)
+
+UTF-8 JSON, `"format": "vitrifit-analysis"`, `"schema": 1`.
+
+| Part | Content |
+|---|---|
+| `kind` | the technique, now `stress_relaxation`. A new technique adds a kind with its own `analysis` part |
+| `sources` | every source file byte for byte (Base64), by its SHA-256 |
+| `analysis` | curves (file rows, columns, units, temperature, window, excluded rows), method, fits, kinetics |
+| `figure` | the figure settings the researcher changed |
+| `digest` | SHA-256 of all other parts |
+
+Opening checks the digest, every source, and that each fit and regression belongs to its data. It calculates nothing, and it says so
+when another version of the fit engine made the results. A newer schema, an unknown kind or a damaged file is refused. The digests
+find damage and careless edits; they are no signature.
+
+Independent qualification of this file format is pending.
