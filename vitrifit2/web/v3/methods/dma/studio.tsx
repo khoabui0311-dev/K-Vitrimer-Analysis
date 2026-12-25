@@ -8,7 +8,7 @@ import {fmt, type Doc, type ReadFile, type Sheet} from "../../common.ts";
 import {light, postJson} from "../../files.ts";
 import {ColumnPick} from "../../columns.tsx";
 import {Field, NumberInput} from "../../ui.tsx";
-import {parseRows, showRows} from "../stress_relaxation/FitStep.tsx";
+import {parseRows, showRows} from "../../trim.tsx";
 
 // ------------------------------------------------------------------ reading a file
 export type Found = {at: number; name: string; unit: string};
