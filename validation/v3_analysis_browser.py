@@ -126,6 +126,7 @@ def run(browser, shots):
 
     rows, others = page.get_by_label("Removed rows"), page.locator("tbody tr").nth(1)
     button(page, "Remove points").click()
+    expect(page.locator(".chart .shapelayer path[style*='cursor: move']")).to_have_count(0)  # a box cannot move the fit window
     box(.3, .5)
     expect(rows).not_to_have_value("20-22, 30")
     boxed = rows.input_value()
