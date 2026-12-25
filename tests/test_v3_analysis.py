@@ -23,8 +23,11 @@ client = TestClient(app)
 KWW = {"model": "Single_KWW", "component": "characteristic", "plateau_mode": "Zero", "fixed_plateau_mpa": None}
 
 
+SHARED = {"read", "save", "open"}
+
+
 def post(path, body, status=200):
-    r = client.post("/api/" + path, json=body)
+    r = client.post("/api/" + ("" if path in SHARED else "stress_relaxation/") + path, json=body)
     assert r.status_code == status, r.text
     return r
 
@@ -153,7 +156,7 @@ def test_save_and_reopen_is_the_same_analysis(arrhenius):
 def test_open_never_fits_again(arrhenius, monkeypatch):
     data = document.save(document_of(*arrhenius))
     monkeypatch.setattr(nr, "fit_selected", lambda *a, **k: pytest.fail("fitted on open"))
-    monkeypatch.setattr(document, "compare_records", lambda *a, **k: pytest.fail("regression on open"))
+    monkeypatch.setattr("vitrifit3.methods.stress_relaxation.kinetics.compare_records", lambda *a, **k: pytest.fail("regression on open"))
     document.open_file(data)
 
 
@@ -310,8 +313,11 @@ def test_figure_export(arrhenius, fmt, magic):
 
 def test_figure_shows_the_saved_numbers(arrhenius):
     from vitrifit3 import figures
-    a = document.Relaxation(**arrhenius[1])
-    plan, notes = figures.design(a, figures.Figure(**figure(arrhenius[1], plot="both")))
+    from vitrifit3.methods.stress_relaxation import METHOD
+    a = METHOD.analysis(**arrhenius[1])
+    settings = METHOD.figure(**figure(arrhenius[1], plot="both"))
+    snaps, notes = METHOD.panels(a, settings)
+    plan = figures.design(snaps, settings)
     curves, kinetic = (p["snapshot"]["traces"] for p in plan["panels"])
     fit = arrhenius[1]["fits"]["Arrhenius120"]
     assert curves[0]["y"][0] == 1. and curves[0]["x"] == fit["time_s"] and curves[0]["rows"][0] == 3

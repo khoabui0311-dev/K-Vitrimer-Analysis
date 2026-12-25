@@ -1,8 +1,9 @@
-/** The open analysis and what follows from it. Pure functions, no React and no request.
+/** A stress-relaxation analysis and what follows from it. Pure functions, no React and no request.
  *
- * `curveRequest` and `kineticRequest` mirror vitrifit3/curves.py and document.py: a result is current while its own request
+ * `curveRequest` and `kineticRequest` mirror curves.py and kinetics.py in vitrifit3/methods/stress_relaxation: a result is current while its own request
  * equals the one that the settings on screen give now. */
-import type {Fit as Fit2} from "../src/relaxationSeries.ts";
+import type {Fit as Fit2} from "../../../src/relaxationSeries.ts";
+import {MARKERS, SERIES_COLORS, axisText, baseStyle, fmt, ramp, same, type AxisText, type Doc, type Look, type State, type Style} from "../../common.ts";
 
 export type Pick = {source: string; sheet: string | null; first_row: number; last_row: number; time_column: number; modulus_column: number;
   time_unit: string; modulus_unit: string; decimal_comma: boolean};
@@ -19,23 +20,15 @@ export type Kinetics = {request: unknown; records: unknown[]; engine_identity: u
   eligibility: {excluded: {run_id: string; reason: string}[]; warnings: {run_id: string; reason: string}[]; unqualified: {run_id: string; reason: string}[]}}};
 export type KineticSettings = {model: "Arrhenius" | "VFT"; policy: string; exploratory: string[]};
 export type Analysis = {curves: Curve[]; method: Method; fits: Record<string, Fit>; kinetic_settings: KineticSettings; kinetics: Kinetics | null};
-export type Source = {name: string; base64: string};
-export type Doc = {kind: "stress_relaxation"; sources: Record<string, Source>; analysis: Analysis; figure: Partial<FigureSettings>};
-export type Sheet = {sheet: string | null; cells: string[][]; notes: string[]};
 
 export const MEAN_POLICY = "equal_temperature_mean_ln_tau_v1", ALL_POLICY = "legacy_all_observations_v0";
 export const TIME_UNITS = ["s", "min", "h"], MODULUS_UNITS = ["Pa", "kPa", "MPa", "GPa"];
-export const newDoc = (): Doc => ({kind: "stress_relaxation", sources: {}, figure: {}, analysis: {curves: [], fits: {}, kinetics: null,
+export const newAnalysis = (): Analysis => ({curves: [], fits: {}, kinetics: null,
   method: {model: "Single_KWW", component: "characteristic", plateau_mode: "Zero", fixed_plateau_mpa: null},
-  kinetic_settings: {model: "Arrhenius", policy: MEAN_POLICY, exploratory: []}}});
-
-const stable = (v: unknown): string => JSON.stringify(v, (_, x) => x && typeof x === "object" && !Array.isArray(x)
-  ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
-export const same = (a: unknown, b: unknown) => stable(a) === stable(b);
+  kinetic_settings: {model: "Arrhenius", policy: MEAN_POLICY, exploratory: []}});
 
 export const curveRequest = (c: Curve, method: Method) => ({pick: c.pick, temperature: c.temperature, temperature_unit: c.temperature_unit,
   start_s: c.start_s, end_s: c.end_s, excluded_rows: [...c.excluded_rows].sort((a, b) => a - b), method});
-export type State = "none" | "current" | "stale";
 export function fitState(a: Analysis, c: Curve): State {
   const f = a.fits[c.id];
   return !f ? "none" : same(f.request, curveRequest(c, a.method)) ? "current" : "stale";
@@ -71,24 +64,14 @@ export const ordered = (a: Analysis) => {
 };
 
 // ------------------------------------------------------------------ look
-/** Cold to hot. The same temperature has the same colour in every series, and the marker tells the series. */
-const RAMP = [[15, 92, 99], [63, 143, 123], [184, 134, 11], [180, 80, 27]];
-export const SERIES_COLORS = ["#0f5c63", "#b4501b", "#5556a8", "#8a6a00", "#ae3c74", "#408345"];
-export const MARKERS = ["circle", "square", "diamond", "triangle", "cross"];
-const hex = (rgb: number[]) => "#" + rgb.map(v => Math.round(v).toString(16).padStart(2, "0")).join("");
-function ramp(at: number) {
-  const x = at * (RAMP.length - 1), i = Math.min(Math.floor(x), RAMP.length - 2);
-  return hex(RAMP[i].map((v, k) => v + (RAMP[i + 1][k] - v) * (x - i)));
-}
-export type Look = {color: string; marker: string; label: string; visible: boolean};
-export type AxisText = {title: string; min: number | null; max: number | null};
-export type FigureSettings = {plot: "curves" | "kinetics" | "both"; modulus: "absolute" | "normalized"; time_unit: string; log_time: boolean;
-  log_modulus: boolean; show_fit: boolean; show_ea: boolean; width_mm: number; height_mm: number; font: string; label_size: number; tick_size: number;
-  legend_size: number; line_width: number; marker_size: number; open_markers: boolean; legend: string; letters: boolean; transparent: boolean;
+export type FigureSettings = Style & {plot: "curves" | "kinetics" | "both"; modulus: "absolute" | "normalized"; time_unit: string; log_time: boolean;
+  log_modulus: boolean; show_fit: boolean; show_ea: boolean;
   curve_axes: {x: AxisText; y: AxisText}; kinetic_axes: {x: AxisText; y: AxisText};
   curves: Record<string, Partial<Look>>; series: Record<string, Partial<Look>>};
+export type Relaxation = Doc<Analysis, FigureSettings>;
 
-export function looks(doc: Doc): {curves: Record<string, Look>; series: Record<string, Look>} {
+/** Colour tells the temperature, the same in every series, and the marker tells the series. */
+export function looks(doc: Relaxation): {curves: Record<string, Look>; series: Record<string, Look>} {
   const {analysis: a, figure} = doc, names = seriesOf(a);
   const temperatures = [...new Set(a.curves.map(celsius).filter((t): t is number => t !== null))].sort((x, y) => x - y);
   const seen = new Map<string, number>();
@@ -103,23 +86,17 @@ export function looks(doc: Doc): {curves: Record<string, Look>; series: Record<s
   return {curves, series};
 }
 /** Every setting of the figure. The document stores only what the researcher changed. */
-export function figureSettings(doc: Doc, fonts: string[]): FigureSettings & {curves: Record<string, Look>; series: Record<string, Look>} {
-  const f = doc.figure, normalized = (f.modulus ?? "normalized") === "normalized", {curves: _c, series: _s, curve_axes, kinetic_axes, ...rest} = f;
-  const plot = f.plot ?? "curves";
-  const font = ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"].find(x => fonts.includes(x)) ?? fonts[0];
-  const axis = (title: string, set?: Partial<AxisText>): AxisText => ({title, min: null, max: null, ...set});
-  return {plot, modulus: "normalized", time_unit: "s", log_time: true, log_modulus: false, show_fit: true, show_ea: true,
-    width_mm: plot === "both" ? 174 : 84, height_mm: 70, label_size: 8, tick_size: 7, legend_size: 6.5, line_width: 1.2, marker_size: 3,
-    open_markers: true, legend: "best", letters: true, transparent: false, ...rest, font: f.font && fonts.includes(f.font) ? f.font : font,
-    curve_axes: {x: axis("Time", curve_axes?.x), y: axis(normalized ? "Normalized modulus" : "Relaxation modulus", curve_axes?.y)},
-    kinetic_axes: {x: axis("1000 / T", kinetic_axes?.x), y: axis("ln(τ / s)", kinetic_axes?.y)}, ...looks(doc)};
+export function figureSettings(doc: Relaxation, fonts: string[]): FigureSettings & {curves: Record<string, Look>; series: Record<string, Look>} {
+  const f = doc.figure, normalized = (f.modulus ?? "normalized") === "normalized", plot = f.plot ?? "curves";
+  return {...baseStyle(f, fonts, plot === "both" ? 2 : 1), plot, modulus: f.modulus ?? "normalized", time_unit: f.time_unit ?? "s", log_time: f.log_time ?? true,
+    log_modulus: f.log_modulus ?? false, show_fit: f.show_fit ?? true, show_ea: f.show_ea ?? true,
+    curve_axes: {x: axisText("Time", f.curve_axes?.x), y: axisText(normalized ? "Normalized modulus" : "Relaxation modulus", f.curve_axes?.y)},
+    kinetic_axes: {x: axisText("1000 / T", f.kinetic_axes?.x), y: axisText("ln(τ / s)", f.kinetic_axes?.y)}, ...looks(doc)};
 }
 /** Reason codes of the engine in words, as the service gives them. An unknown code is shown as it is. */
 let reasons: Record<string, string> = {};
 export const setReasons = (r: Record<string, string>) => { reasons = r; };
 export const reasonText = (code: string) => reasons[code] ?? code;
-export const fmt = (n?: number | null, digits = 4) => n == null || !Number.isFinite(n) ? "—"
-  : Math.abs(n) >= 1e7 || n !== 0 && Math.abs(n) < 1e-3 ? n.toExponential(digits - 1) : (+n.toPrecision(digits)).toLocaleString("en-US", {maximumFractionDigits: 12});
 /** Half width of the 95 % interval. */
 export const halfWidth = (ci?: [number, number] | null) => ci ? (ci[1] - ci[0]) / 2 : null;
 export function summary(a: Analysis) {

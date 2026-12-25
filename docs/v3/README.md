@@ -3,7 +3,8 @@
 Open data, analyse, save the analysis, export a figure. There is no library and there are no projects or samples: one
 analysis is one file that the researcher keeps where they like. Several materials can lie in one analysis as series.
 
-This version covers stress relaxation (fit, Arrhenius and VFT). Other techniques stay in 2.1 until they are added.
+The start screen asks for the method first. Stress relaxation (fit, Arrhenius and VFT) is there now; the start screen names the methods
+that are still in 2.1. [METHODS.md](METHODS.md) tells how to add one.
 
 ## Start
 
@@ -32,7 +33,7 @@ UTF-8 JSON, `"format": "vitrifit-analysis"`, `"schema": 1`.
 
 | Part | Content |
 |---|---|
-| `kind` | the technique, now `stress_relaxation`. A new technique adds a kind with its own `analysis` part |
+| `kind` | the method, such as `stress_relaxation`. Each has its own `analysis` part |
 | `sources` | every source file byte for byte (Base64), by its SHA-256 |
 | `analysis` | curves (file rows, columns, units, temperature, window, excluded rows), method, fits, kinetics |
 | `figure` | the figure settings the researcher changed |

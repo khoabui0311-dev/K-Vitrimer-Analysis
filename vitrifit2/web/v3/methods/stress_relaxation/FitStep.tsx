@@ -1,11 +1,15 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import type {Data} from "plotly.js";
-import {PRONY, multi, uncertaintyNote} from "../src/relaxationSeries.ts";
-import {trimRegion} from "../src/trimRegion.ts";
-import {fitState, fmt, looks, ordered, reasonText, seriesOf, temperatureText, type Curve, type Fit, type Method} from "./model.ts";
-import {light, post, postJson, download} from "./files.ts";
-import {Chart, Check, Chip, Field, NumberInput, Select} from "./ui.tsx";
-import type {Step} from "./App.tsx";
+import {PRONY, multi, uncertaintyNote} from "../../../src/relaxationSeries.ts";
+import {trimRegion} from "../../../src/trimRegion.ts";
+import {fmt} from "../../common.ts";
+import {fitState, looks, ordered, reasonText, seriesOf, temperatureText, type Curve, type Fit, type Method} from "./model.ts";
+import {light, post, postJson, download} from "../../files.ts";
+import {Chart, Check, Chip, Field, NumberInput, Select} from "../../ui.tsx";
+import type {Step as Frame} from "../../method.ts";
+import type {Analysis, FigureSettings} from "./model.ts";
+
+type Step = Frame<Analysis, FigureSettings>;
 
 export type Points = {rows: number[]; time_s: (number | null)[]; modulus_mpa: (number | null)[]};
 const MODELS: [string, string][] = [["Single_KWW", "Single KWW (stretched)"], ["Maxwell", "Maxwell (exponential)"], ["Dual_KWW", "Dual KWW (two modes)"], [PRONY, "Two-Maxwell (Prony)"]];
@@ -53,7 +57,7 @@ export default function FitStep({doc, setAnalysis, go, fail}: Step) {
   const current = curves.find(c => c.id === selected);
   useEffect(() => { for (const c of ready) if (!wanted.current.has(key(c))) {
     wanted.current.add(key(c));
-    postJson<Points>("points", {source: doc.sources[c.pick.source], pick: c.pick}).then(p => setPoints(o => ({...o, [key(c)]: p})), e => { wanted.current.delete(key(c)); setPoints(o => ({...o, [key(c)]: e.message})); });
+    postJson<Points>("stress_relaxation/points", {source: doc.sources[c.pick.source], pick: c.pick}).then(p => setPoints(o => ({...o, [key(c)]: p})), e => { wanted.current.delete(key(c)); setPoints(o => ({...o, [key(c)]: e.message})); });
   } }, [a.curves]);
   useEffect(() => () => stop.current?.abort(), []);
   const pointsOf = (c: Curve) => { const p = points[key(c)]; return typeof p === "object" ? p : undefined; };
@@ -67,7 +71,7 @@ export default function FitStep({doc, setAnalysis, go, fail}: Step) {
     setErrors({}); setBusy({done: 0, of: list.length});
     for (const [i, c] of list.entries()) {
       try {
-        const f = await postJson<Fit>("fit", {source: doc.sources[c.pick.source], curve: c, method: a.method}, control.signal);
+        const f = await postJson<Fit>("stress_relaxation/fit", {source: doc.sources[c.pick.source], curve: c, method: a.method}, control.signal);
         // The fit carries its own request, so a setting changed meanwhile shows it as stale.
         setAnalysis(x => x.curves.some(o => o.id === c.id) ? {...x, fits: {...x.fits, [c.id]: f}} : x);
       } catch (e: any) { if (e.name === "AbortError") break; found[c.id] = e.message; }
@@ -122,7 +126,7 @@ export default function FitStep({doc, setAnalysis, go, fail}: Step) {
     if (row && current) edit([current.id], {excluded_rows: current.excluded_rows.includes(row) ? current.excluded_rows.filter(r => r !== row) : [...current.excluded_rows, row].sort((x, y) => x - y)});
   };
   const m = a.method, any = curves.some(c => fitState(a, c) === "current"), unconfirmed = curves.length - ready.length, notReady = multi(m.model) && !m.component || m.plateau_mode === "Fixed" && m.fixed_plateau_mpa === null;
-  const csv = (table: string, name: string) => post("export/" + table, light(doc)).then(async r => download(await r.blob(), name), fail);
+  const csv = (table: string, name: string) => post("stress_relaxation/export/" + table, light(doc)).then(async r => download(await r.blob(), name), fail);
 
   return <main className="split"><section>
     <header className="title"><div><h1>Fit the curves</h1><p>{current ? `${temperatureText(current)}, ${current.series}. Drag the dashed lines to set the fit window. Click a point to leave it out or take it back.` : "Select a curve in the table to set its fit window."}</p></div></header>

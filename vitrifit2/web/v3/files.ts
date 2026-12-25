@@ -1,5 +1,5 @@
 /** Requests to the local service, files on disk, and the copy that protects unsaved work. */
-import type {Doc} from "./model.ts";
+import type {Doc} from "./common.ts";
 
 export async function post(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const r = await fetch("/api/" + path, {method: "POST", signal, ...(body instanceof Blob ? {body}
@@ -49,7 +49,7 @@ export async function pickAnalysis(suffix: string): Promise<Handle | null | unde
 
 // ------------------------------------------------------------------ browser storage: unsaved work and recent files
 export type Unsaved = {id: string; name: string; at: string; doc: Doc};
-export type Recent = {name: string; result: string; at: string; handle: Handle};
+export type Recent = {kind?: string; name: string; result: string; at: string; handle: Handle};
 type Store = "unsaved" | "recent";
 let database: Promise<IDBDatabase> | null = null;
 const db = () => database ??= new Promise((done, fail) => {

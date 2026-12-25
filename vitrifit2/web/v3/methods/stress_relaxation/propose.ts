@@ -1,8 +1,9 @@
 /** Finds the relaxation curves in a file: which columns, units and temperature it states. Everything is a proposal that the
  * researcher sees and confirms. What the file does not say stays empty; what can be read in two ways carries a doubt. */
-import {columnLetter, cellNumber, suggestLayout, type HeaderLayout} from "../src/workbookModel.ts";
-import {readColumns, readSample, readTemperature, temperaturesInName, type ColumnChoice} from "../src/importProposals.ts";
-import {MODULUS_UNITS, TIME_UNITS, type Curve, type Sheet} from "./model.ts";
+import {columnLetter, cellNumber, suggestLayout, type HeaderLayout} from "../../../src/workbookModel.ts";
+import {readColumns, readSample, readTemperature, temperaturesInName, type ColumnChoice} from "../../../src/importProposals.ts";
+import type {ReadFile, Sheet} from "../../common.ts";
+import {MODULUS_UNITS, TIME_UNITS, type Curve} from "./model.ts";
 
 type Role = "time" | "modulus" | "temperature" | "";
 type Column = {role: Role; header: string; unit: string; evidence: string; doubts: string[]; temperature: string; temperatureUnit: string; choice: ColumnChoice};
@@ -40,7 +41,7 @@ let counter = 0;
 const id = () => "c" + Date.now().toString(36) + (++counter).toString(36) + Math.random().toString(36).slice(2, 6);
 
 /** `defaultSeries` is used when the file names no sample. */
-export function propose(file: {name: string; sha256: string; sheets: Sheet[]}, defaultSeries: string): {curves: Curve[]; notes: string[]} {
+export function propose(file: ReadFile, defaultSeries: string): {curves: Curve[]; notes: string[]} {
   const stem = file.name.replace(/\.[^.]+$/, ""), curves: Curve[] = [], notes: string[] = [], unread: {sheet: Sheet; layout: HeaderLayout; width: number}[] = [];
   const several = file.sheets.length > 1;
   for (const sheet of file.sheets) {

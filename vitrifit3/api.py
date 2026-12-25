@@ -8,10 +8,11 @@ from typing import Any, Literal
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import StrictInt, StrictStr
+from pydantic import StrictInt, StrictStr, ValidationError
 
-from . import __version__, curves, document, figures, tables
-from .curves import Curve, Method, Pick, Source, Strict
+from . import __version__, common, document, figures
+from .common import Source, Strict
+from .methods import METHODS
 
 PORT = 8030
 DIST = Path(__file__).with_name("dist")
@@ -35,77 +36,47 @@ async def refused(request, exc):
     return JSONResponse({"detail": str(exc)}, 422)
 
 
-class SheetPoints(Strict):
-    source: Source
-    pick: Pick
-
-
-class FitRequest(Strict):
-    source: Source
-    curve: Curve
-    method: Method
-
-
 class Analysis(Strict):
     """The open analysis without the contents of its source files."""
-    analysis: document.Relaxation
+    analysis: dict[str, Any]
     source_names: dict[StrictStr, StrictStr] = {}
 
 
 class Drawing(Analysis):
-    figure: figures.Figure
+    figure: dict[str, Any]
     format: Literal["pdf", "svg", "png", "tiff"] = "pdf"
     dpi: StrictInt = 300
 
 
+def _read(model, values):
+    try:
+        return model(**values)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        raise ValueError(f"{' / '.join(map(str, first['loc']))}: {first['msg']}") from None
+
+
+def _method(kind):
+    if kind not in METHODS:
+        raise ValueError("This version does not have this method")
+    return METHODS[kind]
+
+
+def _draw(kind, req, fmt, **more):
+    method = _method(kind)
+    settings = _read(method.figure, req.figure)
+    snaps, notes = method.panels(_read(method.analysis, req.analysis), settings)
+    return figures.render(snaps, notes, settings, fmt, req.dpi, **more)
+
+
 @app.get("/api/info")
 def info():
-    return {"version": __version__, "suffix": document.SUFFIX, "limits": {"points": curves.MIN_POINTS, "curves": document.MAX_CURVES},
-            "reasons": document.REASONS, **figures.options()}
+    return {"version": __version__, "suffix": document.SUFFIX, "methods": {k: m.info for k, m in METHODS.items()}, **figures.options()}
 
 
 @app.post("/api/read")
 def read(req: Source):
-    return curves.read_file(req)
-
-
-@app.post("/api/points")
-def points(req: SheetPoints):
-    return curves.points(req.source, req.pick)
-
-
-@app.post("/api/fit")
-def fit(req: FitRequest):
-    return curves.fit(req.source, req.curve, req.method)
-
-
-@app.post("/api/kinetics")
-def kinetics(req: Analysis):
-    return document.kinetics(req.analysis, req.source_names)
-
-
-@app.post("/api/figure/preview")
-def preview(req: Drawing):
-    content, mime, notes = figures.render(req.analysis, req.figure, "png", preview=True)
-    return {"image": f"data:{mime};base64," + base64.b64encode(content).decode(), "notes": notes}
-
-
-@app.post("/api/figure")
-def figure(req: Drawing):
-    content, mime, _ = figures.render(req.analysis, req.figure, req.format, req.dpi)
-    return Response(content, media_type=mime)
-
-
-@app.post("/api/export/{table}")
-def export(table: Literal["fits", "points", "kinetics"], req: Analysis):
-    if table == "kinetics":
-        a = req.analysis
-        if not a.kinetics or a.kinetics["request"] != document.kinetic_request(a):
-            raise ValueError("Calculate the kinetics first")
-        text = document.kinetics_csv(a.kinetics, "")
-    else:
-        text = tables.fits_csv(req.analysis, req.source_names) if table == "fits" else tables.points_csv(req.analysis)
-    return Response("\ufeff" + text, media_type="text/csv; charset=utf-8")
+    return common.read_file(req)
 
 
 @app.post("/api/save")
@@ -116,6 +87,31 @@ def save(doc: dict[str, Any]):
 @app.post("/api/open")
 async def open_file(request: Request):
     return document.open_file(await request.body())
+
+
+for _kind, _m in METHODS.items():
+    app.include_router(_m.router, prefix=f"/api/{_kind}")
+
+
+@app.post("/api/{kind}/figure/preview")
+def preview(kind: str, req: Drawing):
+    content, mime, notes = _draw(kind, req, "png", preview=True)
+    return {"image": f"data:{mime};base64," + base64.b64encode(content).decode(), "notes": notes}
+
+
+@app.post("/api/{kind}/figure")
+def figure(kind: str, req: Drawing):
+    content, mime, _ = _draw(kind, req, req.format)
+    return Response(content, media_type=mime)
+
+
+@app.post("/api/{kind}/export/{table}")
+def export(kind: str, table: str, req: Analysis):
+    method = _method(kind)
+    if table not in method.tables:
+        raise ValueError("This method has no such table")
+    text = method.tables[table](_read(method.analysis, req.analysis), req.source_names)
+    return Response("\ufeff" + text, media_type="text/csv; charset=utf-8")
 
 
 if DIST.is_dir():

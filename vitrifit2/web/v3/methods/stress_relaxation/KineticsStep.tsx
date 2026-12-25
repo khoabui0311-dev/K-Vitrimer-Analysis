@@ -1,9 +1,13 @@
 import {useEffect, useMemo, useState} from "react";
 import type {Data} from "plotly.js";
-import {ALL_POLICY, MEAN_POLICY, fitState, fmt, halfWidth, kineticRequest, kineticsCurrent, looks, ordered, reasonText, temperatureText, type Kinetics, type KineticSettings} from "./model.ts";
-import {download, light, post, postJson} from "./files.ts";
-import {Chart, Chip, Select} from "./ui.tsx";
-import type {Step} from "./App.tsx";
+import {fmt} from "../../common.ts";
+import {ALL_POLICY, MEAN_POLICY, fitState, halfWidth, kineticRequest, kineticsCurrent, looks, ordered, reasonText, temperatureText, type Kinetics, type KineticSettings} from "./model.ts";
+import {download, light, post, postJson} from "../../files.ts";
+import {Chart, Chip, Select} from "../../ui.tsx";
+import type {Step as Frame} from "../../method.ts";
+import type {Analysis, FigureSettings} from "./model.ts";
+
+type Step = Frame<Analysis, FigureSettings>;
 
 export default function KineticsStep({doc, setAnalysis, setFigure, go, fail}: Step) {
   const a = doc.analysis, request = kineticRequest(a), current = kineticsCurrent(a), look = useMemo(() => looks(doc), [doc]), key = JSON.stringify(request);
@@ -13,7 +17,7 @@ export default function KineticsStep({doc, setAnalysis, setFigure, go, fail}: St
     setError("");
     if (!request || current) return;
     const control = new AbortController();
-    postJson<Kinetics>("kinetics", light(doc), control.signal).then(k => setAnalysis(x => ({...x, kinetics: k})), e => { if (e.name !== "AbortError") setError(e.message); });
+    postJson<Kinetics>("stress_relaxation/kinetics", light(doc), control.signal).then(k => setAnalysis(x => ({...x, kinetics: k})), e => { if (e.name !== "AbortError") setError(e.message); });
     return () => control.abort();
   }, [key, current]);
   const k = current ? a.kinetics! : null, s = a.kinetic_settings, vft = s.model === "VFT";
@@ -29,7 +33,7 @@ export default function KineticsStep({doc, setAnalysis, setFigure, go, fail}: St
   }), [k, look]);
   const layout = useMemo(() => ({xaxis: {title: {text: "1000 / T (K⁻¹)"}}, yaxis: {title: {text: "ln(τ / s)"}}}), []);
   const waiting = curves.filter(c => c.in_kinetics && fitState(a, c) !== "current"), used = curves.filter(c => c.in_kinetics).length;
-  const csv = () => post("export/kinetics", light(doc)).then(async r => download(await r.blob(), "kinetics.csv"), fail);
+  const csv = () => post("stress_relaxation/export/kinetics", light(doc)).then(async r => download(await r.blob(), "kinetics.csv"), fail);
   return <main className="split"><section>
     <header className="title"><div><h1>{vft ? "Temperature dependence" : "Activation energy"}</h1><p>{s.model} model for every series.</p></div></header>
     {error && <p className="notes bad" role="alert">{error}</p>}

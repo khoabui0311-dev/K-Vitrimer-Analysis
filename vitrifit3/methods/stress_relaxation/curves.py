@@ -6,27 +6,16 @@ them until the researcher excludes these rows.
 """
 from __future__ import annotations
 
-import base64
-import binascii
-import hashlib
-import math
-import re
-from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
+from pydantic import Field, StrictBool, StrictInt, StrictStr
 
 from can_relax.core.kinetic_inputs import unqualified_reason
 from vitrifit2 import numeric_dataset as nd
 from vitrifit2 import numeric_relaxation as nr
+from vitrifit3.common import Source, Strict, canonical, digest, table
 
 MIN_POINTS = 8  # same limit as the 2.1 interface
-MAX_SHEETS = 60
-_COMMA = re.compile(r"[+-]?\d*,\d+(?:[eE][+-]?\d+)?")
-
-
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class Pick(Strict):
@@ -64,86 +53,14 @@ class Method(Strict):
     fixed_plateau_mpa: float | None = None
 
 
-class Source(Strict):
-    name: StrictStr = Field(min_length=1, max_length=255)
-    base64: StrictStr
-
-    def data(self) -> bytes:
-        try:
-            return base64.b64decode(self.base64, validate=True)
-        except (binascii.Error, ValueError):
-            raise ValueError(f"The contents of {self.name} are damaged") from None
-
-
-def _whole(value):
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, dict):
-        return {k: _whole(v) for k, v in value.items()}
-    return [_whole(v) for v in value] if isinstance(value, (list, tuple)) else value
-
-
-def canonical(value) -> str:
-    """Canonical JSON in which 120.0 and 120 are one number, because the interface writes 120.0 as 120."""
-    return nd.canonical(_whole(value))
-
-
-def digest(value) -> str:
-    return hashlib.sha256(canonical(value).encode()).hexdigest()
-
-
-@lru_cache(maxsize=32)
-def _sheet(name, data, sheet):
-    return nd.read_sheet(name, data, sheet)
-
-
-def read_file(source: Source) -> dict:
-    """Every sheet as text cells. Nothing is interpreted here."""
-    data = source.data()
-    first = _sheet(source.name, data, None)
-    names = first["sheets"] or [None]
-    if len(names) > MAX_SHEETS:
-        raise ValueError(f"{source.name} has {len(names)} sheets. Split it into files with up to {MAX_SHEETS} sheets.")
-    sheets = [first if n == first["sheet"] else _sheet(source.name, data, n) for n in names]
-    return {"name": source.name, "sha256": hashlib.sha256(data).hexdigest(),
-            "sheets": [{"sheet": s["sheet"], "cells": s["cells"], "notes": s["notes"]} for s in sheets]}
-
-
-def _value(text, decimal_comma):
-    text = text.strip()
-    if not text:
-        return None
-    number = text.replace(",", ".") if decimal_comma and _COMMA.fullmatch(text) else text
-    if nd._NUMBER.fullmatch(number) and math.isfinite(float(number)):
-        return float(number)
-    return text
-
-
 def dataset(source: Source, pick: Pick) -> dict:
     """The curve as a 2.1 workbook dataset. Row 1 of the dataset is `pick.first_row` of the file."""
-    data = source.data()
-    if hashlib.sha256(data).hexdigest() != pick.source:
-        raise ValueError(f"{source.name} is not the file this curve was read from")
-    cells = _sheet(source.name, data, pick.sheet)["cells"]
-    width = len(cells[0]) if cells else 0
     if pick.time_column == pick.modulus_column:
         raise ValueError("Time and modulus must be different columns")
-    if max(pick.time_column, pick.modulus_column) >= width or not pick.first_row <= pick.last_row <= len(cells):
-        raise ValueError(f"The chosen columns or rows are not in {source.name}")
-    rows = [[_value(r[c], pick.decimal_comma) for c in (pick.time_column, pick.modulus_column)]
-            for r in cells[pick.first_row - 1:pick.last_row]]
-    while rows and rows[-1] == [None, None]:  # a shorter curve beside a longer one
-        rows.pop()
-    if not rows:
-        raise ValueError("These columns are empty")
-    place = [pick.source, pick.sheet, pick.first_row, len(rows), pick.time_column, pick.modulus_column]
-    return nd.check_dataset({
-        "format": nd.FORMAT,
-        "workbook": {"id": digest(place),
-                     "source": {"name": source.name, "sheet": pick.sheet, "sha256": pick.source}},
-        "columns": [{"id": "time", "name": "Time", "unit": pick.time_unit, "quantity": "Time"},
-                    {"id": "modulus", "name": "Relaxation modulus", "unit": pick.modulus_unit, "quantity": "Relaxation modulus"}],
-        "rows": rows, "display": {"x": "time", "y1": "modulus", "y2": None}})
+    return table(source, pick.source, pick.sheet, pick.first_row, pick.last_row, pick.decimal_comma, [
+        {"id": "time", "at": pick.time_column, "name": "Time", "unit": pick.time_unit, "quantity": "Time"},
+        {"id": "modulus", "at": pick.modulus_column, "name": "Relaxation modulus", "unit": pick.modulus_unit,
+         "quantity": "Relaxation modulus"}])
 
 
 def points(source: Source, pick: Pick) -> dict:

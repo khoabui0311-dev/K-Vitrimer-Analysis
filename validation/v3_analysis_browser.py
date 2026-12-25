@@ -2,6 +2,8 @@
 
     python -m validation.v3_analysis_browser [folder for screenshots]
 
+Then the gate of every other method, `run(browser, shots)` in validation/v3_methods/<kind>.py.
+
 Needs the built interface (npm run build:v3 in vitrifit2/web), Playwright with Chromium and a free port 8030.
 
 A  open ten files, one answer for the dash in their names, fit, set a window (typed and dragged), leave a point out,
@@ -18,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from importlib import import_module
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -41,7 +44,7 @@ def run(browser, shots):
         page.set_default_timeout(15_000)
         page.on("pageerror", lambda e: problems.append(str(e)))
         page.on("console", lambda m: problems.append(m.text) if m.type == "error" and "422" not in m.text else None)
-        page.on("request", lambda r: fits.append(r.url) if r.url.endswith(("/api/fit", "/api/kinetics")) else None)
+        page.on("request", lambda r: fits.append(r.url) if r.url.endswith(("/fit", "/kinetics")) else None)
         page.goto(BASE)
         return page
 
@@ -54,12 +57,25 @@ def run(browser, shots):
         return page.get_by_role("button", name=name, **more)
 
     def load(page, *files):
+        if page.get_by_role("heading", name="What do you want to analyse?").count():
+            button(page, "Stress relaxation").click()
         page.set_input_files('input[aria-label="Data files"]', files)
 
     context = browser.new_context(viewport={"width": 1366, "height": 860}, device_scale_factor=2 if shots else 1, accept_downloads=True)
     context.add_init_script(NO_PICKERS)
     page = new_page(context)
+    expect(page.get_by_role("heading", name="What do you want to analyse?")).to_be_visible()
     shot(page, "1-start")
+    # Files that arrive before a method is chosen wait for the choice
+    page.set_input_files('input[aria-label="Data files"]', str(SR01 / "Prony-160C.csv"))
+    expect(page.get_by_text("Prony-160C.csv will open in the method you choose.")).to_be_visible()
+    button(page, "Stress relaxation").click()
+    expect(page.get_by_role("heading", name="Check the data")).to_be_visible()
+    page.once("dialog", lambda q: q.accept())
+    button(page, "VitriFit").click()
+    button(page, "Stress relaxation").click()
+    expect(page.get_by_role("heading", name="Stress relaxation")).to_be_visible()
+    button(page, "All methods").click()
 
     # A
     # The example files under the names of two materials, so no series is named like a model.
@@ -255,7 +271,8 @@ def main():
         with sync_playwright() as p:
             path = os.environ.get("CHROMIUM_EXECUTABLE")
             browser = p.chromium.launch(args=["--no-sandbox"], **({"executable_path": path} if path else {}))
-            run(browser, shots)
+            for gate in [run] + [import_module(f"validation.v3_methods.{f.stem}").run for f in sorted((ROOT / "validation" / "v3_methods").glob("[a-z]*.py"))]:
+                gate(browser, shots)
             browser.close()
     finally:
         server.terminate()
