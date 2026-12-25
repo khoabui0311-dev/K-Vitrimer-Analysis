@@ -6,7 +6,7 @@ import {AnalyseStep, ListInput, type Interval, type OptionProps, type Spec} from
 import {DataStep, type Cell} from "../../thermal/DataStep.tsx";
 import {stateOf, viewOf, type Span} from "../../thermal/model.ts";
 import {Check, Field, NumberInput, Select, TextInput} from "../../ui.tsx";
-import {parseRows, showRows} from "../stress_relaxation/FitStep.tsx";
+import {parseRows, showRows} from "../../trim.tsx";
 import {KINDS, MASS_UNITS, REFERENCE_UNITS, TIME_UNITS, absolute, figureSettings, main, make, marked, type Analysis, type Curve, type Figure, type Task} from "./model.ts";
 
 type Props = Step<Analysis, Figure>;
