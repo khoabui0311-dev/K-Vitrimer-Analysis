@@ -26,7 +26,7 @@ export type Handle = {name: string; getFile(): Promise<File>; createWritable(): 
 type Pickers = {showSaveFilePicker?(o: object): Promise<Handle>; showOpenFilePicker?(o: object): Promise<Handle[]>};
 const pickers = window as unknown as Pickers;
 const cancelled = (e: unknown) => (e as {name?: string})?.name === "AbortError";
-const TYPES = (suffix: string) => [{description: "VitriFit analysis", accept: {"application/x-vitrifit": [suffix]}}];
+const TYPES = (suffixes: string[]) => [{description: "VitriFit analysis", accept: {"application/x-vitrifit": suffixes}}];
 
 export function download(blob: Blob, name: string) {
   const a = document.createElement("a"), url = URL.createObjectURL(blob);
@@ -36,14 +36,14 @@ export function download(blob: Blob, name: string) {
 /** Asks for a place first, while the click still counts as the person's own. Null when they cancel; "download" without a picker. */
 export async function choosePlace(name: string, suffix: string): Promise<Handle | "download" | null> {
   if (!pickers.showSaveFilePicker) return "download";
-  try { return await pickers.showSaveFilePicker({suggestedName: name, types: TYPES(suffix)}); }
+  try { return await pickers.showSaveFilePicker({suggestedName: name, types: TYPES([suffix])}); }
   catch (e) { if (cancelled(e)) return null; throw e; }
 }
 export async function writeTo(handle: Handle, blob: Blob) { const w = await handle.createWritable(); await w.write(blob); await w.close(); }
 /** Undefined without a picker, null when the person cancels. */
-export async function pickAnalysis(suffix: string): Promise<Handle | null | undefined> {
+export async function pickAnalysis(suffixes: string[]): Promise<Handle | null | undefined> {
   if (!pickers.showOpenFilePicker) return undefined;
-  try { return (await pickers.showOpenFilePicker({types: TYPES(suffix)}))[0]; }
+  try { return (await pickers.showOpenFilePicker({types: TYPES(suffixes)}))[0]; }
   catch (e) { if (cancelled(e)) return null; throw e; }
 }
 

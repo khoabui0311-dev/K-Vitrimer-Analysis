@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from vitrifit2 import numeric_dataset as nd
 
+from .readers import reader_for
+
 MAX_SHEETS = 60
 _COMMA = re.compile(r"[+-]?\d*,\d+(?:[eE][+-]?\d+)?")
 
@@ -49,8 +51,20 @@ def digest(value) -> str:
 
 
 @lru_cache(maxsize=32)
+def _instrument_sheets(name, data):
+    return reader_for(name)(name, data)
+
+
+@lru_cache(maxsize=32)
 def sheet_cells(name, data, sheet):
-    return nd.read_sheet(name, data, sheet)
+    """One sheet as {sheets, sheet, cells, notes}. Without a name it is the first."""
+    if not reader_for(name):
+        return nd.read_sheet(name, data, sheet)
+    found = _instrument_sheets(name, data)
+    one = next((s for s in found if sheet in (None, s["sheet"])), None)
+    if one is None:
+        raise ValueError(f"{name} has no part named '{sheet}'" if found else f"{name} holds no data")
+    return {"sheets": [s["sheet"] for s in found], **one}
 
 
 def read_file(source: Source) -> dict:

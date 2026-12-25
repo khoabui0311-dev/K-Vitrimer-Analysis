@@ -15,6 +15,8 @@ of each are already in `vitrifit2/web/v3/catalog.ts`. The card appears when the 
 
 ## Python side
 
+- Text tables, `.xlsx` and `.xls` are read by the 2.1 reader. Another instrument format is one module in `vitrifit3/readers/`, which every method then
+  has; the method lists the suffix in its `accept`. A method that needs its own request to read a file sets `read` in `index.ts`.
 - `analysis`: a `common.Strict` model with everything the researcher confirmed, the settings and the results.
 - `check(analysis, sources)`: rebuilds the data from the source bytes and refuses results that do not belong to them. It
   recalculates no fit. It returns True when another engine version made the results.
@@ -29,6 +31,8 @@ browser does. Compare and sign results with it only.
 
 ## Interface side
 
+- `legacy`: suffixes of older files, such as `[".vdma"]`. The frame posts the bytes to `/api/<kind>/legacy` and opens the returned `{doc, notes}`
+  as an unsaved analysis. When several methods find something in one file, the researcher chooses.
 - `steps`: the first is `Data`, where the researcher confirms columns and units, and the last is `Figure`. Use as few as the method needs.
 - A result holds the request it was made from. It is current while `same(result.request, request of the settings on screen)`;
   otherwise show it as stale and keep it out of figures and CSV.

@@ -364,3 +364,14 @@ def test_only_this_computer_and_this_page():
     assert client.get("/api/info", headers={"host": "evil.example"}).status_code == 403
     for origin in ("http://evil.example", "null", "http://localhost:9999"):
         assert client.post("/api/open", content=b"{}", headers={"origin": origin}).status_code == 403
+
+
+def test_an_instrument_reader_serves_every_method(monkeypatch):
+    from vitrifit3 import readers
+    rows = [["Time (s)", "G (MPa)"]] + [[str(i), str(2 - i / 10)] for i in range(12)]
+    monkeypatch.setitem(readers.READERS, ".zzz", lambda name, data: [{"sheet": s, "cells": rows, "notes": []} for s in ("one", "two")])
+    src = source("run.ZZZ", b"anything")
+    assert [s["sheet"] for s in post("read", src).json()["sheets"]] == ["one", "two"]
+    c = curve("a", src, 100, 13, first=2, pick={"sheet": "two"})
+    assert post("points", {"source": src, "pick": c["pick"]}).json()["modulus_mpa"][:2] == [2., 1.9]
+    assert "no part named" in refusal("points", {"source": src, "pick": {**c["pick"], "sheet": "three"}})

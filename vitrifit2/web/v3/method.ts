@@ -20,6 +20,8 @@ export type Method<A = any> = {
   /** Shown before the first file. */
   hint: string;
   accept?: string;
+  /** Own request that reads a source file, such as "ftir/read". It takes a Source and answers a ReadFile, as "read" does. */
+  read?: string;
   newAnalysis: () => A;
   /** The analysis with the data of one file. Return the same analysis and a note when nothing in the file fits. */
   add: (file: ReadFile, analysis: A) => {analysis: A; notes: string[]};
@@ -30,8 +32,12 @@ export type Method<A = any> = {
   /** The step to show when a saved analysis is opened. */
   openAt: (analysis: A) => string;
   fileName: (analysis: A) => string;
+  /** Suffixes of older files that hold such an analysis, such as [".vdma"]. The frame posts the file to /api/<kind>/legacy, which answers
+   * {doc, notes}; doc is null when the file has nothing for this method. The analysis opens as not saved, so the old file stays as it is. */
+  legacy?: string[];
   /** Receives `info` of the Python side once. */
   setup?: (info: any) => void};
 
 const found = import.meta.glob<Method>("./methods/*/index.ts", {eager: true, import: "default"});
+export const LEGACY = () => [...new Set(Object.values(METHODS).flatMap(m => m.legacy ?? []))];
 export const METHODS: Record<string, Method> = Object.fromEntries(Object.entries(found).map(([path, m]) => [path.split("/")[2], m]));
