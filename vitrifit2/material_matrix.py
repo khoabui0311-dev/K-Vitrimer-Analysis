@@ -17,6 +17,7 @@ from .sample_manifest import export_sample_analysis_manifest
 from .persistence import _id, _json, _now
 from .rheology_workflow import _ensure_analysis_schema
 from .sample_profile import get_measurement_file
+from .kinetic_rules import REPEATED_DATASET, findings, with_settings
 from .material_relaxation import (load_relaxation_source, relaxation_rows,
                                   arrhenius_groups, verify_relaxation_source, RELAXATION_LIMITS)
 
@@ -214,6 +215,12 @@ def create_material_matrix(store, name, analysis_ids, target_temperatures_c, tol
         measurements.add(source["measurement_id"])
         rows.extend(_rows(source, targets, tolerance))
         sources.append({k: v for k, v in source.items() if k != "results"})
+    if derive_arrhenius:
+        catalog = {r["id"]: r for r in store.list_analysis_runs()}
+        selected = with_settings(store, [catalog[r] for r in relaxation_run_ids if r in catalog])
+        # Groups already separate plateau settings. A sheet fitted twice is still one measurement.
+        if any(REPEATED_DATASET in reasons for reasons in findings(selected)[0].values()):
+            raise ValueError(REPEATED_DATASET)
     curves = set()
     for run_id in relaxation_run_ids:
         source, run, revision = load_relaxation_source(store, run_id)

@@ -18,9 +18,12 @@ file; other browsers download a copy at each save.
 
 ## Where the numbers come from
 
-`vitrifit3/` calls the engine of 2.1 and holds no formula of its own: `numeric_relaxation.preview` fits,
-`comparison.compare_records` calculates Ea and VFT, `figure_composer.render_composition` draws.
+`vitrifit3/` calls the calculations of 2.1. For stress relaxation `numeric_relaxation.preview` fits, `comparison.compare_records`
+calculates Ea and VFT, and `figure_composer.render_composition` draws. The blocking force in LCE actuation is new in 3.0 and is not
+checked independently yet.
 `tests/test_v3_analysis.py` compares the results with 2.1 and with the equations that generated the example files.
+
+The points below are about stress relaxation.
 
 - Columns, units and temperatures are proposals until the researcher confirms them. What a file does not state stays empty.
 - A RheoCompass export with all results below each other is split into its relaxation intervals. The instrument clock runs on from one

@@ -9,6 +9,7 @@ from . import numeric_relaxation as nr
 from .arrhenius_policy import MEAN_POLICY
 from .comparison import compare_records
 from .kinetic_plot_export import report_csv
+from .kinetic_rules import check_series
 from .qualification import unqualified_runs
 
 
@@ -21,6 +22,7 @@ def _saved_records(store, run_ids):
         records.append({**r, "workbook_id": fit["workbook_id"], "dataset_id": fit["dataset_id"],
                         "dataset_sha256": fit["dataset_sha256"], "source_sha256": fit["source_sha256"],
                         "plateau_mode": fit["mapping"]["plateau_mode"],
+                        "fixed_plateau_mpa": fit["config"].get("fixed_plateau_mpa"),
                         "results": {k: r["results"].get(k) for k in ("tau_s", "flags", "flag_codes", "mode_resolution", "r2")}})
     return records
 
@@ -34,7 +36,8 @@ def _quick_record(point):
     return {"id": key, "curve_id": key, "workbook_id": key, "revision_id": "", "is_current": True,
             "sample_id": "quick", "sample_name": "Quick series", "project_name": "Quick Analysis",
             "source_curve_id": key, "original_filename": point["title"], "temperature_c": point["temperature_c"],
-            "model": model, "plateau_mode": point["plateau_mode"], "tau_definition": f"fit:{model}:{component}",
+            "model": model, "plateau_mode": point["plateau_mode"],
+            "fixed_plateau_mpa": point.get("fixed_plateau_mpa"), "tau_definition": f"fit:{model}:{component}",
             "results": {k: point.get(k) for k in ("tau_s", "flags", "flag_codes", "mode_resolution", "r2")}}
 
 
@@ -45,12 +48,9 @@ def kinetics(store, *, kinetic_model, arrhenius_policy=MEAN_POLICY, run_ids=(), 
     if name is not None and (previews or not name.strip()):
         raise ValueError("Name the analysis and save all selected fits first")
     records = _saved_records(store, run_ids) if run_ids else [_quick_record(p) for p in previews]
-    if len({r["workbook_id"] for r in records}) != len(records):
-        raise ValueError("Use only one fit per workbook dataset, including earlier revisions")
     if len({r["sample_id"] for r in records}) != 1:
         raise ValueError("Select a single sample for each temperature series")
-    if len({r["plateau_mode"] for r in records}) != 1:
-        raise ValueError("Select a consistent plateau policy for this series")
+    check_series(records)
     report = compare_records(records, "kinetics", kinetic_model=kinetic_model, arrhenius_policy=arrhenius_policy,
                              capture=capture and name is None, preview_id=preview_id, exploratory=exploratory_run_ids)
     inputs = {r["id"]: r for r in records}

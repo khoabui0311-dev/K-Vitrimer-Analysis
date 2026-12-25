@@ -225,7 +225,7 @@ export default function WorkbookRelaxation({datasets, preps, savePreps, visible,
       const ids=save?await persist():allSaved?series.map(r=>r.fit.run_id!):undefined;
       const previews=ids?undefined:series.map(({d,fit:f})=>({
         workbook_id:f.workbook_id, title:d.title, model:f.mapping.model, component:f.mapping.component,
-        plateau_mode:f.mapping.plateau_mode,temperature_c:f.mapping.temperature_c,tau_s:f.results.tau_s,
+        plateau_mode:f.mapping.plateau_mode,fixed_plateau_mpa:f.mapping.plateau_mode==="Fixed"?f.mapping.fixed_plateau_mpa:undefined,temperature_c:f.mapping.temperature_c,tau_s:f.results.tau_s,
         flags:f.results.flags,flag_codes:f.results.flag_codes,mode_resolution:f.results.mode_resolution??null,r2:f.results.r2}));
       const data=await api<Regression>(ROOT+"/relaxation/kinetics","POST",
         {kinetic_model:model,arrhenius_policy:policy,run_ids:ids,previews,exploratory_run_ids:(ids??series.map(r=>r.fit.workbook_id)).filter((_,i)=>uses[i]),capture:!save,preview_id:save?shown?.report.preview_id:undefined,

@@ -1,0 +1,4 @@
+.runs { display: flex; flex-direction: column; gap: 6px; } .runs button { display: flex; justify-content: space-between; gap: 8px; text-align: left; font-weight: 400; } .runs button[aria-pressed=true] { border-color: var(--teal); background: var(--soft); font-weight: 600; }
+.cycles td .number { width: 88px !important; } .cycles td.n { white-space: nowrap; } .cycles .reason { min-width: 150px; margin-top: 4px; } .ends .pair { margin-top: 4px; } .ends .pair input { width: 90px !important; }
+.stats { display: flex; flex-wrap: wrap; gap: 12px 36px; margin: 8px 0 14px; } .stats b { display: block; font-size: 24px; } .stats span { color: var(--muted); font-size: 13px; }
+.order { display: inline-flex; gap: 4px; } .order button { padding: 3px 9px; }

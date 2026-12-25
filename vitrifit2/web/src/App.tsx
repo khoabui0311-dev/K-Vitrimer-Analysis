@@ -235,6 +235,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   const [arrheniusPolicy, setArrheniusPolicy] = useState("equal_temperature_mean_ln_tau_v1");
   const [fitWindows, setFitWindows] = useState<Record<string, [number, number]>>({});
   const [savedComparisons, setSavedComparisons] = useState<SavedComparison[]>([]);
+  const [ruleNotes,setRuleNotes]=useState<{id:string;notes:string[]}|null>(null);
   const [selectionOnly,setSelectionOnly] = useState(false);
   const [regressionSource,setRegressionSource]=useState<{key:string;comparison_id?:string;source_figure_id?:string}|null>(null);
   const [activeComparisonId, setActiveComparisonId] = useState("");
@@ -509,6 +510,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     await run(async () => {
       const saved:any = await api("/comparisons/" + id);
       setActiveComparisonId(id);
+      setRuleNotes({id,notes:saved.rule_notes??[]});
       setSelectedRuns(saved.run_ids); setCompareMode(saved.mode);
       setCurveDisplay(curveDisplayFromSettings(saved.settings.curve_display));
       setTemperature(Number(saved.settings.temperature_c ?? 100));
@@ -965,6 +967,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
               {savedComparisons.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </label>
+          {ruleNotes?.id===activeComparisonId && ruleNotes.notes.map(note=><p className="warning" key={note}>{note}</p>)}
           {activeComparisonId && <p><a href={"/api/comparisons/" + encodeURIComponent(activeComparisonId) + "/export.csv"} download="vitrifit-comparison.csv">Download saved comparison CSV (includes revision provenance)</a></p>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="curves" && <div className="hint">
             <button disabled={busy} onClick={()=>downloadComparisonPlot(activeComparisonId,"points")}>Download saved curve points CSV</button>
