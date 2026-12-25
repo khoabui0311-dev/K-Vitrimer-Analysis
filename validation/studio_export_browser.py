@@ -1,6 +1,6 @@
 """Exports and saving from the Figure tab of the DMA & Tensile Studio: they hold the ticks and settings on the screen, or nothing.
 
-    OUT=shots python validation/studio_export_browser.py [quick|late|empty|reset|save|kinds|project|recover]
+    OUT=shots python validation/studio_export_browser.py [quick|late|empty|reset|save|kinds|project|recover|order]
 
 Synthetic data in a temporary library. Replies are held and released by the test. Without an argument all parts run.
 """
@@ -202,7 +202,44 @@ def recover(u, fixture):
     print("Recover: both work again after a failure", flush=True)
 
 
-PARTS = {"quick": quick, "late": late, "empty": empty, "reset": reset, "save": save, "kinds": kinds, "project": project, "recover": recover}
+def order(u, fixture):
+    """The server gets the newest ticks first and older ones last. Saving, and a change of the data, keep the newest."""
+    f = Export(u)
+    f.preview.on = True
+    f.tick("Film A-1")
+    f.hold(f.preview, 1)
+    f.tick("Film A-2")
+    f.hold(f.preview, 2)
+    f.preview.release(1)
+    f.p.wait_for_timeout(700)
+    f.preview.on = False
+    f.preview.release()
+    f.settle()
+    assert f.ticked() == ALL[2:]
+    saved = f.project()[1]["tensile"]["figure"]["samples"]
+    assert len(saved) == 4, ("older ticks were saved", saved)
+    f.exports.on = f.preview.on = True  # a slow file of earlier ticks reaches the server last
+    f.press("PNG")
+    f.hold(f.exports, 1)
+    f.tick("Blend B-1")
+    f.hold(f.preview, 1)
+    f.preview.on = f.exports.on = False
+    f.preview.release()
+    f.settle()
+    f.s.locator("#saveBtn").evaluate("b => b.click()")
+    f.p.wait_for_timeout(500)
+    assert not [d for d in f.files if d.suggested_filename.endswith(".vdma")][1:], "saved before the earlier request had ended"
+    with f.p.expect_download() as d:
+        f.exports.release()
+    saved = json.loads(Path(d.value.path()).read_text("utf-8"))["tensile"]["figure"]["samples"]
+    assert len(saved) == 3, ("older ticks were saved", saved)
+    f.s.get_by_label("Calculate mean ± SD").evaluate("i => i.click()")
+    f.settle()
+    assert f.ticked() == ["Film A-3", "Blend B-2", "Blend B-3"], f.ticked()
+    print("Order: requests that arrive late never bring older ticks back", flush=True)
+
+
+PARTS = {"quick": quick, "late": late, "empty": empty, "reset": reset, "save": save, "kinds": kinds, "project": project, "recover": recover, "order": order}
 for part, work in PARTS.items():
     setattr(fs02, "export_" + part, work)
     fs02.PORTS["export_" + part] = 8000
