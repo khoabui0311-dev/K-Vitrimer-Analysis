@@ -14,9 +14,11 @@ import {fmt, type Fit, type Prep, type prepare} from "./relaxationSeries";
 const colors = ["#146e76", "#bc611e", "#425ebb", "#943f79", "#739329", "#35789d", "#8b553b", "#455164"];
 const line = (color:string) => ({color, width:2.2});
 const marker = (color:string) => ({color, size:5, opacity:.72});
+/** The plot fits below the controls on a low screen. The exported figure keeps its own fixed size. */
+const fitting = (height:number) => Math.max(240,Math.min(height,window.innerHeight-425));
 type Pick = {prep:ReturnType<typeof prepare>; change:(p:Partial<Prep>)=>void};
 
-function Chart({data, title, x, y, pick, height=360, timeUnit}:{
+function Chart({data, title, x, y, pick, height=fitting(360), timeUnit}:{
   data:Data[]; title:string; x:string; y:string; pick?:Pick; height?:number; timeUnit?:TimeUnit;
 }) {
   const ref = useRef<any>(null);
@@ -84,7 +86,7 @@ export function RegionChart({prep,change,normalized}:Pick & {normalized:boolean}
       customdata:rows.map(p=>p.row),hovertemplate:"Row %{customdata} · %{x:.6g} "+clock.unit+" · %{y:.6g}<extra>%{fullData.name}</extra>",
       marker:{color:["#126d76","#a7b6c4","#d35e32"][i],size:i===2?9:5,symbol:i===2?"x":"circle"}};
   });
-  return <>{clock.selector}<Chart timeUnit={clock.unit} data={data} pick={{prep,change}} title="Retained interval" x={clock.label("Elapsed time")} y={normalized?"G / G(ref)":"Relaxation modulus (MPa)"} height={320}/></>;
+  return <>{clock.selector}<Chart timeUnit={clock.unit} data={data} pick={{prep,change}} title="Retained interval" x={clock.label("Elapsed time")} y={normalized?"G / G(ref)":"Relaxation modulus (MPa)"} height={fitting(320)}/></>;
 }
 
 export function Overlay({items,normalized}:{items:{title:string;fit:Fit}[];normalized:boolean}) {
@@ -111,5 +113,5 @@ export function Overlay({items,normalized}:{items:{title:string;fit:Fit}[];norma
 }
 
 export function KineticPlot({traces,title}:{traces:Data[];title:string}) {
-  return <Chart title={title} x="1000 / T (K⁻¹)" y="ln(τ / s)" data={traces} height={355}/>;
+  return <Chart title={title} x="1000 / T (K⁻¹)" y="ln(τ / s)" data={traces} height={fitting(355)}/>;
 }

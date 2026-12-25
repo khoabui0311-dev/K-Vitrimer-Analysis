@@ -1,5 +1,5 @@
-import {unitFactor} from "./axisControls";
-import {cellNumber, columnLetter, contractDataset, type WbDataset} from "./workbookModel";
+import {unitFactor} from "./axisControls.ts";
+import {cellNumber, columnLetter, contractDataset, type WbDataset} from "./workbookModel.ts";
 
 export const PRONY = "Two-Maxwell (Prony)";
 export const models = ["Single_KWW", "Maxwell", "Dual_KWW", PRONY];
@@ -51,6 +51,66 @@ export function initialPrep(d: WbDataset): Prep {
   };
   return {time: role("time"), modulus: role("relaxation modulus"), temp: "", unit: "°C",
     first: "", last: "", start: "", end: "", excluded: ""};
+}
+
+/** Typed settings with what they refer to: the row numbering, the time and modulus measurements and the time unit at that moment. */
+export type StoredPrep = Prep & {rowsRev: number; timeUnit: string; pasted: string; /** why settings were cleared, until the next change */ cleared: string};
+const timeUnitOf = (d: WbDataset, key: string) => d.columns.find(c => c.key === key)?.unit.trim() ?? "";
+const pastedOf = (d: WbDataset, p: {time: string; modulus: string}) => `${d.pasted?.[p.time] ?? 0}/${d.pasted?.[p.modulus] ?? 0}`;
+export const storePrep = (d: WbDataset, prep: Prep, cleared = ""): StoredPrep =>
+  ({...prep, rowsRev: d.rowsRev ?? 0, timeUnit: timeUnitOf(d, prep.time), pasted: pastedOf(d, prep), cleared});
+
+const ROW_FIELDS = ["first", "last", "excluded"] as const, INTERVAL = ["start", "end"] as const;
+const AGAIN = " Set them again if you need them.";
+const empty = (p: Prep, fields: readonly (keyof Prep)[]): Prep => ({...p, ...Object.fromEntries(fields.map(f => [f, ""]))});
+/** Another time or modulus column. Row limits, exclusions and the interval were chosen on the earlier measurements, so they go. */
+export function mapColumns(p: Prep, next: {time?: string; modulus?: string}): {prep: Prep; cleared: string} {
+  const moved = (["time", "modulus"] as const).filter(f => p[f] && next[f] !== undefined && next[f] !== p[f]);
+  const all = [...ROW_FIELDS, ...INTERVAL], prep = {...p, ...next};
+  if (!moved.length || !all.some(f => p[f])) return {prep, cleared: ""};
+  return {prep: empty(prep, all), cleared: `The ${moved.join(" and ")} column changed, so the row limits, excluded rows and time interval were cleared.` + AGAIN};
+}
+
+/** The settings that still apply after the sheet was edited. The temperature belongs to the test, not to the cells, so it always
+ * stays. Settings that point at measurements stay only while these are the same: another column or pasted values clear all of them,
+ * moved rows clear the row numbers, and another time unit clears the interval. `cleared` says so.
+ * A fit is never kept this way: it belongs to one revision of the sheet. */
+export function currentPrep(d: WbDataset, stored?: StoredPrep): {prep: Prep; cleared: string} {
+  const base = initialPrep(d);
+  if (!stored) return {prep: base, cleared: ""};
+  const {rowsRev, timeUnit, pasted, cleared, ...kept} = stored;
+  const column = (key: string, quantity: string, other: string) => {
+    const c = d.columns.find(x => x.key === key), q = c?.quantity.trim().toLowerCase();
+    return c && (!q || q === quantity) ? key : other;
+  };
+  const mapped = mapColumns(kept, {time: column(kept.time, "time", base.time), modulus: column(kept.modulus, "relaxation modulus", base.modulus)});
+  let prep = mapped.prep;
+  if (mapped.cleared) return mapped;
+  const lost: string[] = [], clear = (fields: readonly (keyof Prep)[], why: string) => {
+    if (fields.some(f => prep[f])) { prep = empty(prep, fields); lost.push(why); }
+  };
+  if (pasted !== pastedOf(d, kept)) clear([...ROW_FIELDS, ...INTERVAL], "Pasted values replaced measurements, so the row limits, excluded rows and time interval were cleared.");
+  if (rowsRev !== (d.rowsRev ?? 0)) clear(ROW_FIELDS, "Rows were inserted or deleted, so the row limits and excluded rows were cleared.");
+  if (timeUnit !== timeUnitOf(d, prep.time)) clear(INTERVAL, "The unit of the time column changed, so the time interval was cleared.");
+  return {prep, cleared: lost.length ? lost.join(" ") + AGAIN : cleared ?? ""};
+}
+
+export type Missing = {field: "time" | "modulus" | "temperature"; text: string; fix?: "quantity" | "unit"};
+/** What a fit still needs from the researcher, one sentence per control. Empty when nothing is missing. */
+export function missingFields(d: WbDataset, p: Prep): Missing[] {
+  const out: Missing[] = [];
+  for (const [field, quantity, target] of [["time", "Time", "s"], ["modulus", "Relaxation modulus", "MPa"]] as const) {
+    const i = d.columns.findIndex(c => c.key === p[field]), c = d.columns[i], name = "Column " + columnLetter(i);
+    if (!c) { out.push({field, text: "Choose the " + (field === "time" ? "time" : "modulus") + " column."}); continue; }
+    const q = c.quantity.trim();
+    if (!q) out.push({field, fix: "quantity", text: name + " has no quantity."});
+    else if (q.toLowerCase() !== quantity.toLowerCase()) out.push({field, text: name + " is declared as " + q + ", not as " + quantity + ". Choose another column or edit the workbook."});
+    if (!c.unit.trim()) out.push({field, fix: "unit", text: name + " has no unit."});
+    else try { unitFactor(c.unit.trim(), target); } catch { out.push({field, text: name + " has the unit " + c.unit.trim() + ", which is not a " + (field === "time" ? "time" : "modulus") + " unit."}); }
+  }
+  if (!p.temp.trim()) out.push({field: "temperature", text: "Enter the temperature."});
+  else if (cellNumber(p.temp) === null) out.push({field: "temperature", text: "“" + p.temp.trim() + "” is not a number."});
+  return out;
 }
 
 export function fromFit(fit: Fit): Prep {

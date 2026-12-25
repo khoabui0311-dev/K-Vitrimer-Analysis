@@ -790,3 +790,32 @@ details>summary{cursor:pointer;color:#365b8e;font-weight:600;font-size:13px;padd
 .remembered>summary{cursor:pointer;font-weight:600;font-size:13px}
 .studio-main h1:focus{outline:none}
 .wb-guide .link-button{font-size:13px}
+/* Workbook import of several files, and the compact relaxation page. */
+.wb-queue small,.wb-temp small,.wb-proposal small{display:block;font-size:11px;color:#58717d;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+.wb-queue .warn-text,.wb-proposal .warn-text{font-weight:400;font-size:12px;line-height:1.4;white-space:normal}
+.wb-queue .preview-table,.wb-proposal .preview-table{width:auto;max-height:none}.wb-files{max-height:46vh!important}
+.wb-files .results td,.wb-columns td{vertical-align:top;padding:6px 8px;font-size:12px}.wb-files .results th,.wb-columns th{padding:5px 8px;font-size:11px;position:sticky;top:0;background:#eff5f6;z-index:1}
+.wb-files tbody tr,.wb-columns tbody tr{cursor:default}.wb-files tr.sr-active td{background:#ecf8f6}
+.wb-files .link-button{text-align:left;overflow-wrap:anywhere}.wb-files .wb-check{min-width:190px;max-width:340px}
+.wb-files .wb-decide{white-space:nowrap}.wb-confirm{position:sticky;bottom:0;z-index:2;margin:6px 0 0;padding:7px 0;background:#fcfdff;border-top:1px solid #e0e8f2}
+.wb-files button,.wb-files input,.wb-files select{scroll-margin:36px 0 64px}.wb-temp .link-button{display:block;margin-top:3px}.wb-queue h3:focus{outline:none}
+.wb-decide .link-button{margin-left:8px}
+.wb-files .wb-temp{max-width:190px}.wb-temp input,.wb-temp select,.wb-columns input{border:1px solid #cedde1;border-radius:5px;padding:4px 6px;font-size:12px;background:#fff;min-width:0}
+.wb-temp .sr-temp{width:70px}.wb-files .wb-temp>input{width:120px}.wb-columns input{max-width:190px}
+.wb-queue .sr-line,.sr-fitbar{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}.wb-queue .sr-line h3{margin:0}
+.wb-queue section{border-top:1px solid #e0e8f2;margin-top:12px}.wb-queue section>.preview-table{margin-top:6px}
+.wb-proposal{margin:8px 0;padding:8px 10px;background:#f0f8f7;border-radius:6px}.wb-single{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin-top:8px;font-size:12px}
+.sr-missing{display:block;color:#874611;font-size:11px;font-weight:400;line-height:1.4;white-space:normal}.sr-missing .link-button{margin-left:6px;font-size:11px}.sr .sr-missing select{padding:3px 5px;font-size:11px;margin-left:6px}
+.sr input[aria-invalid=true]{border-color:#d4903b}
+.studio-main:has(.sr-compact){padding-top:8px}.studio-main:has(.sr-compact)>h1{font-size:16px;margin:2px 0 4px}
+.studio-main:has(.sr-compact) .studio-toolbar{margin-bottom:4px;padding:2px 5px}.studio-app .card:has(.sr-compact){padding:8px 16px 16px}
+.workbook:has(.sr-compact) .wb-toolbar{margin-bottom:0}.workbook:has(.sr-compact) .wb-toolbar .subtle{min-height:28px;padding:3px 10px}
+.sr-compact .sr-title{padding:2px 0;margin:4px 0}.sr-compact .sr-title h2{font-size:15px}.sr-compact .sr-title nav button{padding:4px 9px}
+.sr-compact .sr-controls{margin:4px 0;gap:8px 12px}.sr-compact .sr-line{margin:4px 0}.sr-compact .hint{margin:3px 0}
+.sr-compact .sr-controls .field,.sr-compact .field:has(>select){flex-direction:row;align-items:center}
+.sr-compact select,.sr-compact input:not([type=checkbox]){padding:4px 7px}.sr-compact .sr-advanced{padding:4px 9px}.sr-compact .sr-controls button{padding:6px 12px;min-height:30px}
+.wb-queue .link-button{font-size:12px}.sr-compact .results td .link-button{min-width:104px}
+.sr-compact .sr-scroll{max-height:168px;margin:3px 0 6px}.sr-compact .results th,.sr-compact .results td{padding:4px 7px}
+.sr-compact .sr-meta{padding:3px 9px;margin:4px 0}.sr-compact .sr-pair{margin:4px 0}.sr-compact .sr-overlay{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:14px}
+.sr-compact .sr-fields .field{flex-direction:column;align-items:stretch}
+@container(max-width:700px){.sr-compact .sr-overlay{grid-template-columns:minmax(0,1fr)}}
