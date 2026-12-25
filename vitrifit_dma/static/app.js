@@ -4,6 +4,7 @@ import {dataToImagePoint, imagePointToData, dragExceeded} from './vendor/kpa_plo
 import {nearestCurve} from './vendor/kpa_curve_picking.mjs';
 import {mustChooseAgain, renderTensileExt} from './tensile_ext.js';  // Tensile Studio extension (methods, corrections, cyclic, compare)
 import {renderProtocols, resetProtocols} from './protocols.js';
+import {blocked, figureRevisions} from './figure_send.js';
 
 const $ = s => document.querySelector(s);
 const K0 = 273.15;
@@ -14,7 +15,7 @@ const TEMP_QUANTITIES = new Set(['tan_delta_peak_temperature', 'loss_modulus_pea
 const S = {state: null, tab: 'dma', sel: null, traces: {}, method: 'talpha', pending: null, onsetGlassy: null,
   zoom: null, mode: 'inspect', tempUnit: '°C', logE: true, showLoss: false, showCandidates: true,
   drawer: false, resultTab: 'parameters', results: 'open', explorer: true, page: 0, hover: null,
-  fig: {preview: null, checks: [], busy: false, timer: null, error: null, zoom: 1.5, font: null, notes: []},
+  fig: {preview: null, checks: [], timer: null, error: null, rev: figureRevisions(), picked: {}, zoom: 1.5, font: null, notes: []},
   // tensile
   kind: 'dma', tsel: null, ttraces: {}, tmethod: 'modulus', tpending: null, tbreak: null, tzoom: null, tmode: 'inspect',
   strainUnit: '%'};
@@ -84,7 +85,8 @@ const color = (id, kind = S.kind) => { const c = kind === 'tensile' ? S.state.te
 // ------------------------------------------------------------------ data flow
 async function refresh(state) {
   S.state = state || await api('state');
-  if (S.tab === 'figure') { S.fig.preview = null; S.fig.error = null; }  // data changed: redraw the preview
+  keepPicked();
+  dropPreview();  // data changed: redraw the preview
   const ids = S.state.samples.map(s => s.sample_id);
   if (!ids.includes(S.sel)) { S.sel = ids[0] || null; S.pending = null; S.onsetGlassy = null; S.zoom = null; }
   for (const k of Object.keys(S.traces)) if (!ids.includes(k)) delete S.traces[k];
@@ -145,7 +147,7 @@ function emptyView() {
     el('p', {text: 'Import CSV, TXT or XLSX exports of temperature ramps (E′, E″ and/or tan δ versus temperature).'}),
     el('div', {class: 'row'}, [btn('Import files…', openImport, 'primary'), S.state.tensile.samples.length ? null : btn('Load synthetic demo', loadDemo, 'outline')])])]);
 }
-async function loadDemo() { resetProtocols(); const st = await guard(() => api('demo', {}), 'Synthetic demo loaded (DMA and tensile) · generated curves, not measurements.'); if (st) { S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; if (S.tab !== 'tensile') S.tab = 'dma'; await refresh(st); } }
+async function loadDemo() { resetProtocols(); const st = await guard(() => api('demo', {}), 'Synthetic demo loaded (DMA and tensile) · generated curves, not measurements.'); if (st) { forgetFigure(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; if (S.tab !== 'tensile') S.tab = 'dma'; await refresh(st); } }
 
 // ------------------------------------------------------------------ explorer
 function renderExplorer() {
@@ -186,7 +188,7 @@ function renderExplorer() {
 }
 function switchKind(k) {
   if (S.kind === k) return;
-  S.kind = k; S.fig.preview = null; S.fig.error = null; S.fig.checks = [];
+  S.kind = k; dropPreview(); S.fig.checks = [];
   if (S.tab === 'dma' && k === 'tensile') S.tab = 'tensile';
   if (S.tab === 'tensile' && k === 'dma') S.tab = 'dma';
   render();
@@ -937,7 +939,7 @@ function renderFigure(main) {
     // T2 has four panels: suggest a taller default when switching between T1 and T2 at default heights.
     if (k === 'template' && tens && [62, 90].includes(f.height_mm)) f.height_mm = v === 'T2' ? 90 : 62;
     if (k === 'template') { S.fig.preview = null; S.fig.error = null; }
-    updateFigure(f, chosen); };
+    updateFigure(f, figSamples()); };
   const sel = (k, opts) => { const s = el('select'); opts.forEach(([v, l]) => s.append(el('option', {value: v, text: l, selected: String(f[k]) === String(v)}))); s.onchange = () => set(k, s.value); return s; };
   const num = (k, attrs = {}) => { const i = el('input', {type: 'number', step: 'any', value: f[k], ...attrs}); i.onchange = () => { const v = Number(i.value); if (Number.isFinite(v)) set(k, v); }; return i; };
   const txt = k => { const i = el('input', {value: f[k]}); i.onchange = () => set(k, i.value); return i; };
@@ -948,7 +950,7 @@ function renderFigure(main) {
   const width = el('select', {'aria-label': 'Width preset'}); [['single', 'ACS single column (82.55 mm)'], ['double', 'ACS double column (177.8 mm)'], ['custom', 'Custom width']].forEach(([v, l]) => width.append(el('option', {value: v, text: l, selected: v === preset})));
   width.onchange = () => { if (width.value !== 'custom') set('width_mm', S.state.width_presets[width.value]); else render(); };
   const samplesBox = el('div', {class: 'checklist'});
-  for (const s of C.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const now = figSamples(), ids = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : now.includes(id)); K().figure_samples = ids; updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
+  for (const s of C.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const now = figSamples(), ids = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : now.includes(id)); K().figure_samples = S.fig.picked[S.kind] = ids; updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
   body.append(el('div', {class: 'drawer-section'}, [el('div', {class: 'subtle', text: tens ? 'Tensile figures (switch to DMA in the explorer)' : 'DMA figures (switch to Tensile in the explorer)'}),
     field('Template', sel('template', Object.entries(templates))),
     el('span', {class: 'subtle', text: f.template === 'T3' ? 'One representative curve per material (★, set in Materials…), labelled with the material name.' : f.template === 'T4' ? 'One bar per material: mean ± SD (n−1) with each specimen as a point. Needs materials and “Calculate mean ± SD”.' : f.template === 'T1' ? 'All ticked specimens; curves end at each selected break unless changed in Advanced settings.' : f.template === 'T2' ? (C.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped specimens shown alone.' : 'One point per specimen (turn on mean ± SD in the explorer to show groups).') : f.template === 'F1' || f.template === 'F3' ? 'Uses the first ticked sample.' : f.template === 'F4' ? (S.state.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped samples shown alone.' : 'One point per sample (turn on mean ± SD in the explorer to show groups).') : 'All ticked samples, shared temperature axis.'}),
@@ -962,11 +964,11 @@ function renderFigure(main) {
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'ACS preflight (warnings only)'}), field('Journal profile', sel('journal', [['macromolecules', 'Macromolecules'], ['acs-ami', 'ACS Appl. Mater. Interfaces'], ['acs-macro-letters', 'ACS Macro Letters']])), checks]));
   const exportBtn = (k, l) => btn(l, () => guard(() => download('figure/export', {format: f, samples: chosen, kind: k, figure_kind: S.kind}), n => `Exported ${n} · ${S.fig.checks.filter(c => c.status === 'FAIL').length} preflight warning(s).`), 'outline');
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'Export'}), el('div', {class: 'export-row'}, [exportBtn('svg', 'SVG'), exportBtn('pdf', 'PDF'), exportBtn('tiff', 'TIFF'), exportBtn('png', 'PNG'), exportBtn('csv', 'Data CSV')]),
-    sendButton(f, chosen),
+    sendButton(),
     el('p', {class: 'drawer-note', text: 'SVG keeps editable text; PDF embeds TrueType fonts; TIFF/PNG are RGB at the chosen dpi. Data CSV holds the exact plotted numbers.'})]));
   const colors = el('div', {class: 'fields2'});
-  if (f.template === 'T3' || f.template === 'T4') C.groups.forEach((g, i) => { const i2 = el('input', {type: 'color', value: f.colors?.[g.name] || S.state.palette[i % S.state.palette.length]}); i2.onchange = () => { f.colors = {...f.colors, [g.name]: i2.value}; updateFigure(f, chosen); }; colors.append(field(g.name, i2)); });
-  else C.samples.filter(s => chosen.includes(s.sample_id)).forEach(s => { const i = el('input', {type: 'color', value: color(s.sample_id)}); i.onchange = () => { f.colors = {...f.colors, [s.sample_id]: i.value}; updateFigure(f, chosen); }; colors.append(field(s.label, i)); });
+  if (f.template === 'T3' || f.template === 'T4') C.groups.forEach((g, i) => { const i2 = el('input', {type: 'color', value: f.colors?.[g.name] || S.state.palette[i % S.state.palette.length]}); i2.onchange = () => { f.colors = {...f.colors, [g.name]: i2.value}; updateFigure(f, figSamples()); }; colors.append(field(g.name, i2)); });
+  else C.samples.filter(s => chosen.includes(s.sample_id)).forEach(s => { const i = el('input', {type: 'color', value: color(s.sample_id)}); i.onchange = () => { f.colors = {...f.colors, [s.sample_id]: i.value}; updateFigure(f, figSamples()); }; colors.append(field(s.label, i)); });
   const adv = el('details', {id: 'advanced', open: S.fig.advancedOpen}, [el('summary', {text: 'Advanced settings'})]);
   adv.ontoggle = () => { S.fig.advancedOpen = adv.open; };
   const advBody = el('div', {class: 'drawer-body', style: 'padding:10px 0 0'});
@@ -994,34 +996,59 @@ function renderFigure(main) {
   advBody.append(
     el('h3', {text: 'Colours'}), colors,
     el('div', {class: 'side-actions'}, [btn('Save format…', () => guard(() => download(tens ? 'format/tensile' : 'format'), n => 'Format saved as ' + n), 'outline'),
-      btn('Load format…', loadFormat, 'outline'), btn('Reset to defaults', () => updateFigure({template: f.template}, chosen), 'outline')]));
+      btn('Load format…', loadFormat, 'outline'), btn('Reset to defaults', () => updateFigure({template: f.template}, figSamples()), 'outline')]));
   adv.append(advBody);
   body.append(el('div', {class: 'drawer-section'}, [adv]));
-  if (!S.fig.preview && !S.fig.busy && !S.fig.error) updateFigure(f, chosen, 0);
+  if (!S.fig.preview && !S.fig.error && !S.fig.rev.asked) updateFigure(f, chosen, 0);
 }
 // Inside VitriFit the plotted values go to Figure Studio directly. The standalone app has no such target.
 const inVitriFit = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
-function sendButton(f, samples) {
+function sendButton() {
   if (!inVitriFit) return null;
-  return el('div', {class: 'side-actions'}, [btn('Send to Figure Studio', () => guard(async () => {
-    const transfer = await api('figure/transfer', {format: f, samples, figure_kind: S.kind});
-    window.parent.postMessage({type: 'vitrifit-figure-transfer', transfer}, location.origin);
-  }), 'primary', {disabled: !S.fig.preview, title: 'Copies the plotted values, statistics and sources. This project stays as it is.'})]);
+  const row = el('div', {class: 'side-actions'}, [btn('Send to Figure Studio', () => guard(async () => {
+    const done = S.fig.rev.send(({format, samples, kind}) => api('figure/transfer', {format, samples, figure_kind: kind}),
+      transfer => window.parent.postMessage({type: 'vitrifit-figure-transfer', transfer}, location.origin));
+    showSend();
+    try { await done; } finally { showSend(); }
+  }), 'primary', {id: 'sendFigure', title: 'Copies the plotted values, statistics and sources. This project stays as it is.'}),
+    el('span', {id: 'sendNote', class: 'subtle', role: 'status'})]);
+  showSend(row);
+  return row;
 }
+/** Send is available only for the drawn figure of the current selection. */
+function showSend(root = document) {
+  const button = root.querySelector('#sendFigure'), rev = S.fig.rev;
+  if (!button) return;
+  button.disabled = !rev.canSend;
+  root.querySelector('#sendNote').textContent = rev.canSend || S.fig.error ? '' : rev.sending ? 'Sending…' :
+    rev.figure ? blocked(rev.figure) : 'Waiting for the preview of this selection…';
+}
+/** The drawn preview no longer belongs to the data, the kind or the page. */
+function dropPreview() { S.fig.rev.change(); S.fig.preview = null; S.fig.error = null; }
+/** Ticks that no preview has stored yet stay when the state is read again. */
+function keepPicked() {
+  for (const [kind, ids] of Object.entries(S.fig.picked)) {
+    const C = kind === 'tensile' ? S.state.tensile : S.state, left = ids.filter(id => C.samples.some(s => s.sample_id === id));
+    if (left.length || !ids.length) C.figure_samples = left;
+  }
+}
+/** Another project is loaded. Ticks and late previews of the last one do not apply. */
+function forgetFigure() { clearTimeout(S.fig.timer); S.fig.rev.forget(); S.fig.picked = {}; }
 function updateFigure(f, samples, delay = 250) {
   clearTimeout(S.fig.timer);
-  const run = S.fig.run = (S.fig.run || 0) + 1;  // a slower, earlier preview must not replace this one
+  const rev = S.fig.rev, run = rev.ask(), kind = S.kind;  // a slower, earlier preview must not replace this one
+  showSend();
   S.fig.timer = setTimeout(async () => {
-    S.fig.busy = true;
     try {
-      const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: S.kind});
-      if (run !== S.fig.run) return;
+      const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: kind});
+      if (!rev.isLastAsked(run)) return;
+      const C = kind === 'tensile' ? S.state.tensile : S.state;
+      C.figure_format = r.format; S.fig.picked[kind] = samples; keepPicked(); delete S.fig.picked[kind];
+      if (!rev.draw(run, {kind, format: r.format, template: r.format.template, samples, included: C.samples.filter(s => s.included).map(s => s.sample_id)})) return;
       S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used; S.fig.notes = r.caption_notes || [];
-      K().figure_format = r.format; K().figure_samples = samples;
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
       status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
-    } catch (e) { if (run !== S.fig.run) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
-    S.fig.busy = false;
+    } catch (e) { if (!rev.isLatest(run)) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
     if (S.tab === 'figure') render();
   }, delay);
 }
@@ -1187,7 +1214,7 @@ function showTab(tab) {
   S.tab = tab;
   if (S.tab === 'dma' || S.tab === 'tensile') S.kind = S.tab;
   if (S.tab === 'tmech') S.kind = 'tensile';  // extension tab
-  if (S.tab === 'figure' || S.tab === 'dma' || S.tab === 'tensile') { S.fig.preview = null; S.fig.error = null; S.fig.checks = []; }
+  if (S.tab === 'figure' || S.tab === 'dma' || S.tab === 'tensile') { dropPreview(); S.fig.checks = []; }
   render();
 }
 // VitriFit names the tab to show (#dma or #tensile). The name is removed, so that the same choice works again.
@@ -1220,11 +1247,11 @@ $('#saveBtn').onclick = () => guard(async () => {
   return `Project saved as ${name} (original files, settings and windows; results are recomputed on open).` +
     (parts.length ? ` Keep this file: VitriFit 2.0 would drop its ${parts.join(', ')} if it saved it.` : '');
 }, m => m);
-$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Changes that are not in a saved .vdma file will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => { const st = await api('new', {}); showParts21([]); return refresh(st); }, 'Empty project.'); }, 'primary')]);
+$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Changes that are not in a saved .vdma file will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => { const st = await api('new', {}); forgetFigure(); showParts21([]); return refresh(st); }, 'Empty project.'); }, 'primary')]);
 $('#openBtn').onclick = () => $('#openFile').click();
 $('#openFile').onchange = async () => {
   const f = $('#openFile').files[0]; $('#openFile').value = ''; if (!f) return;
-  await guard(async () => { const project = JSON.parse(await f.text()); const r = await api('project', project); showParts21(parts21(project)); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; S.fig.preview = null; await refresh(r.state);
+  await guard(async () => { const project = JSON.parse(await f.text()); const r = await api('project', project); showParts21(parts21(project)); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; forgetFigure(); await refresh(r.state);
     const changed = r.report.filter(x => !x.data_identical); return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
 };
 window.addEventListener('keydown', e => {
