@@ -5,6 +5,7 @@ the cycles are found, a load, a blocking force and a stability series are added,
 analysis reopens with the same numbers. The expected values follow from the lengths and forces that `files` writes.
 """
 import json
+import re
 import math
 import tempfile
 from pathlib import Path
@@ -118,12 +119,16 @@ def run(browser, shots):
     button("Find cycles").click()
     expect(page.locator("table.cycles tbody tr")).to_have_count(3)
     page.locator("table.cycles tbody tr").nth(1).get_by_role("button").first.click()
+    shown = page.locator("table.cycles tbody tr td:nth-child(6)")
+    number = re.compile(r"^-?[\d.]+$")
+    expect(shown).to_have_text([number] * 3)  # a recalculation shows no value for a moment
     before = contractions()
     row = page.get_by_label("Hot end, file row")
     found = row.input_value()
     row.fill("250")
     page.keyboard.press("Enter")
     expect(page.locator("table.cycles tbody tr").nth(1).locator("td").nth(5)).not_to_have_text(before[1])
+    expect(shown).to_have_text([number] * 3)
     after = contractions()
     assert after[0] == before[0] and after[2] == before[2], "only the edited cycle changes"
     row.fill(found)
