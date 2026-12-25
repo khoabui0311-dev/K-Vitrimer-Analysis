@@ -1,6 +1,7 @@
 """Bind a publication panel to a specific server-side kinetic result."""
 from .arrhenius_policy import MEAN_POLICY
 from .comparison import compare_records
+from .kinetic_rules import with_settings
 from .qualification import choice_differs, figure_choice
 
 
@@ -61,6 +62,8 @@ def publication_report(store, runs, spec):
     # A new independent panel can deliberately select historical fit revisions.
     # Its sources are immutable, unlike an interactive comparison's live curves.
     records = [{**r, "results": r["analysis"]["results"]} for r in runs]
+    if store is not None:
+        records = with_settings(store, records)
     return compare_records(records, "kinetics", historical_figure=True, kinetic_model=spec.get("kinetic_model", "Arrhenius"),
                            windows=spec.get("windows"), arrhenius_policy=spec.get("arrhenius_policy", MEAN_POLICY),
                            exploratory=figure_choice({"exploratory_run_ids": [], **spec}, records))

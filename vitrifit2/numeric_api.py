@@ -281,6 +281,7 @@ class QuickTime(BaseModel):
     model: StrictStr
     component: Literal["characteristic", "fast", "slow"]
     plateau_mode: Literal["Zero", "Fit", "Fixed"]
+    fixed_plateau_mpa: StrictFloat | None = None
     temperature_c: StrictFloat
     tau_s: StrictFloat
     r2: StrictFloat

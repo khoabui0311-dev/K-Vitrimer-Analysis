@@ -523,7 +523,11 @@ def save_comparison(req: SavedComparison, store: VitriFitStore = Depends(get_sto
 
 @app.get("/api/comparisons/{comparison_id}")
 def load_comparison(comparison_id: str, store: VitriFitStore = Depends(get_store)):
-    return store.get_comparison(comparison_id)
+    session = store.get_comparison(comparison_id)
+    if session["mode"] == "kinetics":
+        from .kinetic_rules import saved_notes
+        session["rule_notes"] = saved_notes(store, session["run_ids"])
+    return session
 
 
 @app.get("/api/comparisons/{comparison_id}/export.csv")
