@@ -362,11 +362,13 @@ def run(browser, shots):
 
 def main():
     shots = sys.argv[1] if len(sys.argv) > 1 else None
-    server = subprocess.Popen([sys.executable, "-m", "uvicorn", "vitrifit3.api:app", "--host", "127.0.0.1", "--port", "8030"],
-                              cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # desktop_v3/smoke.py has started the packaged program already.
+    server = None if os.environ.get("VITRIFIT3_RUNNING") else subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "vitrifit3.api:app", "--host", "127.0.0.1", "--port", "8030"],
+        cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(120):
-            assert server.poll() is None, "The server stopped. Is port 8030 free?"
+            assert server is None or server.poll() is None, "The server stopped. Is port 8030 free?"
             try:
                 urlopen(BASE, timeout=1).close()
                 break
@@ -379,8 +381,9 @@ def main():
                 gate(browser, shots)
             browser.close()
     finally:
-        server.terminate()
-        server.wait(10)
+        if server:
+            server.terminate()
+            server.wait(10)
     print("PASS VitriFit 3: open, fit, kinetics, figure, save, reopen, restore, refusals")
 
 

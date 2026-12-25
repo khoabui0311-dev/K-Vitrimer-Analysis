@@ -1,0 +1,11 @@
+VitriFit 3 - test build
+
+This is not a release. It is not signed, so Windows may warn about an unknown publisher.
+
+- It opens in your browser. Use Chrome or Edge to save back to the same analysis file.
+- A small black window stays open while VitriFit 3 runs. Close it to stop VitriFit 3.
+- Your data stay on this computer. Save each analysis as a file before you close the window.
+- VitriFit 2 and its library are not changed.
+- Work on copies of your data files. The format of the analysis file (.vitrifit) can still change.
+
+Results from this test build need a check before you use them in research or a publication.

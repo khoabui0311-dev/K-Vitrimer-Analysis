@@ -10,7 +10,8 @@ that are still in 2.1. [METHODS.md](METHODS.md) tells how to add one.
 
 | | |
 |---|---|
-| Windows | double-click `run_v3.bat` |
+| Windows, nothing to install first | the setup file that the workflow "VitriFit 3 Windows test build" makes from `desktop_v3/` |
+| Windows, from the source | double-click `run_v3.bat` (needs Python and Node.js) |
 | Elsewhere | `cd vitrifit2/web && npm ci && npm run build:v3`, then `python run_v3.py` |
 
 The app opens at <http://127.0.0.1:8030> and answers only this computer. Use Chrome or Edge to save back to the same
