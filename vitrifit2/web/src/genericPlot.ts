@@ -9,7 +9,7 @@ export type PlotType="line"|"scatter"|"linesymbol"|"step"|"bar"|"histogram";
 export type BarOptions={arrangement:"grouped"|"stacked";basis:""|"values"|"mean"|"sum"|"count";error:""|"none"|"sd"|"se"|"ci95";width:number;gap:number};
 export type Bins={mode:""|"count"|"width"|"edges";count?:number;width?:number;edges?:number[]};
 export type HistogramOptions={bins:Bins;measure:"count"|"percent"|"density";arrangement:"overlay"|"stacked"|"grouped";unit:string;
-  /** Values on a bin edge are compared as written. Plots without it come from a version that rounded the edges. */rule?:"decimal"};
+  /** Values on a bin edge are compared as written. Plots without it come from a version that rounded the edges. */rule?:"decimal";/** Times in min and h are read as whole milliseconds where they are the stored number of one. */times?:"ms"};
 /** An enlarged part of the same plot. Place in fractions of the plot area from its lower left corner, limits as typed. */
 export type Inset={box:[number,number,number,number];axis:YSide;x:[string,string];y:[string,string]};
 export type ErrorColumn={values:(number|null)[];unit:string;name:string;id:string};
@@ -169,7 +169,7 @@ export function buildPlotFromColumns(draft:PlotDraft,sheets:WbDataset[]):{plot?:
   }
   if(errors.length)return {errors,warnings:[...new Set(warnings)]};
   const plot=settle({kind:"plot",x_mode:mode,axes,traces,...(shell.bars?{bars:shell.bars}:{}),
-    ...(histogram?{histogram:{...draft.histogram,unit:x.xUnit,rule:"decimal" as const}}:{})});
+    ...(histogram?{histogram:{...draft.histogram,unit:x.xUnit,rule:"decimal" as const,times:"ms" as const}}:{})});
   return {plot,errors,warnings:[...new Set(warnings)]};
 }
 

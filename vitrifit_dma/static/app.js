@@ -67,7 +67,9 @@ async function api(path, body, method) {
   try { return await reply; } finally { if (release) { release(); showSend(); } }
 }
 async function request(path, body, method) {
-  const opts = body === undefined ? {method: method || 'GET'} : {method: method || 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+  // The project that this page shows. The server refuses a request that arrives after another project was opened.
+  const headers = S.state?.project_token ? {'X-VitriFit-Project': S.state.project_token} : {};
+  const opts = body === undefined ? {method: method || 'GET', headers} : {method: method || 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body)};
   const r = await fetch('api/' + path, opts);
   const ct = r.headers.get('Content-Type') || '';
   if (!ct.includes('application/json') || r.headers.get('Content-Disposition')) {
@@ -1108,8 +1110,11 @@ function missingIn(figures) {
 }
 /** Saves the file in any case. If it lacks the last change, the message says so and is shown as a warning. */
 async function saveChecked(path, figures, said, also = () => '') {
+  const project = S.state.project_token;
   await storeFigure();
-  const file = await fetchFile(path), content = JSON.parse(await file.blob.text()), missing = missingIn(figures(content)), name = saveFile(file), more = also(content);
+  const file = await fetchFile(path), content = JSON.parse(await file.blob.text());
+  if (S.state.project_token !== project) throw Error('Another project was opened before the file was ready. Nothing was saved. Save again to keep the open project.');
+  const missing = missingIn(figures(content)), name = saveFile(file), more = also(content);
   const why = Object.values(S.fig.asked).some(c => c.failed) ? 'its preview failed, so the file' : 'the file';
   if (missing.length) throw Error(`Saved as ${name} WITHOUT your last figure change: ${why} holds the earlier ${missing.join(' and ')}. Check the Figure tab and save again.${more}`);
   return said(name) + more;
@@ -1290,24 +1295,26 @@ window.addEventListener('hashchange', () => { const tab = requestedTab(); if (ta
 $('#settingsBtn').onclick = () => { S.drawer = !S.drawer; render(); };
 $('#explorerToggle').onclick = () => { S.explorer = !S.explorer; if (window.innerWidth <= 780) $('#body').classList.toggle('mobile-open', S.explorer); render(); };
 $('#modalClose').onclick = closeModal;
-// VitriFit 2.0 opens a 2.1 project, but it drops these parts when it saves. They are read from the project file itself,
-// which holds the keys only when they contain something. Nothing is written to the file.
+// VitriFit 2.0 does not know these parts. A project that holds one is saved under a schema name that 2.0 refuses, so
+// that it cannot drop them. They are read from the project file itself, which holds the keys only when they contain something.
 function parts21(project) {
   const t = project.tensile || {};
   return [project.protocols && 'protocols', (t.samples || []).some(s => s.mechanics) && 'tensile corrections', t.cyclic && 'cyclic tests'].filter(Boolean);
 }
 function showParts21(parts) {
   $('#compatTag').hidden = !parts.length;
-  $('#compatTag').onclick = () => modal('Opening this project in VitriFit 2.0', [
-    el('p', {text: `This project contains ${parts.join(', ')}. VitriFit 2.0 opens the file, but if 2.0 saves it, these parts are dropped from the file it writes.`}),
-    el('p', {text: 'Keep this 2.1 file. Save under another name if you must use 2.0.'})], [btn('Close', closeModal, 'primary')]);
+  $('#compatTag').onclick = () => modal('Using this project in VitriFit 2.0', [
+    el('p', {text: `This project contains ${parts.join(', ')}. VitriFit 2.0 does not know these parts and refuses the file, so it cannot drop them. The first 2.1 previews (1 to 3) refuse it as well.`}),
+    el('p', {text: 'You can save a separate copy for 2.0. It leaves these parts out and says so in the file. Keep your 2.1 file: the parts cannot be brought back from the copy.'})],
+  [btn('Close', closeModal, 'outline'), btn('Save copy without these parts', () => { closeModal(); guard(() => saveChecked('project-for-2.0', p => ({dma: p.figure, tensile: p.tensile?.figure}),
+    name => `Copy for 2.0 saved as ${name}.`, p => ` Left out: ${p.compatible_copy.left_out.join(', ')}.`), m => m); }, 'primary')]);
 }
 $('#saveBtn').onclick = () => guard(async () => {
   return saveChecked('project', p => ({dma: p.figure, tensile: p.tensile?.figure}),
     name => `Project saved as ${name} (original files, settings and windows; results are recomputed on open).`, project => {
       const parts = parts21(project);
       showParts21(parts);
-      return parts.length ? ` Keep this file: VitriFit 2.0 would drop its ${parts.join(', ')} if it saved it.` : '';
+      return parts.length ? ` It contains ${parts.join(', ')}, so VitriFit 2.0 refuses it. For 2.0, press “${$('#compatTag').textContent.trim()}”.` : '';
     });
 }, m => m);
 $('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Changes that are not in a saved .vdma file will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => { const st = await api('new', {}); forgetFigure(); showParts21([]); return refresh(st); }, 'Empty project.'); }, 'primary')]);

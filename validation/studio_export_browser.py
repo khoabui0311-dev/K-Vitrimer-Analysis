@@ -1,6 +1,6 @@
 """Exports and saving from the Figure tab of the DMA & Tensile Studio: they hold the ticks and settings on the screen, or nothing.
 
-    OUT=shots python validation/studio_export_browser.py [quick|late|empty|reset|save|kinds|project|recover|order|unsaved|gone]
+    OUT=shots python validation/studio_export_browser.py [quick|late|empty|reset|save|kinds|project|recover|order|unsaved|gone|late_project|store|two_pages]
 
 Synthetic data in a temporary library. Replies are held and released by the test. Without an argument all parts run.
 """
@@ -318,7 +318,93 @@ def gone(u, fixture):
     print("Gone: removed specimens, late ticks and no ticks are never saved or opened as something else", flush=True)
 
 
-PARTS = {"quick": quick, "late": late, "empty": empty, "reset": reset, "save": save, "kinds": kinds, "project": project, "recover": recover, "order": order, "unsaved": unsaved, "gone": gone}
+def late_project(u, fixture):
+    """Preview, export and format requests of project 1 reach the server after project 2 was opened. They are refused."""
+    f = Export(u)
+    f.tick("Film A-1", "Film A-2")
+    f.settle()
+    path, wanted = f.project()
+    assert len(wanted["tensile"]["figure"]["samples"]) == 4
+    f.tick("Film A-1")
+    f.settle()
+    f.exports.on = True
+    f.press("PNG")
+    f.hold(f.exports, 1)
+    f.preview.on = True
+    f.tick("Blend B-1")
+    f.hold(f.preview, 1)
+    f.preview.on = f.exports.on = False
+    f.s.get_by_role("tab", name="DMA ramp", exact=True).click()
+    f.p.wait_for_timeout(300)
+    f.s.locator("#openFile").set_input_files(str(path))
+    f.say("Opened")
+    f.p.wait_for_timeout(900)
+    refused = []
+    f.p.on("response", lambda r: refused.append(r.status) if r.status == 409 else None)
+    count = len(f.files)
+    f.preview.release()
+    f.exports.release()
+    f.p.wait_for_timeout(1200)
+    assert refused == [409, 409], refused
+    assert len(f.files) == count, "an export of the closed project was saved"
+    saved = f.project()[1]
+    assert saved["tensile"]["figure"] == wanted["tensile"]["figure"], saved["tensile"]["figure"]["samples"]
+    f.open("Tensile", "T1")
+    assert f.ticked() == ALL[2:], f.ticked()
+    print("Late project: requests of a closed project never reach the open one", flush=True)
+
+
+def store(u, fixture):
+    """Overlapping previews, and the second store that Save makes for them fails too: Save says so."""
+    f = Export(u)
+    f.preview.on = True
+    f.tick("Film A-1")
+    f.hold(f.preview, 1)
+    f.tick("Film A-2")
+    f.hold(f.preview, 2)
+    f.preview.release(1)
+    f.p.wait_for_timeout(700)
+    f.preview.on = False
+    f.preview.release()                       # the older ticks reach the server last
+    f.p.unroute("**/mechanical-studio/api/figure/preview")
+    f.p.route("**/mechanical-studio/api/figure/preview", lambda r: r.fulfill(status=503, json={"error": "busy"}))
+    f.p.wait_for_timeout(300)
+    saved = f.project()[1]["tensile"]["figure"]["samples"]
+    if len(saved) == 4:
+        raise AssertionError("the forced order did not happen")
+    f.say("WITHOUT your last figure change")
+    f.p.screenshot(path=fs02.OUT / "second-store-failed.png")
+    f.p.unroute("**/mechanical-studio/api/figure/preview")
+    f.p.wait_for_timeout(300)
+    assert f.ticked() == ALL[2:]
+    assert f.project()[1]["tensile"]["figure"]["samples"] == saved[-4:]
+    f.say("Project saved as")
+    print("Store: a failed second store is told, and the next Save is complete", flush=True)
+
+
+def two_pages(u, fixture):
+    """A second window opens another project. The first one can neither change nor save it."""
+    f = Export(u)
+    other = f.p.context.browser.new_context().new_page()
+    other.goto(u.base + "/api/mechanical-studio/index.html")
+    other.locator("#newBtn").click()
+    other.get_by_role("button", name="New project").click()
+    other.locator("#status").filter(has_text="project").first.wait_for()
+    other.wait_for_timeout(500)
+    count = len(f.files)
+    f.s.locator("#saveBtn").click()
+    f.say("belongs to another project")
+    f.tick("Film A-1")
+    f.p.wait_for_timeout(900)
+    assert len(f.files) == count
+    state = f.p.request.get(u.base + "/api/mechanical-studio/api/state").json()
+    assert state["tensile"]["samples"] == [] and state["tensile"]["figure_samples"] is None
+    f.p.screenshot(path=fs02.OUT / "other-project.png")
+    print("Two pages: a page of a closed project is refused with the reason", flush=True)
+
+
+PARTS = {"quick": quick, "late": late, "empty": empty, "reset": reset, "save": save, "kinds": kinds, "project": project, "recover": recover, "order": order, "unsaved": unsaved, "gone": gone, "late_project": late_project, "store": store,
+         "two_pages": two_pages}
 for part, work in PARTS.items():
     setattr(fs02, "export_" + part, work)
     fs02.PORTS["export_" + part] = 8000

@@ -44,6 +44,8 @@ ERRORS = {"none": "", "sd": "± 1 sample standard deviation (n − 1 in the deno
 MEASURES = {"count": "Count", "percent": "Percent", "density": "Density"}
 MAX_BARS, MAX_BINS = 1000, 1000
 EXACT = "decimal"  # histograms chosen since bin edges are exact fractions
+WHOLE_MS = "ms"  # histograms chosen since times in min and h are also read as whole milliseconds
+PER_UNIT = {"h": 3_600_000, "min": 60_000}  # milliseconds
 GAP_PT = 9.  # between two Y axes on the same side, room for ticks that point inwards
 
 
@@ -171,6 +173,7 @@ def _check_histogram(options, axes, traces):
     measure = _choice(options.get("measure"), MEASURES, "Choose count, percent or density")
     _choice(options.get("arrangement"), ("overlay", "stacked", "grouped"), "Choose how several histograms are shown")
     _choice(options.get("rule"), (None, EXACT), "Unknown rule for values on bin edges")
+    _choice(options.get("times"), (None, WHOLE_MS), "Unknown rule for times on bin edges")
     _text(options.get("unit"))
     if any(t["axis"] != "y1" for t in traces):
         raise ValueError("Histograms share the left Y axis")
@@ -291,8 +294,11 @@ def _simplest(low, high):
     return whole + 1 / _simplest(1 / (high - whole), 1 / (low - whole))
 
 
-def _exact(value):
+def _exact(value, unit=None):
     """The number that a stored value stands for. Its nearest stored number is always the value itself.
+
+    A time in min or h that is the stored number of a whole count of milliseconds is read as that count. Instruments
+    record such times, and up to 1000 h this happens by chance for fewer than 1 in 1000 other values.
 
     0.3 is 3/10. A value that needs more than 15 digits is the result of a calculation: 0.16666666666666666 is the
     closest a cell can hold to 1/6, so the simplest fraction with this closest number is taken. Some results need fewer
@@ -301,6 +307,10 @@ def _exact(value):
     a chance hit is then unlikely. For 80/9 that is 9² against 10^14.
     """
     value = float(value)
+    if unit in PER_UNIT and abs(value) < 1000:
+        whole = Fraction(round(Fraction(value) * PER_UNIT[unit]), PER_UNIT[unit])
+        if float(whole) == value:
+            return whole
     written = Fraction(repr(value))
     if value.is_integer():
         return written
@@ -325,12 +335,12 @@ def _exact_factor(unit, target):
     return _exact(_factor(unit, target))
 
 
-def _edges(bins, low, high):
+def _edges(bins, low, high, unit=None):
     """Exact bin edges in the unit they were chosen in. low and high are the smallest and largest listed value."""
     if bins["mode"] == "edges":
-        return [_exact(e) for e in bins["edges"]]
+        return [_exact(e, unit) for e in bins["edges"]]
     if bins["mode"] == "width":
-        width = _exact(bins["width"])
+        width = _exact(bins["width"], unit)
         if (high - low) / width > MAX_BINS:
             raise ValueError(f"This bin width gives more than {MAX_BINS} bins")
         return [low + width * i for i in range(max(1, math.ceil((high - low) / width)) + 1)]
@@ -370,16 +380,30 @@ def _histogram(snap, warnings):
     data = [_values(t["x"], t["xUnit"], {"unit": t["xUnit"], "scale": "linear"}) for t in snap["traces"]]
     valid = [v[np.isfinite(v)] for v in data]
     factors = [_exact_factor(t["xUnit"], options["unit"]) for t in snap["traces"]]
-    ends = [_exact(e) * f for v, f in zip(valid, factors) if len(v) for e in (v.min(), v.max())]
-    if not ends:
+    if not any(len(v) for v in valid):
         raise ValueError("The chosen column has no numbers")
-    edges = _edges(bins, min(ends), max(ends))
+
+    def exact_edges(times):
+        """times: whether times are read as whole milliseconds, as figures do since that rule exists."""
+        units = [t["xUnit"] if times else None for t in snap["traces"]]
+        ends = [_exact(e, u) * f for v, f, u in zip(valid, factors, units) if len(v) for e in (v.min(), v.max())]
+        return _edges(bins, min(ends), max(ends), options["unit"] if times else None)
+
+    def counts_for(edges):
+        return [_count(v, [e / f for e in edges]) for v, f in zip(valid, factors)]
+    edges = exact_edges(True)
     display = _exact_factor(options["unit"], axis["unit"])
     try:
         shown = np.array([float(e * display) for e in edges])
-        every = [_count(v, [e / f for e in edges]) for v, f in zip(valid, factors)]
+        every = counts_for(edges)
     except OverflowError as exc:
         raise ValueError("The bins reach beyond the largest number that can be stored. Choose narrower bins") from exc
+    if options.get("rule") == EXACT and options.get("times") != WHOLE_MS:
+        old = [c.tolist() for c in counts_for(exact_edges(False))]
+        if old != [c.tolist() for c in every]:
+            warnings.append("Counts have changed: times in min and h are now read as whole milliseconds where they are the stored number "
+                            "of one. This figure was made with a version that did not"
+                            + (f" ({', '.join(map(str, old[0]))})." if len(old) == 1 and len(old[0]) <= 20 else "."))
     if options.get("rule") != EXACT and (old := _earlier_counts(valid, edges, bins, [float(f) for f in factors])) != [c.tolist() for c in every]:
         warnings.append("Counts have changed: values are now compared with the exact bin edges. A value on an edge stands in the bin that "
                         "starts there, a value just below it in the bin before. This figure was made with a version that used rounded "
@@ -522,6 +546,10 @@ def prepare(snap, index, remaining):
             if missing:
                 warnings.append(f"{name} · {missing} missing value(s) appear as gaps. Source data retained.")
             item, seen = _curve(t, at, y, axis, name)
+            alone = len(lonely_points(at, y)) if t["marker"] == "none" and not t.get("step") else 0
+            if alone:
+                warnings.append(f"{name} · {alone} measured point(s) between gaps are not visible, because a line needs two points. "
+                                "Show markers to see them.")
             item["wide"] = _errors(t, "x", t["xUnit"], axes["x"], name)
             if (every or 1) > 1 and t["marker"] != "none":
                 lonely = len(lonely_points(at, y))

@@ -73,6 +73,12 @@ def caption_notes(snap, factor):
     return notes + [f"{plain(axis['title'])}{unit}: " + "; ".join(parts) + "."]
 
 
+def _error_bars(caps, stems):
+    """Names the parts of an error bar for the export check, so that a cap is not counted as a measured point."""
+    for part in (*caps, *stems):
+        part.error_bar = True
+
+
 def draw_statistics(ax, snap, visible, factor, style):
     """Bars (Library SCIPLOT-01 plot_bar) or points with mean ± SD, in the order of the curve list."""
     axis = snap["axes"]["y1"]
@@ -86,6 +92,8 @@ def draw_statistics(ax, snap, visible, factor, style):
         plot_bar({str(i): v for i, v in enumerate(values)}, error="sd", points=points,
                  palette_name=[t["color"] for t, _, _ in visible], ax=ax, capsize=2.5, width=.62)
         keep_defined_whiskers(ax.containers[-1].errorbar, [(t.get("stats") or {}).get("sd") is not None for t, _, _ in visible])
+        _, caps, stems = ax.containers[-1].errorbar
+        _error_bars(caps, stems)
         line = max(t["width"] for t, _, _ in visible)
         for patch in ax.patches:
             patch.set_linewidth(max(.5, line * .75))
@@ -102,8 +110,9 @@ def draw_statistics(ax, snap, visible, factor, style):
                 ax.scatter([i] * len(v), v, s=float(t["size"]) ** 2, color=t["color"], zorder=3, linewidths=0)
             if t["role"] == "group":
                 k = factor(t["yUnit"], axis["unit"])
-                ax.errorbar(i + .2, t["stats"]["mean"] * k, yerr=None if t["stats"]["sd"] is None else t["stats"]["sd"] * k, fmt="_", color="0.15",
+                drawn = ax.errorbar(i + .2, t["stats"]["mean"] * k, yerr=None if t["stats"]["sd"] is None else t["stats"]["sd"] * k, fmt="_", color="0.15",
                             capsize=2.5, lw=float(t["width"]), markersize=8)
+                _error_bars(*drawn.lines[1:])
     category_ticks(ax, [t["label"] for t, _, _ in visible], style, 0)
 
 

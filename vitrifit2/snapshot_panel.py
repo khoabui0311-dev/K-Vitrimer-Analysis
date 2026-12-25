@@ -327,7 +327,7 @@ def prepare_snapshot(snap, index, remaining):
     else:
         roles = ("raw", "rheology") if snap["kind"] == "workbook" else ("measured", "fit")
     sources, visible, notes = [], [], []
-    clipped, unitless, unsaved = [], [], []
+    clipped, unitless, unsaved, hidden_alone = [], [], [], []
     count = 0
     for trace in traces:
         if not isinstance(trace, dict) or trace.get("axis") not in ("y1", "y2") or trace["axis"] not in axes:
@@ -396,6 +396,10 @@ def prepare_snapshot(snap, index, remaining):
                 lonely = len(lonely_points(x, y))
                 notes.append(f"{trace['label']} · Markers at 1 in {every} points. The line passes through all points"
                              + (f" except {lonely} between gaps, which keep{'s' if lonely == 1 else ''} a marker." if lonely else "."))
+        alone = len(lonely_points(x, y)) if trace["marker"] == "none" and len(x) > 1 else 0
+        if alone:
+            hidden_alone.append(f"{trace['label'][:80]} · {alone} measured point(s) between gaps are not visible, because a line needs two points. "
+                         "Show markers to see them.")
         gaps = int((~(np.isfinite(x) & np.isfinite(y))).sum())
         if gaps == len(x):
             raise ValueError(f"{trace['label']} has no plottable values on these scales")
@@ -418,6 +422,9 @@ def prepare_snapshot(snap, index, remaining):
     if len(clipped) > 4:
         disclosures.append(f"{len(clipped)-4} more curve(s) · {sum(n for _, n, _ in clipped[4:])} point(s) "
                            "outside the axis limits, not drawn. Source data retained.")
+    disclosures += hidden_alone[:4]
+    if len(hidden_alone) > 4:
+        disclosures.append(f"{len(hidden_alone) - 4} more curve(s) have measured points between gaps that a line cannot show.")
     if unitless:
         disclosures.append("Unit not set: " + _names(unitless) + ". Set it in the source workbook.")
     if unsaved:

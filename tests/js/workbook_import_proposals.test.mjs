@@ -78,6 +78,14 @@ test("an unclear sign, range, kelvin or impossible temperature is never a value"
     for (const name of ["20C_Tg", "20C Tg", "Tg_20C", "Tg film 20C", "20C_film_Tg", "20C-Tg", "Tg + 20C", "dTg 20C", "20C_offset", "20C above Tg", "RT 20C"]) asks(`${word}_${name}`, "20");
     for (const name of ["160C_140", "160C, 140", "160C_80", "160C→180", "160C…180", "160C & 180", "160C;5", "160C±2", "160C_film_140"]) asks(`${word}_${name}`, "160");
   }
+  // One temperature in another spelling and one in plain letters, in both orders and with every joint.
+  for (const other of ["140ºC", "140oC", "140celsius", "140 Celsius", "140˚C", "140degC", "140°C", "140degrees celsius", "413kelvin"])
+    for (const joint of ["_", "-", " ", ",", "→", "_to_", "to"]) for (const name of [`film_${other}${joint}160C`, `film_160C${joint}${other}`]) {
+      if (joint !== "to" && joint !== ",") asks(name);
+      // Text that touches the number hides it in "140Cto160C" and "140ºC,160C". Nothing is read then, and nothing is filled in.
+      else assert.deepEqual([ip.readTemperature(name, grid, l, ip.readColumns(grid, l)).value, ip.readSample(name, grid, l).value], ["", ""], name);
+    }
+  for (const name of ["film_160C", "run_2_160C", "EP50_160C", "2026-12-25_160C", "octane_160C"]) assert.equal(ip.readTemperature(name, grid, l, ip.readColumns(grid, l)).value, "160", name);
   for (const name of ["film140_160C", "sample80_120C", "run12_160C", "film_140_2_160C", "film_140_x_160C", "140°_160C", "140 C_160C", "140deg_160C", "(140) 160C"]) asks(name);
   for (const name of ["22,5C", "Tg40C", "140C160C", "(140)160C"]) asks(name, null);
   for (const name of ["PDMS_200K", "run_-300C", "P_140-160C"]) assert.equal(ip.readSample(name, grid, l).value, "", name);

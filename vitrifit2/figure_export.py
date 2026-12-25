@@ -15,10 +15,15 @@ from .figure_text import plain
 COMMON = ("Arial", "Helvetica", "Times New Roman", "Courier New")
 
 
+def _is_error_bar(artist):
+    return getattr(artist, "error_bar", False) or str(artist.get_gid() or "").startswith("error-")
+
+
 def _data_lines(ax):
     """Curves in data coordinates. Reference lines and annotations use mixed coordinates or carry an ID."""
     for line in ax.get_lines():
-        if line.get_visible() and line.get_transform() == ax.transData and not str(line.get_gid() or "").startswith(("annotation-", "error-")):
+        if line.get_visible() and line.get_transform() == ax.transData and not _is_error_bar(line) \
+                and not str(line.get_gid() or "").startswith("annotation-"):
             yield line
 
 
@@ -47,7 +52,7 @@ def _solid(ax):
         if isinstance(bars, BarContainer):
             yield "bars", [(p.get_x(), p.get_x() + p.get_width(), p.get_y(), p.get_y() + p.get_height()) for p in bars.patches if p.get_visible()]
     for lines in ax.collections:
-        if isinstance(lines, LineCollection) and lines.get_visible() and str(lines.get_gid() or "").startswith("error-"):
+        if isinstance(lines, LineCollection) and lines.get_visible() and _is_error_bar(lines):
             yield "error bars", [(*s[[0, -1], 0], *s[[0, -1], 1]) for s in map(np.asarray, lines.get_segments()) if len(s)]
 
 

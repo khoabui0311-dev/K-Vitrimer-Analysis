@@ -23,6 +23,8 @@ from .workspace import Workspace, WorkspaceError, dumps
 STATIC = Path(__file__).with_name("static")
 MAX_BODY = 40 * 1024 * 1024
 DEFAULT_PORT = 8770
+PROJECT_HEADER = "X-VitriFit-Project"
+STARTS_PROJECT = ("project", "new", "demo")  # POST: replaces the open project, whichever it is
 mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/javascript", ".js")
 
@@ -39,6 +41,10 @@ class WorkspaceRoutes:
     def _api(self, method, path):
         ws = self.app.ws
         parts = [unquote(p) for p in path.split("/")]
+        shown = self._shown_project()
+        if shown and shown != ws.token and path != "state" and not (method == "POST" and path in STARTS_PROJECT):
+            return self._error("This belongs to another project than the one that is open now. Nothing was changed, saved or exported. "
+                               "Reload the page to see the open project", HTTPStatus.CONFLICT)
         if method == "GET" and path == "state":
             return self._json(ws.state())
         if method == "GET" and parts[0] == "trace":
@@ -51,6 +57,12 @@ class WorkspaceRoutes:
         if method == "GET" and path == "project":
             name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in ws.name).strip() or "project"
             return self._download(dumps(ws.to_project()).encode("utf-8"), "application/json", f"{name}.vdma")
+        if method == "GET" and path == "project-for-2.0":
+            copy = ws.compatible_copy()
+            if not copy["compatible_copy"]["left_out"]:
+                return self._error("VitriFit 2.0 knows everything in this project. Save the project as usual")
+            name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in ws.name).strip() or "project"
+            return self._download(dumps(copy).encode("utf-8"), "application/json", f"{name} - copy for 2_0.vdma")
         if method == "GET" and path == "format":
             return self._download(dumps(ws.format_file()).encode("utf-8"), "application/json",
                                   "figure_format.vdmafmt")
@@ -197,6 +209,9 @@ def make_handler(app: App):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
+
+        def _shown_project(self):
+            return self.headers.get(PROJECT_HEADER)
 
         def _json(self, obj, status=HTTPStatus.OK):
             self._send(status, dumps(obj))

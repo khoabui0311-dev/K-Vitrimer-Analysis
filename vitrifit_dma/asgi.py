@@ -10,13 +10,16 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 import json
-from .server import App, WorkspaceRoutes, STATIC, MAX_BODY
+from .server import App, WorkspaceRoutes, STATIC, MAX_BODY, PROJECT_HEADER
 from .workspace import WorkspaceError, dumps
 from . import engine, figures
 
 class Dispatcher(WorkspaceRoutes):
-    def __init__(self, app, body):
-        self.app, self.body = app, body
+    def __init__(self, app, body, shown=None):
+        self.app, self.body, self.shown = app, body, shown
+
+    def _shown_project(self):
+        return self.shown
 
     def _body(self):
         return self.body
@@ -47,9 +50,9 @@ def create_studio():
     studio = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     state = App()
 
-    def dispatch(method, path, body):
+    def dispatch(method, path, body, shown):
         with state.lock:
-            handler = Dispatcher(state, body)
+            handler = Dispatcher(state, body, shown)
             try:
                 response = handler._api(method, path)
             except (WorkspaceError, engine.DMAError, figures.FigureError, ValueError, KeyError, IndexError, TypeError) as exc:
@@ -78,7 +81,8 @@ def create_studio():
                     raise ValueError("JSON object required")
             except (ValueError, UnicodeError) as exc:
                 return JSONResponse({"error": str(exc)}, status_code=400)
-        return await run_in_threadpool(dispatch, request.method, sent_path(request.scope, path), body)
+        return await run_in_threadpool(dispatch, request.method, sent_path(request.scope, path), body,
+                                       request.headers.get(PROJECT_HEADER))
 
     studio.mount("/", StaticFiles(directory=str(STATIC), html=True), name="studio")
     return studio

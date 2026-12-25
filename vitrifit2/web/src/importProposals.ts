@@ -123,6 +123,9 @@ const JOIN = "to|until|till|through|thru|and|or|vs|bis|und";
 /** Text that touches the number and still makes it part of a range, a list or a difference: "140,160C", "(140)160C", "140to160C", "140C160C", "Tg40C". */
 const TOUCHES = String.raw`(?<=\d[.,)\]]|\d(?:°?C|℃|degC|K)|(?:^|[^\p{L}])(?:[tT][gGmMvVcC]|RT|(?:from|${JOIN})))`;
 const IN_NAME = new RegExp(String.raw`(?:(?<![\p{L}\d.,)\]])|${TOUCHES})(\d+(?:\.\d+)?)(?:\s?(°C|℃|degC)|(C|K))(?![\p{L}\d]|[\s_\-./]*(?:per[\s_-]*)?(?:min|s|sec|h)(?![\p{L}]))`, "gu");
+/** The same units in other spellings. They are asked about only beside another number, so that "film_160celsius" stays unread. */
+const OTHER_SPELLING = "[ºo˚]\\s?[CFK](?!\\p{L})|(?:deg(?:rees?)?[\\s_.]*)?(?:celsius|centigrade|fahrenheit|kelvin)(?!\\p{L})";
+const SECOND_SPELLED = new RegExp(`\\d\\s?(?:${OTHER_SPELLING}|(?:°\\s?|deg\\s?)?[CFK](?!\\p{L}))`, "iu");
 const TOUCHED = new RegExp(TOUCHES + "$", "u");
 const DASH = "[-‐‑‒–—―−﹣－]", SIGN = new RegExp(`(\\s?)(${DASH})(\\s?)$`), RANGE = new RegExp(`(?:^|[^\\p{L}\\d.])\\d+(?:\\.\\d+)?\\s*${DASH}\\s*$`, "u");
 /** Numbers and words beside a temperature that make it the end of a range, a second temperature or a difference from another one.
@@ -144,7 +147,7 @@ function otherNumber(stem: string, at: number, end: number, split: boolean): boo
     const from = m.index, to = from + m[0].length, before = stem.slice(0, from), after = stem.slice(to), whole = m[0].split(".")[0];
     if (from < end && to > at || known.some(([a, b]) => from >= a && to <= b)) return false;
     if (/\p{L}$/u.test(before) && !LABEL.test(before)) return false;
-    if (UNIT_AFTER.test(after) || /^\p{L}/u.test(after) && !new RegExp(`^(?:${JOIN}|deg|[CFK](?!\\p{L}))`, "iu").test(after)) return false;
+    if (UNIT_AFTER.test(after) || /^\p{L}/u.test(after) && !new RegExp(`^(?:${JOIN}|deg|[CFK](?!\\p{L})|${OTHER_SPELLING})`, "iu").test(after)) return false;
     const between = to <= at ? stem.slice(to, at) : stem.slice(end, from);
     if (/^[^\p{L}\d]*[^\p{L}\d\s_.#()[\]\-‐-―−%][^\p{L}\d]*$/u.test(between)) return true;
     if (whole.length > 3 || /^0\d/.test(whole)) return false;
@@ -232,7 +235,7 @@ export function readSample(stem: string, grid: string[][], layout: HeaderLayout)
   for (const {i, cells} of above(grid, layout))
     if (/^(?:sample|specimen)(?: name| id)?\s*:?$/i.test(cells[0] ?? "") && cells[1] && cells.slice(2).every(c => !c)) return {value: cells[1], evidence: `${row(i)} names it`};
   const found = temperaturesInName(stem);
-  if (found.length !== 1 || found[0].code) return {value: "", evidence: ""};
+  if (found.length !== 1 || found[0].code || SECOND_SPELLED.test(stem.slice(0, found[0].at) + "|" + stem.slice(found[0].end))) return {value: "", evidence: ""};
   const trim = (s: string) => s.replace(/^[\s_\-‐-―−.,+]+|[\s_\-‐-―−.,+]+$/g, ""), before = trim(stem.slice(0, found[0].at)), after = trim(stem.slice(found[0].end));
   const value = before && after ? "" : before || after;
   return /\p{L}/u.test(value) ? {value, evidence: "the filename without its temperature"} : {value: "", evidence: ""};

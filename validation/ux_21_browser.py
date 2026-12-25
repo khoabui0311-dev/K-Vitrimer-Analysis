@@ -348,7 +348,7 @@ def composer(u, fixture):
 
 
 def studio_part(u, fixture):
-    """The project file says when an older application would drop parts of it. The file itself does not change."""
+    """A project with parts that 2.0 does not know gets a format name that 2.0 refuses. A copy for 2.0 is a separate file."""
     u.p.goto(u.base)
     card(u, "tensile").click()
     s = studio(u)
@@ -373,12 +373,19 @@ def studio_part(u, fixture):
     s.locator("#mApply").click()
     u.p.wait_for_timeout(800)
     full, said = save("with-2.1-parts.vdma")
-    assert "protocols" in full and "VitriFit 2.0 would drop its protocols, tensile corrections" in said, said
-    assert full["app_version"] == plain["app_version"] and full["schema"] == plain["schema"]
+    assert "protocols" in full and "It contains protocols, tensile corrections, so VitriFit 2.0 refuses it" in said, said
+    assert full["app_version"] == plain["app_version"] and (plain["schema"], full["schema"]) == ("vitrifit-dma-project-1", "vitrifit-dma-project-2")
     s.locator("#compatTag").click()
-    s.get_by_role("dialog").filter(has_text="Keep this 2.1 file").wait_for()
+    s.get_by_role("dialog").filter(has_text="Keep your 2.1 file").wait_for()
     u.p.screenshot(path=fs02.OUT / "compatibility.png")
-    s.get_by_role("dialog").get_by_role("button", name="Close", exact=True).click()
+    with u.p.expect_download() as d:
+        s.get_by_role("dialog").get_by_role("button", name="Save copy without these parts").click()
+    d.value.save_as(fs02.OUT / "copy.vdma")
+    s.locator("#status").filter(has_text="Left out: 2 protocol dataset(s), 1 tensile specimen(s)").wait_for()
+    copy = json.loads((fs02.OUT / "copy.vdma").read_text("utf-8"))
+    assert copy["schema"] == plain["schema"] and "protocols" not in copy and copy["samples"] == full["samples"]
+    still, _ = save("after-copy.vdma")
+    assert {k: v for k, v in still.items() if k != "saved_at"} == {k: v for k, v in full.items() if k != "saved_at"}
     s.locator("#openFile").set_input_files(str(OLD))
     s.locator("#status").filter(has_text="Opened").wait_for()
     assert s.locator("#compatTag").is_hidden()

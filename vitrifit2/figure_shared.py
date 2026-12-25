@@ -31,7 +31,8 @@ def _look(handle):
 
 
 def merge(entries):
-    """Join equal entries of several panels. An equal name with another look gets its panel letter.
+    """Join equal entries of several panels. An equal name with another look gets its panel letter,
+    and its number among the curves of that name if the panel has several.
 
     entries: dicts with name, handle, panel (letter) and write (None, or the mode for a typed text)."""
     kept, looks = [], {}
@@ -41,7 +42,14 @@ def merge(entries):
         if look not in known:
             known[look] = e
             kept.append(e)
-    return [{**e, "name": f"{e['name']} ({e['panel']})"} if len(looks[e["name"]]) > 1 else e for e in kept]
+    def told(e):
+        same = looks[e["name"]].values()
+        if len(same) < 2:
+            return e
+        here = [k for k in same if k["panel"] == e["panel"]]       # in the order of the curve list
+        place = f"{e['panel']}, {here.index(e) + 1}" if len(here) > 1 else e["panel"]
+        return {**e, "name": f"{e['name']} ({place})"}
+    return [told(e) for e in kept]
 
 
 def reserve_note(fig, note, style):

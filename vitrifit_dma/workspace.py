@@ -13,13 +13,17 @@ import hashlib
 import io
 import json
 import re
+import uuid
 from datetime import datetime, timezone
 
-from . import __version__, dataio, engine, figures, synthetic
+from . import __version__, dataio, engine, figures, synthetic, tensile_mechanics
 from .tensile_workspace import TensileSet
 from .protocol_workspace import ProtocolSet
 
 PROJECT_SCHEMA = "vitrifit-dma-project-1"
+# Written when a project holds parts that VitriFit 2.0 would drop without a word on its next save. Versions that do not
+# know this name refuse the file and leave it as it is. A project without such parts keeps the name of 2.0.
+PROJECT_SCHEMA_21 = "vitrifit-dma-project-2"
 FORMAT_SCHEMA = "vitrifit-dma-format-1"
 MAX_SAMPLES = 60
 _ID = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
@@ -34,6 +38,7 @@ class Workspace:
         self.reset()
 
     def reset(self):
+        self.token = uuid.uuid4().hex  # names this open project. A page that shows another one is refused
         self.name = "Untitled DMA project"
         self.samples = {}  # sample_id -> dict
         self.order = []
@@ -234,9 +239,27 @@ class Workspace:
         return figures.validate_format(fmt)
 
     # ------------------------------------------------------------- projects
+    def parts_21(self):
+        """What the project holds that VitriFit 2.0 does not know, for the user to read."""
+        t, plain = self.tensile, tensile_mechanics.default_mechanics()
+        corrected = sum(1 for s in t.samples.values() if s.get("mechanics") not in (None, plain))
+        found = [(len(self.protocols.order), "protocol dataset(s)"), (len(self.protocols.analysis_order), "protocol analysis record(s)"),
+                 (corrected, "tensile specimen(s) with further methods or corrections"), (len(t.cyclic.order), "cyclic test(s)")]
+        return [f"{n} {what}" for n, what in found if n]
+
+    def compatible_copy(self):
+        """A separate file for VitriFit 2.0, without the parts that 2.0 does not know. It names what is left out. The open
+        project is not changed, and this is only made when the user asks for it."""
+        out, left_out = self.to_project(), self.parts_21()
+        out.pop("protocols", None)
+        out["tensile"].pop("cyclic", None)
+        for s in out["tensile"]["samples"]:
+            s.pop("mechanics", None)
+        return {**out, "schema": PROJECT_SCHEMA, "name": f"{self.name} (copy for 2.0)"[:120], "compatible_copy": {"left_out": left_out}}
+
     def to_project(self):
         out = {
-            "schema": PROJECT_SCHEMA, "app_version": __version__, "engine_version": engine.ENGINE_VERSION,
+            "schema": PROJECT_SCHEMA_21 if self.parts_21() else PROJECT_SCHEMA, "app_version": __version__, "engine_version": engine.ENGINE_VERSION,
             "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "name": self.name,
             "synthetic": self.synthetic,
             "samples": [{"sample_id": sid, "label": s["label"], "visible": s["visible"], "included": s["included"],
@@ -254,7 +277,9 @@ class Workspace:
         return out
 
     def load_project(self, obj):
-        if not isinstance(obj, dict) or obj.get("schema") != PROJECT_SCHEMA:
+        if not isinstance(obj, dict) or obj.get("schema") not in (PROJECT_SCHEMA, PROJECT_SCHEMA_21):
+            if isinstance(obj, dict) and str(obj.get("schema")).startswith("vitrifit-dma-project-"):
+                raise WorkspaceError("This project was saved by a newer version of VitriFit. Open it there; the file was not changed")
             raise WorkspaceError("Not a VitriFit DMA project (.vdma)")
         new = Workspace()
         new.name = str(obj.get("name") or "DMA project")[:120]
@@ -332,7 +357,7 @@ class Workspace:
                         "declared_units": s["trace"]["declared_units"], "loss_origin": s["trace"]["loss_origin"],
                         "tan_delta_source": s["trace"]["tan_delta_source"],
                         "data_sha256": s["trace"]["data_sha256"], "synthetic": s["synthetic"]})
-        return {"name": self.name, "app_version": __version__, "engine_version": engine.ENGINE_VERSION,
+        return {"name": self.name, "project_token": self.token, "app_version": __version__, "engine_version": engine.ENGINE_VERSION,
                 "synthetic": self.synthetic, "samples": out, "groups": self.groups, "averaging": self.averaging,
                 "group_summaries": self.group_summaries(), "figure_format": self.figure_format,
                 "figure_samples": self.figure_samples, "templates": figures.TEMPLATES,
