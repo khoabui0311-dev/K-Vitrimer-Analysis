@@ -6,7 +6,8 @@ import type {Fit as Fit2} from "../../../src/relaxationSeries.ts";
 import {MARKERS, SERIES_COLORS, axisText, baseStyle, fmt, ramp, same, type AxisText, type Doc, type Look, type State, type Style} from "../../common.ts";
 
 export type Pick = {source: string; sheet: string | null; first_row: number; last_row: number; time_column: number; modulus_column: number;
-  time_unit: string; modulus_unit: string; decimal_comma: boolean};
+  time_unit: string; modulus_unit: string; decimal_comma: boolean;
+  /** Time of loading as the file counts it. Left out when the file counts from loading. */ time_zero?: number};
 export type Curve = {id: string; name: string; series: string; pick: Pick; temperature: number | null; temperature_unit: "°C" | "K";
   start_s: number | null; end_s: number | null; excluded_rows: number[]; in_kinetics: boolean; evidence: string; doubts: string[]; confirmed: boolean};
 export type Method = {model: string; component: string; plateau_mode: string; fixed_plateau_mpa: number | null};

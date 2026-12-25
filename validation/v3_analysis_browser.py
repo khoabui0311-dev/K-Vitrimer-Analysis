@@ -11,11 +11,13 @@ A  open ten files, one answer for the dash in their names, fit, set a window (ty
 B  Ctrl+S writes to the opened file again; a refused save leaves the mark "Unsaved changes"
 C  a closed page with unsaved work is offered again
 D  a file without units cannot be fitted before the units are chosen; "1,250" is asked about; a damaged file is refused
+F  a file with many results below each other: only the relaxation intervals, their temperature, and the time from the loading
 E  a two-mode model needs a chosen mode, and unqualified times enter only by choice, marked as exploratory
 """
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
+
+from validation.v3_interval_export import EA, LOADING, export
 
 ROOT = Path(__file__).parents[1]
 SR01 = ROOT / "examples" / "workbook" / "sr01"
@@ -291,6 +295,26 @@ def run(browser, shots):
     page.set_input_files('input[aria-label="Analysis file"]', str(saved))
     expect(page.get_by_role("alert")).to_contain_text("damaged or was edited outside VitriFit")
     expect(page.get_by_role("heading", name="Check the data")).to_be_visible()
+    context.close()
+
+    # F
+    context = browser.new_context(viewport={"width": 1366, "height": 860}, accept_downloads=True)
+    context.add_init_script(NO_PICKERS)
+    page, many = new_page(context), Path(tempfile.mkdtemp()) / "export.csv"
+    many.write_bytes(export(test="Material A 1/2"))
+    load(page, str(many))
+    expect(page.get_by_text("5 relaxation curves found. 5 other intervals hold no relaxation modulus")).to_be_visible()
+    expect(page.get_by_text("160 °C was measured more than once")).to_be_visible()
+    expect(page.get_by_text(f"Loading at {LOADING:g} s of the file is time 0.")).to_have_count(5)
+    expect(page.get_by_label("Temperature of 150 C Test 1")).to_have_value("150")
+    expect(page.locator(".file")).to_contain_text("Material A 1-2 relaxation.vitrifit")  # a file name cannot hold a slash
+    button(page, "Confirm 5 curves and continue").click()
+    button(page, "Fit all 5 curves").click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(5)
+    button(page, "Continue to kinetics").click()
+    ea = page.locator("tbody tr").first.locator("td").nth(1)
+    expect(ea).to_have_text(re.compile(r"\d"))
+    assert math.isclose(float(ea.inner_text()), EA / 1000, rel_tol=2e-3), ea.inner_text()
     context.close()
     assert not problems, problems
 

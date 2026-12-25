@@ -39,6 +39,18 @@ const windowOf = (c: Curve, p?: Points) => {
 /** What the researcher leaves out of a curve. The source file keeps every point. */
 type Trim = Pick<Curve, "id" | "pick" | "start_s" | "end_s" | "excluded_rows">;
 const trims = (curves: Curve[]): Trim[] => curves.map(({id, pick, start_s, end_s, excluded_rows}) => ({id, pick, start_s, end_s, excluded_rows}));
+/** What the engine says about a fit. The reason that keeps it out of the kinetics comes first and once. */
+const OUTSIDE = "tau_outside_window";
+function remarks(f: Fit): string[] {
+  const codes = (f.results as {flag_codes?: string[]}).flag_codes ?? [], outside = codes.includes(OUTSIDE);
+  return [...new Set([...(outside ? [reasonText(OUTSIDE)] : []), ...(f.unqualified ? [reasonText(f.unqualified)] : []),
+    ...f.results.flags.filter(x => !(outside && x.startsWith("Tau outside measurement window"))), ...f.results.warnings])];
+}
+function Remarks({f}: {f: Fit}) {
+  const [first, ...more] = remarks(f);
+  return <>{first && <small className="doubt">{first}</small>}
+    {more.length > 0 && <details className="more"><summary>{more.length} more remark{more.length > 1 ? "s" : ""}</summary>{more.map(x => <small key={x} className="doubt">{x}</small>)}</details>}</>;
+}
 type Drag = "zoom" | "remove" | "back";
 
 function Details({f, c}: {f: Fit; c: Curve}) {
@@ -133,8 +145,8 @@ export default function FitStep({doc, setAnalysis, go, fail}: Step) {
   }, [a, points, normal, log, selected, shownSeries, look]);
   const cp = current && pointsOf(current), w = current ? windowOf(current, cp) : null;
   const region = useMemo(() => w && w.start < w.end ? trimRegion(w.start, w.end, log) : {trimShapes: [], trimHandles: []}, [w?.start, w?.end, log]);
-  const layout = useMemo(() => ({xaxis: {type: log ? "log" as const : "linear" as const, title: {text: "Time (s)"}, exponentformat: "power" as const}, uirevision: `${log}${shownSeries}${normal}`, shapes: region.trimShapes as any, dragmode: drag === "zoom" ? "zoom" as const : "select" as const,
-    yaxis: {title: {text: normal ? "Modulus / first modulus in window" : "Relaxation modulus (MPa)"}, rangemode: "tozero" as const}}), [log, normal, region, shownSeries, drag]);
+  const layout = useMemo(() => ({xaxis: {type: log ? "log" as const : "linear" as const, title: {text: "Time (s)"}, exponentformat: "power" as const}, uirevision: `${log}${shownSeries}${normal}`, shapes: region.trimShapes as any, showlegend: visible.length <= 12, dragmode: drag === "zoom" ? "zoom" as const : "select" as const,
+    yaxis: {title: {text: normal ? "Modulus / first modulus in window" : "Relaxation modulus (MPa)"}, rangemode: "tozero" as const}}), [log, normal, region, shownSeries, drag, visible.length]);
   const gaps = cp && current ? cp.rows.filter((r, i) => (cp.time_s[i] === null || cp.modulus_mpa[i] === null || cp.modulus_mpa[i]! <= 0) && !current.excluded_rows.includes(r)) : [];
   const hidden = log ? visible.filter(c => pointsOf(c)?.time_s.some(t => t !== null && t <= 0)).length : 0;
   const boundary = (side: "start_s" | "end_s", v: number | null) => {
@@ -184,7 +196,7 @@ export default function FitStep({doc, setAnalysis, go, fail}: Step) {
           <td className="n">{fmt(f?.results.tau_s)}</td><td className="n">{fmt(f?.results.beta, 3)}</td><td className="n">{f ? f.results.r2.toFixed(4) : "—"}</td>
           <td>{state === "current" ? <Chip kind="good">Current</Chip> : state === "stale" ? <Chip kind="warn">Stale, fit again</Chip> : <Chip kind="plain">{c.confirmed ? "Not fitted" : "Not confirmed"}</Chip>}
             {problem && <small className="doubt" role="alert">{problem}</small>}
-            {f && [...new Set([...(f.unqualified ? [reasonText(f.unqualified)] : []), ...f.results.flags, ...f.results.warnings])].map(x => <small key={x} className="doubt">{x}</small>)}</td></tr>;
+            {f && <Remarks f={f}/>}</td></tr>;
       })}</tbody></table></div>
     {any && <div className="next"><button onClick={() => csv("fits", "fit results.csv")}>Download results (CSV)</button><button onClick={() => csv("points", "curves and fits.csv")}>Download curves (CSV)</button></div>}
   </section><aside>
