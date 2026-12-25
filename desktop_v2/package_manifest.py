@@ -24,7 +24,7 @@ def manifest(dist, root=ROOT):
     if sha256(setup) != stated:
         raise SystemExit("The installer does not match its .sha256 file")
     files = [{"path": p.relative_to(bundle).as_posix(), "bytes": p.stat().st_size, "sha256": sha256(p)}
-             for p in sorted(bundle.rglob("*")) if p.is_file()]
+             for p in sorted(bundle.rglob("*"), key=lambda p: p.relative_to(bundle).as_posix()) if p.is_file()]  # the same order on every system
     if not {"VitriFit2.exe", "desktop/VitriFit2Desktop.exe"} <= {f["path"] for f in files}:
         raise SystemExit("The bundle is not the VitriFit 2 app")
     version = re.search(r'APP_VERSION="([^"]+)"', (root / "vitrifit2/web/src/buildInfo.ts").read_text("utf-8"))[1]
