@@ -97,4 +97,34 @@ for (const redrawn of [false, true]) {
   rev.draw(rev.ask(), drawing(["A-1"]));
   await assert.rejects(rev.send(async () => reply("A-1", "A-2"), none), /do not match/);
 }
+// Export follows the same rule, but several files may be made at once. Without a drawn selection it refuses aloud.
+{
+  const rev = figureRevisions(), wait = later(), saved = [], save = file => { saved.push(file); return file; };
+  await assert.rejects(rev.export(none, none), /not ready/);
+  rev.draw(rev.ask(), drawing(["A-1"]));
+  const both = [rev.export(async f => f.samples[0] + ".svg", save), rev.export(async f => f.samples[0] + ".pdf", save)];
+  assert.deepEqual(await Promise.all(both), ["A-1.svg", "A-1.pdf"]);
+  const late = rev.export(() => wait.promise, save);
+  rev.ask();
+  assert.equal(rev.canExport, false);
+  wait.done("old.png");
+  await assert.rejects(late, /changed while it was being exported. No file was saved/);
+  rev.draw(rev.ask(), drawing([]));
+  await assert.rejects(rev.export(none, none), /not ready/);
+  assert.deepEqual(saved, ["A-1.svg", "A-1.pdf"]);
+}
+// While the project itself is being changed, nothing leaves. A reply that was asked for before the change is refused too.
+{
+  const rev = figureRevisions(), wait = later();
+  rev.draw(rev.ask(), drawing(IDS));
+  const sending = rev.send(() => wait.promise, none), first = rev.hold(), second = rev.hold();
+  assert.ok(rev.held && !rev.canExport && !rev.canSend);
+  first(); first();
+  assert.equal(rev.canExport, false);
+  second();
+  assert.ok(!rev.held && rev.canExport);
+  wait.done(reply(...IDS));
+  await assert.rejects(sending, /changed while it was being sent/);
+  assert.equal(await rev.send(async () => reply(...IDS), () => {}), true);
+}
 console.log("Send to Figure Studio: revisions, late replies, repeated presses and curve ids");
