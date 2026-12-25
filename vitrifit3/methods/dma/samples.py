@@ -181,13 +181,14 @@ def analyze(source: Source, s: Sample) -> dict:
     found = engine.analyze(trace, recipe_of(req))
     record = {"request": req, "engine_version": found["engine_version"], "data_sha256": trace["data_sha256"], "curve": _curve(trace),
               "candidates": engine.tan_delta_peak_candidates(trace, found["segment"]), "loss_origin": trace["loss_origin"],
+              "rows": [{k: v for k, v in r.items() if k != "sample_id"} for r in engine.summary_rows(found)],
               **{k: found[k] for k in ("segment", "segments", "heating_rate", "items", "errors", "warnings")}}
     return {**record, "result_digest": _signature(record)}
 
 
 def rows_of(s: Sample, record: dict) -> list[dict]:
     """Flat result rows as 2.1 lists them."""
-    return engine.summary_rows({"sample_id": s.id, "items": record["items"]})
+    return [{"sample_id": s.id, **r} for r in record["rows"]]
 
 
 def summary(a: Dma) -> list[dict]:
