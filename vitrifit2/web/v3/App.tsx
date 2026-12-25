@@ -164,6 +164,6 @@ export default function App() {
       <textarea aria-label="Pasted data" rows={12} value={pasting ?? ""} onChange={e => setPasting(e.target.value)}/><div className="actions"><button onClick={() => setPasting(null)}>Cancel</button><button className="primary" disabled={!pasting?.trim()} onClick={paste}>Use this data</button></div></dialog>
     <dialog ref={choice} aria-labelledby="choice-title" onClose={() => setFound([])}><h2 id="choice-title">Which analysis do you want to open?</h2><p>This file holds {found.length} analyses. Each opens by itself and is saved in its own file. Open this file again for the other one.</p>
       <div className="actions"><button onClick={() => setFound([])}>Cancel</button>{found.map(o => <button key={o.doc.kind} className="primary" onClick={() => { setFound([]); show(o.doc, o.name, null, false, o.notes).catch(fail); }}>{nameOf(o.doc.kind)}</button>)}</div></dialog>
-    <footer>VitriFit {info?.version ?? "3"} · alpha, calculations by the 2.1 engine</footer>
+    <footer>VitriFit {info?.version ?? "3"} · calculations by the 2.1 engine. Not checked independently yet: blocking force, the reading of TA .tri files, and the analysis file format.</footer>
   </div>;
 }

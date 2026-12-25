@@ -1,4 +1,4 @@
-# VitriFit 3 (alpha)
+# VitriFit 3.0
 
 Open data, analyse, save the analysis, export a figure. There is no library and there are no projects or samples: one
 analysis is one file that the researcher keeps where they like. Several materials can lie in one analysis as series.
@@ -10,7 +10,7 @@ that are still in 2.1. [METHODS.md](METHODS.md) tells how to add one.
 
 | | |
 |---|---|
-| Windows, nothing to install first | the setup file that the workflow "VitriFit 3 Windows test build" makes from `desktop_v3/` |
+| Windows, nothing to install first | the setup file that the workflow "VitriFit 3 Windows" makes from `desktop_v3/` |
 | Windows, from the source | double-click `run_v3.bat` (needs Python and Node.js) |
 | Elsewhere | `cd vitrifit2/web && npm ci && npm run build:v3`, then `python run_v3.py` |
 
@@ -20,8 +20,10 @@ file; other browsers download a copy at each save.
 ## Where the numbers come from
 
 `vitrifit3/` calls the calculations of 2.1. For stress relaxation `numeric_relaxation.preview` fits, `comparison.compare_records`
-calculates Ea and VFT, and `figure_composer.render_composition` draws. The blocking force in LCE actuation is new in 3.0 and is not
-checked independently yet.
+calculates Ea and VFT, and `figure_composer.render_composition` draws. The blocking force in LCE actuation is new in 3.0.
+
+**Not checked independently yet:** the blocking force, the reading of TA `.tri` files, and the analysis file format.
+
 `tests/test_v3_analysis.py` compares the results with 2.1 and with the equations that generated the example files.
 
 The points below are about stress relaxation.

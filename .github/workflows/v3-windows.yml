@@ -1,10 +1,10 @@
-name: VitriFit 3 Windows test build
-# A setup file for the owner to try. It is no release, and the artifact is deleted after a week.
+name: VitriFit 3 Windows
+# The setup file of VitriFit 3, installed and tested. This publishes nothing: a public release is made by the owner.
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/project-thread-sa7riy']
-    paths: ['desktop_v3/**', 'validation/v3_*', 'validation/v3_methods/**', '.github/workflows/v3-windows-test.yml']
+    branches: ['claude/project-thread-sa7riy', 'claude/vitrifit-21-final']
+    paths: ['desktop_v3/**', 'vitrifit3/**', 'vitrifit2/web/v3/**', 'validation/v3_*', 'validation/v3_methods/**', '.github/workflows/v3-windows.yml']
 permissions:
   contents: read
 concurrency:
@@ -48,10 +48,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Install, test the installed program, remove it
         run: |
-          $setup = (Resolve-Path 'dist/VitriFit3_Test_Setup_x64.exe').Path
-          $target = Join-Path $env:LOCALAPPDATA 'Programs\VitriFit3-Test'
+          $setup = (Resolve-Path 'dist/VitriFit3_Setup_x64.exe').Path
+          $target = Join-Path $env:LOCALAPPDATA 'Programs\VitriFit3'
+          # What the test build left on a computer, and a file that somebody saved beside it
+          $old = Join-Path $env:LOCALAPPDATA 'Programs\VitriFit3-Test'
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'VitriFit 3 (test build).lnk'
+          New-Item -ItemType Directory -Force (Join-Path $old '_internal') | Out-Null
+          foreach ($f in 'VitriFit3.exe', 'TEST_BUILD.txt', 'unins000.exe', 'unins000.dat', '_internal\old.dll', 'mine.vitrifit') { Set-Content (Join-Path $old $f) 'x' }
+          Set-Content $menu 'x'
           $p = Start-Process -FilePath $setup -ArgumentList '/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Setup failed' }
+          $left = @(Get-ChildItem $old -Recurse -File | ForEach-Object Name)
+          if ($left.Count -ne 1 -or $left[0] -ne 'mine.vitrifit') { throw "Left of the test build: $left" }
+          if (Test-Path $menu) { throw 'The shortcut of the test build is still there' }
           $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
           if (-not (Test-Path $edge)) { throw 'Edge not found' }
           $env:CHROMIUM_EXECUTABLE = $edge
@@ -60,14 +69,14 @@ jobs:
           $u = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw 'Uninstall failed' }
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  VitriFit3_Test_Setup_x64.exe" | Set-Content dist/VitriFit3_Test_Setup_x64.exe.sha256 -Encoding ascii
+          "$hash  VitriFit3_Setup_x64.exe" | Set-Content dist/VitriFit3_Setup_x64.exe.sha256 -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
-          name: VitriFit3-Windows-test-build
+          name: VitriFit3-Windows
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
           path: |
-            dist/VitriFit3_Test_Setup_x64.exe
-            dist/VitriFit3_Test_Setup_x64.exe.sha256
+            dist/VitriFit3_Setup_x64.exe
+            dist/VitriFit3_Setup_x64.exe.sha256
             dist/dependencies.txt
             dist/source-commit.txt

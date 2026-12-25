@@ -37,11 +37,12 @@ to a network.
   measures, and publication figures. Save and reopen its `.vdma` project files
   separately; these are not included in the persistent research library's ZIP.
 
-### VitriFit 3 (alpha)
+### VitriFit 3.0
 
 One window for one analysis: open data, fit, save the analysis as a file, export a figure. It runs beside 2.1 and does
-not touch the 2.1 library. This first version covers stress relaxation. On Windows, double-click `run_v3.bat`; elsewhere
-run `npm run build:v3` in `vitrifit2/web` once and then `python run_v3.py`. See
+not touch the 2.1 library. It covers all eight methods of its start screen. The blocking
+force, the reading of TA `.tri` files and the analysis file format are not checked independently yet. On Windows, use the setup
+file or double-click `run_v3.bat`; elsewhere run `npm run build:v3` in `vitrifit2/web` once and then `python run_v3.py`. See
 [VitriFit 3](docs/v3/README.md).
 
 See the [local setup and data safety guide](docs/v2/LOCAL_START.md), the

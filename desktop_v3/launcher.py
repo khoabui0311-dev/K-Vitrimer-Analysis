@@ -66,7 +66,7 @@ def main():
     if not (DIST / "index.html").is_file():
         print("Files of VitriFit 3 are missing. Install it again.")
         return 3
-    print(f"\nVitriFit {__version__}, test build. It opens in your browser: {url}\n\n"
+    print(f"\nVitriFit {__version__}. It opens in your browser: {url}\n\n"
           "Keep this window open while you work. Close it to stop VitriFit 3.\nYour data stay on this computer.", flush=True)
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, loop="asyncio", http="h11", ws="none", log_level="warning"))
     if not args.no_browser:
