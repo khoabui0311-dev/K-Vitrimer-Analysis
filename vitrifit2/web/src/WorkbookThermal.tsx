@@ -25,7 +25,7 @@ const quantities:Record<string,string[]>={
 };
 type Props={visible:boolean;technique:Technique|null;datasets:WbDataset[];active:string;sampleId?:string;
   initialId?:string;consumed?:()=>void;
-  setBusy:(v:boolean)=>void;chooseLibrary:()=>void;updateSheet:(d:WbDataset)=>void;
+  setBusy:(v:boolean,failure?:string)=>void;chooseLibrary:()=>void;updateSheet:(d:WbDataset)=>void;
   saveSheet:(d:WbDataset)=>Promise<string>;loadSheets:(ids:string[])=>Promise<WbDataset[]>;edit:(key:string)=>void};
 type LibraryItem={id:string;label:string;created_at:string;specimen:string};
 type Specimen={specimen_id:string;label:string};
@@ -221,7 +221,7 @@ export default function WorkbookThermal({visible,technique,datasets,active,sampl
   }
   async function run(task:()=>Promise<void>){
     working(true);setBusy(true);setError("");
-    try{await task();}catch(e){setError(errorMessage(e));}
+    try{await task();}catch(e){setError(errorMessage(e));setBusy(false,errorMessage(e));}
     finally{working(false);setBusy(false);}
   }
   function analyze(){

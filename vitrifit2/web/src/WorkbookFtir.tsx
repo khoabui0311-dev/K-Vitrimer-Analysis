@@ -16,12 +16,12 @@ const WAVE=["wavenumber"], SIGNAL=["absorbance","transmittance","arbitrary inten
 const RECORDED:[string,string,string][]=[["Absorbance","AU","Absorbance (AU)"],["Transmittance","%","Transmittance (%)"],
   ["Transmittance","fraction","Transmittance (fraction, 0–1)"],["Arbitrary intensity","a.u.","Arbitrary intensity (a.u.)"]];
 type Props={visible:boolean;datasets:WbDataset[];active:string;sampleId?:string;initialId?:string;consumed?:()=>void;
-  setBusy:(v:boolean)=>void;chooseLibrary:()=>void;updateSheet:(d:WbDataset)=>void;
+  setBusy:(v:boolean,failure?:string)=>void;chooseLibrary:()=>void;updateSheet:(d:WbDataset)=>void;
   saveSheet:(d:WbDataset)=>Promise<string>;loadSheets:(ids:string[])=>Promise<WbDataset[]>;edit:(key:string)=>void};
 type Traced={x:(number|null)[];y:(number|null)[];signal:string;title:string;unit:string;missing:number;missing_rows:number[]};
 type Columns={wave:string;signal:string};
-// rev is the sheet revision the numbers were calculated from.
-type Result={key:string;rev:number;report:FtirReport};
+// sheet is the state the numbers were calculated from.
+type Result={key:string;sheet:WbDataset;report:FtirReport};
 type LibraryItem={id:string;label:string;specimen:string;technique:string};
 type Specimen={specimen_id:string;label:string};
 const kindOf=(d:WbDataset,c:Columns)=>d.columns.find(x=>x.key===c.signal)?.quantity.trim().toLowerCase()??"";
@@ -120,7 +120,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
 
   async function run(task:()=>Promise<void>){
     working(true);setBusy(true);setError("");setNotice("");
-    try{await task();}catch(e){setError(errorMessage(e));}
+    try{await task();}catch(e){setError(errorMessage(e));setBusy(false,errorMessage(e));}
     finally{working(false);setBusy(false);}
   }
   const attempt=(task:()=>void)=>{setError("");try{task();}catch(e){setError(errorMessage(e));}};
@@ -176,7 +176,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
         try{
           const dataset=source?(await api<{dataset:ContractDataset}>(ROOT+"/datasets/"+source.id)).dataset:contracts.get(d.key);
           const r=await api<FtirReport>(ROOT+"/ftir/analyze","POST",{dataset,config});
-          next.push({key:d.key,rev:d.rev,report:{...r,title:d.title,dataset_id:source?.id}});
+          next.push({key:d.key,sheet:d,report:{...r,title:d.title,dataset_id:source?.id}});
         }catch(e){errors[d.key]=errorMessage(e);}
       }
       setFailed(errors);setResults(next);
@@ -216,7 +216,7 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
       if(results.length>=MAX_SPECTRA)throw Error("Show up to eight spectra.");
       const r=await api<FtirReport>(ROOT+"/thermal/revisions/"+id);
       const [sheet]=await loadSheets([r.dataset_id!]);
-      const c=r.config, next=[...results,{key:sheet.key,rev:sheet.rev,report:r}];
+      const c=r.config, next=[...results,{key:sheet.key,sheet,report:r}];
       setPicked(p=>({...p,[sheet.key]:c.columns}));
       if(!results.length){
         setBands(c.bands.map(b=>({name:b.name??"",anchors:b.anchors,band:b.band,peak:b.peak})));setIndex(0);
@@ -234,7 +234,9 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
   if(!visible)return null;
   const rows=resultRows(shown.map(r=>r.report),shown.length===results.length?changes:[]);
   const unsaved=results.filter(r=>!r.report.analysis_id);
-  const edited=(r:Result)=>datasets.some(d=>d.key===r.key&&d.rev!==r.rev);
+  // A new title or column name changes no value. Cells, quantities and units do.
+  const meaning=(d:WbDataset)=>JSON.stringify(d.columns.map(c=>[c.key,c.quantity,c.unit]));
+  const edited=(r:Result)=>datasets.some(d=>d.key===r.key&&d.rev!==r.sheet.rev&&(d.cells!==r.sheet.cells||meaning(d)!==meaning(r.sheet)));
   const band=bands[index];
   const pairField=(label:string,pair:Pair,set:(p:Pair)=>void)=><div className="ft-pair"><span>{label}</span>
     {([0,1] as const).map(k=><input key={k} inputMode="decimal" aria-label={label+(k?" to":" from")} value={pair[k]} placeholder={k?"to":"from"}

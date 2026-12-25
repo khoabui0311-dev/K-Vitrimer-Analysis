@@ -186,6 +186,12 @@ def states(u, fixture):
     label(u, ".ft-spectrum", "current")
     numbers = u.f("FTIR results").inner_text()
     back()
+    # A new title changes no value.
+    u.f("Dataset name").fill("Before, renamed")
+    tool("FTIR")
+    label(u, ".ft-spectrum", "current")
+    assert u.f("FTIR results").inner_text() == numbers
+    back()
     p.locator(".workbook td").nth(9).dblclick()
     p.keyboard.press("Control+A")
     p.keyboard.type("9.9")
@@ -223,6 +229,16 @@ def states(u, fixture):
     held.pop().continue_()
     u.b("Workbook").first.click()
     label(u, ".th-panel", "draft")
+    # A calculation that fails after another tool was chosen still says why.
+    u.b("Adjust region").click()
+    p.wait_for_timeout(1200)
+    u.b("Analyze").click()
+    p.wait_for_timeout(300)
+    u.b("Quick Analysis").click()
+    card(u, "tga").click()
+    held.pop().fulfill(status=422, content_type="application/json", body='{"detail": "Synthetic failure"}')
+    p.get_by_role("heading", name="Thermogravimetric analysis").wait_for()
+    p.get_by_role("alert").filter(has_text="DSC did not finish: Synthetic failure").wait_for()
     p.unroute("**/thermal/analyze")
     back()
     # Kinetics: one fit is superseded on another page while the series stays open here.
@@ -445,6 +461,8 @@ def keyboard(u, fixture):
     p.get_by_role("dialog", name="Where your work is saved").wait_for()
     p.keyboard.press("Escape")
     assert p.evaluate(focus).endswith("Where is my work saved?")
+    # Listens from here on. A listener attached just before the key press can miss the event.
+    p.on("filechooser", lambda chooser: chooser.set_files(EX / "th01" / "DMA-A.csv"))
     tab_to("Plot data")
     assert visible()
     p.keyboard.press("Enter")
@@ -452,9 +470,7 @@ def keyboard(u, fixture):
     p.wait_for_timeout(100)
     assert p.evaluate(focus) == "Workbook", p.evaluate(focus)
     tab_to("Open CSV / Excel…")
-    with p.expect_file_chooser() as chooser:
-        p.keyboard.press("Enter")
-    chooser.value.set_files(EX / "th01" / "DMA-A.csv")
+    p.keyboard.press("Enter")
     u.b("Create dataset and plot").wait_for()
     tab_to("Create dataset and plot")
     p.keyboard.press("Enter")
