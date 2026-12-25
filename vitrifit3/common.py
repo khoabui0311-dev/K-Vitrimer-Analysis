@@ -110,6 +110,8 @@ def table(source: Source, sha256: str, sheet: str | None, first_row: int, last_r
         raise ValueError("These columns are empty")
     return nd.check_dataset({
         "format": nd.FORMAT,
-        "workbook": {"id": digest([sha256, sheet, first_row, len(rows), *at]), "source": {"name": source.name, "sheet": sheet, "sha256": sha256}},
+        # 2.1 names only sources it can read itself. The id holds the SHA-256 in every case.
+        "workbook": {"id": digest([sha256, sheet, first_row, len(rows), *at]),
+                     **({} if reader_for(source.name) else {"source": {"name": source.name, "sheet": sheet, "sha256": sha256}})},
         "columns": [{k: c[k] for k in ("id", "name", "unit", "quantity")} for c in columns],
         "rows": rows, "display": {"x": columns[0]["id"], "y1": columns[1]["id"], "y2": None}})
