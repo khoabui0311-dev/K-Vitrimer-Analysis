@@ -14,6 +14,7 @@ The source dataset, original file, selected workbook rows and conversion factors
 from __future__ import annotations
 
 import csv
+from decimal import Decimal
 import hashlib
 import io
 import json
@@ -86,6 +87,9 @@ def check_mapping(mapping, dataset):
             raise ValueError("Supply the experimental temperature and its unit (°C or K)")
     temperature = {"value": temp, **nd.conversion("Temperature", unit)}
     temp_c = nd.convert_value(temp, temperature, "Temperature")
+    if temperature["from"] == "K":
+        # Replicates are grouped by exact temperature. Subtract in decimal so 393.25 K is 120.1 °C, not 120.10000000000002.
+        temp_c = float(Decimal(repr(temp)) - Decimal("273.15"))
     if temp_c <= -273.15:
         raise ValueError("Temperature (°C) must be above absolute zero")
     start, end = mapping["start_s"], mapping["end_s"]
