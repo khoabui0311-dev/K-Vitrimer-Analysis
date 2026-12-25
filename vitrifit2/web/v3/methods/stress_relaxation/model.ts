@@ -53,6 +53,8 @@ export function fitState(a: Analysis, c: Curve): State {
   const f = a.fits[c.id];
   return !f ? "none" : same(f.request, curveRequest(c, a.method)) ? "current" : "stale";
 }
+/** The curves with the choice whether their relaxation times go into the kinetics. What the plot shows is another choice. */
+export const useInKinetics = (a: Analysis, ids: string[], on: boolean): Analysis => ({...a, curves: a.curves.map(c => ids.includes(c.id) ? {...c, in_kinetics: on} : c)});
 /** Null while an included curve has no current fit. */
 export function kineticRequest(a: Analysis) {
   const used = a.curves.filter(c => c.in_kinetics);
@@ -102,6 +104,12 @@ export const ordered = (a: Analysis) => {
   return a.curves.map((c, i) => ({c, i})).sort((p, q) => names.indexOf(p.c.series.trim()) - names.indexOf(q.c.series.trim())
     || (celsius(p.c) ?? Infinity) - (celsius(q.c) ?? Infinity) || p.i - q.i).map(o => o.c);
 };
+
+/** The temperature of each curve, with a number from the second curve on that a series has at one temperature. */
+export function temperatureNames(a: Analysis): Record<string, string> {
+  const seen = new Map<string, number>();
+  return Object.fromEntries(ordered(a).map(c => { const text = temperatureText(c), key = JSON.stringify([c.series.trim(), text]), n = (seen.get(key) ?? 0) + 1; seen.set(key, n); return [c.id, n > 1 ? `${text} (${n})` : text]; }));
+}
 
 // ------------------------------------------------------------------ look
 export type FigureSettings = Style & {plot: "curves" | "kinetics" | "both" | "master" | "shifts" | "spectrum" | "rebuilt"; modulus: "absolute" | "normalized"; time_unit: string; log_time: boolean;

@@ -110,6 +110,7 @@ def kinetic_panel(a: Relaxation, fig: Figure):
         raise ValueError("Show at least one series")
     names = {c.id: f"{c.series}, {c.temperature:g} {c.temperature_unit}" for c in a.curves}
     notes += [f"{names[e['run_id']]} · Not in the regression and not drawn. {REASONS.get(e['reason'], e['reason'])}" for e in report["eligibility"]["excluded"]]
+    notes += [f"{names[c.id]} · Left out of the kinetics by the researcher and not drawn." for c in a.curves if not c.in_kinetics]
     if intervals:
         notes.append("± is the half width of the 95 % confidence interval of the regression.")
     axes = {"x": axis_settings(fig.kinetic_axes.x, "K⁻¹", False), "y1": axis_settings(fig.kinetic_axes.y, "1", False)}

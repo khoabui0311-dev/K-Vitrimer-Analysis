@@ -17,7 +17,7 @@ def fits_csv(a: Relaxation, source_names: dict) -> str:
     fits = a.current()
     header = ["series", "curve", "source_file", "sheet", "source_sha256", "temperature_c", "model", "tau_definition", "plateau_mode",
               "plateau_mpa", "time_zero_in_file", "time_unit_in_file", "window_start_s", "window_end_s", "points", "excluded_file_rows", "tau_s", "beta", "r2", "aicc", "bic",
-              "reference_modulus_mpa", "tau_1e_observed_s", "parameters", "flags", "warnings", "qualification", "engine", "fit_digest"]
+              "reference_modulus_mpa", "tau_1e_observed_s", "parameters", "flags", "warnings", "qualification", "engine", "fit_digest", "chosen_for_kinetics"]
     rows = []
     for c in a.curves:
         f = fits.get(c.id)
@@ -28,7 +28,7 @@ def fits_csv(a: Relaxation, source_names: dict) -> str:
                      f["tau_definition"], m["plateau_mode"], r["reliability"]["plateau_mpa"], c.pick.time_zero, c.pick.time_unit, m["start_s"], m["end_s"],
                      f["selection"]["count"], " ".join(map(str, c.excluded_rows)), r["tau_s"], r["beta"], r["r2"], r["aicc"], r["bic"],
                      r["reference_modulus_mpa"], r["raw_1e"]["tau_s"], _parameters(f), "; ".join(r["flags"]), "; ".join(r["warnings"]),
-                     f["unqualified"] or NOT_FLAGGED, f["config"]["scientific_engine"], f["fit_digest"]])
+                     f["unqualified"] or NOT_FLAGGED, f["config"]["scientific_engine"], f["fit_digest"], "yes" if c.in_kinetics else "no"])
     if not rows:
         raise ValueError("There is no current fit to export")
     return csv_text(header, rows)

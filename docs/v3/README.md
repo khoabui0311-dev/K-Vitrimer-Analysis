@@ -32,6 +32,10 @@ The points below are about stress relaxation.
 - The researcher chooses t₀ for each curve or a whole series: start of loading, first point, zero of the file, a number, or a point on the plot.
   Points before t₀ are not used.
 - Removed points and the fit window are saved beside the source file, which keeps every point.
+- A curve opened in the Fit step stands alone on the plot, so clicks and boxes reach no other curve. With no curve open, a box works on
+  every curve on the plot, and the buttons say how many.
+- Whether a curve is on the plot and whether its relaxation time goes into the kinetics are two choices. A curve left out of the kinetics
+  is named beside the result, shown as a cross on the plot and listed under the figure.
 - A result stays *current* while its inputs and settings are the ones it was calculated from. Otherwise it is marked stale and
   enters no kinetics, figure or CSV.
 - The Kinetics step also gives the master curve (shifts are ratios of the fitted times) and the relaxation spectrum of 2.1

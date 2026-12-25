@@ -349,6 +349,18 @@ def test_figure_names_times_the_regression_leaves_out():
     assert "τ is longer or shorter than the times inside the fit window" in note and "tau_outside_window" not in note
 
 
+def test_a_curve_left_out_of_the_kinetics_stays_in_the_figure_and_is_named():
+    pairs = sr01()
+    pairs[1][1]["in_kinetics"] = False
+    a = analysis(pairs)
+    label = f"Epoxy, {pairs[1][1]['temperature']:g} °C"
+    out = post("figure/preview", {"analysis": a, "figure": figure(a, plot="both")}).json()
+    assert f"{label} · Left out of the kinetics by the researcher and not drawn." in out["notes"]
+    assert not any("No current fit" in n for n in out["notes"]), "its curve is drawn"
+    rows = list(csv.DictReader(io.StringIO(post("export/fits", {"analysis": a}).text.lstrip("\ufeff"))))
+    assert [r["chosen_for_kinetics"] for r in rows] == ["yes", "no", *["yes"] * (len(pairs) - 2)]
+
+
 def test_csv_exports(arrhenius):
     pairs, a = arrhenius
     body = {"analysis": a, "source_names": {c["pick"]["source"]: s["name"] for s, c in pairs}}

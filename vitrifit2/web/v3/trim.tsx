@@ -49,10 +49,10 @@ export function useHistory<T>(now: () => T, restore: (snapshot: T) => void) {
   return {undo, redo, canUndo: past.length > 0, canRedo: future.length > 0, remember: () => { const here = now(); setPast(p => [...p.slice(-99), here]); setFuture([]); }};
 }
 
-/** `one` and `all` name the data in the hint, such as "the selected curve" and "the curves shown". */
-export function TrimTools({drag, setDrag, history, one, all, selected, noBack}: {drag: Drag; setDrag: (d: Drag) => void; history: {undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean};
-  one: string; all: string; selected: boolean; noBack?: boolean}) {
-  return <div className="toolbar tools"><div className="choice" role="group" aria-label="Dragging on the plot">{([["zoom", "Zoom"], ["remove", "Remove points"], ["back", "Take points back"]] as const).map(([v, t]) =>
+/** `one` and `all` name the data in the hint, such as "the selected curve" and "the curves shown". `many` is how many data sets a box reaches; the buttons then say so. */
+export function TrimTools({drag, setDrag, history, one, all, selected, noBack, many = 1}: {drag: Drag; setDrag: (d: Drag) => void; history: {undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean};
+  one: string; all: string; selected: boolean; noBack?: boolean; many?: number}) {
+  return <div className="toolbar tools"><div className="choice" role="group" aria-label="Dragging on the plot">{([["zoom", "Zoom"], ["remove", many > 1 ? `Remove from all ${many}` : "Remove points"], ["back", many > 1 ? `Take back in all ${many}` : "Take points back"]] as const).map(([v, t]) =>
     <button key={v} aria-pressed={drag === v} disabled={v === "back" && noBack} onClick={() => setDrag(v)}>{t}</button>)}</div>
     <button disabled={!history.canUndo} onClick={history.undo}>Undo</button><button disabled={!history.canRedo} onClick={history.redo}>Redo</button>
     <small>{drag === "zoom" ? "Drag to zoom, double-click to see everything." : `Drag a box over the points to ${drag === "remove" ? "remove them from" : "take them back into"} ${selected ? one : all}. The source file keeps every point.`}</small></div>;

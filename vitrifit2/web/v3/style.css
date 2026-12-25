@@ -53,4 +53,6 @@ footer { padding: 12px 24px; color: var(--muted); font-size: 13px; }
 .methods svg { display: block; width: 76px; margin-bottom: 10px; fill: none; stroke: var(--teal); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 nav > b { align-self: center; margin-right: 14px; }
 .tools { margin-top: 8px; } .tools button { padding: 6px 12px; } .choice { display: flex; } .choice button { border-radius: 0; margin-left: -1px; } .choice button:first-child { border-radius: 7px 0 0 7px; } .choice button:last-child { border-radius: 0 7px 7px 0; } .choice button[aria-pressed=true] { background: var(--teal); color: #fff; }
+.one select { width: auto; max-width: 260px; border-radius: 0; margin-left: -1px; } .one button { min-width: 40px; font-size: 18px; line-height: 1; }
+.tick { width: 92px; } th.tick label { display: flex; gap: 6px; align-items: center; }
 .more { border: 0; padding: 2px 0 0; } .more summary { margin: 0; color: var(--warn-ink); font-size: 13px; font-weight: 400; }
