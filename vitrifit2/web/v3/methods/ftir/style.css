@@ -1,0 +1,4 @@
+.ir-bands { display: flex; flex-wrap: wrap; gap: 6px; } .ir-bands button { padding: 5px 11px; font-size: 13px; } .ir-bands button[aria-pressed=true] { border-color: var(--teal); background: var(--good); color: var(--good-ink); }
+.ir-lines { list-style: none; margin: 10px 0; padding: 0 !important; } .ir-lines li { display: grid; grid-template-columns: 17px 30px 1fr 30px 30px; gap: 6px; align-items: center; margin-bottom: 6px; }
+.ir-lines input[type=color] { width: 30px; height: 30px; padding: 1px; border: 1px solid var(--edge); border-radius: 6px; } .ir-lines input[type=text] { padding: 5px 6px; font-size: 13px; } .ir-lines button { padding: 3px 0; }
+.ir-data .pair { align-items: flex-start; }

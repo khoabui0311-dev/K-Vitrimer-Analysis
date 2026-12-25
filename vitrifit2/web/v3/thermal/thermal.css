@@ -1,0 +1,7 @@
+.thermal .data td:first-child { min-width: 210px; } .thermal .more { display: flex; flex-wrap: wrap; gap: 10px 28px; padding: 4px 0 12px; }
+.thermal .add { display: flex; flex-wrap: wrap; gap: 8px; } .thermal .add button { padding: 6px 12px; }
+.thermal .values { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0; } .thermal .values div { min-width: 0; } .thermal .values dt { color: var(--muted); font-size: 13px; } .thermal .values dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.thermal .key { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; } .thermal .interval { padding: 0; border: 0; margin: 0; } .thermal .interval legend { padding: 0; margin-bottom: 4px; }
+.thermal .panel button { width: 100%; } .thermal .panel .remove { width: auto; align-self: flex-start; } .thermal .result { margin: 4px 0 20px; } .thermal .result ul { margin: 8px 0; padding-left: 20px; }
+.thermal .data td { padding: 10px 6px; } .thermal .data .pair { margin-bottom: 6px; } .thermal .data .pair select:first-child { min-width: 112px; width: 118px; } .thermal .data select { min-width: 84px; } .thermal .data .pair .unit { min-width: 94px; } .thermal .data .doubt, .thermal .data small { max-width: 34ch; overflow-wrap: anywhere; }
+.thermal td .link { text-align: left; } .thermal .tools { margin-bottom: 10px; } .thermal .result ul, .thermal .result p { overflow-wrap: anywhere; }

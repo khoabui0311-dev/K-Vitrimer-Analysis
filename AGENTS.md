@@ -5,6 +5,7 @@ VitriFit analyses stress relaxation, DMA, tensile, rheology, FTIR, TGA and DSC d
 | Path | What |
 |---|---|
 | `vitrifit2/` | Current product: FastAPI (`api.py`) and React (`web/src/`) |
+| `vitrifit3/` | VitriFit 3 (alpha): stateless FastAPI over the 2.1 engine, interface in `vitrifit2/web/v3/`, port 8030. See `docs/v3/README.md` |
 | `vitrifit_dma/` | DMA and Tensile Studio |
 | `can_relax/` | Legacy Streamlit app and the scientific core that `vitrifit2` still uses |
 | `can_relax/vendor/`, `vitrifit2/vendor/`, `vitrifit2/rheology_vendor/` | Pinned Library copies: never edit them; fix the Library, then update `pins.json` |

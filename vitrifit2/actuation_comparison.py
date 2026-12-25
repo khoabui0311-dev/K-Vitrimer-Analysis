@@ -43,6 +43,11 @@ def _checked(value, *, nonzero=False):
     return value
 
 
+def contraction_pct(cold, length):
+    """Contraction in percent of the cold-start length of the same cycle. Positive means shorter."""
+    return _checked(100*((cold-length)/cold))
+
+
 def _work(load, cold, hot, end):
     blank = dict(force_n=None, cold_area_mm2=None, stress_mpa=None,
                  heating_work_mj=None, cooling_work_mj=None, net_work_mj=None,
@@ -128,7 +133,7 @@ def compare_cycles(store, entries):
                 raise IOError("Saved observations contain invalid indices, time or absolute temperature")
             last_time = t
             normal.append(p | {"source_sheet": p.get("source_sheet") or trace["mapping"].get("sheet"),
-                               "contraction_pct": _checked(100*((cold-length)/cold))})
+                               "contraction_pct": contraction_pct(cold, length)})
         if abs(points[0]["temperature_c"]-points[-1]["temperature_c"]) > 2:
             warnings.append(f"Selection {len(result)+1}: cold endpoint temperatures differ by >2 °C; net displacement may include temperature effects (review heuristic).")
         result.append(dict(report_id=report_id, report_name=report["name"], snapshot_digest=digest,

@@ -18,6 +18,8 @@
   },
   "include": [
     "src",
-    "vite.config.ts"
+    "v3",
+    "vite.config.ts",
+    "vite.v3.config.ts"
   ]
 }

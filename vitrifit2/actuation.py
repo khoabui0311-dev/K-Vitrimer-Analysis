@@ -274,10 +274,8 @@ def _number(cell, row, decimal):
     return float(cell)
 
 
-def actuation_trace(store, file_id, *, sheet, delimiter, decimal, first_row, last_row,
-                    time_column, temperature_column, length_column, time_unit, temperature_unit, length_unit,
-                    sheet_ranges=None):
-    source, raw, kind = _source(store, file_id)
+def _check_mapping(*, sheet, delimiter, decimal, first_row, last_row, time_column, temperature_column, length_column,
+                   time_unit, temperature_unit, length_unit):
     if decimal not in (".", ",") or delimiter not in (",",";","\t"):
         raise ValueError("Select decimal point or comma and a supported delimiter")
     if not _integer(first_row) or not _integer(last_row) or not 1 <= first_row <= last_row <= MAX_ROWS:
@@ -287,6 +285,26 @@ def actuation_trace(store, file_id, *, sheet, delimiter, decimal, first_row, las
         raise ValueError("Map three distinct source columns (1-based)")
     if time_unit not in ("s","min","h") or temperature_unit not in ("C","K") or length_unit not in ("mm","cm","um"):
         raise ValueError("Select explicit time, temperature and absolute length units")
+
+
+def check_sheet_sequence(names, sheets):
+    """`names` must follow each other in the workbook, whose sheets are `sheets` in their original order."""
+    indices=[sheets.index(n) for n in names]
+    if any(b!=a+1 for a,b in zip(indices,indices[1:])):
+        raise ValueError("Select a contiguous sequence of sheets in original workbook order")
+
+
+def trace_from_tables(source, mapping, tables):
+    """The normalized trace of rows that are already read; needs no library.
+
+    `tables` yields (sheet name or None, first row, last row, [(row number, cells), ...]) in acquisition order. A mapping with
+    `sheet_ranges` joins several sheets into one trace.
+    """
+    multi = "sheet_ranges" in mapping
+    _check_mapping(**{k:v for k,v in mapping.items() if k != "sheet_ranges"})
+    decimal = mapping["decimal"]
+    cols = [mapping[k] for k in ("time_column","temperature_column","length_column")]
+    time_unit, temperature_unit, length_unit = (mapping[k] for k in ("time_unit","temperature_unit","length_unit"))
     points = []
     skipped = []
     skipped_locations = []
@@ -301,7 +319,7 @@ def actuation_trace(store, file_id, *, sheet, delimiter, decimal, first_row, las
             last_found |= n == last
             location = f"{name}, row {n}" if name is not None else n
             if all(v is None or (isinstance(v,str) and not v.strip()) for v in r):
-                if sheet_ranges is None:
+                if not multi:
                     skipped.append(n)
                 else:
                     skipped_locations.append({"sheet":name,"row":n})
@@ -317,17 +335,36 @@ def actuation_trace(store, file_id, *, sheet, delimiter, decimal, first_row, las
             if points and t <= points[-1]["time_s"]:
                 raise ValueError(f"Row {location}: time must be strictly increasing across all selected rows; choose global time, no sorting or reset repair")
             point={"index":len(points)+1,"source_row":n,"time_s":t,"temperature_c":T,"length_mm":L}
-            if sheet_ranges is not None:
+            if multi:
                 point["source_sheet"]=name
             points.append(point)
         if not first_found or not last_found:
             raise ValueError(f"Selected row range is outside recorded source rows: {name or 'text file'}")
-        if sheet_ranges is not None:
+        if multi:
             if len(points)<begin:
                 raise ValueError(f"No nonblank observations in {name}")
             segments.append({"sheet":name,"first_index":begin,"last_index":len(points),"first_row":first,"last_row":last})
+    for name, first, last, rows in tables:
+        consume(rows, name, first, last)
+    if len(points) < 3:
+        raise ValueError("At least three complete observations required")
+    trace={"source":source,"mapping":mapping,"points":points,"skipped_blank_rows":skipped}
+    if multi:
+        trace.update(sheet_segments=segments,skipped_blank_locations=skipped_locations)
+    trace["trace_digest"]=_digest(trace)
+    return trace
+
+
+def actuation_trace(store, file_id, *, sheet, delimiter, decimal, first_row, last_row,
+                    time_column, temperature_column, length_column, time_unit, temperature_unit, length_unit,
+                    sheet_ranges=None):
+    source, raw, kind = _source(store, file_id)
+    mapping = {"sheet":sheet,"delimiter":delimiter,"decimal":decimal,"first_row":first_row,"last_row":last_row,
+               "time_column":time_column,"temperature_column":temperature_column,"length_column":length_column,
+               "time_unit":time_unit,"temperature_unit":temperature_unit,"length_unit":length_unit}
+    _check_mapping(**mapping)
     if sheet_ranges is None:
-        consume(_table(raw, kind, sheet, delimiter),None,first_row,last_row)
+        trace = trace_from_tables(source, mapping, [(None,first_row,last_row,_table(raw, kind, sheet, delimiter))])
     else:
         if sheet is not None or kind not in (".xls",".xlsx"):
             raise ValueError("Multi-sheet mode requires an Excel workbook and no single sheet selection")
@@ -354,25 +391,13 @@ def actuation_trace(store, file_id, *, sheet, delimiter, decimal, first_row, las
                 names=[r["sheet"] for r in normalized]
                 if any(n not in sheets for n in names) or len(set(names))!=len(names):
                     raise ValueError("Select unique, existing sheet names")
-                indices=[sheets.index(n) for n in names]
-                if any(b!=a+1 for a,b in zip(indices,indices[1:])):
-                    raise ValueError("Select a contiguous sequence of sheets in original workbook order")
-                for r in normalized:
-                    consume(_excel_table(book,kind,r["sheet"]),r["sheet"],r["first_row"],r["last_row"])
+                check_sheet_sequence(names,sheets)
+                trace=trace_from_tables(source,{**mapping,"sheet_ranges":normalized},
+                    ((r["sheet"],r["first_row"],r["last_row"],_excel_table(book,kind,r["sheet"])) for r in normalized))
         except ValueError:
             raise
         except Exception as exc:
             raise ValueError("Cannot read selected workbook ranges") from exc
-    if len(points) < 3:
-        raise ValueError("At least three complete observations required")
-    mapping = {"sheet":sheet,"delimiter":delimiter,"decimal":decimal,"first_row":first_row,"last_row":last_row,
-               "time_column":time_column,"temperature_column":temperature_column,"length_column":length_column,
-               "time_unit":time_unit,"temperature_unit":temperature_unit,"length_unit":length_unit}
-    trace={"source":source,"mapping":mapping,"points":points,"skipped_blank_rows":skipped}
-    if sheet_ranges is not None:
-        mapping["sheet_ranges"]=normalized
-        trace.update(sheet_segments=segments,skipped_blank_locations=skipped_locations)
-    trace["trace_digest"]=_digest(trace)
     return trace
 
 
@@ -424,6 +449,11 @@ def build_actuation_report(store, file_id, mapping, expected_trace_digest, serie
     trace=actuation_trace(store,file_id,**mapping)
     if trace["trace_digest"] != expected_trace_digest:
         raise ValueError("Source or mapping changed since trace review")
+    return report_from_trace(trace, series_kind, cycles)
+
+
+def report_from_trace(trace, series_kind, cycles):
+    """The cycle report of a trace; needs no library."""
     if series_kind not in ("continuous_cycles","thermal_stability"):
         raise ValueError("Choose a separate continuous-cycle or thermal-stability series")
     if not isinstance(cycles,list) or not 1 <= len(cycles) <= MAX_CYCLES:

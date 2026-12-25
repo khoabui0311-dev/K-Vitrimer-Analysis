@@ -14,8 +14,8 @@ STATUS = {"observed_row": "on row", "at_or_below_at_start": "already at or below
           "masked_bracket": "not verified, the bracket spans excluded rows"}
 COMMON = {"columns", "method", "first", "last", "direction", "gas", "mass", "reference_row", "normalize"}
 EXTRAS = {"mass": {"picked_row", "thresholds", "residue_at_c", "excluded_rows"}, "steps": {"windows", "excluded_rows"},
-          "dtg": {"picked_row", "derivative", "tolerance", "smoothing", "excluded_rows"}, "maxdtg": {"a", "b", "picked_row", "tolerance"},
-          "tangent": {"a", "b"}, "supplied": {"picked_row", "derivative", "tolerance"}}
+          "dtg": {"picked_row", "derivative", "tolerance", "smoothing", "excluded_rows"}, "maxdtg": {"a", "b", "picked_row", "tolerance", "onset_bounds"},
+          "tangent": {"a", "b", "onset_bounds"}, "supplied": {"picked_row", "derivative", "tolerance"}}
 
 
 def _checked(result):
@@ -247,10 +247,10 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
         name, rate_unit = "Raw dm/dT · three-point", unit + "/°C"
         if method == "tangent":
             result = core.tga_onset_two_window(t, y, gas, baseline_rows=a, loss_rows=b,
-                                               onset_bounds=core.DEFAULT_POLICY_FOR_NEW_ANALYSES, **common)
+                                               onset_bounds=cfg.get("onset_bounds", core.DEFAULT_POLICY_FOR_NEW_ANALYSES), **common)
         else:
             result = core.tga_onset_at_max_dtg(t, y, gas, baseline_rows=a, dtg_window_rows=b, tie_relative_tolerance=tol,
-                                               onset_bounds=core.DEFAULT_MAXDTG_POLICY, **common)
+                                               onset_bounds=cfg.get("onset_bounds", core.DEFAULT_MAXDTG_POLICY), **common)
     _checked(result)
     mark = ""
     if "derivatives" in result:
@@ -300,6 +300,12 @@ def _derivative(out, t, y, vals, unit, gas, common, line, metric):
                     "estimate. Unique interior minimum at an observed row. The mass curve stays as recorded.",
         "supplied": "Supplied derivative shown with its recorded sign. Maximum loss rate is reported positive. No "
                     "derivative was recalculated."}["smoothed" if kind == "smoothed" else method]
+    # Sent only for the older interval of the TGA viewer. Without it the result is the one of every earlier version.
+    if cfg.get("onset_bounds") in (core.LEGACY_TWO_WINDOW_BOUNDS, "baseline_start_before_peak"):
+        out["conditions"]["onset_bounds"] = cfg["onset_bounds"]
+        out["definition"] = ("Intersection of two fitted lines" if method == "tangent" else
+                             "Baseline intersection with the three-point dm/dT tangent at the unique fastest loss") + \
+            ". Legacy rule: the onset may lie anywhere from the start of the baseline interval."
 
 
 def analyze_tga(out, vals, line, metric):

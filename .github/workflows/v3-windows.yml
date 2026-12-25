@@ -1,0 +1,82 @@
+name: VitriFit 3 Windows
+# The setup file of VitriFit 3, installed and tested. This publishes nothing: a public release is made by the owner.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/project-thread-sa7riy', 'claude/vitrifit-21-final']
+    paths: ['desktop_v3/**', 'vitrifit3/**', 'vitrifit2/web/v3/**', 'validation/v3_*', 'validation/v3_methods/**', '.github/workflows/v3-windows.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r requirements-build.txt -r requirements-v2.txt playwright
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+      - name: Build the interface
+        working-directory: vitrifit2/web
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm run build:v3
+          if ($LASTEXITCODE -ne 0) { throw 'Interface build failed' }
+      - name: Build the program and its setup file
+        run: |
+          python -m PyInstaller --noconfirm desktop_v3/VitriFit3.spec
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+          git rev-parse HEAD | Set-Content dist/source-commit.txt
+          python -m pip freeze | Set-Content dist/dependencies.txt
+          .\.github\scripts\install_inno.ps1
+          $version = python -c "import vitrifit3; print(vitrifit3.__version__)"
+          & .\.build-tools\InnoSetup\ISCC.exe "/DAppVersion=$version" desktop_v3/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+      - name: Install, test the installed program, remove it
+        run: |
+          $setup = (Resolve-Path 'dist/VitriFit3_Setup_x64.exe').Path
+          $target = Join-Path $env:LOCALAPPDATA 'Programs\VitriFit3'
+          # What the test build left on a computer, and a file that somebody saved beside it
+          $old = Join-Path $env:LOCALAPPDATA 'Programs\VitriFit3-Test'
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'VitriFit 3 (test build).lnk'
+          New-Item -ItemType Directory -Force (Join-Path $old '_internal') | Out-Null
+          foreach ($f in 'VitriFit3.exe', 'TEST_BUILD.txt', 'unins000.exe', 'unins000.dat', '_internal\old.dll', 'mine.vitrifit') { Set-Content (Join-Path $old $f) 'x' }
+          Set-Content $menu 'x'
+          $p = Start-Process -FilePath $setup -ArgumentList '/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Setup failed' }
+          $left = @(Get-ChildItem $old -Recurse -File | ForEach-Object Name)
+          if ($left.Count -ne 1 -or $left[0] -ne 'mine.vitrifit') { throw "Left of the test build: $left" }
+          if (Test-Path $menu) { throw 'The shortcut of the test build is still there' }
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) { throw 'Edge not found' }
+          $env:CHROMIUM_EXECUTABLE = $edge
+          python -m desktop_v3.smoke --browser -- (Join-Path $target 'VitriFit3.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'The installed program failed its test' }
+          $u = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw 'Uninstall failed' }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  VitriFit3_Setup_x64.exe" | Set-Content dist/VitriFit3_Setup_x64.exe.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitriFit3-Windows
+          if-no-files-found: error
+          retention-days: 90
+          path: |
+            dist/VitriFit3_Setup_x64.exe
+            dist/VitriFit3_Setup_x64.exe.sha256
+            dist/dependencies.txt
+            dist/source-commit.txt
