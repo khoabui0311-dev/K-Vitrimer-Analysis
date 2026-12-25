@@ -154,6 +154,8 @@ def kinetic_panel(a: Relaxation, fig: Figure):
             notes.append(f"{look.label} · {s.get('warning') or 'No regression available.'}")
     if not traces:
         raise ValueError("Show at least one series")
+    names = {c.id: f"{c.series}, {c.temperature:g} {c.temperature_unit}" for c in a.curves}
+    notes += [f"{names[e['run_id']]} · Not in the regression and not drawn: {e['reason']}" for e in report["eligibility"]["excluded"]]
     if intervals:
         notes.append("± is the half width of the 95 % confidence interval of the regression.")
     axes = {"x": _axis(fig.kinetic_axes.x, "K⁻¹", False), "y1": _axis(fig.kinetic_axes.y, "1", False)}

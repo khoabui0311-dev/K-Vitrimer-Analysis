@@ -333,6 +333,14 @@ def test_figure_preview_reports_points_a_log_axis_hides(arrhenius):
     assert "no current fit" in refusal("figure", {"analysis": stale, "figure": figure(a, plot="kinetics")})
 
 
+def test_figure_names_times_the_regression_leaves_out():
+    pairs = sr01()
+    pairs[0][1]["end_s"] = 200.  # shorter than the relaxation time of 259 s
+    a = analysis(pairs)
+    out = post("figure/preview", {"analysis": a, "figure": figure(a, plot="kinetics")}).json()
+    assert any(n.startswith("Epoxy, 120 °C · Not in the regression") for n in out["notes"])
+
+
 def test_csv_exports(arrhenius):
     pairs, a = arrhenius
     body = {"analysis": a, "source_names": {c["pick"]["source"]: s["name"] for s, c in pairs}}
