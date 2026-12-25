@@ -1,0 +1,3 @@
+.rheo-pick { width: auto !important; padding: 5px 8px !important; }
+.rheo-check { max-height: 360px; overflow: auto; }
+.rheo-data .number { min-width: 78px; } .rheo-data select + .pair { margin-top: 6px; } .rheo-data .unit { min-width: 84px; } .rheo-data .pair select:first-child { min-width: 112px; }
