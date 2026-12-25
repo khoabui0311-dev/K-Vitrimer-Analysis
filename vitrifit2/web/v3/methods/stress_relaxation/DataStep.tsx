@@ -2,7 +2,7 @@ import {useState} from "react";
 import {temperaturesInName} from "../../../src/importProposals.ts";
 import {MODULUS_UNITS, TIME_UNITS, missing, ordered, type Curve, type Pick} from "./model.ts";
 import {ColumnPick, RowsPick} from "../../columns.tsx";
-import {Chip, NumberInput, TextInput} from "../../ui.tsx";
+import {Chip, Field, NumberInput, TextInput} from "../../ui.tsx";
 import type {Step as Frame} from "../../method.ts";
 import type {Analysis, FigureSettings} from "./model.ts";
 
@@ -28,7 +28,7 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
   const edit = (id: string, patch: Partial<Curve>) => setAnalysis(x => ({...x, curves: x.curves.map(c => c.id === id ? {...c, ...patch} : c)}));
   const pick = (c: Curve, patch: Partial<Pick>) => {
     setFilled("");
-    const rows = "first_row" in patch || "last_row" in patch || "time_column" in patch || "modulus_column" in patch;
+    const rows = "first_row" in patch || "last_row" in patch || "time_column" in patch || "modulus_column" in patch || "time_zero" in patch;
     // A unit chosen for one curve is offered to the other curves that state none. They stay unconfirmed, so it can still be corrected.
     const unit = (["time_unit", "modulus_unit"] as const).find(k => k in patch), column = unit === "time_unit" ? "time_column" : "modulus_column";
     const others = unit && !c.pick[unit] ? a.curves.filter(o => o.id !== c.id && !o.pick[unit] && !o.confirmed && header(o, o.pick[column]) === header(c, c.pick[column])) : [];
@@ -62,7 +62,8 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
         const need = missing(c), cells = cellsOf(c);
         return [<tr key={c.id}><td><b>{c.name}</b><small>{doc.sources[c.pick.source]?.name}{c.pick.sheet ? `, sheet ${c.pick.sheet}` : ""}, rows {c.pick.first_row} to {c.pick.last_row}</small></td>
           <td><TextInput aria-label={`Series of ${c.name}`} className="series" value={c.series} onChange={v => edit(c.id, {series: v.slice(0, 80)})}/></td>
-          {(["time", "modulus"] as const).map(k => <td key={k}><Column part={k} curve={c} cells={cells} change={p => pick(c, p)}/></td>)}
+          {(["time", "modulus"] as const).map(k => <td key={k}><Column part={k} curve={c} cells={cells} change={p => pick(c, p)}/>
+            {k === "time" && c.pick.time_zero !== undefined && <small>Loading at {c.pick.time_zero} {c.pick.time_unit} of the file is time 0.</small>}</td>)}
           <td><div className="pair"><NumberInput aria-label={`Temperature of ${c.name}`} className={c.temperature === null ? "number empty" : "number"} value={c.temperature}
             onChange={v => edit(c.id, {temperature: v, evidence: v === null ? "" : "your entry", doubts: v === null ? c.doubts : noTemperatureDoubt(c)})}/>
             <select aria-label={`Temperature unit of ${c.name}`} className="unit" value={c.temperature_unit} onChange={e => edit(c.id, {temperature_unit: e.target.value as "°C"})}><option>°C</option><option>K</option></select></div>
@@ -72,7 +73,8 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
             {(dashed.length > 1 && dashed.includes(c) ? noTemperatureDoubt(c) : c.doubts).map(d => <small key={d} className="doubt">{d}</small>)}</td>
           <td className="actions"><button className="link" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? "" : c.id)}>Rows</button>
             <button className="link" aria-label={`Remove ${c.name}`} onClick={() => remove(c)}>Remove</button></td></tr>,
-          open === c.id && <tr key={c.id + "-rows"}><td colSpan={7}><RowsPick pick={c.pick} cells={cells} used={[c.pick.time_column, c.pick.modulus_column]} change={p => pick(c, p)}/></td></tr>];
+          open === c.id && <tr key={c.id + "-rows"}><td colSpan={7}><RowsPick pick={c.pick} cells={cells} used={[c.pick.time_column, c.pick.modulus_column]} change={p => pick(c, p)}>
+            <Field label={`Time of loading (${c.pick.time_unit || "file unit"})`} hint="Empty when the file counts from loading.">{id => <NumberInput id={id} min={0} value={c.pick.time_zero ?? null} onChange={v => pick(c, {time_zero: v ?? undefined})}/>}</Field></RowsPick></td></tr>];
       })}</tbody></table></div>
     <div className="next">{waiting.length ? <button className="primary" disabled={incomplete.length > 0} onClick={confirm}>Confirm {waiting.length === 1 ? "this curve" : `${waiting.length} curves`} and continue</button>
       : <button className="primary" onClick={() => go("Fit")}>Continue to fit</button>}

@@ -364,3 +364,52 @@ def test_only_this_computer_and_this_page():
     assert client.get("/api/info", headers={"host": "evil.example"}).status_code == 403
     for origin in ("http://evil.example", "null", "http://localhost:9999"):
         assert client.post("/api/open", content=b"{}", headers={"origin": origin}).status_code == 403
+
+
+def test_an_instrument_reader_serves_every_method(monkeypatch):
+    from vitrifit3 import readers
+    rows = [["Time (s)", "G (MPa)"]] + [[str(i), str(2 - i / 10)] for i in range(12)]
+    monkeypatch.setitem(readers.READERS, ".zzz", lambda name, data: [{"sheet": s, "cells": rows, "notes": []} for s in ("one", "two")])
+    src = source("run.ZZZ", b"anything")
+    assert [s["sheet"] for s in post("read", src).json()["sheets"]] == ["one", "two"]
+    c = curve("a", src, 100, 13, first=2, pick={"sheet": "two"})
+    assert post("points", {"source": src, "pick": c["pick"]}).json()["modulus_mpa"][:2] == [2., 1.9]
+    assert "no part named" in refusal("points", {"source": src, "pick": {**c["pick"], "sheet": "three"}})
+
+
+def test_a_workbook_is_read_as_the_21_reader_reads_it():
+    from openpyxl import Workbook
+    book = Workbook()
+    book.active.title = "first"
+    book.active.append(["Time (s)", "G (MPa)", None])
+    for i in range(70):
+        ws = book.create_sheet(f"step {i}")
+        for k in range(3):
+            ws.append([k, 1 / (k + 3), True, None])
+    out = io.BytesIO()
+    book.save(out)
+    got = post("read", source("many.xlsx", out.getvalue())).json()["sheets"]
+    assert len(got) == 71
+    for s in got[:3]:
+        assert s["cells"] == nd.read_sheet("many.xlsx", out.getvalue(), s["sheet"])["cells"]
+    assert "could not be opened" in refusal("read", source("broken.xls", b"no workbook"))
+
+
+def test_time_counts_from_the_loading():
+    from validation.v3_interval_export import LOADING, export, tau
+    src = source("run.csv", export((160,)))
+    cells = post("read", src).json()["sheets"][0]["cells"]
+    first = next(i for i, r in enumerate(cells, 1) if r[1:2] == ["1"] and r[7] == "Dy_auto")
+    c = curve("a", src, 160, first + 59, first=first, columns=(2, 3), units=("s", "Pa"), pick={"decimal_comma": True})
+    c["pick"]["time_zero"] = LOADING
+    shown = post("points", {"source": src, "pick": c["pick"]}).json()
+    assert shown["time_s"][0] == .1 and shown["rows"][0] == first
+    fitted = post("fit", {"source": src, "curve": c, "method": KWW}).json()
+    assert fitted["results"]["tau_s"] == pytest.approx(tau(160), rel=1e-3) and fitted["results"]["beta"] == pytest.approx(.8, rel=1e-3)
+    late = {**c, "pick": {k: v for k, v in c["pick"].items() if k != "time_zero"}}
+    wrong = post("fit", {"source": src, "curve": late, "method": KWW}).json()
+    assert "time_zero" not in wrong["request"]["pick"] and wrong["workbook_id"] != fitted["workbook_id"]
+    assert f"File row {first} was measured before" in refusal("points", {"source": src, "pick": {**c["pick"], "time_zero": 56.}})
+    a = {**analysis([(src, c)], kinetics=False)}
+    back = client.post("/api/open", content=post("save", document_of([(src, c)], a)).content)
+    assert back.status_code == 200 and back.json()["analysis"]["curves"][0]["pick"]["time_zero"] == LOADING

@@ -11,11 +11,13 @@ A  open ten files, one answer for the dash in their names, fit, set a window (ty
 B  Ctrl+S writes to the opened file again; a refused save leaves the mark "Unsaved changes"
 C  a closed page with unsaved work is offered again
 D  a file without units cannot be fitted before the units are chosen; "1,250" is asked about; a damaged file is refused
+F  a file with many results below each other: only the relaxation intervals, their temperature, and the time from the loading
 E  a two-mode model needs a chosen mode, and unqualified times enter only by choice, marked as exploratory
 """
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
+
+from validation.v3_interval_export import EA, LOADING, export
 
 ROOT = Path(__file__).parents[1]
 SR01 = ROOT / "examples" / "workbook" / "sr01"
@@ -109,9 +113,48 @@ def run(browser, shots):
     assert 100 < dragged < 450, dragged
     times = [float(r.split(",")[0]) for r in (SR01 / "Arrhenius-120C.csv").read_text().splitlines()[2:]]
     assert any(math.isclose(dragged, t) for t in times), "the boundary is a measured time"
-    page.get_by_label("Rows left out").fill("20-22, 30")
+    page.get_by_label("Removed rows").fill("20-22, 30")
     page.keyboard.press("Enter")
-    expect(page.get_by_label("Rows left out")).to_have_value("20-22, 30")
+    expect(page.get_by_label("Removed rows")).to_have_value("20-22, 30")
+    # Points and regions on the plot: removed with a box, undone, redone, taken back
+    def box(left, right):
+        area = page.locator(".chart .nsewdrag").first.bounding_box()
+        page.mouse.move(area["x"] + area["width"] * left, area["y"] + 2)
+        page.mouse.down()
+        page.mouse.move(area["x"] + area["width"] * right, area["y"] + area["height"] - 2, steps=6)
+        page.mouse.up()
+
+    rows, others = page.get_by_label("Removed rows"), page.locator("tbody tr").nth(1)
+    button(page, "Remove points").click()
+    box(.3, .5)
+    expect(rows).not_to_have_value("20-22, 30")
+    boxed = rows.input_value()
+    assert "removed" not in others.inner_text(), "only the selected curve changes"
+    shot(page, "6-remove-points")
+    button(page, "Undo").click()
+    expect(rows).to_have_value("20-22, 30")
+    button(page, "Redo").click()
+    expect(rows).to_have_value(boxed)
+    button(page, "Take points back").click()
+    box(.02, .98)
+    expect(rows).to_have_value("")
+    page.keyboard.press("Control+z")
+    expect(rows).to_have_value(boxed)
+    page.keyboard.press("Control+Shift+z")
+    expect(rows).to_have_value("")
+    page.locator("tbody tr").first.get_by_role("button").first.click()  # no curve selected: every curve shown
+    button(page, "Remove points").click()
+    box(.4, .5)
+    expect(others).to_contain_text("removed")
+    button(page, "Undo").click()
+    expect(others).not_to_contain_text("removed")
+    button(page, "Zoom").click()
+    page.locator("tbody tr").first.get_by_role("button").first.click()
+    rows.fill("20-22, 30")
+    page.keyboard.press("Enter")
+    page.get_by_label("End (s)").fill(str(dragged))
+    page.keyboard.press("Enter")
+    expect(rows).to_have_value("20-22, 30")
     button(page, "Kinetics", exact=True).click()
     expect(page.get_by_text("1 included curve has no current fit.")).to_be_visible()
     button(page, "Fit it").click()
@@ -142,7 +185,7 @@ def run(browser, shots):
     expect(page.locator("tbody tr").first.locator("td").nth(1)).to_have_text("62")
     button(page, "Fit", exact=True).click()
     expect(page.get_by_text("Current", exact=True)).to_have_count(10)
-    page.locator("tbody tr").first.get_by_role("button").click()
+    page.locator("tbody tr").first.get_by_role("button").first.click()
     assert float(page.get_by_label("End (s)").input_value()) == dragged
     button(page, "Figure", exact=True).click()
     expect(page.get_by_label("Plot", exact=True)).to_have_value("both")
@@ -252,6 +295,26 @@ def run(browser, shots):
     page.set_input_files('input[aria-label="Analysis file"]', str(saved))
     expect(page.get_by_role("alert")).to_contain_text("damaged or was edited outside VitriFit")
     expect(page.get_by_role("heading", name="Check the data")).to_be_visible()
+    context.close()
+
+    # F
+    context = browser.new_context(viewport={"width": 1366, "height": 860}, accept_downloads=True)
+    context.add_init_script(NO_PICKERS)
+    page, many = new_page(context), Path(tempfile.mkdtemp()) / "export.csv"
+    many.write_bytes(export(test="Material A 1/2"))
+    load(page, str(many))
+    expect(page.get_by_text("5 relaxation curves found. 5 other intervals hold no relaxation modulus")).to_be_visible()
+    expect(page.get_by_text("160 °C was measured more than once")).to_be_visible()
+    expect(page.get_by_text(f"Loading at {LOADING:g} s of the file is time 0.")).to_have_count(5)
+    expect(page.get_by_label("Temperature of 150 C Test 1")).to_have_value("150")
+    expect(page.locator(".file")).to_contain_text("Material A 1-2 relaxation.vitrifit")  # a file name cannot hold a slash
+    button(page, "Confirm 5 curves and continue").click()
+    button(page, "Fit all 5 curves").click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(5)
+    button(page, "Continue to kinetics").click()
+    ea = page.locator("tbody tr").first.locator("td").nth(1)
+    expect(ea).to_have_text(re.compile(r"\d"))
+    assert math.isclose(float(ea.inner_text()), EA / 1000, rel_tol=2e-3), ea.inner_text()
     context.close()
     assert not problems, problems
 

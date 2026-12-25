@@ -6,6 +6,7 @@ them until the researcher excludes these rows.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
@@ -28,6 +29,7 @@ class Pick(Strict):
     time_unit: StrictStr
     modulus_unit: StrictStr
     decimal_comma: StrictBool = False
+    time_zero: float | None = None  # time of loading as the file counts it, in the unit of the file; None: the file counts from loading
 
 
 class Curve(Strict):
@@ -57,10 +59,20 @@ def dataset(source: Source, pick: Pick) -> dict:
     """The curve as a 2.1 workbook dataset. Row 1 of the dataset is `pick.first_row` of the file."""
     if pick.time_column == pick.modulus_column:
         raise ValueError("Time and modulus must be different columns")
-    return table(source, pick.source, pick.sheet, pick.first_row, pick.last_row, pick.decimal_comma, [
+    ds = table(source, pick.source, pick.sheet, pick.first_row, pick.last_row, pick.decimal_comma, [
         {"id": "time", "at": pick.time_column, "name": "Time", "unit": pick.time_unit, "quantity": "Time"},
         {"id": "modulus", "at": pick.modulus_column, "name": "Relaxation modulus", "unit": pick.modulus_unit,
          "quantity": "Relaxation modulus"}])
+    if pick.time_zero is None:
+        return ds
+    zero, rows = Decimal(repr(pick.time_zero)), []
+    for i, (t, g) in enumerate(ds["rows"]):
+        if isinstance(t, float):
+            t = float(Decimal(repr(t)) - zero)  # decimal, so that 1005.698 - 1005.598 is 0.1
+            if t < 0:
+                raise ValueError(f"File row {pick.first_row + i} was measured before the time of loading, {pick.time_zero:g} {pick.time_unit}")
+        rows.append([t, g])
+    return nd.check_dataset({**ds, "rows": rows, "workbook": {**ds["workbook"], "id": digest([ds["workbook"]["id"], pick.time_zero])}})
 
 
 def points(source: Source, pick: Pick) -> dict:
@@ -75,7 +87,10 @@ def points(source: Source, pick: Pick) -> dict:
 
 def request(curve: Curve, method: Method) -> dict:
     """Everything a fit depends on. A fit is current while this is equal to the request it was made from."""
-    return {"pick": curve.pick.model_dump(), "temperature": curve.temperature, "temperature_unit": curve.temperature_unit,
+    pick = curve.pick.model_dump()
+    if pick["time_zero"] is None:  # as the interface and older files write it
+        del pick["time_zero"]
+    return {"pick": pick, "temperature": curve.temperature, "temperature_unit": curve.temperature_unit,
             "start_s": curve.start_s, "end_s": curve.end_s, "excluded_rows": sorted(curve.excluded_rows),
             "method": method.model_dump()}
 

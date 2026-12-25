@@ -23,6 +23,9 @@ file; other browsers download a copy at each save.
 `tests/test_v3_analysis.py` compares the results with 2.1 and with the equations that generated the example files.
 
 - Columns, units and temperatures are proposals until the researcher confirms them. What a file does not state stays empty.
+- A RheoCompass export with all results below each other is split into its relaxation intervals. The instrument clock runs on from one
+  interval to the next, so time 0 is proposed at the end of the interval before the loading. It is shown, can be changed, and is saved.
+- Removed points and the fit window are saved beside the source file, which keeps every point.
 - A result stays *current* while its inputs and settings are the ones it was calculated from. Otherwise it is marked stale and
   enters no kinetics, figure or CSV.
 - One model and one plateau setting apply to all curves of an analysis.
