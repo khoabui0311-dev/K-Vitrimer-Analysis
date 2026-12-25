@@ -60,7 +60,7 @@ export default function AnalyseStep({doc, setAnalysis, go, fail}: Frame<Analysis
     if (s && strain.length > 1) { edit(s.id, {modulus: {strain_low: fromPercent(round(Math.min(...strain) * 100)), strain_high: fromPercent(round(Math.max(...strain) * 100))}}); setMode("look"); }
   };
   const region = windowShapes(s?.modulus ? [{name: "E", low: toPercent(s.modulus.strain_low), high: toPercent(s.modulus.strain_high), color: "#5556a8", set: (side, v) => window(side === "low" ? "strain_low" : "strain_high", round(v))}] : []);
-  const shapes = JSON.stringify(region.shapes), say = (m: string, name: string) => m === "true" ? `True ${name}` : name[0].toUpperCase() + name.slice(1);
+  const shapes = JSON.stringify(region.shapes), say = (m: string, name: string) => `${m === "true" ? "True" : "Engineering"} ${name}`;
   const layout = useMemo(() => ({shapes: JSON.parse(shapes), uirevision: `${alone}${alone ? s?.id : ""}${a.measures.strain}${a.measures.stress}`, xaxis: {title: {text: `${say(a.measures.strain, "strain")} (%)`}}, yaxis: {title: {text: `${say(a.measures.stress, "stress")} (MPa)`}}, dragmode: mode === "window" ? "select" as const : "zoom" as const}), [shapes, a.measures, alone, s?.id, mode]);
   const click = (curve: number, point: number) => {
     const hit = points[curve];

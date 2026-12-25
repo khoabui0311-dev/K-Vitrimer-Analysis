@@ -64,9 +64,9 @@ def _curves(a: Tensile, fig: Figure):
                           | {"marker": "cross", "fill": "filled", "inLegend": False})
     if fig.show_break and any(t["marker"] == "cross" and len(t["x"]) == 1 for t in traces):
         notes.append("Crosses mark the break point.")
-    for kind, name, text in (("strain", "Strain", "true strain ln(1 + ε)"), ("stress", "Stress", "true stress σ(1 + ε) at constant volume")):
-        if getattr(a.measures, kind) == "true":
-            notes.append(f"{name} is the {text}.")
+    for kind, name, true, plain in (("stress", "Stress", "true stress σ(1 + ε) at constant volume", "engineering stress, force / initial cross-section"),
+                                    ("strain", "Strain", "true strain ln(1 + ε)", "engineering strain, change of length / initial length")):
+        notes.append(f"{name} is the {true}." if getattr(a.measures, kind) == "true" else f"{name} is {plain}.")
     if a.basis == "corrected":
         notes.append("Corrected curves are drawn.")
     axes = {"x": axis_settings(fig.curve_axes.x, "%", False), "y1": axis_settings(fig.curve_axes.y, fig.stress_unit, False)}
