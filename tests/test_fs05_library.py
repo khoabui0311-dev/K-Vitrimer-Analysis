@@ -155,3 +155,13 @@ def test_an_analysis_that_names_a_version_keeps_reading_that_version(fits):  # n
     bound = calculated(runs, "kinetics", source_figure_id=first["id"], source_panel=0)
     report = render_composition(store, bound, "png", 300, preview=True)[2]["panels"][0]["kinetic_report"]
     assert report == first["design"]["panels"][0]["kinetic_report"]
+
+
+def test_a_name_given_elsewhere_survives_saved_changes_unless_another_one_is_typed(saved):
+    """P2-16: the page still shows "Fig 1" when the figure was renamed in another window."""
+    http, store, d, first = saved
+    http.post(f"{LIB}/figures/{first['id']}/name", json={"name": "Figure S1"})
+    kept = http.post(f"{ROOT}/{first['id']}/versions", json={**d, "name": "Fig 1", "opened_name": "Fig 1"}).json()
+    assert kept["name"] == "Figure S1" and "opened_name" not in kept["design"]
+    typed = http.post(f"{ROOT}/{kept['id']}/versions", json={**d, "name": "Figure 7", "opened_name": "Figure S1"}).json()
+    assert typed["name"] == "Figure 7"

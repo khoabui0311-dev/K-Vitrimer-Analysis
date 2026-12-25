@@ -173,7 +173,7 @@ def readable_text(svg: bytes) -> bytes:
         out, scripts = [], []
 
         def flush():
-            for y in dict.fromkeys(s[1] for s in scripts):  # a sub- and a superscript can stand above each other
+            for y in sorted({s[1] for s in scripts}, reverse=True):  # where both stand above each other, the subscript is read first
                 out.extend(s[3] for s in scripts if s[1] == y)
             scripts.clear()
         for span in spans:

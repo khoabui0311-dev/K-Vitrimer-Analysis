@@ -642,7 +642,8 @@ class VitriFitStore:
             return figure_library.shown(db, "templates", [dict(row) for row in db.execute(
                 "SELECT id,name,created_at FROM figure_layout_templates ORDER BY created_at DESC,id DESC")])
 
-    def save_figure_composition(self, name: str, design: dict, provenance: dict, *, base_id: str | None = None) -> dict:
+    def save_figure_composition(self, name: str, design: dict, provenance: dict, *, base_id: str | None = None,
+                                name_typed: bool = True) -> dict:
         """Freeze a validated composition and retain foreign-key provenance.
 
         With base_id it becomes the next version of that figure. Earlier versions stay as they are.
@@ -669,7 +670,7 @@ class VitriFitStore:
                 else:
                     db.execute("INSERT INTO figure_composition_measurements VALUES (?,?)", (key, analysis_id))
             if base_id is not None:
-                figure_library.add_version(db, self, key, base_id, name)
+                figure_library.add_version(db, self, key, base_id, name, name_typed)
         return self.get_figure_composition(key)
 
     def get_figure_composition(self, key: str) -> dict:

@@ -241,6 +241,21 @@ def states(u, fixture):
     p.get_by_role("alert").filter(has_text="DSC did not finish: Synthetic failure").wait_for()
     p.unroute("**/thermal/analyze")
     back()
+    # FTIR answers for each spectrum. A spectrum that fails late is named in the tool that was opened meanwhile.
+    p.get_by_role("tab", name="Before, renamed").first.click()
+    tool("FTIR")
+    plot.wait_for()
+    p.wait_for_timeout(500)
+    p.route("**/ftir/analyze", lambda route: held.append(route))
+    u.b("Edit selections").click()                 # the bands stay, so the same sheet can be analysed again
+    u.b("Analyze").click()
+    p.wait_for_timeout(300)
+    u.b("Quick Analysis").click()
+    card(u, "tga").click()
+    held.pop().fulfill(status=422, content_type="application/json", body='{"detail": "Synthetic band failure"}')
+    p.get_by_role("alert").filter(has_text="FTIR did not finish: “").filter(has_text="Synthetic band failure").wait_for()
+    p.unroute("**/ftir/analyze")
+    back()
     # Kinetics: one fit is superseded on another page while the series stays open here.
     tool("Stress relaxation")
     u.f("Saved kinetics").locator(f'option[value="{series["id"]}"]').wait_for(state="attached")

@@ -234,6 +234,7 @@ class CompositionDraft(BaseModel):
 
 class NewComposition(CompositionDraft):
     name: str = Field(min_length=1, max_length=200)
+    opened_name: str | None = None  # the name the page showed when it opened the figure
 
 
 class ImportedFigureTemplate(BaseModel):
@@ -1182,13 +1183,14 @@ def _store_composition(req, store, base_id=None):
     from .snapshot_panel import record_sources, verify_sources
 
     try:
-        _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
+        _, _, design, manifest = render_composition(store, req.model_dump(exclude={"opened_name"}), "png", 300, preview=True)
         verify_sources(store, design)
         record_sources(store, design, manifest)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     try:
-        return store.save_figure_composition(req.name, design, manifest, base_id=base_id)
+        return store.save_figure_composition(req.name, design, manifest, base_id=base_id,
+                                             name_typed=req.opened_name is None or req.name.strip() != req.opened_name.strip())
     except figure_library.NewerVersion as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

@@ -93,17 +93,21 @@ def describe(db, figure_id, own_name):
             "latest_id": versions[-1]["id"], "removed": bool(label.get("removed_at"))}
 
 
-def add_version(db, store, figure_id, base_id, name):
-    """Make a record that was just stored the next version of the figure whose latest version is base_id."""
+def add_version(db, store, figure_id, base_id, name, name_typed=True):
+    """Make a record that was just stored the next version of the figure whose latest version is base_id.
+
+    A name that was not typed in this page never replaces the one the figure got elsewhere in the meantime."""
     store._require(db, "figure_compositions", base_id)
     project, _ = _project(db, base_id)
     versions = _versions(db, project)
     if versions[-1]["id"] != base_id:
         raise NewerVersion("A newer version of this figure was saved after you opened it. Reopen it, or save your changes as a copy.")
-    if labels(db, "figures").get(project, {}).get("removed_at"):
+    label = labels(db, "figures").get(project, {})
+    if label.get("removed_at"):
         raise NewerVersion("This figure was deleted. Restore it, or save your changes as a copy.")
     db.execute("INSERT INTO figure_versions VALUES (?,?,?)", (figure_id, project, versions[-1]["version"] + 1))
-    _set(db, "figures", project, name=_name(name))
+    if name_typed or not label.get("name"):
+        _set(db, "figures", project, name=_name(name))
 
 
 def rename(store, kind, item_id, name):

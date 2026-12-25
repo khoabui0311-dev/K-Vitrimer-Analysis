@@ -102,3 +102,11 @@ def test_caps_of_error_bars_are_not_points(display):
     [inside] = [c for c in checks if c["rule"] == "data inside the axes"]
     assert "Points outside the axis limits: (a) 2 of 3" in inside["detail"], inside
     assert "Error bars outside or cut at the axis limits: (a) 1 of 1" in inside["detail"], inside
+
+
+def test_text_copied_from_svg_reads_the_subscript_first():
+    from xml.etree import ElementTree
+    for title in ("T_{g}^{∞}", "T^{∞}_{g}"):                 # both draw the same picture, so both read the same
+        content, _ = render(plot([trace(0, [0, 1], [1, 2])], x=axis(title, "s")))
+        texts = ["".join(t.itertext()) for t in ElementTree.fromstring(content).iter("{http://www.w3.org/2000/svg}text")]
+        assert "Tg∞ (s)" in texts

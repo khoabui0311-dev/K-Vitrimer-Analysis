@@ -183,6 +183,8 @@ export default function WorkbookFtir({visible,datasets,active,sampleId,initialId
       // A failed first spectrum must not silently hand its reference role to the next one.
       if(errors[ready[0].d.key]){setChanges([]);setCompareError(next.length>1?`“${ready[0].d.title}” is the first spectrum and has no result, so no changes are shown.`:"");}
       else await compareAll(next);
+      // Another tool may be opened by the time this ends. It then says which spectra have no result.
+      if(Object.keys(errors).length)setBusy(false,Object.entries(errors).map(([k,text])=>`“${ready.find(r=>r.d.key===k)?.d.title}”: ${text}`).join(" "));
     });
   }
   function save(which:Result[]){

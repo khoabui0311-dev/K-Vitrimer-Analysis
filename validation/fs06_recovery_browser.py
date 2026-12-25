@@ -350,9 +350,10 @@ def canvas(u, fixture):
         if name != "1366":
             counter.focus()
             u.p.keyboard.press("Enter")
-            assert texts() == full
+            assert texts() == full and size() == report[name]["open"], ("reading the warnings must not shrink the figure", size(), report[name])
             u.p.locator("#fs-notes .fs-gap").last.scroll_into_view_if_needed()
-            assert not outside(u, u.b("Export figure"), u.p.locator(".fs-foot"))
+            assert not outside(u, u.b("Export figure"), u.p.locator(".fs-foot"), u.p.locator("#fs-notes"))
+            u.p.screenshot(path=fs02.OUT / f"canvas-{name}-warnings.png")
             u.p.keyboard.press("Enter")
         before = u.draft()
         u.b("Focus figure").focus()

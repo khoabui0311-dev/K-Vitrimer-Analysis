@@ -277,7 +277,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
   }
   async function store(mode:"changes"|"new"){return action(async()=>{
     const same=saved&&name.trim()===saved.name;
-    const result=mode==="changes"&&saved?await api<Saved>("/figure-compositions/"+saved.latest_id+"/versions","POST",{...design,name}):
+    const result=mode==="changes"&&saved?await api<Saved>("/figure-compositions/"+saved.latest_id+"/versions","POST",{...design,name,opened_name:saved.name}):
       await api<Saved>("/figure-compositions","POST",{...design,name:same?name.trim().slice(0,193)+" (copy)":name});
     setSaved(result);setName(result.name);
     setProjects(old=>[result,...old.filter(p=>mode==="new"||!result.versions.some(v=>v.id===p.id))]);
