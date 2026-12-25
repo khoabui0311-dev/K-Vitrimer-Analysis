@@ -40,3 +40,22 @@ This change applies only to v2 Arrhenius. VFT, Eyring, empirical Van't Hoff
 and the v1 engine are unchanged. In eligibility reporting, each run has
 one primary exclusion reason; the temperature-window check precedes the
 out-of-time-window tau check.
+
+## Which fits may share one line
+
+`vitrifit2/kinetic_rules.py` holds one rule set for the Workbook, the Kinetics step, Compare, kinetic windows
+and new kinetic figures. It applies per sample and to new calculations only.
+
+| Selection | Result |
+|---|---|
+| Zero, Fit and Fixed plateau policies in one line | Refused |
+| Two fits of one workbook dataset, also from earlier revisions | Refused, also in the Material Matrix |
+| Fixed plateau with different values | Calculated, with a note beside the result |
+
+A regression saved before these rules is never recalculated or rewritten. Compare opens it with a note.
+
+A test temperature entered in K in the Workbook is converted by decimal subtraction, so 393.25 K and 120.1 °C
+are one temperature group. Fits saved earlier keep the temperature that was stored with them.
+
+The Material Matrix groups by fit method and recorded conditions. Dataset IDs, digests, column mappings and the
+time at which assumed units were acknowledged identify a source and do not separate groups.

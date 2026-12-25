@@ -17,6 +17,7 @@ from can_relax.core.kinetics import KineticsEngine
 from can_relax.core.kinetic_inputs import (kinetic_inputs, require_unique_curves, TAU_OUTSIDE_WINDOW,
                                            MODES_UNRESOLVED, LEGACY_MODES_UNVERIFIED, no_eligible_message,
                                            unqualified_reason)
+from .kinetic_rules import check_series, with_settings
 from .persistence import VitriFitStore
 from .qualification import NOTE, sample_status, status, unqualified_runs
 from .arrhenius_policy import (MEAN_POLICY, LEGACY_POLICY, LIMITATIONS,
@@ -33,7 +34,7 @@ def _preview_key(records, model, policy, windows, exploratory=()):
     # A Quick workbook becomes a saved run on commit. Bind numerical inputs
     # to the workbook ID across that transition, then rebuild row provenance.
     rows = [(r.get("workbook_id", r["id"]), r["temperature_c"], r["tau_definition"],
-             r.get("plateau_mode"), r["results"].get("tau_s"), r["results"].get("flag_codes"),
+             r.get("plateau_mode"), r.get("fixed_plateau_mpa") if r.get("plateau_mode") == "Fixed" else None, r["results"].get("tau_s"), r["results"].get("flag_codes"),
              r["id"] in exploratory) for r in records]
     return rows, model, policy, windows or {}
 
@@ -195,6 +196,8 @@ def compare_runs(store: VitriFitStore, run_ids: list[str], mode: str,
     if missing:
         raise KeyError(f"Unknown analysis run: {missing[0]}")
     records = [catalog[r] for r in run_ids]
+    if mode == "kinetics":
+        records = with_settings(store, records)
     return compare_records(records, mode, temperature_c, kinetic_model, windows, arrhenius_policy, store,
                            capture=capture, preview_id=preview_id, exploratory=exploratory)
 
@@ -214,6 +217,7 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
         raise ValueError("A selected fit is stale after trimming; re-fit or explicitly restore its revision")
 
     if mode == "kinetics":
+        series_notes = check_series(records)
         groups, eligibility = kinetic_inputs(records, "tau", windows, exploratory)
         visible_records = [run for pairs in groups.values() for run, _ in pairs]
     else:
@@ -359,6 +363,8 @@ def compare_records(records, mode, temperature_c=None, kinetic_model="Arrhenius"
                 }
         if kinetic_model == "Arrhenius" and arrhenius_policy == LEGACY_POLICY:
             entry["warning"] = " ".join(filter(None, [entry.get("warning"), "Historical regression; confidence interval is provisional."]))
+        for note in series_notes.get(sample_id, ()):
+            entry["warning"] = "; ".join(filter(None, [entry.get("warning"), note]))
         samples.append(entry)
     if frozen is not None and len(frozen) != len(samples):
         raise ValueError("Eligible sample groups changed. Calculate again before saving.")
