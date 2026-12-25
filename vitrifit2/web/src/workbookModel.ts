@@ -6,6 +6,7 @@
  * and plotted as gaps. Strict numeric CSV v1 remains available for complete tables. */
 import type {PlotDataset} from "./axisControls.ts";
 import type {PlotDraft} from "./genericPlot.ts";
+import type {StoredPrep} from "./relaxationSeries.ts";
 
 export type WbColumn = {key: string; name: string; quantity: string; unit: string};
 export type WbPlot = {x: string | null; y: string[]; y2: string[]};
@@ -16,8 +17,16 @@ export type WbDataset = {key: string; title: string; columns: WbColumn[]; cells:
   /** Header cells as imported, by column key. Renaming a column or choosing a unit never changes them. */
   headers?: Record<string, string[]>;
   logX?: boolean; logY?: boolean; overlays?: string[];
-  source: string; saved: WbSaved | null; dirty: boolean; rev: number};
-export type Workbook = {datasets: WbDataset[]; active: string; plotDraft?: PlotDraft};
+  source: string; saved: WbSaved | null; dirty: boolean; rev: number;
+  /** Counts inserted and deleted rows, so that settings given as row numbers are not applied to other rows. */
+  rowsRev?: number;
+  /** Counts, by column key, the block pastes that changed existing cells: the column then holds other measurements. */
+  pasted?: Record<string, number>;
+  /** Sample name accepted at import. Used as a suggestion in this session, not stored with the dataset. */
+  sampleName?: string};
+export type Workbook = {datasets: WbDataset[]; active: string; plotDraft?: PlotDraft;
+  /** Typed relaxation settings by dataset key. They stay with the sheets in this browser tab. */
+  relaxation?: Record<string, StoredPrep>};
 export type ContractColumn = {id: string; name: string; unit: string; quantity?: string};
 export type ContractDataset = {format: string; columns: ContractColumn[]; rows: (number | null | string)[][];
   workbook?: {id: string; source?: WorkbookSource; headers?: Record<string, string[]>}; display: {x: string; y1: string; y2: string | null}};
@@ -184,6 +193,7 @@ export const setCell = (d: WbDataset, r: number, c: number, v: string) =>
 export const setColumn = (d: WbDataset, c: number, patch: Partial<Omit<WbColumn, "key">>) =>
   touched(d, {columns: d.columns.map((col, j) => j === c ? {...col, ...patch} : col)});
 /** Pastes a rectangular block at (r, c), growing the grid as needed (as a spreadsheet does). */
+/** Filling blank cells or adding rows below leaves the existing measurements as they are, and so does pasting the same values. */
 export function pasteBlock(d: WbDataset, r: number, c: number, block: string[][]): WbDataset {
   const width = block.reduce((w, row) => Math.max(w, c + row.length), d.columns.length);
   const columns = [...d.columns, ...Array.from({length: width - d.columns.length}, () => ({key: newKey("k"), name: "", quantity: "", unit: ""}))];
@@ -194,14 +204,15 @@ export function pasteBlock(d: WbDataset, r: number, c: number, block: string[][]
     if (b) b.forEach((v, j) => { row[c + j] = v.trim(); });
     return row;
   });
-  return touched(d, {columns, cells});
+  const replaced = d.columns.filter((_, j) => d.cells.some((row, i) => row[j]?.trim() && row[j].trim() !== cells[i][j]));
+  return touched(d, {columns, cells, ...(replaced.length ? {pasted: {...d.pasted, ...Object.fromEntries(replaced.map(x => [x.key, (d.pasted?.[x.key] ?? 0) + 1]))}} : {})});
 }
 export const insertRow = (d: WbDataset, at: number) =>
-  touched(d, {cells: [...d.cells.slice(0, at), d.columns.map(() => ""), ...d.cells.slice(at)]});
+  touched(d, {rowsRev: (d.rowsRev ?? 0) + 1, cells: [...d.cells.slice(0, at), d.columns.map(() => ""), ...d.cells.slice(at)]});
 export const appendRows = (d: WbDataset, n: number) =>
   touched(d, {cells: [...d.cells, ...Array.from({length: n}, () => d.columns.map(() => ""))]});
 export const deleteRow = (d: WbDataset, at: number) =>
-  d.cells.length <= 1 ? d : touched(d, {cells: d.cells.filter((_, i) => i !== at)});
+  d.cells.length <= 1 ? d : touched(d, {rowsRev: (d.rowsRev ?? 0) + 1, cells: d.cells.filter((_, i) => i !== at)});
 export function insertColumn(d: WbDataset, at: number): WbDataset {
   const col = {key: newKey("k"), name: "", quantity: "", unit: ""};
   return touched(d, {columns: [...d.columns.slice(0, at), col, ...d.columns.slice(at)],

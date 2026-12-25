@@ -17,6 +17,10 @@ import WorkbookRheology from "./WorkbookRheology";
 import WorkbookGrid from "./WorkbookGrid";
 import PlotBuilder from "./PlotBuilder";
 import WorkbookImport, {type ImportSource} from "./WorkbookImport";
+import WorkbookBatchImport, {type QueueItem, localStorageOrNone, queueItem, readItem, reviewItem} from "./WorkbookBatchImport";
+import type {Proposal} from "./ProposalFields";
+import {remember, withChoices} from "./importProposals";
+import {initialPrep, storePrep, type StoredPrep} from "./relaxationSeries";
 import {type ContractDataset, type WbDataset, type Workbook, checkDataset, columnLabel, contractDataset, type HeaderLayout, appendSheets, datasetFromGrid,
   datasetFromSaved, emptyDataset, hasTable, manualTable, plotDatasets, setRole} from "./workbookModel";
 
@@ -80,6 +84,9 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   const [memoryOnly, setMemoryOnly] = useState(() => memoryDrafts.has(key));
   const pending = useRef<Workbook | null>(null);
   const [importing, setImporting] = useState<ImportSource | null>(null);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [queued, setQueued] = useState(0);
+  const reviewing = !!importing || queue.length > 0;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -112,9 +119,9 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     return () => { flush(); window.removeEventListener("pagehide", flush); };
   }, [key]);
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (wb.datasets.some(d => hasContent(d) && (!d.saved || d.dirty))) { e.preventDefault(); e.returnValue = ""; } };
+    const warn = (e: BeforeUnloadEvent) => { if (queue.length || wb.datasets.some(d => hasContent(d) && (!d.saved || d.dirty))) { e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
-  }, [wb]);
+  }, [wb, queue.length]);
   useEffect(() => { if (!context) api<Item[]>("/projects").then(setProjects).catch(e => setError(errorMessage(e))); }, [context]);
   // Another page may have added projects, samples or datasets. Read the lists again; the selection stays.
   const returned = useContext(WorkbookReturns);
@@ -167,7 +174,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     waited.current = false;
     opened?.();
     if (request === tool) return;
-    if (wb.datasets.length && !importing) openTool(request);
+    if (wb.datasets.length && !reviewing) openTool(request);
     else { closeTool(); setGuide(request); }
     if (failed) setError(`${tool ? TOOL_GUIDE[tool].label : "Workbook"} did not finish: ${failed}`);
   }, [request, seriesBusy, busy]);
@@ -181,7 +188,8 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   function closeDataset(d: WbDataset) {
     if (hasContent(d) && (!d.saved || d.dirty) && !window.confirm(`Close “${d.title}”? Its unsaved data will be discarded.`)) return;
     setWb(w => { const datasets = w.datasets.filter(x => x.key !== d.key);
-      return {datasets: datasets.map(x => x.overlays?.includes(d.key) ? {...x, overlays: x.overlays.filter(k => k !== d.key)} : x),
+      const relaxation = Object.fromEntries(Object.entries(w.relaxation ?? {}).filter(([k]) => k !== d.key));
+      return {relaxation, datasets: datasets.map(x => x.overlays?.includes(d.key) ? {...x, overlays: x.overlays.filter(k => k !== d.key)} : x),
         active: w.active === d.key ? datasets[0]?.key ?? "" : w.active}; });
   }
   async function run(task: (isCurrent: () => boolean) => Promise<void>) {
@@ -196,31 +204,95 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     const form = new FormData(); form.append("file", file); if (sheet) form.append("sheet", sheet);
     return api<SheetRead>("/v2/numeric/workbook/read", "POST", form);
   }
+  async function readFile(file: File, sheet?: string): Promise<ImportSource> {
+    let r = await readSheet(file, sheet);
+    // Instrument files often start with a details sheet. Open the first sheet that holds a table.
+    if (!sheet && !hasTable(r.cells)) for (const name of r.sheets.slice(1, 6)) {
+      const next = await readSheet(file, name);
+      if (hasTable(next.cells)) { r = {...next, notes: [...next.notes, `Opened “${name}”. Earlier sheets hold no data table.`]}; break; }
+    }
+    if (!r.cells.length && r.sheets.length < 2) throw new Error("The file contains no cells.");
+    return {grid: r.cells, title: file.name.replace(/\.[^.]+$/, "") + (r.sheets.length > 1 && r.sheet ? ` · ${r.sheet}` : ""),
+      source: file.name + (r.sheet ? ` · ${r.sheet}` : ""), file, sha256: r.sha256, sheets: r.sheets, sheet: r.sheet, notes: r.notes};
+  }
   function openFile(file: File, sheet?: string, replace?: string) {
     return run(async isCurrent => {
-      let r = await readSheet(file, sheet);
-      // Instrument files often start with a details sheet. Open the first sheet that holds a table.
-      if (!sheet && !hasTable(r.cells)) for (const name of r.sheets.slice(1, 6)) {
-        const next = await readSheet(file, name);
-        if (hasTable(next.cells)) { r = {...next, notes: [...next.notes, `Opened “${name}”. Earlier sheets hold no data table.`]}; break; }
-      }
-      if (!isCurrent()) return;
-      if (!r.cells.length && r.sheets.length < 2) throw new Error("The file contains no cells.");
-      setImporting({grid: r.cells, title: file.name.replace(/\.[^.]+$/, "") + (r.sheets.length > 1 && r.sheet ? ` · ${r.sheet}` : ""),
-        source: file.name + (r.sheet ? ` · ${r.sheet}` : ""), file, sha256: r.sha256, sheets: r.sheets, sheet: r.sheet, notes: r.notes, replace});
+      const source = await readFile(file, sheet);
+      if (isCurrent()) setImporting({...source, replace});
     });
+  }
+  async function appendedSheets(from: ImportSource, layout: HeaderLayout, title: string): Promise<ImportSource> {
+    const file = from.file!, sheet = from.sheet!;
+    const parts = [{sheet, grid: from.grid}];
+    for (const name of from.sheets.slice(from.sheets.indexOf(sheet) + 1)) parts.push({sheet: name, grid: (await readSheet(file, name)).cells});
+    const all = appendSheets(parts, layout);
+    if (all.count < 2) throw new Error("No later sheet has the same column names and units.");
+    if (all.label.length > 255) throw new Error("Too many sheets to append. Import them separately.");
+    return {...from, grid: all.grid, layout, title, appended: all.label};
   }
   function appendLater(from: ImportSource, layout: HeaderLayout, title: string) {
     if (!from.file || !from.sheet) return;
-    const file = from.file, sheet = from.sheet;
     return run(async isCurrent => {
-      const parts = [{sheet, grid: from.grid}];
-      for (const name of from.sheets.slice(from.sheets.indexOf(sheet) + 1)) parts.push({sheet: name, grid: (await readSheet(file, name)).cells});
-      const all = appendSheets(parts, layout);
+      const source = await appendedSheets(from, layout, title);
+      if (isCurrent()) setImporting(source);
+    });
+  }
+
+  // ---------------------------------------------------------------- several files, each with its own decision
+  const changeItem = (id: string, next: (i: QueueItem) => QueueItem) => setQueue(all => all.map(i => i.id === id ? next(i) : i));
+  /** One unreadable file keeps its own reason and never stops the others. */
+  function readQueue(items: QueueItem[], sheet?: string) {
+    return run(async isCurrent => {
+      for (const item of items) {
+        let next: (i: QueueItem) => QueueItem;
+        try { const source = {...await readFile(item.file, sheet), batch: true}; next = i => readItem(i, source); }
+        catch (e) { const text = errorMessage(e); next = i => ({...i, source: sheet ? i.source : null, error: text, decision: ""}); }
+        if (!isCurrent()) return;
+        changeItem(item.id, next);
+      }
+    });
+  }
+  function openFiles(files: File[]) {
+    if (files.length === 1 && !queue.length) return openFile(files[0]);
+    const items = files.map(queueItem);
+    if (!queue.length) setQueued(0);
+    setQueue(all => [...all, ...items]);
+    return readQueue(items);
+  }
+  const openSheets = wb.datasets.map(d => ({title: d.title, sha256: d.file?.sha256, sheet: d.file?.sheet}));
+  /** The sheet as imported before, plus the settings the researcher accepted. Values and header cells come from the file alone. */
+  async function importedSheet(source: ImportSource, grid: string[][], layout: HeaderLayout, title: string, accepted: Proposal | null) {
+    let d = datasetFromGrid(grid, accepted ? {...layout, splitUnits: false} : layout, title, source.source);
+    if (source.file && source.sha256) {
+      d.file = {name: source.file.name, sheet: source.appended ?? source.sheet, sha256: source.sha256};
+      d.sourceBase64 = await originalFile(source.file);
+    }
+    if (!accepted) return {d};
+    d = {...withChoices(d, accepted.columns), ...(accepted.sample.value.trim() ? {sampleName: accepted.sample.value.trim()} : {})};
+    const t = accepted.temperature;
+    return {d, prep: t.value.trim() ? storePrep(d, {...initialPrep(d), temp: t.value.trim(), unit: t.unit}) : undefined};
+  }
+  const savePreps = (preps: Record<string, StoredPrep>) => setWb(w => ({...w, relaxation: {...w.relaxation, ...preps}}));
+  /** The review closes, so the keyboard continues at the open sheet, or at the first control without one. */
+  const focusSheet = () => setTimeout(() => (document.querySelector<HTMLElement>('.wb-tabs [aria-selected="true"]') ?? document.querySelector<HTMLElement>(".wb-start button"))?.focus(), 50);
+  function importQueue() {
+    return run(async isCurrent => {
+      const done: QueueItem[] = [], sheets: WbDataset[] = [], preps: Record<string, StoredPrep> = {}, failed: Record<string, string> = {};
+      for (const item of queue.filter(i => i.decision === "accepted" && !reviewItem(i, queue, openSheets).stop)) try {
+        const {d, prep} = await importedSheet(item.source!, item.source!.grid, item.layout!, item.title.trim() || item.source!.title, item.proposal);
+        sheets.push(d); done.push(item);
+        if (prep) preps[d.key] = prep;
+      } catch (e) { failed[item.id] = errorMessage(e); }
       if (!isCurrent()) return;
-      if (all.count < 2) throw new Error("No later sheet has the same column names and units.");
-      if (all.label.length > 255) throw new Error("Too many sheets to append. Import them separately.");
-      setImporting({...from, grid: all.grid, layout, title, appended: all.label});
+      if (sheets.length) setWb(w => ({...w, active: sheets[0].key, datasets: [...w.datasets, ...sheets], relaxation: {...w.relaxation, ...preps}}));
+      for (const i of done) remember(localStorageOrNone(), i.source!.grid, i.layout!, i.proposal!.columns, new Date().toISOString());
+      const rest = queue.filter(i => !done.includes(i)).map(i => failed[i.id] ? {...i, error: failed[i.id], decision: "" as const} : i);
+      const total = queued + done.length, out = rest.filter(i => i.decision === "left out").map(i => i.file.name);
+      // Files without a decision, or that cannot be read, stay on the screen until the researcher has dealt with them.
+      const open = rest.length > out.length;
+      setQueue(open ? rest : []); setQueued(open ? total : 0);
+      if (!open) focusSheet();
+      if (!open) setNotice(`Imported ${total} file${total === 1 ? "" : "s"}.${out.length ? ` Left out by you: ${out.join(", ")}.` : ""}`);
     });
   }
   const pasteIntoEmpty = (d: WbDataset, grid: string[][]) =>
@@ -228,7 +300,9 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
 
   // ---------------------------------------------------------------- library
   function createDestination(kind:"project"|"sample") {
-    const name=window.prompt(kind==="project"?"Project name":"Sample name")?.trim();
+    // The accepted sample name is offered when all open sheets agree on it.
+    const known=[...new Set(wb.datasets.map(d=>d.sampleName??""))];
+    const name=window.prompt(kind==="project"?"Project name":"Sample name",kind==="sample"&&known.length===1?known[0]:"")?.trim();
     if(!name) return;
     return run(async current=>{
       const path=kind==="project"?"/projects":"/projects/"+projectId+"/samples";
@@ -263,7 +337,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   async function loadSheets(ids: string[]) {
     const sheets = await Promise.all(ids.map(async id => wb.datasets.find(d => d.saved?.id === id && !d.dirty)
       ?? datasetFromSaved(await api<SavedRecord>(`/v2/numeric/datasets/${id}`))));
-    setWb(w => ({active: sheets[0].key, datasets: [...w.datasets, ...sheets.filter(s => !w.datasets.some(d => d.key === s.key))]}));
+    setWb(w => ({active: sheets[0].key, relaxation: w.relaxation, datasets: [...w.datasets, ...sheets.filter(s => !w.datasets.some(d => d.key === s.key))]}));
     return sheets;
   }
   function reopen(id: string) {
@@ -314,21 +388,21 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
       {tool && <><button className="subtle" onClick={closeTool}>← Back to workbook</button>
         <button className="subtle" title={"Import, paste or type data, then return to " + TOOL_GUIDE[tool].label} onClick={() => {closeTool();setGuide(tool);}}>+ Add data</button></>}
       {!tool && <>
-      <button className="subtle" disabled={busy || !!importing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>
-      <button className="subtle" disabled={busy || !!importing} onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}>Paste data…</button>
-      <button className="subtle" disabled={busy || !!importing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>
+      <button className="subtle" disabled={busy || reviewing} onClick={() => add(emptyDataset(nextTitle("Dataset")))}>+ New dataset</button>
+      <button className="subtle" disabled={busy || reviewing} onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}>Paste data…</button>
+      <button className="subtle" disabled={busy || reviewing} onClick={() => fileInput.current?.click()}>Open CSV / Excel…</button>
       {!alpha && <>
         <span className="wb-group" aria-hidden="true">Analyse</span>
-        <button className="subtle" disabled={busy || !!importing} onClick={() => openTool("relaxation")}>Stress relaxation</button>
-        {(["DMA","DSC","TGA","FTIR"] as const).map(name => <button key={name} className="subtle" disabled={busy || !!importing} onClick={() => openTool(name)}>{name}</button>)}
-        <button className="subtle" disabled={busy || !!importing} onClick={() => openTool("rheology")}>Rheology</button>
+        <button className="subtle" disabled={busy || reviewing} onClick={() => openTool("relaxation")}>Stress relaxation</button>
+        {(["DMA","DSC","TGA","FTIR"] as const).map(name => <button key={name} className="subtle" disabled={busy || reviewing} onClick={() => openTool(name)}>{name}</button>)}
+        <button className="subtle" disabled={busy || reviewing} onClick={() => openTool("rheology")}>Rheology</button>
         <span className="wb-group" aria-hidden="true">Plot</span>
-        <button className="subtle" disabled={busy || !!importing || !wb.datasets.length} title="Plot any columns: curves, bars, histograms, error bars and up to three Y axes"
+        <button className="subtle" disabled={busy || reviewing || !wb.datasets.length} title="Plot any columns: curves, bars, histograms, error bars and up to three Y axes"
           onClick={() => openTool("plot")}>Plot columns</button>
       </>}
       </>}
-      <input ref={fileInput} type="file" hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
-        onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f); }}/>
+      <input ref={fileInput} type="file" multiple hidden aria-label="Open data file" accept=".csv,.tsv,.txt,.xlsx,.xls"
+        onChange={e => { const f = Array.from(e.target.files ?? []); e.target.value = ""; if (f.length) openFiles(f); }}/>
       <button className={"subtle" + (showLibrary ? " active" : "")} aria-expanded={showLibrary} onClick={() => setShowLibrary(v => !v)}>Library</button>
       <span className="wb-context">{context ? <>Research · <strong>{context.label}</strong></> : sampleId ? <>Save to <strong>{sampleLabel}</strong></> : "Quick Analysis · temporary until saved"}</span>
     </div>
@@ -350,7 +424,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
       </div>}
       {sampleId ? <>
         <h3>Saved datasets in {sampleLabel || "this sample"}</h3>
-        {saved.length ? <ul className="wb-saved">{saved.map(s => <li key={s.id}><button className="link-button" disabled={busy || !!importing} onClick={() => reopen(s.id)}>{s.title}</button>
+        {saved.length ? <ul className="wb-saved">{saved.map(s => <li key={s.id}><button className="link-button" disabled={busy || reviewing} onClick={() => reopen(s.id)}>{s.title}</button>
           <small> · {new Date(s.created_at).toLocaleString()}</small></li>)}</ul> : <p className="muted">No saved datasets yet.</p>}
       </> : null}
     </div>}
@@ -364,6 +438,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
       initialId={revision?.technique==="FTIR"?revision.id:undefined} consumed={consumed} setBusy={toolBusy} updateSheet={update}
       saveSheet={saveSheet} loadSheets={loadSheets} chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setThermal(null);}}/>}
     {!alpha && <WorkbookRelaxation visible={relaxation} datasets={wb.datasets} active={wb.active}
+      preps={wb.relaxation ?? {}} savePreps={savePreps}
       sampleId={sampleId} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets} setBusy={toolBusy}
       chooseLibrary={() => setShowLibrary(true)} edit={key => {setWb(w => ({...w, active:key})); setRelaxation(false);}}/>}
     {!alpha && <WorkbookRheology visible={rheology} datasets={wb.datasets} active={wb.active} sampleId={sampleId}
@@ -373,41 +448,46 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
     {!tool && <>
     {guide && <div className="wb-guide" role="note" aria-label="Next step">
       <p><strong>{TOOL_GUIDE[guide].label}</strong> · {empty ? "add your data first. " : ""}{TOOL_GUIDE[guide].needs} Check names and units before you continue.</p>
-      <button className="primary" disabled={empty || busy || !!importing} onClick={() => openTool(guide)}>Continue to {TOOL_GUIDE[guide].label} →</button>
-      {guide !== "plot" && <button className="link-button" disabled={busy || !!importing} onClick={() => {openTool(guide); setShowLibrary(true);}}>Open a saved result</button>}
+      <button className="primary" disabled={empty || busy || reviewing} onClick={() => openTool(guide)}>Continue to {TOOL_GUIDE[guide].label} →</button>
+      {guide !== "plot" && <button className="link-button" disabled={busy || reviewing} onClick={() => {openTool(guide); setShowLibrary(true);}}>Open a saved result</button>}
       <button className="link-button" onClick={() => setGuide(null)}>Hide</button>
     </div>}
     {importing && <WorkbookImport source={importing} busy={busy} onCancel={() => { guard.invalidate(); setBusy(false); setImporting(null); setError(""); }}
       onSheet={sheet => importing.file && openFile(importing.file, sheet, importing.replace)}
       onAppend={(layout, title) => appendLater(importing, layout, title)}
-      onCreate={(grid, layout, title) => run(async current => {
-        const d = datasetFromGrid(grid, layout, title, importing.source);
-        if (importing.file && importing.sha256) {
-          d.file = {name: importing.file.name, sheet: importing.appended ?? importing.sheet, sha256: importing.sha256};
-          d.sourceBase64 = await originalFile(importing.file);
-        }
-        if (current()) { add(d, importing.replace); setImporting(null); }
+      onCreate={(grid, layout, title, accepted) => run(async current => {
+        const {d, prep} = await importedSheet(importing, grid, layout, title, accepted);
+        if (!current()) return;
+        add(d, importing.replace); setImporting(null);
+        if (prep) savePreps({[d.key]: prep});
+        if (accepted) remember(localStorageOrNone(), grid, layout, accepted.columns, new Date().toISOString());
       })}/>}
+    {queue.length > 0 && <WorkbookBatchImport items={queue} setItems={setQueue} open={openSheets} busy={busy} imported={queued}
+      onRead={(id, sheet) => { const item = queue.find(i => i.id === id); if (item) readQueue([item], sheet); }}
+      onAppend={(id, layout, title) => { const from = queue.find(i => i.id === id)?.source; if (from) run(async current => {
+        const source = await appendedSheets(from, layout, title); if (current()) changeItem(id, i => readItem(i, source)); }); }}
+      onAdd={() => fileInput.current?.click()} onImport={importQueue}
+      onClose={() => { guard.invalidate(); setBusy(false); setQueue([]); setQueued(0); setError(""); focusSheet(); }}/>}
 
-    {empty && !importing && !busy && <div className="wb-start">
+    {empty && !reviewing && !busy && <div className="wb-start">
       <h2>Start a workbook</h2>
       <p className="muted">Bring in numeric data, then plot it straight away. Each column has a name, a physical quantity and a unit that you define; nothing is guessed.</p>
       <div className="studio-techniques">
         <button className="studio-technique" onClick={() => setImporting({grid: [], title: nextTitle("Pasted data"), source: "Pasted data", sheets: [], sheet: null, notes: []})}><strong>Paste from Excel or Origin</strong><span>Copy cells, then paste them here</span></button>
-        <button className="studio-technique" onClick={() => fileInput.current?.click()}><strong>Open CSV or Excel file</strong><span>.csv, .txt, .xlsx, .xls · choose the sheet</span></button>
+        <button className="studio-technique" onClick={() => fileInput.current?.click()}><strong>Open CSV or Excel files</strong><span>.csv, .txt, .xlsx, .xls · one or several at once</span></button>
         <button className="studio-technique" onClick={() => add(emptyDataset(nextTitle("Dataset")))}><strong>Empty dataset</strong><span>Type values into a new table</span></button>
         <button className="studio-technique" onClick={() => setShowLibrary(true)}><strong>Open from library</strong><span>Reopen a saved dataset</span></button>
       </div>
     </div>}
 
-    {!empty && !importing && <nav className="wb-tabs" aria-label="Datasets" role="tablist">
+    {!empty && !reviewing && <nav className="wb-tabs" aria-label="Datasets" role="tablist">
       {wb.datasets.map(d => <span key={d.key} className={"wb-tab" + (active?.key === d.key ? " active" : "")}>
         <button role="tab" aria-selected={active?.key === d.key} onClick={() => setWb(w => ({...w, active: d.key}))}>
           {d.title || "Untitled"}{(!d.saved || d.dirty) && hasContent(d) ? <span className="wb-dot" title="Not saved">•</span> : null}</button>
         <button className="wb-close" disabled={busy} aria-label={`Close ${d.title}`} onClick={() => closeDataset(d)}>×</button></span>)}
     </nav>}
 
-    {active && !importing && <>
+    {active && !reviewing && <>
       <div className="wb-head">
         <label className="field wb-title">Dataset name<input aria-label="Dataset name" value={active.title} maxLength={200}
           onChange={e => update({...active, title: e.target.value, rev: active.rev + 1, dirty: true})}/></label>

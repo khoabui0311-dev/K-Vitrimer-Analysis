@@ -19,7 +19,7 @@ export const TECHNIQUES:Technique[] = [
 ];
 
 export const TOOL_GUIDE:Record<WorkbookTool,{label:string;needs:string}> = {
-  relaxation:{label:"Stress relaxation",needs:"One dataset per temperature, with a time and a relaxation modulus column. You enter the temperature of each dataset."},
+  relaxation:{label:"Stress relaxation",needs:"One dataset per temperature, with a time and a relaxation modulus column. You enter or confirm the temperature of each dataset."},
   rheology:{label:"Rheology",needs:"G′ and G″ with a strain or stress amplitude (amplitude sweep), or with a frequency (frequency sweep)."},
   DMA:{label:"DMA",needs:"A temperature column with tan δ, E′ or E″."},
   DSC:{label:"DSC",needs:"A temperature and a heat flow column."},

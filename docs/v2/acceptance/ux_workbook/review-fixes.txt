@@ -1,0 +1,162 @@
+# ux_workbook_review_browser.py on 2e813ef (before) and on the fixed source (after)
+
+## Before
+FAIL PDMS−40C.csv: temperature | expected ['', '°C'], got ['40', '°C']
+FAIL PDMS−40C.csv: reason | expected True, got False
+FAIL PDMS-40C.csv: temperature | expected ['', '°C'], got ['40', '°C']
+FAIL PDMS-40C.csv: reason | expected True, got False
+FAIL Arrhenius-160C.csv: temperature | expected ['', '°C'], got ['160', '°C']
+FAIL Arrhenius-160C.csv: reason | expected True, got False
+FAIL PDMS - 40C.csv: temperature | expected ['', '°C'], got ['40', '°C']
+FAIL PDMS - 40C.csv: reason | expected True, got False
+FAIL run_-300C.csv: temperature | expected ['', '°C'], got ['-300', '°C']
+FAIL run_-300C.csv: reason | expected True, got False
+FAIL accepted together | expected [], got ['Arrhenius-160C.csv', 'PDMS - 40C.csv', 'PDMS-40C.csv', 'PDMS−40C.csv', 'run_-300C.csv']
+FAIL PDMS_200K.csv: temperature | expected ['', '°C'], got ['200', 'K']
+FAIL PDMS_200K.csv: reason | expected True, got False
+FAIL P_140-160C.csv: reason | expected True, got False
+FAIL P_160C_line.csv: temperature | expected ['', '°C'], got ['160', '°C']
+FAIL P_160C_line.csv: reason | expected True, got False
+FAIL P_160C_text.csv: temperature | expected ['', '°C'], got ['160', '°C']
+FAIL P_160C_text.csv: reason | expected True, got False
+FAIL P_160C_name.csv: temperature | expected ['', '°C'], got ['160', '°C']
+FAIL P_160C_name.csv: reason | expected True, got False
+FAIL accepted together | expected [], got ['PDMS_200K.csv', 'P_140-160C.csv', 'P_160C_name.csv']
+FAIL another curve pasted over the sheet | expected ['', '', '', '161'], got ['3', '20, 21', '40', '161']
+FAIL another curve pasted over the sheet: explained | expected True, got False
+FAIL the refit uses all 61 new rows | expected [1, 61, [], 0, 120, 161], got [3, 61, [20, 21], 4, 40, 161]
+FAIL the explanation is on the fit page too | expected True, got False
+FAIL P_line.csv: reason | expected True, got False
+FAIL ms.csv: units | expected ['', ''], got ['s', 'MPa']
+FAIL under.csv: units | expected ['', ''], got ['s', 'MPa']
+FAIL slash.csv: units | expected ['', ''], got ['s', 'MPa']
+FAIL units accepted together | expected ['agree.csv'], got []
+FAIL only the modulus column pasted | expected ['', '', '', '161'], got ['3', '20, 21', '40', '161']
+FAIL only the modulus column pasted: explained | expected True, got False
+FAIL the readings are offered | expected [1, 1], got [0, 0]
+FAIL below absolute zero cannot be accepted | expected True, got False
+FAIL the unit counts | expected True, got False
+AssertionError: doubts: 29 of 43 fail
+FAIL modulus declared on another column | expected ['', '', '', '161'], got ['3', '20, 21', '40', '161']
+FAIL modulus declared on another column: explained | expected True, got False
+FAIL modulus column chosen in the tool | expected ['', '', '', '161'], got ['3', '20, 21', '40', '161']
+FAIL modulus column chosen in the tool: explained | expected True, got False
+FAIL time declared on another column | expected ['', '', '', '161'], got ['3', '20, 21', '', '161']
+FAIL time declared on another column: explained | expected True, got False
+AssertionError: identity: 12 of 21 fail
+FAIL no header, 2 and 3 columns: offered | expected 0, got 1
+FAIL after Accept | expected 'Undo P_140C.csv', got 'V\nVITRIFIT\nStudio\nQuick Analysis\nResearch Workspace\nFigure Studio\nLocal library · 2.1.0-draft\nWhere is my wor
+FAIL next Tab is the next file | expected 'P_160C.csv', got 'Undo'
+FAIL after Undo | expected 'Accept P_140C.csv', got ''
+FAIL no header, 2 and 3 columns: review still there | expected [True, []], got [False, ["Cannot read properties of undefined (reading 'quantity')"]]
+FAIL after Leave out | expected 'Undo P_180C.csv', got 'Undo'
+FAIL no header, 2 and 2 columns: offered | expected 0, got 1
+FAIL no header, 2 and 2 columns: other file | expected '', got 'Time'
+FAIL blank names: offered | expected 0, got 1
+FAIL blank names: other file | expected '', got 'Time'
+AssertionError: headerless: 6 of 19 fail
+playwright._impl._errors.TimeoutError: Locator.focus: Timeout 9000ms exceeded.
+
+## After
+ok   PDMS−40C.csv: temperature 
+ok   PDMS−40C.csv: reason 
+ok   PDMS-40C.csv: temperature 
+ok   PDMS-40C.csv: reason 
+ok   Arrhenius-160C.csv: temperature 
+ok   Arrhenius-160C.csv: reason 
+ok   PDMS - 40C.csv: temperature 
+ok   PDMS - 40C.csv: reason 
+ok   run_-300C.csv: temperature 
+ok   run_-300C.csv: reason 
+ok   accepted together 
+ok   PDMS_200K.csv: temperature 
+ok   PDMS_200K.csv: reason 
+ok   P_140-160C.csv: temperature 
+ok   P_140-160C.csv: reason 
+ok   P_160C_line.csv: temperature 
+ok   P_160C_line.csv: reason 
+ok   P_160C_text.csv: temperature 
+ok   P_160C_text.csv: reason 
+ok   P_160C_name.csv: temperature 
+ok   P_160C_name.csv: reason 
+ok   accepted together 
+ok   P_line.csv: temperature 
+ok   P_line.csv: reason 
+ok   film_-40C.csv: temperature 
+ok   film_-40C.csv: reason 
+ok   film_−45°C.csv: temperature 
+ok   film_−45°C.csv: reason 
+ok   P_160C.csv: temperature 
+ok   P_160C.csv: reason 
+ok   P_170C_same.csv: temperature 
+ok   P_170C_same.csv: reason 
+ok   accepted together 
+ok   ms.csv: units 
+ok   under.csv: units 
+ok   slash.csv: units 
+ok   agree.csv: units 
+ok   only.csv: units 
+ok   units accepted together 
+ok   the readings are offered 
+ok   one file is settled 
+ok   below absolute zero cannot be accepted 
+ok   just above can 
+ok   the unit counts 
+ok   imported temperature 
+ok   cells, bytes and hash of the file 
+ok   after Accept 
+ok   next Tab is the next file 
+ok   after Undo 
+ok   after Leave out 
+ok   after Accept all 
+ok   after import 
+ok   1366x768: Accept all without notes (3) on the screen 
+ok   1366x768: Import accepted files (0) on the screen 
+ok   1366x768: no sideways scroll 
+ok   1093x614: Accept all without notes (3) on the screen 
+ok   1093x614: Import accepted files (0) on the screen 
+ok   1093x614: no sideways scroll 
+ok   911x512: Accept all without notes (3) on the screen 
+ok   911x512: Import accepted files (0) on the screen 
+ok   911x512: no sideways scroll 
+ok   no header, 2 and 3 columns: offered 
+ok   no header, 2 and 3 columns: review still there 
+ok   no header, 2 and 3 columns: other file 
+ok   no header, 2 and 2 columns: offered 
+ok   no header, 2 and 2 columns: review still there 
+ok   no header, 2 and 2 columns: other file 
+ok   blank names: offered 
+ok   blank names: review still there 
+ok   blank names: other file 
+ok   same names, one more data column: offered 
+ok   same names, one more data column: review still there 
+ok   same names, one more data column: other file 
+ok   ragged rows: offered 
+ok   ragged rows: review still there 
+ok   ragged rows: other file 
+ok   same names: offered 
+ok   same names: review still there 
+ok   same names: other file 
+ok   nothing remembered 
+ok   sheets untouched 
+ok   another curve pasted over the sheet 
+ok   another curve pasted over the sheet: explained 
+ok   the refit uses all 61 new rows 
+ok   the refit sends the new curve 
+ok   the explanation is on the fit page too 
+ok   only the modulus column pasted 
+ok   only the modulus column pasted: explained 
+ok   modulus declared on another column 
+ok   modulus declared on another column: explained 
+ok   modulus column chosen in the tool 
+ok   modulus column chosen in the tool: explained 
+ok   time declared on another column 
+ok   time declared on another column: explained 
+ok   one corrected cell 
+ok   one corrected cell: explained 
+ok   the same values pasted again 
+ok   the same values pasted again: explained 
+ok   paste into a column that is not used 
+ok   paste into a column that is not used: explained 
+ok   a renamed column 
+ok   a renamed column: explained 
