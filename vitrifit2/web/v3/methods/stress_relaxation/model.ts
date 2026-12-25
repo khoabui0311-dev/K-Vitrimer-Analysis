@@ -21,7 +21,18 @@ export type Sample = {sample_id: string; observations: {run_id: string; temperat
 export type Kinetics = {request: unknown; records: unknown[]; engine_identity: unknown; report: {kinetic_model: string; samples: Sample[];
   eligibility: {excluded: {run_id: string; reason: string}[]; warnings: {run_id: string; reason: string}[]; unqualified: {run_id: string; reason: string}[]}}};
 export type KineticSettings = {model: "Arrhenius" | "VFT"; policy: string; exploratory: string[]};
-export type Analysis = {curves: Curve[]; method: Method; fits: Record<string, Fit>; kinetic_settings: KineticSettings; kinetics: Kinetics | null};
+export type Analysis = {curves: Curve[]; method: Method; fits: Record<string, Fit>; kinetic_settings: KineticSettings; kinetics: Kinetics | null;
+  /** Files from before the master curve and the spectrum lack these four. Read them with `masterSettings`, `spectrumSettings` and `spectra`. */
+  master_settings?: MasterSettings; master?: Master | null; spectrum_settings?: SpectrumSettings; spectra?: Record<string, Spectrum>};
+export type MasterSettings = {series: string; reference: string; modulus: "observed" | "absolute"; left_out: string[]};
+export type Master = {request: unknown; report: {limitations: string[]; settings: {reference_temperature_c: number; reference_tau_s: number};
+  sources: {run_id: string; tau_s: number; retained_points: number; unqualified_reason?: string | null}[];
+  curves: {run_id: string; temperature_c: number; shift_factor: number; log10_shift_factor: number; time_s: number[]; shifted_time_s: number[]; modulus: number[]}[];
+  overlaps: {run_a: string; run_b: string; overlap_decades: number; supported_fraction: number; relative_rmse: number | null}[]}};
+export type SpectrumSettings = {modes: number; alpha: number; subtract_tail: boolean};
+export type Spectrum = {request: unknown; report: {limitations: string[]; tau_s: number[]; modal_weights_mpa: number[]; within_observed_time_window: boolean[];
+  time_s: number[]; observed_mpa: number[]; reconstructed_mpa: number[]; estimated_plateau_mpa: number; relative_rmse: number; weighted_geometric_tau_s: number | null;
+  tail_provenance: {status: string; point_count: number; measured_fraction_of_first: number; slow_modal_weight_fraction: number | null}}};
 
 export const MEAN_POLICY = "equal_temperature_mean_ln_tau_v1", ALL_POLICY = "legacy_all_observations_v0";
 export const TIME_UNITS = ["s", "min", "h"], MODULUS_UNITS = ["Pa", "kPa", "MPa", "GPa"];
@@ -52,6 +63,26 @@ export function kineticRequest(a: Analysis) {
 }
 export const kineticsCurrent = (a: Analysis) => Boolean(a.kinetics) && same(a.kinetics!.request, kineticRequest(a));
 
+/** The service calls these the master curve and the spectrum of advanced.py. */
+export const masterSettings = (a: Analysis): MasterSettings => {
+  const s = a.master_settings ?? {series: "", reference: "", modulus: "observed", left_out: []}, names = seriesOf(a);
+  return names.includes(s.series) ? s : {...s, series: names[0] ?? "", reference: ""};
+};
+/** Null until every curve in use has a current fit and a reference is chosen. */
+export function masterRequest(a: Analysis) {
+  const s = masterSettings(a), used = a.curves.filter(c => c.series.trim() === s.series && !s.left_out.includes(c.id));
+  if (used.length < 2 || !used.some(c => c.id === s.reference) || used.some(c => fitState(a, c) !== "current")) return null;
+  return {series: s.series, reference: s.reference, modulus: s.modulus, inputs: used.map(c => ({curve: c.id, name: c.name, fit_digest: a.fits[c.id].fit_digest})),
+    exploratory: [...new Set(a.kinetic_settings.exploratory)].filter(id => used.some(c => c.id === id)).sort()};
+}
+export const masterCurrent = (a: Analysis) => Boolean(a.master) && same(a.master!.request, masterRequest(a));
+export const spectrumSettings = (a: Analysis): SpectrumSettings => a.spectrum_settings ?? {modes: 50, alpha: .1, subtract_tail: false};
+/** The spectrum of a curve while it answers the fit and the settings on screen. */
+export function spectrumOf(a: Analysis, c: Curve): Spectrum | null {
+  const s = a.spectra?.[c.id];
+  return s && fitState(a, c) === "current" && same(s.request, {curve: c.id, fit_digest: a.fits[c.id].fit_digest, ...spectrumSettings(a)}) ? s : null;
+}
+
 /** What still has to be entered before the curve can be confirmed. */
 export function missing(c: Curve): string[] {
   const out = [];
@@ -73,9 +104,10 @@ export const ordered = (a: Analysis) => {
 };
 
 // ------------------------------------------------------------------ look
-export type FigureSettings = Style & {plot: "curves" | "kinetics" | "both"; modulus: "absolute" | "normalized"; time_unit: string; log_time: boolean;
+export type FigureSettings = Style & {plot: "curves" | "kinetics" | "both" | "master" | "shifts" | "spectrum" | "rebuilt"; modulus: "absolute" | "normalized"; time_unit: string; log_time: boolean;
   log_modulus: boolean; show_fit: boolean; show_ea: boolean;
   curve_axes: {x: AxisText; y: AxisText}; kinetic_axes: {x: AxisText; y: AxisText};
+  master_axes: {x: AxisText; y: AxisText}; shift_axes: {x: AxisText; y: AxisText}; spectrum_axes: {x: AxisText; y: AxisText}; rebuilt_axes: {x: AxisText; y: AxisText};
   curves: Record<string, Partial<Look>>; series: Record<string, Partial<Look>>};
 export type Relaxation = Doc<Analysis, FigureSettings>;
 
@@ -100,7 +132,11 @@ export function figureSettings(doc: Relaxation, fonts: string[]): FigureSettings
   return {...baseStyle(f, fonts, plot === "both" ? 2 : 1), plot, modulus: f.modulus ?? "normalized", time_unit: f.time_unit ?? "s", log_time: f.log_time ?? true,
     log_modulus: f.log_modulus ?? false, show_fit: f.show_fit ?? true, show_ea: f.show_ea ?? true,
     curve_axes: {x: axisText("Time", f.curve_axes?.x), y: axisText(normalized ? "Normalized modulus" : "Relaxation modulus", f.curve_axes?.y)},
-    kinetic_axes: {x: axisText("1000 / T", f.kinetic_axes?.x), y: axisText("ln(τ / s)", f.kinetic_axes?.y)}, ...looks(doc)};
+    kinetic_axes: {x: axisText("1000 / T", f.kinetic_axes?.x), y: axisText("ln(τ / s)", f.kinetic_axes?.y)},
+    master_axes: {x: axisText("Reduced time t / a_T", f.master_axes?.x), y: axisText(masterSettings(doc.analysis).modulus === "absolute" ? "Relaxation modulus" : "Normalized modulus", f.master_axes?.y)},
+    shift_axes: {x: axisText("Temperature", f.shift_axes?.x), y: axisText("log₁₀ a_T", f.shift_axes?.y)},
+    spectrum_axes: {x: axisText("Relaxation time τ", f.spectrum_axes?.x), y: axisText("Discrete weight", f.spectrum_axes?.y)},
+    rebuilt_axes: {x: axisText("Time", f.rebuilt_axes?.x), y: axisText("Relaxation modulus", f.rebuilt_axes?.y)}, ...looks(doc)};
 }
 /** Reason codes of the engine in words, as the service gives them. An unknown code is shown as it is. */
 let reasons: Record<string, string> = {};

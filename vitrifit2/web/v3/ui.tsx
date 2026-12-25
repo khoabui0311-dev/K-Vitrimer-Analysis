@@ -36,7 +36,7 @@ export const Check = ({label, checked, onChange, disabled}: {label: ReactNode; c
 export const Chip = ({kind, children}: {kind: "good" | "warn" | "plain"; children: ReactNode}) => <span className={"chip " + kind}>{children}</span>;
 
 /** Plotly chart. `onShape` reports a dragged boundary line  `onPoint` a clicked point, and `onSelect` the points inside a box (with `dragmode: "select"`). */
-export function Chart({data, layout, label, onShape, onPoint, onSelect}: {data: Data[]; layout: Partial<Layout>; label: string;
+export function Chart({data, layout, label, low, onShape, onPoint, onSelect}: {data: Data[]; layout: Partial<Layout>; label: string; low?: boolean;
   onShape?: (index: number, x: number) => void; onPoint?: (curve: number, point: number) => void; onSelect?: (points: {curve: number; point: number}[]) => void}) {
   const box = useRef<HTMLDivElement>(null), on = useRef({onShape, onPoint, onSelect});
   on.current = {onShape, onPoint, onSelect};
@@ -62,5 +62,5 @@ export function Chart({data, layout, label, onShape, onPoint, onSelect}: {data: 
     el.on("plotly_click", (e: any) => { const p = e.points?.[0]; if (p) on.current.onPoint?.(p.curveNumber, p.pointNumber); });
   }, [data, layout]);
   useEffect(() => { const el = box.current!; return () => { Plotly.purge(el); delete el.dataset.ready; }; }, []);
-  return <div className="chart" ref={box} role="img" aria-label={label}/>;
+  return <div className={low ? "chart low" : "chart"} ref={box} role="img" aria-label={label}/>;
 }

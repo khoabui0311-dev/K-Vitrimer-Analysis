@@ -1,15 +1,27 @@
-import {useEffect, useMemo, useState} from "react";
+import {useEffect, useMemo, useState, type ReactNode} from "react";
 import type {Data} from "plotly.js";
 import {fmt} from "../../common.ts";
 import {ALL_POLICY, MEAN_POLICY, fitState, halfWidth, kineticRequest, kineticsCurrent, looks, ordered, reasonText, temperatureText, type Kinetics, type KineticSettings} from "./model.ts";
 import {download, light, post, postJson} from "../../files.ts";
 import {Chart, Chip, Select} from "../../ui.tsx";
+import MasterView from "./MasterView.tsx";
+import SpectrumView from "./SpectrumView.tsx";
 import type {Step as Frame} from "../../method.ts";
 import type {Analysis, FigureSettings} from "./model.ts";
 
 type Step = Frame<Analysis, FigureSettings>;
 
-export default function KineticsStep({doc, setAnalysis, setFigure, go, fail}: Step) {
+const VIEWS = [["kinetics", "Arrhenius or VFT"], ["master", "Master curve"], ["spectrum", "Spectrum"]] as const;
+let last: (typeof VIEWS)[number][0] = "kinetics";
+/** Three results of the same fits. The first is what most people need; the others are one click away. */
+export default function KineticsStep(step: Step) {
+  const [view, setView] = useState(last);
+  last = view;
+  const choice = <div className="choice" role="group" aria-label="Result">{VIEWS.map(([v, t]) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{t}</button>)}</div>;
+  return view === "master" ? <MasterView step={step} choice={choice}/> : view === "spectrum" ? <SpectrumView step={step} choice={choice}/> : <KineticsView step={step} choice={choice}/>;
+}
+
+function KineticsView({step: {doc, setAnalysis, setFigure, go, fail}, choice}: {step: Step; choice: ReactNode}) {
   const a = doc.analysis, request = kineticRequest(a), current = kineticsCurrent(a), look = useMemo(() => looks(doc), [doc]), key = JSON.stringify(request);
   const [error, setError] = useState(""), curves = ordered(a);
   // The regression follows the fits and the settings on this screen. A saved one with the same request is kept as it is.
@@ -35,7 +47,7 @@ export default function KineticsStep({doc, setAnalysis, setFigure, go, fail}: St
   const waiting = curves.filter(c => c.in_kinetics && fitState(a, c) !== "current"), used = curves.filter(c => c.in_kinetics).length;
   const csv = () => post("stress_relaxation/export/kinetics", light(doc)).then(async r => download(await r.blob(), "kinetics.csv"), fail);
   return <main className="split"><section>
-    <header className="title"><div><h1>{vft ? "Temperature dependence" : "Activation energy"}</h1><p>{s.model} model for every series.</p></div></header>
+    <header className="title"><div><h1>{vft ? "Temperature dependence" : "Activation energy"}</h1><p>{s.model} model for every series.</p></div>{choice}</header>
     {error && <p className="notes bad" role="alert">{error}</p>}
     {waiting.length > 0 && <p className="notes" role="status">{waiting.length} included curve{waiting.length > 1 ? "s have" : " has"} no current fit. <button className="link" onClick={() => go("Fit")}>Fit {waiting.length > 1 ? "them" : "it"}</button> or leave {waiting.length > 1 ? "them" : "it"} out below.</p>}
     {!waiting.length && used < 2 && <p className="notes" role="status">Kinetics needs at least two fitted temperatures.</p>}

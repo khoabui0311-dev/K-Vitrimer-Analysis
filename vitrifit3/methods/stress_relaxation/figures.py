@@ -10,14 +10,16 @@ from typing import Literal
 from pydantic import StrictBool, StrictStr
 
 from can_relax.core.qualification import SHORT_NOTE
+from vitrifit2.advanced_relaxation import tts_unqualified
 from vitrifit2.qualification import unqualified_runs
 from vitrifit3.figures import Axes, Look, Style, axis_settings, trace
 
+from .advanced import current_spectra, master_request
 from .kinetics import REASONS, Relaxation, kinetic_request
 
 
 class Figure(Style):
-    plot: Literal["curves", "kinetics", "both"] = "curves"
+    plot: Literal["curves", "kinetics", "both", "master", "shifts", "spectrum", "rebuilt"] = "curves"
     modulus: Literal["absolute", "normalized"] = "normalized"
     time_unit: Literal["s", "min", "h"] = "s"
     log_time: StrictBool = True
@@ -26,6 +28,10 @@ class Figure(Style):
     show_ea: StrictBool = True
     curve_axes: Axes
     kinetic_axes: Axes
+    master_axes: Axes
+    shift_axes: Axes
+    spectrum_axes: Axes
+    rebuilt_axes: Axes
     curves: dict[StrictStr, Look]
     series: dict[StrictStr, Look]
 
@@ -110,7 +116,88 @@ def kinetic_panel(a: Relaxation, fig: Figure):
     return {"kind": "plot", "x_mode": "number", "axes": axes, "traces": traces}, notes
 
 
+def _master(a):
+    if not a.master or a.master["request"] != master_request(a):
+        raise ValueError("Calculate the master curve first")
+    report = a.master["report"]
+    return report, tts_unqualified(report)
+
+
+def _pin(record, key):
+    source = next(s for s in record["report"]["sources"] if s["run_id"] == key)
+    return {"title": source["source_curve_id"], "workbook_id": source["curve_id"], "fit_digest": source["revision_id"]}
+
+
+def master_panel(a: Relaxation, fig: Figure):
+    """Every curve against t / a_T, with its own colour. The shifts are τ(T) / τ(reference) from the fits."""
+    report, loose = _master(a)
+    absolute, traces = report["settings"]["normalization"] == "absolute", []
+    for c in report["curves"]:
+        look = fig.curves.get(c["run_id"])
+        if look and look.visible:
+            traces.append(trace(fig, look, x=c["shifted_time_s"], y=c["modulus"], rows=c["retained_row_indices"], role="measured", pin=_pin(a.master, c["run_id"]),
+                                label=look.label + (f" ({SHORT_NOTE})" if c["run_id"] in loose else ""), xUnit="s", yUnit="MPa" if absolute else "1",
+                                xQuantity="Time", yQuantity="Relaxation modulus" if absolute else "Normalized modulus"))
+    if not traces:
+        raise ValueError("Show at least one curve")
+    notes = [f"Candidate master curve at {report['settings']['reference_temperature_c']:g} °C. Times are divided by a_T = τ(T) / τ(reference) from the fits, "
+             "without further alignment."] + ([] if absolute else ["Modulus divided by the first value of each fit window."])
+    return {"kind": "relaxation", "axes": {"x": axis_settings(fig.master_axes.x, fig.time_unit, fig.log_time),
+                                           "y1": axis_settings(fig.master_axes.y, "MPa" if absolute else "1", fig.log_modulus)}, "traces": traces}, notes
+
+
+def shift_panel(a: Relaxation, fig: Figure):
+    report, loose = _master(a)
+    name = a.master["request"]["series"]
+    curves, look = report["curves"], fig.series.get(name)
+    if not look or not look.visible:
+        raise ValueError("Show at least one series")
+    snap = trace(fig, look, x=[c["temperature_c"] for c in curves], y=[c["log10_shift_factor"] for c in curves], rows=list(range(1, len(curves) + 1)),
+                 label=look.label + (f" ({SHORT_NOTE})" if loose else ""), pin={"title": name, "workbook_id": name, "x_id": "temperature", "y_id": "log10_a_t"},
+                 xUnit="°C", yUnit="1", xQuantity="Temperature", yQuantity="log₁₀ a_T", role="data", plot="curve")
+    return ({"kind": "plot", "x_mode": "number", "axes": {"x": axis_settings(fig.shift_axes.x, "°C", False), "y1": axis_settings(fig.shift_axes.y, "1", False)},
+             "traces": [snap]}, [f"a_T = τ(T) / τ(reference) from the fits, reference {report['settings']['reference_temperature_c']:g} °C."])
+
+
+def spectrum_panel(a: Relaxation, fig: Figure):
+    """The discrete weights, or with plot = "rebuilt" the measured curves and the curves that the weights give."""
+    rebuilt, traces, notes, outside = fig.plot == "rebuilt", [], [], False
+    found = current_spectra(a)
+    if not found:
+        raise ValueError("Calculate a spectrum first")
+    for c in a.curves:
+        look = fig.curves.get(c.id)
+        if c.id not in found or not look or not look.visible:
+            continue
+        r, more = found[c.id]["report"], {"pin": _pin(found[c.id], c.id), "xUnit": "s", "yUnit": "MPa", "xQuantity": "Time", "yQuantity": "Relaxation modulus"}
+        if rebuilt:
+            traces.append(trace(fig, look, x=r["time_s"], y=r["observed_mpa"], rows=r["retained_row_indices"], label=look.label, role="measured", **more))
+            traces.append(trace(fig, look, x=r["time_s"], y=r["reconstructed_mpa"], rows=r["retained_row_indices"], label=look.label + " from the spectrum", role="fit",
+                                **more) | {"marker": "none", "dash": "solid", "inLegend": False})
+            continue
+        for inside in (True, False):
+            at = [i for i, w in enumerate(r["within_observed_time_window"]) if w is inside]
+            if at:
+                outside = outside or not inside
+                traces.append(trace(fig, look, x=[r["tau_s"][i] for i in at], y=[r["modal_weights_mpa"][i] for i in at], rows=[i + 1 for i in at],
+                                    label=look.label, role="measured", **more) | ({} if inside else {"marker": "cross", "fill": "filled", "inLegend": False}))
+    if not traces:
+        raise ValueError("Show at least one curve with a spectrum")
+    s = a.spectrum_settings
+    notes.append(f"Nonnegative discrete weights at {s.modes} relaxation times, regularization α = {s.alpha:g}"
+                 + (", with the mean of the last points subtracted as a plateau." if s.subtract_tail else "."))
+    if outside:
+        notes.append("Crosses lie outside the measured times.")
+    axes = fig.rebuilt_axes if rebuilt else fig.spectrum_axes
+    return {"kind": "relaxation", "axes": {"x": axis_settings(axes.x, fig.time_unit, fig.log_time or not rebuilt), "y1": axis_settings(axes.y, "MPa", False)},
+            "traces": traces}, notes
+
+
 def panels(a: Relaxation, fig: Figure) -> tuple[list[dict], list[str]]:
     """(plot snapshots, notes that the reader of the figure needs)."""
+    more = {"master": master_panel, "shifts": shift_panel, "spectrum": spectrum_panel, "rebuilt": spectrum_panel}.get(fig.plot)
+    if more:
+        snap, notes = more(a, fig)
+        return [snap], notes
     built = ([curve_panel(a, fig)] if fig.plot != "kinetics" else []) + ([kinetic_panel(a, fig)] if fig.plot != "curves" else [])
     return [b[0] for b in built], [n for b in built for n in b[1]]

@@ -297,6 +297,7 @@ def figure(a, **more):
             "width_mm": 174, "height_mm": 80, "font": "DejaVu Sans", "label_size": 8, "tick_size": 7, "legend_size": 7, "line_width": 1.2,
             "marker_size": 3, "open_markers": True, "legend": "best", "letters": True, "transparent": False,
             "curve_axes": {"x": axis("Time"), "y": axis("G / G0")}, "kinetic_axes": {"x": axis("1000 / T"), "y": axis("ln(τ / s)")},
+            **{k: {"x": axis("x"), "y": axis("y")} for k in ("master_axes", "shift_axes", "spectrum_axes", "rebuilt_axes")},
             "curves": {c["id"]: look(c["name"]) for c in a["curves"]}, "series": {c["series"]: look(c["series"]) for c in a["curves"]}, **more}
 
 

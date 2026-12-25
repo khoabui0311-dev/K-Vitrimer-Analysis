@@ -1,10 +1,11 @@
 """Results as CSV. Every row names its curve, and measured values keep the row number of their file."""
 from __future__ import annotations
 
+from vitrifit2.advanced_relaxation import tts_unqualified
 from vitrifit2.qualification import NOT_FLAGGED
-
 from vitrifit3.tables import csv_text
 
+from .advanced import current_spectra, master_request
 from .kinetics import Relaxation, kinetic_request, report_text
 
 
@@ -54,3 +55,49 @@ def kinetics_csv(a: Relaxation, source_names: dict) -> str:
     if not a.kinetics or a.kinetics["request"] != kinetic_request(a):
         raise ValueError("Calculate the kinetics first")
     return report_text(a.kinetics)
+
+
+def _master(a):
+    if not a.master or a.master["request"] != master_request(a):
+        raise ValueError("Calculate the master curve first")
+    report = a.master["report"]
+    return report, {s["run_id"]: s for s in report["sources"]}, tts_unqualified(report)
+
+
+def master_csv(a: Relaxation, source_names: dict) -> str:
+    report, sources, loose = _master(a)
+    s = report["settings"]
+    header = ["series", "curve", "temperature_c", "reference_temperature_c", "tau_s", "a_t", "log10_a_t", "file_row", "time_s", "reduced_time_s",
+              "modulus_mpa" if s["normalization"] == "absolute" else "normalized_modulus", "qualification"]
+    return csv_text(header, [[sources[c["run_id"]]["sample_name"], sources[c["run_id"]]["source_curve_id"], c["temperature_c"], s["reference_temperature_c"],
+                              sources[c["run_id"]]["tau_s"], c["shift_factor"], c["log10_shift_factor"], *row, loose.get(c["run_id"]) or NOT_FLAGGED]
+                             for c in report["curves"] for row in zip(c["retained_row_indices"], c["time_s"], c["shifted_time_s"], c["modulus"])])
+
+
+def overlap_csv(a: Relaxation, source_names: dict) -> str:
+    report, sources, loose = _master(a)
+    keys = ["overlap_decades", "grid_points", "supported_fraction", "rmse", "relative_rmse"]
+    return csv_text(["curve_a", "curve_b", *keys, "qualification"],
+                    [[sources[p["run_a"]]["source_curve_id"], sources[p["run_b"]]["source_curve_id"], *(p[k] for k in keys),
+                      loose.get(p["run_a"]) or loose.get(p["run_b"]) or NOT_FLAGGED] for p in report["overlaps"]])
+
+
+def _spectra(a):
+    found = current_spectra(a)
+    if not found:
+        raise ValueError("Calculate a spectrum first")
+    return [([c.series, c.name, found[c.id]["report"]["sources"][0]["temperature_c"]], found[c.id]["report"]) for c in a.curves if c.id in found]
+
+
+def spectrum_csv(a: Relaxation, source_names: dict) -> str:
+    return csv_text(["series", "curve", "temperature_c", "modes", "alpha", "tail_subtracted", "tail_offset_mpa", "relative_rmse", "weighted_geometric_tau_s",
+                     "tau_s", "modal_weight_mpa", "within_measured_times"],
+                    [[*who, r["settings"]["modes"], r["settings"]["alpha"], r["settings"]["subtract_tail"], r["estimated_plateau_mpa"], r["relative_rmse"],
+                      r["weighted_geometric_tau_s"], *row] for who, r in _spectra(a)
+                     for row in zip(r["tau_s"], r["modal_weights_mpa"], r["within_observed_time_window"])])
+
+
+def spectrum_points_csv(a: Relaxation, source_names: dict) -> str:
+    return csv_text(["series", "curve", "temperature_c", "file_row", "time_s", "modulus_mpa", "rebuilt_modulus_mpa", "residual_mpa"],
+                    [[*who, *row] for who, r in _spectra(a)
+                     for row in zip(r["retained_row_indices"], r["time_s"], r["observed_mpa"], r["reconstructed_mpa"], r["residual_mpa"])])

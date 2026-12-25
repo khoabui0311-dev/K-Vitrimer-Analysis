@@ -37,8 +37,8 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
       : unit && others.some(q => q.id === o.id) ? {...o, pick: {...o.pick, [unit]: patch[unit]}} : o)}));
   };
   const remove = (c: Curve) => setAnalysis(x => {
-    const {[c.id]: _, ...fits} = x.fits;
-    return {...x, fits, curves: x.curves.filter(o => o.id !== c.id)};
+    const {[c.id]: _, ...fits} = x.fits, {[c.id]: _s, ...spectra} = x.spectra ?? {};
+    return {...x, fits, ...(x.spectra ? {spectra} : {}), curves: x.curves.filter(o => o.id !== c.id)};
   });
   const curves = ordered(a), incomplete = curves.filter(c => missing(c).length), waiting = curves.filter(c => !c.confirmed), files = Object.keys(doc.sources).length;
   // One answer for all files that are named the same way. "separator" is the last reading, "minus" the first.

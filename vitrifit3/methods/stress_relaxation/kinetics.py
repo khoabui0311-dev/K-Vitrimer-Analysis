@@ -14,6 +14,7 @@ from vitrifit2.kinetic_plot_export import report_csv
 from vitrifit2.numeric_kinetics import _quick_record
 from vitrifit3.common import Strict, canonical
 
+from . import advanced
 from .curves import Curve, Method, check_fit, dataset, request
 
 MAX_CURVES = 80
@@ -38,6 +39,10 @@ class Relaxation(Strict):
     fits: dict[StrictStr, dict[str, Any]] = Field(default_factory=dict)
     kinetic_settings: KineticSettings = Field(default_factory=KineticSettings)
     kinetics: dict[str, Any] | None = None
+    master_settings: advanced.MasterSettings = Field(default_factory=advanced.MasterSettings)
+    master: dict[str, Any] | None = None
+    spectrum_settings: advanced.SpectrumSettings = Field(default_factory=advanced.SpectrumSettings)
+    spectra: dict[StrictStr, dict[str, Any]] = Field(default_factory=dict)
 
     def current(self) -> dict:
         """Fits that still answer the settings on screen, by curve."""
@@ -115,7 +120,7 @@ def report_text(record: dict) -> str:
 def check(a: Relaxation, sources: dict) -> bool:
     """Refuses results that do not belong to their data. True if another version of the fit engine made them."""
     ids = [c.id for c in a.curves]
-    if len(set(ids)) != len(ids) or set(a.fits) - set(ids):
+    if len(set(ids)) != len(ids) or (set(a.fits) | set(a.spectra)) - set(ids):
         raise ValueError("The analysis file names a curve twice or keeps a fit without its curve")
     for c in a.curves:
         if c.pick.source not in sources:
@@ -131,4 +136,5 @@ def check(a: Relaxation, sources: dict) -> bool:
                                                                   or fit["mapping"]["temperature_c"] != r["temperature_c"]):
                 raise ValueError("The saved kinetics do not match their fits. The analysis file is damaged or was edited.")
     engines = [f["config"].get("engine_identity") for f in a.fits.values()] + ([a.kinetics.get("engine_identity")] if a.kinetics else [])
+    engines += advanced.check(a)
     return any(e != engine_identity() for e in engines)

@@ -33,6 +33,8 @@ The points below are about stress relaxation.
 - Removed points and the fit window are saved beside the source file, which keeps every point.
 - A result stays *current* while its inputs and settings are the ones it was calculated from. Otherwise it is marked stale and
   enters no kinetics, figure or CSV.
+- The Kinetics step also gives the master curve (shifts are ratios of the fitted times) and the relaxation spectrum of 2.1
+  (`advanced_relaxation`). Both use the points inside the fit windows and are marked stale with their fits.
 - One model and one plateau setting apply to all curves of an analysis.
 
 ## The analysis file (`.vitrifit`, a working name)
@@ -43,7 +45,7 @@ UTF-8 JSON, `"format": "vitrifit-analysis"`, `"schema": 1`.
 |---|---|
 | `kind` | the method, such as `stress_relaxation`. Each has its own `analysis` part |
 | `sources` | every source file byte for byte (Base64), by its SHA-256 |
-| `analysis` | curves (file rows, columns, units, temperature, window, excluded rows), method, fits, kinetics |
+| `analysis` | curves (file rows, columns, units, temperature, window, excluded rows), method, fits, kinetics, master curve, spectra |
 | `figure` | the figure settings the researcher changed |
 | `digest` | SHA-256 of all other parts |
 
