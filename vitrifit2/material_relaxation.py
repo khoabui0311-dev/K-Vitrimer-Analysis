@@ -16,6 +16,8 @@ from .arrhenius_policy import MEAN_POLICY, LIMITATIONS, fit_arrhenius, r2_diagno
 from .persistence import _json
 
 TECHNIQUE = "Stress relaxation"
+NUMERIC_ORIGIN = "vitrifit-numeric-dataset-v1"
+SOURCE_KEYS = {"dataset_id", "dataset_sha256", "source_sha256", "payload_sha256", "dataset_title", "mapping", "columns"}
 AUDIT_KEYS = {
     "technique", "parser", "canonical_units", "curve_count", "curve_quality", "import_warnings",
     "import_requires_review", "preview_sha256", "preview_curve_count", "review_warnings_acknowledged",
@@ -35,6 +37,22 @@ def _finite(v):
 
 def _digest(obj):
     return hashlib.sha256(_json(obj).encode()).hexdigest()
+
+
+def _comparable(config, conditions):
+    """Fit method and experimental conditions, without what only identifies one source.
+
+    A workbook fit records its dataset, column mapping (with temperature and rows) and digests. An import
+    records when assumed units were acknowledged. None of these is a method or a condition of the test.
+    """
+    conditions = dict(conditions)
+    if conditions.get("origin") == NUMERIC_ORIGIN:
+        conditions = {k: v for k, v in conditions.items() if k not in SOURCE_KEYS}
+        config = {k: v for k, v in config.items() if k not in SOURCE_KEYS}
+    units = conditions.get("unit_assumptions")
+    if isinstance(units, dict):
+        conditions["unit_assumptions"] = {k: v for k, v in units.items() if k != "acknowledged_at"}
+    return config, conditions
 
 
 def relaxation_catalog(store):
@@ -188,7 +206,7 @@ def relaxation_rows(source, run, revision):
               + (f" ({config.get('fixed_plateau_mpa')} MPa)" if config.get("plateau_mode") == "Fixed" else ""))
     # Segregate even differing hidden policies; group labels retain the explicit definition.
     signature = _digest({"model": run["model"], "definition": run["tau_definition"],
-                         "config": config})
+                         "config": _comparable(config, source["measurement_conditions"])[0]})
     policy += " · cfg " + signature[:8]
     rows = []
 
@@ -239,11 +257,12 @@ def arrhenius_groups(sources, rows):
     for source in sources:
         if source.get("source_kind") == "relaxation":
             key = _json([source["sample_id"], source["model"], source["tau_definition"],
-                         source["config"], source["measurement_conditions"]])
+                         *_comparable(source["config"], source["measurement_conditions"])])
             buckets[key].append(source)
     groups = []
     for key, entries in sorted(buckets.items()):
         first = entries[0]
+        config, conditions = _comparable(first["config"], first["measurement_conditions"])
         included, excluded = [], []
         for s in entries:
             row = by_id[s["analysis_id"]]
@@ -259,7 +278,7 @@ def arrhenius_groups(sources, rows):
         group = {"group_id": hashlib.sha256(key.encode()).hexdigest(), "project_id": first["project_id"],
                  "project_name": first["project_name"], "sample_id": first["sample_id"],
                  "sample_name": first["sample_name"], "model": first["model"], "tau_definition": first["tau_definition"],
-                 "config": first["config"], "measurement_conditions": first["measurement_conditions"],
+                 "config": config, "measurement_conditions": conditions,
                  "operator_confirmed_compatibility": True, "policy": MEAN_POLICY,
                  "included": included, "excluded": excluded, "n_distinct_temperatures": n,
                  "temperature_means": temperature_means(temps, taus),
@@ -284,7 +303,7 @@ def arrhenius_groups(sources, rows):
                              + (" Only three temperatures: weak CI (df=1)." if n == 3 else ""))
             except (ValueError, TypeError, OverflowError, FloatingPointError, ZeroDivisionError):
                 group.update(status="regression_unavailable", warning="Regression could not be evaluated on these observations.")
-        if not first["measurement_conditions"]:
+        if not conditions or set(conditions) <= {"origin", "source_kind"}:
             group["warning"] += " Experimental conditions are not recorded; operator confirmation is not independent verification."
         groups.append(group)
     return groups
