@@ -1,6 +1,6 @@
 # First-use workflow of the 2.1 draft: findings, changes and evidence
 
-Baseline: PR #67 at `6f7e4fbbf02a07896b5a7d52d850e4d029b31eea`. First interface source: `208a1041dd03`. Source after the review: `4b2e10655031`; other
+Baseline: PR #67 at `6f7e4fbbf02a07896b5a7d52d850e4d029b31eea`. First interface source: `208a1041dd03`. Source after the review: `4b2e10655031`, after the second review: `3d5643dcf32c`; other
 commits on this branch add only checks and evidence. All data are synthetic. These are the author's own checks, not an independent review.
 
 ## Findings and what changed
@@ -29,6 +29,13 @@ Also changed: fits saved in a workbook are offered in the composer without a pag
 - "Contains 2.1-only parts" stays after the page is reloaded.
 - The `states`, `composer` and `studio` parts of `ux_21_browser.py` cover this and fail on the reviewed version. Screens:
   `ftir-stale`, `kinetics-stale`, `late-result`. The parity comparison was repeated: 32 of 32 identical.
+
+## Changes after the second review, which accepted `c6421ef`
+
+- Renaming a sheet or a column no longer makes its FTIR result stale. A changed cell, quantity or unit does.
+- A calculation, save or import that fails after another tool was chosen gives its reason in the tool that opens.
+- The `keyboard` check listens for the file chooser from the start, because it sometimes missed it. It passed 7 of 7 runs.
+- The `states` part covers the first two and fails on `c6421ef`. Parity was repeated: 32 of 32 identical.
 
 ## Results are unchanged
 
