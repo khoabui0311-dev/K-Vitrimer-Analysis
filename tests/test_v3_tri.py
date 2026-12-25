@@ -110,3 +110,26 @@ def test_the_app_uses_it():
     data = trios(step("Ramp - 1", 0.0))
     read = common.read_file(common.Source(name="a.tri", base64=base64.b64encode(data).decode()))
     assert [s["sheet"] for s in read["sheets"]] == ["Details", "Ramp - 1"]
+
+
+def dsc_step(name, start, heat, flags=None):
+    """A step of a DSC25, whose signals can carry a flag for each value."""
+    n = len(heat)
+    t = np.arange(n) / 10
+    out = value(tri.STEP_START, start) + value(tri.NAME, name) + value(tri.SAMPLE_MASS, 5e-6) + signal(tri.DSC_TIME, start + t) + signal(tri.TEMPERATURE, 20 + t)
+    if flags is None:
+        return out + signal(tri.HEAT_FLOW, heat)
+    count, a, marks = struct.pack("<I", n), np.asarray(heat, "<f4").tobytes(), np.asarray(flags, "<u4").tobytes()
+    return (out + b"\x00\x00\x21\x06" + struct.pack("<I", 8 * n + 63) + code(tri.HEAT_FLOW) + b"\x01\x00\x00\x00\x01\x00\x00\x00\x00\xf2\x21\x01\x04" + b"\x00" * 7 + b"\x01\x00" + count
+            + b"\x01\x10\x21\x01" + struct.pack("<I", 4 * n + 4) + count + marks + b"\x01\x00" + count + a)
+
+
+def test_heat_flow_of_a_dsc():
+    data = b"TRIOS" + dsc_step("Ramp - 1", 0.0, [-5e-5, 1e-4, 2e-4]) + dsc_step("Ramp - 2", 60.0, [1e-3, 2e-3, 3e-3], [0, 0, 8]) + value(tri.SAMPLE_MASS, 5e-6)
+    details, first, second = tri.read("a.tri", data)
+    assert details["cells"] == [["Sample mass", "5 mg"]]
+    assert first["cells"][1:4] == [["Time", "Step time", "Temperature", "Heat Flow"], ["s", "s", "°C", "mW"], ["0.0", "0.0", "20.0", "-0.05"]]
+    assert [r[3] for r in second["cells"][3:]] == ["1", "2", ""]
+    assert any("exotherm direction up" in n for n in first["notes"]) and any("1 cells are empty" in n for n in second["notes"])
+    with pytest.raises(ValueError, match="damaged or incomplete"):
+        tri.read("a.tri", data[:-60])
