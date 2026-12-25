@@ -133,7 +133,7 @@ def combined(u, fixture):
     record = u.save()
     u.p.goto(u.base)
     u.b("Figure Studio").first.click()
-    u.b("Multi-panel Studio").click()
+    u.b("Figure Composer").click()
     u.p.locator("select").filter(has_text="Choose saved composition").select_option(record["id"])
     assert [p["snapshot"] for p in panels(u)] == [p["snapshot"] for p in got]
     checks = [{s["verification"] for s in p["sources"]} for p in record["provenance"]["panels"]]

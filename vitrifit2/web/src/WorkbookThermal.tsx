@@ -1,4 +1,6 @@
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useContext,useEffect,useMemo,useRef,useState} from "react";
+import {WorkbookReturns} from "./workbookReturns";
+import StatusLabel from "./StatusLabel";
 import {api,errorMessage} from "./api";
 import {columnTitle,fmt} from "./relaxationSeries";
 import {setColumn,contractDataset,type WbDataset,type ContractDataset} from "./workbookModel";
@@ -21,9 +23,9 @@ const quantities:Record<string,string[]>={
   t:["Temperature"],tan:["Loss factor (tan δ)","Loss factor","Tan delta","Tan δ"],storage:["Storage modulus"],
   loss:["Loss modulus"],heat:["Heat flow","Mass-normalized heat flow"]
 };
-type Props={technique:Technique|null;datasets:WbDataset[];active:string;sampleId?:string;
+type Props={visible:boolean;technique:Technique|null;datasets:WbDataset[];active:string;sampleId?:string;
   initialId?:string;consumed?:()=>void;
-  setBusy:(v:boolean)=>void;chooseLibrary:()=>void;updateSheet:(d:WbDataset)=>void;
+  setBusy:(v:boolean,failure?:string)=>void;chooseLibrary:()=>void;updateSheet:(d:WbDataset)=>void;
   saveSheet:(d:WbDataset)=>Promise<string>;loadSheets:(ids:string[])=>Promise<WbDataset[]>;edit:(key:string)=>void};
 type LibraryItem={id:string;label:string;created_at:string;specimen:string};
 type Specimen={specimen_id:string;label:string};
@@ -79,7 +81,8 @@ function SensitivityTable({check}:{check:NonNullable<Report["sensitivity"]>}){
       {names.some(n=>w[n]!=null)?names.map(n=><td key={n}>{fmt(w[n] as number,5)}</td>):<td colSpan={names.length||1}>{w.status}</td>}</tr>)}</tbody></table></div>;
 }
 
-export default function WorkbookThermal({technique,datasets,active,sampleId,initialId,consumed,edit,updateSheet,saveSheet,loadSheets,chooseLibrary,setBusy}:Props){
+export default function WorkbookThermal({visible,technique,datasets,active,sampleId,initialId,consumed,edit,updateSheet,saveSheet,loadSheets,chooseLibrary,setBusy}:Props){
+  const returned=useContext(WorkbookReturns);
   const [key,setKey]=useState(active);
   const [method,setMethod]=useState("tan");
   const [mapping,map]=useState<Record<string,string>>({});
@@ -148,7 +151,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
         if(live){setSaved(history);setSpecimens(profile.specimens);}
       }).catch(e=>{if(live)setError(errorMessage(e));});
     return ()=>{live=false;};
-  },[technique,sampleId,reload]);
+  },[technique,sampleId,reload,returned]);
   useEffect(()=>{choose("");setLabel("");},[sampleId]);
 
   const fields=tga?signal.fields:["t",...(!dma?["heat"]:method==="ratio"?["storage","loss"]:method==="tan"?
@@ -218,7 +221,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
   }
   async function run(task:()=>Promise<void>){
     working(true);setBusy(true);setError("");
-    try{await task();}catch(e){setError(errorMessage(e));}
+    try{await task();}catch(e){setError(errorMessage(e));setBusy(false,errorMessage(e));}
     finally{working(false);setBusy(false);}
   }
   function analyze(){
@@ -291,7 +294,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
     setRanges(pick==="region"?windows(span,onset||tangent,direction==="cooling"):{...ranges,[pick]:span});
   }
 
-  if(!technique)return null;
+  if(!technique||!visible)return null;
   const results=report?[report,...compared.filter(x=>x.digest!==report.digest&&compatible(report,x))]:[];
   const stored=[...compared].some(x=>x.digest===report?.digest);
   const shown=[...compared,...(report&&!stored?[report]:[])];
@@ -389,7 +392,7 @@ export default function WorkbookThermal({technique,datasets,active,sampleId,init
           <button className="link-button" onClick={()=>signal.exclude(repeats)}>Exclude {repeats.length===1?"row "+repeats[0]:"these rows"}</button></p>}
         <button className="primary" disabled={!ready||busy||cycles&&(chosen.length<2||!confirmed)} onClick={analyze}>Analyze</button>
       </div>:<div className="th-panel">
-        <h3>{report.analysis_id?"Saved result · "+report.analysis_id.slice(0,8):"Analysis result"}</h3>
+        <h3>{report.analysis_id?"Saved result · "+report.analysis_id.slice(0,8):"Analysis result"} <StatusLabel status={report.analysis_id?"current":"draft"}/></h3>
         <p className="hint">{report.method==="cycles"?"Acquisition order":report.config.direction} · rows {report.config.first}–{report.config.last}{report.peak_row?" · peak row "+report.peak_row:""}</p>
         {tga&&<p>{report.label} · {report.config.gas}</p>}
         {report.config.sign&&<p>{report.config.sign==="endo-up"?"Endotherm up":"Endotherm down"}

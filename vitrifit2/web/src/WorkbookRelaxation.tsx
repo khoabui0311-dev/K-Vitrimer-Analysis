@@ -1,5 +1,7 @@
 import {ExploratoryChoice,unqualifiedReason,unqualifiedRuns} from "./Qualification";
-import {useEffect, useMemo, useState} from "react";
+import {useContext, useEffect, useMemo, useState} from "react";
+import {WorkbookReturns} from "./workbookReturns";
+import StatusLabel from "./StatusLabel";
 import {api, apiBlob, errorMessage} from "./api";
 import {newKey, type WbDataset} from "./workbookModel";
 import {columnTitle, fitRequest, fmt, fromFit, initialPrep, LEGACY, MEANS, modelLabel, models, multi,
@@ -14,13 +16,14 @@ type Analysis = {id:string; name:string; model:string; count:number};
 type Entry = {rev:number; prep:Prep; fit?:Fit; request?:ReturnType<typeof fitRequest>["mapping"]; token?:string};
 type Props = {
   datasets:WbDataset[]; visible:boolean; active:string; sampleId:string;
-  updateSheet:(d:WbDataset)=>void; edit:(key:string)=>void; setBusy:(v:boolean)=>void; chooseLibrary:()=>void;
+  updateSheet:(d:WbDataset)=>void; edit:(key:string)=>void; setBusy:(v:boolean,failure?:string)=>void; chooseLibrary:()=>void;
   saveSheet:(d:WbDataset,token:string)=>Promise<string>; loadSheets:(ids:string[])=>Promise<WbDataset[]>;
 };
 const asEntry = (d:WbDataset,fit:Fit):Entry => ({rev:d.rev,prep:fromFit(fit),fit});
 const defaultMethod:Method = {model:"Single_KWW",component:"characteristic",plateau_mode:"Zero",fixed:""};
 
 export default function WorkbookRelaxation({datasets, visible, active, sampleId, edit, updateSheet, saveSheet, loadSheets, setBusy, chooseLibrary}:Props) {
+  const returned = useContext(WorkbookReturns);
   const [step,setStep] = useState(0);
   const [entries,setEntries] = useState<Record<string,Entry>>({});
   const [selected,setSelected] = useState<string[]|null>(null);
@@ -76,7 +79,19 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
     if(visible && sampleId) api<Analysis[]>(ROOT+"/samples/"+sampleId+"/kinetics")
       .then(items=>{if(live)setSaved(items);}).catch(e=>{if(live)setError(errorMessage(e));});
     return ()=>{live=false;};
-  },[sampleId,visible,result?.data.id]);
+  },[sampleId,visible,result?.data.id,returned]);
+  // Prepare Data can supersede a saved fit while this workbook is kept. Only its state is read again, never its numbers.
+  useEffect(()=>{
+    const ids=[...new Set(Object.values(entries).flatMap(e=>e.fit?.run_id??[]))];
+    if(!returned || !ids.length) return;
+    let live=true;
+    Promise.all(ids.map(id=>api<Fit>(ROOT+"/relaxation-fits/"+id))).then(fits=>{
+      const state=new Map(fits.map(f=>[f.run_id,f.is_current]));
+      if(live)setEntries(old=>Object.fromEntries(Object.entries(old).map(([k,e])=>
+        [k,e.fit?.run_id&&state.has(e.fit.run_id)?{...e,fit:{...e.fit,is_current:state.get(e.fit.run_id)}}:e])));
+    }).catch(e=>{if(live)setError(errorMessage(e));});
+    return ()=>{live=false;};
+  },[returned]);
   if(!visible) return null;
 
   function change(patch:Partial<Prep>, keys=[d.key]) {
@@ -113,7 +128,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
   }
   async function run(label:string, task:()=>Promise<void>) {
     setDoing(label); setBusy(true); setError("");setNotice("");
-    try {await task();} catch(e) {setError(errorMessage(e));} finally {setBusy(false);setDoing("");}
+    try {await task();} catch(e) {setError(errorMessage(e));setBusy(false,errorMessage(e));} finally {setBusy(false);setDoing("");}
   }
   function batch() {
     void run("Checking selection",async()=>{
@@ -303,7 +318,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
             <td>{fit?modelLabel(fit.mapping.model)+(multi(fit.mapping.model)?" · "+fit.mapping.component:""):"Ready to prepare"}</td>
             <td>{fmt(r?.tau_s,6)}</td><td>{fmt(r?.beta)}</td><td>{fmt(r?.r2,6)}</td>
             <td>{r?r.retained_points+" / "+r.fit_time_s.length:"—"}</td>
-            <td>{fit?.is_current===false?"Stale":fit?.revision_id?.slice(0,7)??(fit?"Preview":"—")}</td>
+            <td>{!fit?"—":<><StatusLabel status={fit.is_current===false?"stale":fit.saved?"current":"draft"}/> {fit.revision_id?.slice(0,7)??"Preview"}</>}</td>
           </tr>;
         })}</tbody></table></div>
       {step===1 && inspect && <>
@@ -331,7 +346,7 @@ export default function WorkbookRelaxation({datasets, visible, active, sampleId,
         {problem && <p className="warning">{problem}</p>}
         {!problem && series.length>0 && <p className="sr-meta">{modelLabel(series[0].fit.mapping.model)} · {series[0].fit.mapping.component??"characteristic"} τ · {series[0].fit.mapping.plateau_mode} plateau · {series.length} selected · one sample per series</p>}
         {shown && <>
-          <KineticResult data={shown}/>
+          <KineticResult data={shown} stale={series.some(r=>r.fit.is_current===false)}/>
           {!shown.id && shown.report.samples.some(s=>s.fit_available) && <div className="sr-controls">
             <label className="field">Series name<input aria-label="Series name" maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder={model+" series"}/></label>
             <button className="primary" disabled={!!problem} onClick={()=>calculate(true)}>Save series to library</button>

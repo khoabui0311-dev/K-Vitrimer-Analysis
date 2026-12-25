@@ -148,7 +148,7 @@ def workflow(u, fixture):
     u.accept = True
     u.p.goto(u.base)
     u.b("Figure Studio").first.click()
-    u.b("Multi-panel Studio").click()
+    u.b("Figure Composer").click()
     u.p.locator("select").filter(has_text="Choose saved composition").select_option(record["id"])
     u.ready()
     assert u.draft() == (record["name"], record["design"])

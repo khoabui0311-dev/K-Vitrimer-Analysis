@@ -19,7 +19,7 @@ from validation.fs05_backlog_browser import choice, seed_fits, visible_part  # n
 def studio(u):
     u.p.goto(u.base)
     u.b("Figure Studio").first.click()
-    u.b("Multi-panel Studio").click()
+    u.b("Figure Composer").click()
     u.p.get_by_label("Figure project name").wait_for()
 
 
@@ -526,6 +526,7 @@ def calculated_library(u, fixture):
     assert second["version"] == 2 and len(second["design"]["panels"][0]["run_ids"]) == 2
     u.f("Version").select_option(first["id"])
     u.p.wait_for_function("()=>document.querySelectorAll('.composer-source input:checked').length===3")
+    u.p.get_by_text("Reusable layout templates").click()
     u.p.get_by_label("New template name").fill("Lab layout")
     u.b("Save current layout").click()
     u.p.get_by_text("Manage layout templates").click()

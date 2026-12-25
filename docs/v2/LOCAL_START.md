@@ -90,7 +90,7 @@ in another terminal, and open http://127.0.0.1:5173.
 
 Implemented in the current development workspace: persistent projects,
 samples, specimens, immutable uploads and revision-pinned relaxation fits;
-saved comparisons, presets and Multi-panel Studio compositions/templates
+saved comparisons, presets and Figure Composer compositions/templates
 (including explicitly pinned guided thermal windows);
 saved guided DMA/DSC window analyses, actuation/stability reports, legacy
 thermal and tensile workflows; separate FTIR and TGA candidate workspaces;

@@ -114,7 +114,7 @@ def calculated(u, fixture):
     out = {}
     u.p.goto(u.base)
     u.b("Figure Studio").first.click()
-    u.b("Multi-panel Studio").click()
+    u.b("Figure Composer").click()
     u.p.get_by_label("Figure project name").wait_for()
     u.p.get_by_role("button", name="Remove").nth(1).click()
     u.p.locator(".composer-source input").first.check()

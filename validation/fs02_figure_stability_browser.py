@@ -305,7 +305,7 @@ def drafts(u, fixture):
     # Page reload, with an empty workbook so that only the composer can ask.
     u.p.goto(u.base)
     u.b("Figure Studio").first.click()
-    u.b("Multi-panel Studio").click()
+    u.b("Figure Composer").click()
     u.p.locator("select").filter(has=u.p.locator(f"option[value='{first['id']}']")).select_option(first["id"])
     u.ready()
     u.dialogs.clear()
@@ -324,7 +324,7 @@ def drafts(u, fixture):
 
     # The computed-panel composer is protected when a plot arrives.
     u.b("Figure Studio").first.click()
-    u.b("Multi-panel Studio").click()
+    u.b("Figure Composer").click()
     u.p.get_by_label("Figure project name").fill("Computed draft")
     u.b("Quick Analysis").click()
     u.b("Workbook").click()  # the temporary sheet is restored after a reload

@@ -5,6 +5,8 @@ import {autoSize,chosenSize,grownSize,overlayTraces,sharedNames,transferTraces} 
 import {UnsavedFigure} from "./UnsavedFigure";
 import {exportFileName,sendToDownloads,sha256,type ExportFormat} from "./figureExport";
 import {useEffect,useRef,useState} from "react";
+import Remembered from "./Remembered";
+import StatusLabel from "./StatusLabel";
 import {FigureCanvas} from "./FigureCanvas";
 import {viewText,withView} from "./sourceView";
 import {CalculatedInspector,type Look} from "./CalculatedInspector";
@@ -162,8 +164,9 @@ function PanelEditor({panel,index,count,runs,sessions,materials,update,move,remo
   </div>;
 }
 
-export default function FigureComposer({runs,presets,reloadPresets,incoming,received,back,visible}:{
-  runs:Run[];presets:Preset[];reloadPresets:()=>Promise<unknown>;incoming:Transfer|null;received:()=>void;back?:()=>void;visible:boolean}) {
+export default function FigureComposer({runs,presets,reloadPresets,incoming,received,back,visible,plotData,analyses,legacy}:{
+  runs:Run[];presets:Preset[];reloadPresets:()=>Promise<unknown>;incoming:Transfer|null;received:()=>void;back?:()=>void;visible:boolean;
+  plotData:()=>void;analyses:()=>void;legacy:()=>void}) {
   const [history,setHistory]=useState(()=>start<Design>(initial));
   const design=history.present;
   const setDesign=(next:Design|((d:Design)=>Design))=>setHistory(h=>record(h,typeof next==="function"?next(h.present):next,Date.now()));
@@ -214,6 +217,14 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
         api<MaterialSource[]>("/figure-compositions/material-sources"),api<Project[]>("/figure-templates")])
     .then(([sessions,projects,materials,templates])=>{if(live){setSessions(sessions);setProjects(projects);setMaterials(materials);setTemplates(templates);}})
     .catch(e=>{if(live)setError(errorMessage(e));});return()=>{live=false;};},[visible,transferred]);
+  // Fits may be superseded on another page while this figure stays open. Only that list is read again.
+  useEffect(()=>{
+    if(!visible||!saved)return;
+    let live=true;
+    api<Saved>("/figure-compositions/"+saved.id).then(now=>{if(live)setSaved(old=>old?.id===now.id?{...old,stale_run_ids:now.stale_run_ids}:old);})
+      .catch(e=>{if(live)setError(errorMessage(e));});
+    return ()=>{live=false;};
+  },[visible]);
   useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
   function style(key:string,value:unknown){setDesign(d=>({...d,style:{...d.style,[key]:value}}));}
   function update(index:number,p:Partial<Panel>){setDesign(d=>({...d,panels:d.panels.map((old,i)=>i===index?{...old,...p}:old)}));}
@@ -269,6 +280,18 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
       setName(result.name);setPreview(null);setLive(false);activate(0);setPending(null);setFeedback("");
       if(result.design.panels[0].snapshot)setFmt("svg");});
   }
+  function startNew(){
+    openDesign(initial);setSaved(null);setName("");setClean(state(initial,""));setPreview(null);setPreviewError("");setLive(false);activate(0);
+    setPending(null);setZoomed(null);setTool(null);setFeedback("");setError("");setFmt("tiff");setTemplateId("");
+  }
+  const newFigure=<button type="button" className="subtle" title="Start an empty figure. Saved figures stay in the library." onClick={()=>guard(startNew)}>New figure</button>;
+  const pristine=!transferred&&!saved&&!dirty&&!preview;
+  const nameField=useRef<HTMLInputElement>(null);
+  // A saved figure can be changed and have older sources at the same time. Both are said.
+  // Only fits can be compared with their source, so other saved figures are not called current.
+  const superseded=!!saved?.stale_run_ids.length;
+  const compared=!!saved&&saved.provenance.panels.every(p=>isFit(p.kind)&&p.run_ids?.length>0);
+  const status=<>{!saved||dirty?<StatusLabel status="draft"/>:compared&&!superseded&&<StatusLabel status="current"/>}{superseded&&<> <StatusLabel status="stale"/></>}</>;
   const saveNew=<button className={saved?"subtle":transferred?"primary":"subtle"} title="Save an independent figure to the Research Library" disabled={(transferred?!valid:!ready)||!name.trim()}
     onClick={()=>void save("new")}>{saved?"Save copy":transferred?"Save new figure":"Save new figure project"}</button>;
   const saveChanges=()=>saved&&!saved.removed&&<button className="primary" title={"Adds version "+(saved.versions.length+1)+". Earlier versions are kept."} disabled={(transferred?!valid:!ready)||!name.trim()||(!dirty&&saved.id===saved.latest_id)}
@@ -502,6 +525,7 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
           <button className="link-button" onClick={()=>setPending(null)}>Cancel</button></div>}
         <div className="fs-row fs-head">
           {back && <button className="subtle" onClick={back}>← Back to source</button>}
+          {newFigure}
           <label className="field fs-grow">Figure name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label>
           <label className="field">Reopen composition<select aria-label="Reopen composition" value={saved?.id??""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));else void reopen(id);}}>
             <option value="">Choose saved figure</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}
@@ -510,8 +534,8 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
           <button className="subtle" title="Ctrl+Shift+Z" disabled={!history.future.length} onClick={()=>step(redo)}>Redo</button>
           {versions()}{saveChanges()}{saveNew}
         </div>
-        {saved && <p className="fs-status" role="status">Research Library · {saved.name} · {saved.id.slice(0,8)}{saved.versions.length>1?" · version "+saved.version+" of "+saved.versions.length:""}{saved.stale_run_ids.length?" · Historical revisions retained":""}. {saved.removed?"This figure was deleted from the list. Save a copy to keep your draft, or restore it below.":saved.id!==saved.latest_id?"An earlier version. Saving changes adds a new version and keeps all others.":"Changes stay in this draft until you save."}</p>}
-        {!saved && <p className="hint">Temporary figure · Export directly or save a copy to the Research Library.</p>}
+        {saved && <p className="fs-status" role="status">{status} Research Library · {saved.name} · {saved.id.slice(0,8)}{saved.versions.length>1?" · version "+saved.version+" of "+saved.versions.length:""}{saved.stale_run_ids.length?" · Historical revisions retained":""}. {saved.removed?"This figure was deleted from the list. Save a copy to keep your draft, or restore it below.":saved.id!==saved.latest_id?"An earlier version. Saving changes adds a new version and keeps all others.":"Changes stay in this draft until you save."}</p>}
+        {!saved && <p className="hint">{status} Temporary figure · Export directly or save a copy to the Research Library.</p>}
         {feedback && <p className="fs-status">{feedback}</p>}
         {error && <p role="alert" className="warning">{error}</p>}
         {library}
@@ -610,30 +634,33 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
 
   return <div className="profile-stack">
     {unsaved}
-    <section className="card"><div className="card-head"><h2>Multi-panel publication studio</h2><span className="tag">ACS/RSC dimensions</span></div>
-      <p className="muted">Compose up to six independent panels from saved DMA/DSC windows, legacy thermal and tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Existing Figure Studio projects stay unchanged.</p>
+    {pristine&&<section className="card composer-start" aria-label="Start a figure">
+      <h2>Start a figure</h2>
+      <div className="studio-techniques">
+        <button className="studio-technique" onClick={plotData}><strong>Plot from Workbook</strong><span>Import or paste columns, plot them, then choose Send to Figure Studio.</span></button>
+        <button className="studio-technique" onClick={analyses}><strong>Send from an analysis</strong><span>Open a technique, analyze, then choose Send to Figure Studio beside the result plot.</span></button>
+        <button className="studio-technique" onClick={()=>nameField.current?.focus()}><strong>New figure from saved analyses</strong><span>Combine up to six panels from saved fits, scans and sessions in the form below.</span></button>
+        <button className="studio-technique" onClick={legacy}><strong>Legacy publication figures</strong><span>Reopen figures and styles made with the original publication settings.</span></button>
+      </div>
+      <div className="controls"><label className="field">Open a saved figure<select aria-label="Open a saved figure" value="" disabled={busy||!choices.length} onChange={e=>{if(e.target.value)void reopen(e.target.value);}}>
+        <option value="">{choices.length?"Choose saved composition":"No saved figures yet"}</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label></div>
+    </section>}
+    <section className="card"><div className="card-head"><h2>Figure from saved analyses</h2>{!pristine&&<span className="fs-row">{status}{newFigure}</span>}</div>
+      <p className="muted">Compose up to six independent panels from saved DMA/DSC windows, legacy thermal and tensile measurements, fits or advanced relaxation sessions. Source revisions and applied style are frozen when saved. Figures made in Legacy publication figures stay unchanged.</p>
       <fieldset disabled={busy} className="composer-fields">
-        <div className="controls"><label className="field">Figure project name<input maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder="Figure 4 — relaxation mechanisms"/></label>
-          <label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));else void reopen(id);}}>
-            <option value="">Choose saved composition</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label>
+        <div className="controls"><label className="field">Figure project name<input ref={nameField} maxLength={200} value={name} onChange={e=>setName(e.target.value)} placeholder="Figure 4 — relaxation mechanisms"/></label>
+          {!pristine&&<label className="field">Reopen composition<select value={saved?.id||""} onChange={e=>{const id=e.target.value;if(id)guard(()=>void reopen(id));else void reopen(id);}}>
+            <option value="">Choose saved composition</option>{choices.map(p=><option key={p.id} value={p.id}>{p.name}{(p.version??1)>1?" · version "+p.version:""} · {new Date(p.created_at).toLocaleString()}</option>)}</select></label>}
           {versions()}
         </div>
         {feedback&&<p className="fs-status" role="status">{feedback}</p>}
         {library}
-        <div className="advanced-figure-controls"><h3>Reusable layout templates</h3>
-          <p className="hint">Save panel types, layout and appearance without sample names, source IDs, data or sample-specific temperature windows. Apply the layout to new source selections.</p>
-          <div className="controls"><label className="field">Layout template<select value={templateId} onChange={e=>setTemplateId(e.target.value)}>
-            <option value="">Select saved layout</option>{templates.map(t=><option key={t.id} value={t.id}>{t.name} · {new Date(t.created_at).toLocaleString()}</option>)}</select></label>
-            <button className="subtle" disabled={!templateId} onClick={applyTemplate}>Apply layout</button>
-            {templateId&&<a href={"/api/figure-templates/"+templateId+"/export"} download>Download layout JSON</a>}</div>
-          <div className="controls"><label className="field">New template name<input maxLength={200} value={templateName} placeholder="Relaxation + DMA publication layout" onChange={e=>setTemplateName(e.target.value)}/></label>
-            <button className="subtle" disabled={!templateName.trim()} onClick={saveTemplate}>Save current layout</button>
-            <label className="field">Import layout JSON<input type="file" accept=".json,application/json" onChange={e=>{
-              const file=e.target.files?.[0]; e.target.value=""; if(file)void importTemplate(file);
-            }}/></label></div>
+        <div className="composer-order" style={{gridTemplateColumns:"repeat("+design.columns+", minmax(0,1fr))"}}>
+          {design.panels.map((p,i)=><div key={i}><strong>({String.fromCharCode(97+i)})</strong><span>{kinds[p.kind]}</span><small>{sourceIds(p).length} sources</small></div>)}
         </div>
-        <FigureLibrary kind="templates" title="Manage layout templates" items={templates} changed={async id=>{const next=await api<Project[]>("/figure-templates");setTemplates(next);if(!next.some(t=>t.id===templateId))setTemplateId("");}}/>
-        <div className="advanced-figure-controls"><h3>Figure size and typography</h3>
+        {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions} materials={materials}
+          regressions={regressions} bind={id=>bind(i,id)} update={v=>update(i,v)} move={offset=>move(i,offset)} remove={()=>remove(i)}/>)}
+        <Remembered id="composer-page" title="Figure size, columns and typography">
           <div className="controls"><label className="field">Style preset<select defaultValue="" onChange={e=>{
             const preset=presets.find(p=>p.id===e.target.value);
             if(preset)setDesign(d=>({...d,style:{...d.style,...Object.fromEntries(Object.entries(preset.settings).filter(([k,v])=>styleKeys.includes(k)&&v!=null))}}));
@@ -650,12 +677,20 @@ export default function FigureComposer({runs,presets,reloadPresets,incoming,rece
             {number("pub_rel_ms","Marker (pt)",1,15)}{number("pub_rel_lw","Line (pt)",.5,6)}{number("pub_rellegfont","Legend (pt)",4,16)}
             <label className="field">Color space<select value={String(design.style.pub_colorspace)} onChange={e=>style("pub_colorspace",e.target.value)}>
               <option>RGB</option><option>CMYK (for Print/Publication)</option>{design.style.pub_colorspace==="CMYK"&&<option>CMYK</option>}</select></label></div>
-        </div>
-        <div className="composer-order" style={{gridTemplateColumns:"repeat("+design.columns+", minmax(0,1fr))"}}>
-          {design.panels.map((p,i)=><div key={i}><strong>({String.fromCharCode(97+i)})</strong><span>{kinds[p.kind]}</span><small>{sourceIds(p).length} sources</small></div>)}
-        </div>
-        {design.panels.map((p,i)=><PanelEditor key={i} panel={p} index={i} count={design.panels.length} runs={runs} sessions={sessions} materials={materials}
-          regressions={regressions} bind={id=>bind(i,id)} update={v=>update(i,v)} move={offset=>move(i,offset)} remove={()=>remove(i)}/>)}
+        </Remembered>
+        <Remembered id="composer-layouts" title="Reusable layout templates">
+          <p className="hint">Save panel types, layout and appearance without sample names, source IDs, data or sample-specific temperature windows. Apply the layout to new source selections.</p>
+          <div className="controls"><label className="field">Layout template<select value={templateId} onChange={e=>setTemplateId(e.target.value)}>
+            <option value="">Select saved layout</option>{templates.map(t=><option key={t.id} value={t.id}>{t.name} · {new Date(t.created_at).toLocaleString()}</option>)}</select></label>
+            <button className="subtle" disabled={!templateId} onClick={applyTemplate}>Apply layout</button>
+            {templateId&&<a href={"/api/figure-templates/"+templateId+"/export"} download>Download layout JSON</a>}</div>
+          <div className="controls"><label className="field">New template name<input maxLength={200} value={templateName} placeholder="Relaxation + DMA publication layout" onChange={e=>setTemplateName(e.target.value)}/></label>
+            <button className="subtle" disabled={!templateName.trim()} onClick={saveTemplate}>Save current layout</button>
+            <label className="field">Import layout JSON<input type="file" accept=".json,application/json" onChange={e=>{
+              const file=e.target.files?.[0]; e.target.value=""; if(file)void importTemplate(file);
+            }}/></label></div>
+        <FigureLibrary kind="templates" title="Manage layout templates" items={templates} changed={async id=>{const next=await api<Project[]>("/figure-templates");setTemplates(next);if(!next.some(t=>t.id===templateId))setTemplateId("");}}/>
+        </Remembered>
         <div className="controls"><button className="subtle" disabled={design.panels.length>=6}
           onClick={()=>setDesign(d=>({...d,panels:[...d.panels,fresh()]}))}>+ Add panel</button>
           <button className="primary" disabled={!ready} onClick={render}>Preview composition</button>

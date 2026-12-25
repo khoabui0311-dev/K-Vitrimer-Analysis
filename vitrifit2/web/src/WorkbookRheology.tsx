@@ -1,4 +1,5 @@
-import {useEffect, useMemo, useState} from "react";
+import {useContext, useEffect, useMemo, useState} from "react";
+import {WorkbookReturns} from "./workbookReturns";
 import {api, errorMessage} from "./api";
 import {columnTitle, fmt} from "./relaxationSeries";
 import {config, draft, matches, methods, modeOf, selection, signals, trace, type Mode, type Signal} from "./rheologyWorkbook";
@@ -11,7 +12,7 @@ import {RheologyPlot, RheologyPreview} from "./RheologyPlot";
 const ROOT = "/v2/numeric/rheology";
 type Props = {
   visible:boolean; datasets:WbDataset[]; active:string; sampleId:string;
-  setBusy:(v:boolean)=>void; chooseLibrary:()=>void; updateSheet:(d:WbDataset)=>void;
+  setBusy:(v:boolean,failure?:string)=>void; chooseLibrary:()=>void; updateSheet:(d:WbDataset)=>void;
   saveSheet:(d:WbDataset)=>Promise<string>; loadSheets:(ids:string[])=>Promise<WbDataset[]>; edit:(key:string)=>void;
 };
 type Specimen = {specimen_id:string; label:string};
@@ -191,6 +192,7 @@ export default function WorkbookRheology({visible,datasets,active,sampleId,setBu
   const [saved,history]=useState<RheologySummary[]>([]);
   const [all,setAll]=useState(false), [reload,refresh]=useState(0);
   const scope=all?"":sampleId;
+  const returned=useContext(WorkbookReturns);
   useEffect(()=>{
     go(old=>visible && old.origin===active?old:{origin:active,key:active,mode:visible?old.mode:"strain"});
     setError("");
@@ -202,14 +204,14 @@ export default function WorkbookRheology({visible,datasets,active,sampleId,setBu
     api<RheologySummary[]>(ROOT+"/runs"+(scope?"?sample_id="+encodeURIComponent(scope):""))
       .then(items=>{if(live) history(items);}).catch(e=>{if(live) setError(errorMessage(e));});
     return ()=>{live=false;};
-  },[visible,scope,reload]);
+  },[visible,scope,reload,returned]);
   useEffect(()=>{
     let live=true;
     setSpecimens([]);
     if (visible && sampleId) api<{specimens:Specimen[]}>("/v2/samples/"+sampleId+"/profile")
       .then(p=>{if(live) setSpecimens(p.specimens);}).catch(e=>{if(live) setError(errorMessage(e));});
     return ()=>{live=false;};
-  },[visible,sampleId,reload]);
+  },[visible,sampleId,reload,returned]);
   if(!visible) return null;
 
   // Workbook's Library drawer can also activate a sheet while this panel is open.
@@ -221,7 +223,7 @@ export default function WorkbookRheology({visible,datasets,active,sampleId,setBu
   const overlays=pins.filter(p=>entry && identity(p)!==identity(entry) && p.report.results.x_unit===entry.report.results.x_unit);
   async function run(task:()=>Promise<void>){
     working(true);setBusy(true);setError("");
-    try {await task();} catch (e) {setError(errorMessage(e));}
+    try {await task();} catch (e) {setError(errorMessage(e));setBusy(false,errorMessage(e));}
     finally {working(false);setBusy(false);}
   }
   function focus(sheet:string,next=mode) {
