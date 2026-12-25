@@ -51,6 +51,7 @@ class Lab:
                                files={"file": (self.key("f")+".csv", "\n".join([head, *rows]).encode(), "text/csv")})
         assert reply.status_code == 201, reply.text
         curves = self.http.get(f"/api/experiments/{reply.json()['experiment_id']}/curves").json()
+        curves.sort(key=lambda c: c["source_curve_id"])  # file order: the list order is by time, which can tie
         return [self.post(f"/api/curves/{c['id']}/fit", **(options[i] if options else KWW))["run_id"] for i, c in enumerate(curves)]
 
     def sheet(self, sample, c, g, options=KWW, unit="°C", book=None):
@@ -96,16 +97,6 @@ def numbers(report):
                                   "slope", "intercept", "r2", "r2_observations", "parameters", "warning")}
 
 
-def same(report, expected):
-    """Arrhenius is a closed formula: identical. VFT is an iterative solution, which repeats to about seven digits:
-    a last-digit change in tau, or another CPU path in the linear algebra library, moves it that much."""
-    found, wanted = numbers(report), dict(expected)
-    if wanted["parameters"]:
-        assert found.pop("parameters") == pytest.approx(wanted.pop("parameters"), rel=1e-5)
-        assert found.pop("r2") == pytest.approx(wanted.pop("r2"), rel=1e-12)
-    assert found == wanted
-
-
 def observed(report):
     return [(o["temperature_c"], o["tau_s"]) for o in report["samples"][0]["observations"]]
 
@@ -125,8 +116,8 @@ def test_every_place_gives_the_same_numbers(lab, model):
     assert expected["n_observations"] == 7 and expected["n_distinct_temperatures"] == 5
     for report in (lab.compare(list(sheets), model).json(), lab.workbook(model, previews=list(points)).json()["report"],
                    lab.workbook(model, run_ids=list(sheets)).json()["report"]):
-        assert np.asarray(observed(report)) == pytest.approx(np.asarray(observed(first)), rel=1e-9)
-        same(report, expected)
+        assert observed(report) == observed(first)
+        assert numbers(report) == expected
     if model == "Arrhenius":
         for selection in (runs, list(sheets)):
             group, = lab.matrix(selection).json()["kinetic_groups"]
