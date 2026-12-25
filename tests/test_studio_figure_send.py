@@ -28,9 +28,14 @@ def test_only_the_current_figure_is_sent_once():
 @pytest.mark.parametrize("line,broken", [
     ("drawn && drawn.run === wanted ? drawn : null", "drawn"),
     ("      if (run !== wanted) return false;\n", ""),
-    ("if (figure() !== sent) throw", "if (false) throw"),
+    ("if (figure() !== wantedFigure || holds !== at) throw", "if (false) throw"),
+    ("|| holds !== at", ""),
+    ("!!figure() && !held &&", "!!figure() &&"),
+    ("if (open) held -= 1", "held -= 1"),
+    ("      if (!this.canExport) throw", "      if (false) throw"),
     ("if (problem) throw", "if (false) throw"),
-    ("return !sending && !!figure()", "return !!figure()"),
+    ("return !sending && this", "return this"),
+    ("&& !blocked(figure())", ""),
     ("sending = false; }", "}"),
     ("samples.filter(id => included.includes(id))", "samples"),
 ])
