@@ -419,3 +419,14 @@ def test_time_counts_from_the_chosen_zero():
     a = {**analysis([(src, c)], kinetics=False)}
     back = client.post("/api/open", content=post("save", document_of([(src, c)], a)).content)
     assert back.status_code == 200 and back.json()["analysis"]["curves"][0]["pick"]["time_zero"] == LOADING
+
+
+def test_an_older_file_can_be_given_the_settings_it_lacks(monkeypatch):
+    from dataclasses import replace
+    from vitrifit3.methods import METHODS
+    data = post("save", document_of([], {"curves": []})).content
+    monkeypatch.setitem(METHODS, "stress_relaxation", replace(METHODS["stress_relaxation"], upgrade=lambda a: {"new_setting": 1, **a}))
+    opened = client.post("/api/open", content=data).json()
+    assert opened["analysis"]["new_setting"] == 1
+    monkeypatch.undo()
+    assert opened["analysis"] == {"new_setting": 1, **client.post("/api/open", content=data).json()["analysis"]}

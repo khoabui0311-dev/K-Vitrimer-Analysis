@@ -80,6 +80,8 @@ def open_file(data: bytes) -> dict:
     if doc.get("digest") != _digest(doc):
         raise ValueError("This analysis file is damaged or was edited outside VitriFit. Use another copy.")
     other_engine = _check(doc)
+    upgrade = METHODS[doc["kind"]].upgrade
+    analysis = upgrade(doc["analysis"]) if upgrade else doc["analysis"]
     notes = ["These results were calculated by another version of the fit engine. They are shown as saved. "
              "Fit again to use the current version."] if other_engine else []
-    return {**{k: doc[k] for k in ("kind", "sources", "analysis", "figure", "saved_at", "app")}, "notes": notes}
+    return {**{k: doc[k] for k in ("kind", "sources", "figure", "saved_at", "app")}, "analysis": analysis, "notes": notes}

@@ -22,6 +22,8 @@ class Method:
     router: APIRouter  # own requests, served below /api/<kind>/
     tables: dict[str, Callable[[Any, dict], str]] = field(default_factory=dict)  # name -> CSV text of (analysis, source names)
     info: dict[str, Any] = field(default_factory=dict)  # constants for the interface
+    # Fills in settings that an older file lacks, on opening, after the file was checked as saved. It changes no value and no result.
+    upgrade: Callable[[dict], dict] | None = None
 
 
 METHODS: dict[str, Method] = {}

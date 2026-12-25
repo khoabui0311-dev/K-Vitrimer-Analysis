@@ -20,6 +20,8 @@ of each are already in `vitrifit2/web/v3/catalog.ts`. The card appears when the 
 - `analysis`: a `common.Strict` model with everything the researcher confirmed, the settings and the results.
 - `check(analysis, sources)`: rebuilds the data from the source bytes and refuses results that do not belong to them. It
   recalculates no fit. It returns True when another engine version made the results.
+- `upgrade(analysis)`, optional: fills in settings that a file from an older version lacks. It runs on opening, after the file was
+  checked as saved, and changes no value and no result.
 - `router`: own requests, served below `/api/<kind>/`. They keep no state. The calculation is a call into `vitrifit2`, never a new formula.
   Functions of 2.1 that need the library store are not usable directly; call the function below them that takes data.
 - `figure` and `panels`: a subclass of `figures.Style`, and a function that returns 2.1 plot snapshots with caption notes.
