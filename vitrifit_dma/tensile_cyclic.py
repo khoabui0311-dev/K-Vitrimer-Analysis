@@ -13,6 +13,7 @@ import csv
 import hashlib
 import io
 import math
+import re
 
 import numpy as np
 
@@ -139,7 +140,8 @@ class CyclicSet:
         return self.samples[sid]
 
     def _id(self, wanted):
-        base = (wanted or "Cyclic").strip()[:48] or "Cyclic"
+        base = re.sub(r"[^A-Za-z0-9_.\- ]", "_", (wanted or "Cyclic").strip()[:48]) or "Cyclic"
+        base = "Cyclic" if set(base) <= {"."} else base      # "." and ".." are not usable in an address
         sid, k = base, 2
         while sid in self.samples:
             sid, k = f"{base} ({k})", k + 1

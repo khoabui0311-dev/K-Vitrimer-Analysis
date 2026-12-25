@@ -85,15 +85,16 @@ mean and SD are withheld with a reason that lists each sample's canonical value,
 kept. The comparison tolerance (relative or absolute 1e-9) absorbs only unit-conversion roundoff. The summary
 and its CSV row carry the pooled conditions. (Review F1.)
 
-**Measured hold temperature** (`protocol_hold_temperature_v1`). The set point is what was typed, not what was
+**Measured hold temperature** (`protocol_hold_temperature_v2`). The set point is what was typed, not what was
 measured, so the measured column is compared as well:
 
-- For each sample, the mean over the rows, the lowest and the highest temperature are taken from the *hold rows*
+- For each sample, the mean over the rows and the lowest, highest, first and last temperature are taken from the *hold rows*
   only (first to last row of the hold window), in °C. The preview, the CSV and JSON exports and an opened saved
   analysis show them with the row range, for a single hold and for a batch. If some hold rows have no temperature,
   the count is shown.
-- For each of the three numbers, the spread is the largest minus the smallest value across *all* pooled samples
-  together, not between neighbours. A flat 150 °C hold and a 120–180 °C drift have the same mean but do not match.
+- For each of the five numbers, the spread is the largest minus the smallest value across *all* pooled samples
+  together, not between neighbours. A flat 150 °C hold and a 120–180 °C drift have the same mean but do not match,
+  and neither do a hold drifting from 120 to 180 °C and one drifting from 180 to 120 °C (first and last differ).
 - Any difference withholds mean, SD and n, with each sample's temperatures in the reason. Individual values are kept.
 - You can enter a tolerance: a temperature difference in °C (the same number in K). Holds are pooled if every
   spread is at most this value. The field starts empty and VitriFit suggests no value, because an acceptable
@@ -104,8 +105,7 @@ measured, so the measured column is compared as well:
   has one, the holds are pooled as before, and the result says that temperature was not compared.
 - An absolute 1e-9 °C counts as equal. It covers only the rounding of 423.15 K − 273.15 and of the mean over the
   rows (about 1e-13 °C); no thermometer resolves it.
-- Limits: the order of temperatures in time is not compared (a hold drifting up and one drifting down over the
-  same range can match), and the mean is per row, not weighted by time.
+- Limits: the course between the first and the last temperature is not compared, and the mean is per row, not weighted by time.
 - A batch saved before this check (up to `942b890`) that averaged holds which do not match is listed as *withheld*,
   with export disabled. Its record is not changed. *Review & confirm* keeps the individual values and withholds the
   means; to pool with your own tolerance, preview a new batch. Other old batches stay *current*.
@@ -153,11 +153,12 @@ From the independent review of `6c2c338` (non-blocking):
 - **N1. Repeated crossings with an exact row** (Library `dma_protocols.py`, `value_at`): `linear_consecutive`
   withholds a value that is crossed more than once, but an exact measured row bypasses that check. For
   x = 0, 10, 20, 5, 15, 25, the value at x = 10 is returned as valid.
-- **N2. Decimal hold limits:** start + duration can round just below the last row, so the row is dropped without
-  a message (e.g. start 0.1, duration 4.1 min drops the 4.2 min row). Values are withheld, never invented.
-- **N3. Slope range:** the slope reports the requested interval, not the measured span, and gives no warning
-  when the data cover only part of it.
-- **N4. Duplicate IDs:** the batch API accepts the same sample twice and reports n = 2. The UI cannot send this.
+- **N2. Decimal hold limits:** start + duration can round just below the last row, so the row is left out
+  (e.g. start 0.1, duration 4.1 min and the 4.2 min row). The app now names such a row in a warning. The cause is
+  in the Library.
+- **N3. Slope range:** the app now also reports the measured interval of the slope rows, and warns when the data
+  cover only part of the chosen one.
+- **N4. Duplicate IDs:** closed. The batch refuses the same sample twice.
 - **N5. Compiled file in Library #63:** `components/materials-analysis/dma/__pycache__/dma_protocols.cpython-313.pyc`.
   Library #63 is kept unchanged in this round, so it still needs removing there. The app branch tracks no
   compiled files.
@@ -165,7 +166,8 @@ From the independent review of `6c2c338` (non-blocking):
   the API. The multifrequency segment is chosen by typed number with a threshold, like cycles before F2. Its
   result JSON records the rows used, but the segment is not yet bound to a confirmed proposal.
 
-N1–N3 change the Library file, so fixing them needs a new Library commit and a re-pin.
+N1 and the cause of N2 are in the Library file, so fixing them needs a new, independently accepted Library commit and
+a re-pin.
 
 ## Verification (local, Linux, Python 3.13.18, numpy 2.5.5, scipy 1.18.1)
 

@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from urllib.parse import quote
 import json
 from .server import App, WorkspaceRoutes, STATIC, MAX_BODY
 from .workspace import WorkspaceError, dumps
@@ -31,6 +32,15 @@ class Dispatcher(WorkspaceRoutes):
             "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
         })
+
+
+def sent_path(scope, decoded):
+    """The path below /api/ as the browser sent it. The dispatcher decodes each part once, so that a "/" or "%" inside
+    a specimen ID stays part of that ID. The decoded path no longer tells them apart."""
+    raw, root = (scope.get("raw_path") or b"").decode("latin-1").split("?")[0], quote(scope.get("root_path") or "")
+    if raw.startswith(root + "/api/"):
+        return raw[len(root) + 5:]
+    return quote(decoded)
 
 
 def create_studio():
@@ -68,7 +78,7 @@ def create_studio():
                     raise ValueError("JSON object required")
             except (ValueError, UnicodeError) as exc:
                 return JSONResponse({"error": str(exc)}, status_code=400)
-        return await run_in_threadpool(dispatch, request.method, path, body)
+        return await run_in_threadpool(dispatch, request.method, sent_path(request.scope, path), body)
 
     studio.mount("/", StaticFiles(directory=str(STATIC), html=True), name="studio")
     return studio

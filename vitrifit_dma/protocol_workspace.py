@@ -21,6 +21,7 @@ KINDS = ("hold", "cycles", "multifrequency", "batch")
 TOLERANCE_KEY = "temperature_tolerance_c"     # in every hold batch saved since measured temperatures are compared
 MAX_DATASETS = 40
 MAX_ANALYSES = 200
+UNREADABLE = (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError)
 _ID = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
 
 
@@ -85,6 +86,12 @@ class ProtocolSet:
         return {sid: ws.samples[sid]["trace"] for sid in ws.order}
 
     def _source_digests(self, ws, kind, spec):
+        try:
+            return self._read_digests(ws, kind, spec)
+        except UNREADABLE as exc:
+            raise P.ProtocolError(f"The settings are not readable ({type(exc).__name__})") from exc
+
+    def _read_digests(self, ws, kind, spec):
         out = {}
         if kind == "hold":
             did = spec.get("dataset_id")
@@ -111,7 +118,12 @@ class ProtocolSet:
         return out
 
     def staleness(self, ws, a):
-        now = self._source_digests(ws, a["kind"], a["spec"])
+        if not isinstance(a["spec"], dict) or not isinstance(a["sources"], dict):
+            return None                               # reported by withheld() and view()
+        try:
+            now = self._source_digests(ws, a["kind"], a["spec"])
+        except P.ProtocolError:
+            return None
         changed = [k for k in a["sources"] if now.get(k) != a["sources"][k]]
         if not changed:
             return None
@@ -122,6 +134,18 @@ class ProtocolSet:
 
     # ------------------------------------------------------------- compute
     def compute(self, ws, kind, spec):
+        """Settings that cannot be read are refused like any other unusable choice. One damaged record must not keep
+        the other analyses of the project from being shown."""
+        try:
+            if not isinstance(spec or {}, dict):
+                raise P.ProtocolError("The settings are not readable")
+            return self._compute(ws, kind, spec)
+        except (P.ProtocolError, engine.DMAError):
+            raise
+        except UNREADABLE as exc:
+            raise P.ProtocolError(f"The settings are not readable ({type(exc).__name__}: {str(exc)[:120]})") from exc
+
+    def _compute(self, ws, kind, spec):
         spec = copy.deepcopy(spec or {})
         if kind == "hold":
             d = self.get_dataset(P._need(spec, "dataset_id", "the dataset"))["data"]
@@ -165,6 +189,8 @@ class ProtocolSet:
         """Result of a saved analysis. A hold batch saved before measured temperatures were compared is refused when it
         pooled holds that do not match: its mean must not come back as a current result. The record is not changed."""
         res = self.compute(ws, a["kind"], a["spec"])
+        if not isinstance(a["sources"], dict):
+            raise P.ProtocolError("The record does not say which sources it was computed from")
         if a["kind"] == "batch" and a["spec"].get("kind") == "hold" and TOLERANCE_KEY not in a["spec"]:
             labels = P.temperature_only_withheld(res)
             if labels:
@@ -223,6 +249,10 @@ class ProtocolSet:
                 raise P.ProtocolError(f"{analysis_id} is a {self.analyses[analysis_id]['kind']} analysis; it cannot be "
                                       f"replaced by a {kind} analysis")
         self.compute(ws, kind, spec)   # refuse a spec that cannot be computed
+        gone = [k.split(":", 1)[1] for k, v in self._source_digests(ws, kind, spec).items() if v is None]
+        if gone:                       # saved without its source, it would look current although the source is missing
+            raise P.ProtocolError(f"Not in this project: {', '.join(gone[:4])}. Import it again, or choose the sources "
+                                  "again without it")
         if kind == "batch" and spec.get("kind") == "hold":
             spec = {TOLERANCE_KEY: None, **spec}      # record that no tolerance was entered
         if analysis_id is None:
@@ -459,6 +489,9 @@ def route(ws, method, parts, body):
     if parts == ["analysis"]:
         a = ps.save(ws, body.get("kind"), body.get("spec"), body.get("name"), body.get("analysis_id"))
         return ("json", {"analysis": a, "state": ps.state(ws)})
+    if len(parts) == 3 and parts[0] == "analysis" and parts[2] == "figure":
+        from . import protocol_figure
+        return ("json", protocol_figure.build(ps, ws, parts[1], body.get("quantity"), body.get("saved_at")))
     if len(parts) == 3 and parts[0] == "analysis" and parts[2] == "confirm":
         a = ps.get(parts[1])
         ps.save(ws, a["kind"], a["spec"], a["name"], a["id"])

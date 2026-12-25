@@ -628,7 +628,7 @@ def test_batch_hold_same_mean_with_different_drift_does_not_match():
     ws = _temp_ws(FLAT=_at(150.0), DRIFT=lambda m: 120.0 + m)             # both have mean 150 °C
     s = _summary(ws.protocols.batch_preview(ws, _temp_spec("FLAT", "DRIFT", temperature_tolerance_c=29)), END)
     assert not s["valid"] and "DRIFT mean 150 °C, range 120–180 °C" in s["reason"]
-    assert s["temperature"]["spread_c"] == pytest.approx({"mean": 0, "min": 30, "max": 30})
+    assert s["temperature"]["spread_c"] == pytest.approx({"mean": 0, "min": 30, "max": 30, "first": 30, "last": 30})
     assert _summary(ws.protocols.batch_preview(ws, _temp_spec("FLAT", "DRIFT", temperature_tolerance_c=30)), END)["valid"]
 
 
@@ -692,7 +692,7 @@ def test_measured_hold_temperature_is_in_preview_and_every_export():
     t = rep["rows"][1]["measured_temperature"]
     assert (t["mean_c"], t["min_c"], t["max_c"]) == pytest.approx((180, 179, 181))
     assert (t["row_start"], t["row_end"], t["n"], t["n_rows"]) == ("line-17", "line-47", 31, 31)
-    assert t["text"] == "mean 180 °C, range 179–181 °C, hold rows line-17–line-47"
+    assert t["text"] == "mean 180 °C, range 179–181 °C, from 179 to 181 °C, hold rows line-17–line-47"
     out = ws.protocols.batch_apply(ws, spec, rep["preview_sha256"], "B")
     single = next(a for a in ws.protocols.analysis_order if ws.protocols.get(a)["name"].endswith("H180"))
     text = ws.protocols.export(ws, out["analysis_id"], "csv")[0].decode("utf-8-sig")
@@ -994,3 +994,120 @@ def test_embedded_asgi_mount_serves_protocol_routes():
     bad = client.post("/api/protocols/hold/preview", json={"spec": {"dataset_id": "Hold 150 _C", "recipe": {}}})
     assert bad.status_code == 400 and "Choose the signal" in bad.json()["error"]
     assert client.get("/protocols.js").status_code == 200 and client.get("/protocols.css").status_code == 200
+
+
+# ================================================================== final 2.1 stage: closed review leftovers
+
+def test_holds_that_drift_in_opposite_directions_are_not_replicates():
+    """120 → 180 °C and 180 → 120 °C share mean, lowest and highest value. First and last differ by 60 °C."""
+    ws = _temp_ws(UP=lambda m: 120.0 + m, DOWN=lambda m: 180.0 - m)
+    s = _summary(ws.protocols.batch_preview(ws, _temp_spec("UP", "DOWN")), END)
+    assert not s["valid"] and s["mean"] is None and s["temperature"]["status"] == "differs"
+    assert s["temperature"]["spread_c"] == pytest.approx({"mean": 0, "min": 0, "max": 0, "first": 60, "last": 60})
+    assert "from 120 to 180 °C" in s["reason"] and "from 180 to 120 °C" in s["reason"]
+    pooled = {t: _summary(ws.protocols.batch_preview(ws, _temp_spec("UP", "DOWN", temperature_tolerance_c=t)), END)["valid"]
+              for t in (59.9, 60)}
+    assert pooled == {59.9: False, 60: True}                               # still the researcher's tolerance
+
+
+def test_one_measurement_is_one_replicate():
+    ws = _temp_ws(A=_at(150.0))
+    with pytest.raises(P.ProtocolError, match="Chosen twice: A"):
+        ws.protocols.batch_preview(ws, _temp_spec("A", "A"))
+
+
+def test_slope_states_the_rows_it_used():
+    ws = Workspace()
+    times = [0, 10, 20, 30, 31, 32, 33]                                    # min; nothing measured after 33 min
+    raw = table(HOLD_HEADER, hold_rows(times))
+    ws.protocols.add_dataset(raw, filename="s.csv", label="S", mapping=HOLD_MAP, units=HOLD_UNITS, options=TEXT,
+                             modulus_kind="tensile")
+    recipe = {"signal": "storage", "start": 0, "duration": 60, "reference_time": 0, "method": "exact_row",
+              "slope_interval": [15, 60]}
+    r = P.analyze_hold(ws.protocols.get_dataset("S")["data"], recipe)
+    assert r["slope"]["measured_interval_s"] == [1200, 1980] and r["slope"]["interval_s"] == [900, 3600]
+    assert any("cover 1200–1980 s of the chosen 900–3600 s" in w for w in r["warnings"])
+    full = P.analyze_hold(ws.protocols.get_dataset("S")["data"], {**recipe, "duration": 33, "slope_interval": [0, 33]})
+    assert not any("Slope" in w for w in full["warnings"])
+
+
+def test_a_row_lost_to_decimal_rounding_is_named():
+    ws = Workspace()
+    raw = table(HOLD_HEADER, hold_rows([0.1, 1.1, 2.1, 3.1, 4.2]))
+    ws.protocols.add_dataset(raw, filename="d.csv", label="D", mapping=HOLD_MAP, units=HOLD_UNITS, options=TEXT,
+                             modulus_kind="tensile")
+    r = P.analyze_hold(ws.protocols.get_dataset("D")["data"], {"signal": "storage", "start": 0.1, "duration": 4.1,
+                                                               "reference_time": 0.1, "method": "exact_row"})
+    assert r["hold"]["row_end"] == "line-6" or any("line-6" in w and "rounding" in w for w in r["warnings"])
+
+
+@pytest.mark.parametrize("damage", [
+    {"spec": None}, {"spec": [1]}, {"spec": {"dataset_id": "H150", "recipe": {**HOLD60, "slope_interval": 5}}},
+    {"spec": {"dataset_id": ["x"], "recipe": {}}}, {"sources": None}, {"kind": "cycles", "spec": {"entries": 5}},
+    {"kind": "cycles", "spec": {"entries": [3]}}, {"kind": "batch", "spec": {"kind": "ramp", "sample_ids": [{}]}},
+    {"kind": "multifrequency", "spec": {"studio_sources": "x"}}])
+def test_one_damaged_record_does_not_hide_the_others(damage):
+    ws = _temp_ws(H150=_at(150.0))
+    for name in ("good", "bad"):
+        ws.protocols.save(ws, "hold", {"dataset_id": "H150", "recipe": HOLD60}, name)
+    project = json.loads(json.dumps(ws.to_project()))
+    project["protocols"]["analyses"][1].update(damage)
+    again = Workspace()
+    again.load_project(project)
+    good, bad = again.protocols.state(again)["analyses"]
+    assert not good["stale_reason"] and not good["withheld_reason"]
+    assert bad["stale_reason"] or bad["withheld_reason"]
+    view = again.protocols.view(again, bad["id"])
+    assert view["result"] is None and (view["error"] or view["stale_reason"])
+    kept = again.to_project()["protocols"]["analyses"][1]                 # shown as unusable, kept as it was
+    assert {k: kept[k] for k in damage} == damage
+
+
+def test_an_analysis_is_not_confirmed_without_its_source():
+    ws = _temp_ws(A=_at(150.0), B=_at(150.0))
+    a = ws.protocols.save(ws, "batch", _temp_spec("A", "B"), "Pair")
+    ws.protocols.remove_dataset("B")
+    with pytest.raises(P.ProtocolError, match="Not in this project: B"):
+        ws.protocols.save(ws, "batch", a["spec"], "Pair", a["id"])
+    assert ws.protocols.staleness(ws, ws.protocols.get(a["id"]))
+
+
+def test_protocol_curves_go_to_a_figure_with_their_record():
+    from vitrifit2 import figure_composer  # noqa: F401  (the receiving side validates the snapshot)
+    from vitrifit2.snapshot_panel import prepare_snapshot
+    from vitrifit_dma import protocol_figure
+    ws = Workspace()
+    ws.protocols.load_demo(ws)
+    ps, hold = ws.protocols, ws.protocols.order[0]
+    recipe = {"signal": "storage", "start": 0, "duration": 3600, "reference_time": 0, "method": "exact_row"}
+    a = ps.save(ws, "hold", {"dataset_id": hold, "recipe": recipe}, "Hold")
+    out = protocol_figure.build(ps, ws, a["id"], "retention_percent", a["saved_at"])
+    [t] = out["plot"]["traces"]
+    # E′ = E0 (1 − 2·10⁻⁵ s⁻¹ t): the retention follows from the generator, and the deleted cell stays a gap.
+    assert t["y"].count(None) == 1 and t["rows"][0] == 3 and len(t["x"]) == len(t["y"]) == len(t["rows"])
+    assert [y for y in t["y"] if y is not None] == pytest.approx(
+        [100 * (1 - 2e-5 * x) for x, y in zip(t["x"], t["y"]) if y is not None])
+    assert t["pin"]["protocol_analysis_id"] == a["id"] and t["pin"]["source_sha256"] and t["pin"]["warnings"]
+    prepare_snapshot(out["plot"], 0, 100_000)
+    seg = P.cycle_segments(ws.samples["Cycles"]["trace"], 5)
+    entries = [{"sample_id": "Cycles", "segment_index": k, "row_id_start": seg[k]["row_id_start"],
+                "row_id_end": seg[k]["row_id_end"]} for k in (0, 1)]
+    c = ps.save(ws, "cycles", {"reversal_threshold_c": 5, "entries": entries, "common_temperatures_c": [100],
+                               "method": "exact_row"}, "Cycles")
+    out = protocol_figure.build(ps, ws, c["id"], "storage")
+    source = ws.samples["Cycles"]["trace"]
+    for t, s in zip(out["plot"]["traces"], seg):
+        assert t["y"] == list(source["storage_pa"][s["row_start"]:s["row_end"] + 1])
+        assert t["pin"]["direction"] == s["direction"]
+    prepare_snapshot(out["plot"], 0, 100_000)
+    m = ps.save(ws, "multifrequency", {"dataset_id": ps.order[1], "reversal_threshold_c": 5, "segment_index": 0,
+                                       "definitions": [{"kind": "tan_delta_peak", "label": "Tα", "t_low": 60,
+                                                        "t_high": 180}]}, "Frequencies")
+    out = protocol_figure.build(ps, ws, m["id"], "tan_delta")
+    assert [t["pin"]["frequency"] for t in out["plot"]["traces"]] == [0.1, 1.0, 10.0]
+    prepare_snapshot(out["plot"], 0, 100_000)
+    with pytest.raises(P.ProtocolError, match="saved again"):
+        protocol_figure.build(ps, ws, m["id"], "tan_delta", "2000-01-01T00:00:00+00:00")
+    ps.remove_dataset(hold)
+    with pytest.raises(P.ProtocolError, match="was removed"):
+        protocol_figure.build(ps, ws, a["id"], "value")

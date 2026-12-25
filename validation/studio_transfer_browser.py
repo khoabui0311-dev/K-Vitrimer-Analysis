@@ -1,6 +1,6 @@
 """Send to Figure Studio from the Figure tab of the DMA & Tensile Studio: exactly the ticked specimens arrive.
 
-    OUT=shots python validation/studio_transfer_browser.py [quick|toggles|settings|reply|repeat|empty|switch|refresh|leave|dma]
+    OUT=shots python validation/studio_transfer_browser.py [quick|toggles|settings|reply|repeat|empty|switch|refresh|leave|dma|protocol]
 
 Synthetic data in a temporary library. Previews and transfers are held and released by the test, so that every
 order of events is the same in each run. Without an argument the parts run one after the other.
@@ -340,8 +340,45 @@ def dma(u, fixture):
     print("DMA: both panels hold the ticked samples", flush=True)
 
 
+def protocol(u, fixture):
+    """A saved hold reaches Figure Studio with its gap, settings and warnings, and is exported. After its data are
+    removed it can no longer be sent."""
+    f = Figure(u)
+    s, api = f.s, u.base + "/api/mechanical-studio/api/"
+    s.get_by_role("tab", name="Protocols", exact=True).click()
+    s.get_by_role("button", name="Load protocol demo").click()
+    s.locator("#holdDataset option", has_text="Hold 150").first.wait_for(state="attached")
+    state = json.loads(urlopen(api + "protocols/state").read())
+    hold = state["datasets"][0]["dataset_id"]
+    recipe = {"signal": "storage", "start": 0, "duration": 3600, "reference_time": 0, "method": "exact_row"}
+    saved = f.p.request.post(api + "protocols/analysis", data={"kind": "hold", "name": "Hold at 150 °C",
+                                                               "spec": {"dataset_id": hold, "recipe": recipe}}).json()
+    aid = saved["analysis"]["id"]
+    s.get_by_role("tab", name="Saved analyses").click()
+    s.get_by_role("button", name=f"Open {aid}").click()
+    s.get_by_role("button", name="Send to Figure Studio").click()
+    s.locator("#status").filter(has_text="Choose which curves to send").wait_for()
+    assert not f.arrived()
+    s.locator("#protoSendQuantity").select_option("retention_percent")
+    f.p.screenshot(path=fs02.OUT / "protocol-send.png")
+    s.get_by_role("button", name="Send to Figure Studio").click()
+    u.f("Figure name").wait_for()
+    u.ready()
+    [panel] = u.design()["design"]["panels"]
+    [t] = panel["snapshot"]["traces"]
+    known = [(x, y) for x, y in zip(t["x"], t["y"]) if y is not None]
+    assert len(known) == len(t["x"]) - 1 and all(abs(y - 100 * (1 - 2e-5 * x)) < 1e-9 for x, y in known)
+    assert t["pin"]["protocol_analysis_id"] == aid and t["pin"]["data_sha256"] == state["datasets"][0]["data_sha256"]
+    f.p.screenshot(path=fs02.OUT / "protocol-figure.png")
+    f.u.b("← Back to source").click()
+    f.p.request.delete(api + f"protocols/dataset/{hold}".replace(" ", "%20").replace("°", "%C2%B0"))
+    s.get_by_role("button", name="Send to Figure Studio").click()
+    s.locator("#status").filter(has_text="was removed").wait_for()
+    print("Protocol: a saved hold is sent with its record, a removed source is refused", flush=True)
+
+
 PARTS = {"quick": quick, "toggles": toggles, "settings": settings, "reply": reply, "repeat": repeat, "empty": empty,
-         "switch": switch, "refresh": refresh, "leave": leave, "dma": dma}
+         "switch": switch, "refresh": refresh, "leave": leave, "dma": dma, "protocol": protocol}
 for part, work in PARTS.items():
     setattr(fs02, "send_" + part, work)
     fs02.PORTS["send_" + part] = 8000

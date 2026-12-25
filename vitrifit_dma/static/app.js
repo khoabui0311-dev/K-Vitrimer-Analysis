@@ -131,7 +131,7 @@ async function setRecipe(sid, recipe, msg) {
 }
 const recipeOf = sid => JSON.parse(JSON.stringify(sample(sid).recipe));
 // Protocol workflows (protocols.js) use the same helpers and the studio state; numbers come from the engine.
-const PROTOCOL_CTX = {el, btn, field, fmt, status, guard, api, download, modal, closeModal, toB64, splitLine, state: () => S.state,
+const PROTOCOL_CTX = {get inVitriFit() { return inVitriFit; }, el, btn, field, fmt, status, guard, api, download, modal, closeModal, toB64, splitLine, state: () => S.state,
   refreshStudio: async () => { S.traces = {}; await refresh(); }};
 
 // ------------------------------------------------------------------ render root

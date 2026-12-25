@@ -374,3 +374,16 @@ def test_corrected_basis_reports_its_own_reason_and_warning():
     ws.tensile.set_recipe(sid, {"modulus": {"strain_low": .002, "strain_high": .03}, "break_row_id": None})
     e = ws.tensile.mechanics_view(sid)["corrected"]["analysis"]["items"][0]
     assert any("not linear" in w for w in e["warnings"])
+
+
+def test_same_number_that_means_another_crossing_on_the_corrected_curve_is_told():
+    """Review #63 N1: one number serves both bases. With another zero strain it can be another point."""
+    ws, sid = chosen(corrections={"toe": True})
+    told = [w for w in method(ws, sid, basis="corrected")["warnings"] if "other rows" in w]
+    assert not told                                                    # the same rows: nothing to tell
+    ws, sid = chosen(corrections={"strain_zero": {"value": .5, "unit": "%"}})
+    raw, corrected = method(ws, sid), method(ws, sid, basis="corrected")
+    assert raw["valid"] and corrected["valid"]
+    differs = (raw["row_before_id"], raw["row_after_id"]) != (corrected["row_before_id"], corrected["row_after_id"])
+    told = [w for w in corrected["warnings"] if "Crossing 2 is on other rows than on the raw curve" in w]
+    assert differs and len(told) == 1 and raw["row_before_id"] in told[0]

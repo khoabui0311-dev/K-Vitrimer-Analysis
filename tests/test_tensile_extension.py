@@ -539,3 +539,34 @@ def test_inputs_hash_ignores_int_float_spelling_of_the_same_value():
     x = ts.cyclic.set_recipe(c, {**r, "closure_strain_tolerance": 0})["inputs_sha256"]
     y = ts.cyclic.set_recipe(c, {**r, "closure_strain_tolerance": 0.0})["inputs_sha256"]
     assert x == y
+
+
+def test_cyclic_specimen_name_with_a_slash_can_be_opened_and_removed():
+    """Review F6 of #60: "A/B" was imported, but its curve and Remove answered 404. Old projects keep such an ID."""
+    from urllib.parse import quote
+    from fastapi.testclient import TestClient
+    from vitrifit2.api import app
+    from vitrifit_dma import tensile_cyclic as cy
+    raw = cy.synthetic_cyclic_csv().encode()
+    fresh = cy.CyclicSet()
+    fresh.load_demo()
+    source = fresh.samples[fresh.order[0]]
+    imp = source["import"]
+    s = fresh.add_sample(source["raw"], filename="A/B.csv", label="A/B", mapping=imp["mapping"], units=imp["units"],
+                         options=imp["options"], geometry=imp["geometry"])
+    assert s["sample_id"] == "A_B" and s["label"] == "A/B" and raw
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        base = "/api/mechanical-studio/api/"
+        c.post(base + "new", json={})
+        c.post(base + "tensile/cyclic/demo", json={})
+        project = c.get(base + "project").json()
+        for name, item in zip(("A/B", "50% (1)", "ü %2F"), project["tensile"]["cyclic"]["samples"]):
+            item["sample_id"] = item["label"] = name
+        names = [i["sample_id"] for i in project["tensile"]["cyclic"]["samples"]]
+        assert c.post(base + "project", json=project).status_code == 200
+        for name in names:
+            sid = quote(name, safe="")
+            assert c.get(f"{base}tensile/cyclic/trace/{sid}").status_code == 200, name
+            assert c.delete(f"{base}tensile/cyclic/sample/{sid}").status_code == 200, name
+        assert c.get(base + "state").json()["tensile"]["cyclic"]["samples"] == []
+        c.post(base + "new", json={})

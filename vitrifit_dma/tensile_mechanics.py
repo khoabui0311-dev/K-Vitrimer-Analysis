@@ -479,8 +479,21 @@ def analyze(trace, recipe, mechanics, strict=False):
         out["corrected"] = {"basis": "corrected", "data_sha256": ct["data_sha256"],
                             "raw_data_sha256": trace["data_sha256"], "history": ct["corrections"],
                             "analysis": an, "methods": methods(ct, m, recipe, "corrected", strict)}
+        _tell_other_crossing(raw["methods"], out["corrected"]["methods"])
     out["inputs_sha256"] = inputs_sha256(trace, recipe, m)
     return out
+
+
+def _tell_other_crossing(raw, corrected):
+    """One crossing number serves both bases. Say so when it falls on other rows of the corrected curve."""
+    a, b = (next((i for i in x if i["quantity"] == "offset_yield_stress"), None) for x in (raw, corrected))
+    if not (a and b and a["valid"] and b["valid"]) or b.get("chosen") is None \
+            or max(len(i.get("candidates") or []) for i in (a, b)) < 2:
+        return
+    rows = [(i.get("row_before_id"), i.get("row_after_id")) for i in (a, b)]
+    if rows[0] != rows[1]:
+        b["warnings"] = [*(b.get("warnings") or []), f"Crossing {b['chosen'] + 1} is on other rows than on the raw "
+                         f"curve ({rows[0][0]}–{rows[0][1]}). Check that both mean the same point"]
 
 
 def basis_trace(trace, recipe, mechanics, basis):
