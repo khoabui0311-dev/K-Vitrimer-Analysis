@@ -206,3 +206,15 @@ test("settings on measurements do not move to other measurements", () => {
   assert.match(rs.currentPrep(d, rs.storePrep(d, picked.prep, picked.cleared)).cleared, /modulus column changed/);   // stays until the next change
   assert.deepEqual(rs.mapColumns({...base, modulus: ""}, {modulus: d.columns[1].key}).prep.excluded, "3");           // a first choice is no change
 });
+
+test("a text column with a few numbers takes no measured row away", () => {
+  const rows = ROWS.map((r, i) => [...r, i === 3 ? "5" : "ok"]), head = ["Time (s)", "G(t) (MPa)", "Note"];
+  for (const top of [[head], [["Time", "G(t)", "Note"], ["s", "MPa", "text"]]]) {
+    const g = [...top, ...rows], l = wb.suggestLayout(g);
+    assert.equal(l.dataRow, top.length); assert.equal(l.unitsRow, top.length - 1 || null);
+    assert.deepEqual(wb.datasetFromGrid(g, l, "t", "p").cells, rows);          // as written, in order
+  }
+  // A units row with "1" and an instrument comment above numbers stay header rows.
+  assert.equal(wb.suggestLayout([["tan d", "E"], ["-", "1"], ...ROWS]).dataRow, 2);
+  assert.equal(wb.suggestLayout([["Time", "A", "B"], ["s", "MPa", "MPa"], ["Batch", "140", "160"], ...ROWS.map(r => [...r, "1"])]).dataRow, 3);
+});

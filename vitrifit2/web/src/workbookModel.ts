@@ -110,11 +110,15 @@ export function suggestLayout(source: string[][]): HeaderLayout {
   const cut = last > layout.dataRow && tail && cellState(firstCell(tail)) === "invalid";
   return {...layout, ...(cut ? {endRow: last} : {}), ...(decimalComma ? {decimalComma} : {})};
 }
-/** A row of values with a name in a text column, such as a sample or a batch: that column holds text down to the last row. */
+/** A row of values with a name in a text column, such as a sample or a batch: that column holds text down to the last row.
+ * Beside two or more numbers it may hold a few numbers further down, such as a note "5" among words. */
 function isNamedValues(grid: string[][], i: number) {
-  const later = grid.slice(i + 1).filter(r => r.some(c => c.trim()));
-  return numbers(grid[i]) > 0 && later.length > 0 && grid[i].every((c, j) => cellState(c) !== "invalid" ||
-    later.every(r => !r[j]?.trim() || cellState(r[j]) === "invalid") && later.some(r => r[j]?.trim()));
+  const later = grid.slice(i + 1).filter(r => r.some(c => c.trim())), found = numbers(grid[i]);
+  return found > 0 && later.length > 0 && grid[i].every((c, j) => {
+    if (cellState(c) !== "invalid") return true;
+    const filled = later.filter(r => r[j]?.trim()), text = filled.filter(r => cellState(r[j]) === "invalid").length;
+    return text > 0 && (text === filled.length || found > 1 && text * 2 > filled.length);
+  });
 }
 function headerRows(grid: string[][]): HeaderLayout {
   if (grid[0]?.[0]?.trim() === TEMPLATE_MAGIC) return {namesRow: 1, unitsRow: 2, dataRow: 3, splitUnits: false};
