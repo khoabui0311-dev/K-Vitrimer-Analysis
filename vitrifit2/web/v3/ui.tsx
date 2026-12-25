@@ -35,11 +35,11 @@ export const Check = ({label, checked, onChange, disabled}: {label: ReactNode; c
   <label className="check"><input type="checkbox" checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)}/>{label}</label>;
 export const Chip = ({kind, children}: {kind: "good" | "warn" | "plain"; children: ReactNode}) => <span className={"chip " + kind}>{children}</span>;
 
-/** Plotly chart. `onShape` reports a dragged boundary line and `onPoint` a clicked point. */
-export function Chart({data, layout, label, onShape, onPoint}: {data: Data[]; layout: Partial<Layout>; label: string;
-  onShape?: (index: number, x: number) => void; onPoint?: (curve: number, point: number) => void}) {
-  const box = useRef<HTMLDivElement>(null), on = useRef({onShape, onPoint});
-  on.current = {onShape, onPoint};
+/** Plotly chart. `onShape` reports a dragged boundary line  `onPoint` a clicked point, and `onSelect` the points inside a box (with `dragmode: "select"`). */
+export function Chart({data, layout, label, onShape, onPoint, onSelect}: {data: Data[]; layout: Partial<Layout>; label: string;
+  onShape?: (index: number, x: number) => void; onPoint?: (curve: number, point: number) => void; onSelect?: (points: {curve: number; point: number}[]) => void}) {
+  const box = useRef<HTMLDivElement>(null), on = useRef({onShape, onPoint, onSelect});
+  on.current = {onShape, onPoint, onSelect};
   useEffect(() => {
     const el = box.current as any;
     const axis = {gridcolor: "#e3e9e7", linecolor: "#aebab6", zeroline: false, ticks: "outside", tickcolor: "#aebab6", automargin: true};
@@ -52,6 +52,12 @@ export function Chart({data, layout, label, onShape, onPoint}: {data: Data[]; la
     el.on("plotly_relayout", (e: Record<string, number>) => {
       const k = Object.keys(e).map(x => /^shapes\[(\d+)\]\.x0$/.exec(x)).find(Boolean);
       if (k) on.current.onShape?.(Number(k[1]), Number(e[k[0]]));
+    });
+    el.on("plotly_selected", (e: any) => {
+      if (!e?.range) return;
+      const hit = e.points.map((p: any) => ({curve: p.curveNumber, point: p.pointNumber}));
+      // The box has done its work, so it goes away and no point stays faded.
+      setTimeout(() => { if (el.isConnected) Plotly.update(el, {selectedpoints: [null]}, {selections: []}); on.current.onSelect?.(hit); });
     });
     el.on("plotly_click", (e: any) => { const p = e.points?.[0]; if (p) on.current.onPoint?.(p.curveNumber, p.pointNumber); });
   }, [data, layout]);
