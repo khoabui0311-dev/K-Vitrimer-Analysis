@@ -37,12 +37,13 @@ def load(data: bytes) -> tuple[Workspace, list[str]]:
     return ws, notes
 
 
-def left_out(ws: Workspace) -> list[str]:
-    """What the project holds that version 3 does not have yet. The .vdma file keeps it."""
-    parts = [(len(ws.protocols.order), "protocol dataset(s)"), (len(ws.protocols.analysis_order), "protocol analysis record(s)"),
-             (len(ws.tensile.cyclic.order), "cyclic tensile test(s)")]
+def left_out(ws: Workspace, compared: int = 0) -> list[str]:
+    """What stays in the .vdma file only. `compared` comparisons of runs were taken over. The holds are always tried."""
+    kinds = [a["kind"] for a in ws.protocols.analyses.values()]
+    parts = [(kinds.count("cycles") - compared, "comparison(s) of heating and cooling runs"), (kinds.count("multifrequency"), "multifrequency analysis record(s)"),
+             (kinds.count("batch"), "batch record(s)")]
     found = [f"{n} {what}" for n, what in parts if n]
-    return [f"Not taken over, because VitriFit 3 does not have these methods yet: {', '.join(found)}. They stay in the .vdma file."] if found else []
+    return [f"Not taken over: {', '.join(found)}. They stay in the .vdma file. You can set them again in this version."] if found else []
 
 
 def source_of(s: dict) -> tuple[str, Source]:

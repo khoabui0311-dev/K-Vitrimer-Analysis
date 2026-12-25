@@ -1,27 +1,35 @@
-import {useMemo, useState} from "react";
+import {useMemo, useState, type ReactNode} from "react";
 import type {Data} from "plotly.js";
 import {download, light, post, postJson} from "../../files.ts";
 import {Chart, Check, Chip, Field, NumberInput, Select} from "../../ui.tsx";
 import type {Step as Frame} from "../../method.ts";
 import {LeftOut, Means, ProblemText, heading, shown, useAnalyses, useSummary, windowShapes, type Mean} from "../dma/studio.tsx";
 import {corrects, fromPercent, itemsOf, labelsOf, looks, partOf, specimenRequest, stateOf, toPercent, type Analysis, type FigureSettings, type Measures, type Mechanics, type Specimen} from "./model.ts";
+import CyclicAnalyse from "./CyclicAnalyse.tsx";
 import MoreMethods from "./MoreMethods.tsx";
 
 const round = (v: number) => Number(v.toPrecision(4));
 
 /** Both ends are needed before there is a window. An end that stands alone is kept here and used for nothing. */
-function EWindow({value, onChange}: {value: Specimen["modulus"]; onChange: (w: Specimen["modulus"]) => void}) {
+function StrainRange({label, value, onChange}: {label: string; value: Specimen["modulus"]; onChange: (w: Specimen["modulus"]) => void}) {
   const [half, setHalf] = useState<{strain_low: number | null; strain_high: number | null}>({strain_low: null, strain_high: null}), now = value ?? half;
   const set = (side: "strain_low" | "strain_high", v: number | null) => {
     const next = {...now, [side]: v === null ? null : fromPercent(v)};
     setHalf(next); onChange(next.strain_low !== null && next.strain_high !== null ? next as Specimen["modulus"] : null);
   };
-  return <fieldset><legend>Strain window for E (%)</legend><div className="two">{([["From", "strain_low"], ["To", "strain_high"]] as const).map(([label, side]) =>
+  return <fieldset><legend>{label}</legend><div className="two">{([["From", "strain_low"], ["To", "strain_high"]] as const).map(([label, side]) =>
     <Field key={side} label={label}>{id => <NumberInput id={id} value={now[side] === null ? null : toPercent(now[side]!)} onChange={v => set(side, v)}/>}</Field>)}</div>
     {value && <button className="link" onClick={() => { setHalf({strain_low: null, strain_high: null}); onChange(null); }}>Remove the window</button>}</fieldset>;
 }
 
-export default function AnalyseStep({doc, setAnalysis, go, fail}: Frame<Analysis, FigureSettings>) {
+/** Tests to the break, loading cycles, or a choice when the analysis has both. */
+export default function AnalyseStep(step: Frame<Analysis, FigureSettings>) {
+  const {specimens, cyclic} = step.doc.analysis, broken = specimens.some(s => s.confirmed), cycled = cyclic.some(c => c.specimen.confirmed), [kind, setKind] = useState<"break" | "cyclic">("break");
+  const tabs = broken && cycled && <div className="choice" role="group" aria-label="Kind of test">{([["break", "To the break"], ["cyclic", "Loading cycles"]] as const).map(([v, t]) => <button key={v} aria-pressed={kind === v} onClick={() => setKind(v)}>{t}</button>)}</div>;
+  return cycled && (!broken || kind === "cyclic") ? <CyclicAnalyse step={step} tabs={tabs}/> : <ToTheBreak step={step} tabs={tabs}/>;
+}
+
+function ToTheBreak({step: {doc, setAnalysis, go, fail}, tabs}: {step: Frame<Analysis, FigureSettings>; tabs: ReactNode}) {
   const a = doc.analysis, look = useMemo(() => looks(doc), [doc]), [selected, setSelected] = useState(""), [mode, setMode] = useState<"look" | "window" | "break">("look"), [alone, setAlone] = useState(false), [means, setMeans] = useState(false);
   const ready = a.specimens.filter(s => s.confirmed), s = ready.find(x => x.id === selected) ?? ready[0], part = s && partOf(a, s);
   const edit = (id: string, patch: Partial<Specimen>) => setAnalysis(x => ({...x, specimens: x.specimens.map(o => o.id === id ? {...o, ...patch} : o)}));
@@ -76,7 +84,7 @@ export default function AnalyseStep({doc, setAnalysis, go, fail}: Frame<Analysis
   const labels = labelsOf(a), measure = (patch: Partial<Measures>) => setAnalysis(x => ({...x, measures: {...x.measures, ...patch}})), corrected = ready.some(corrects);
   const csv = (table: string, name: string) => post("tensile/export/" + table, light(doc)).then(async r => download(await r.blob(), name), fail);
   return <main className="split"><section>
-    <header className="title"><div><h1>Analyse the curves</h1><p>Set the strain window for the modulus E and mark the break point of each specimen. VitriFit proposes neither.</p></div></header>
+    <header className="title"><div><h1>Analyse the curves</h1><p>Set the strain window for the modulus E and mark the break point of each specimen. VitriFit proposes neither.</p></div>{tabs}</header>
     <div className="toolbar tools"><div className="choice" role="group" aria-label="On the plot">{([["look", "Select and zoom"], ["window", "Set the E window"], ["break", "Mark the break point"]] as const).map(([v, t]) => <button key={v} aria-pressed={mode === v} onClick={() => setMode(v)}>{t}</button>)}</div>
       {ready.length > 1 && <Check label={`Only ${s.name}`} checked={alone} onChange={setAlone}/>}
       <small role="status">{mode === "break" ? `Click the last point of ${s.name} before it broke.` : mode === "window" ? `Drag a box over the straight part of ${s.name}.` : "Click a curve to select it. Drag to zoom, double-click to see everything."}</small></div>
@@ -84,7 +92,9 @@ export default function AnalyseStep({doc, setAnalysis, go, fail}: Frame<Analysis
       : <p className="empty">{problem(tasks.find(t => t.id === s.id)!) ? "This specimen cannot be drawn yet. See below." : "Reading the curves…"}</p>}
     <div className="scroll"><table><thead><tr><th>Specimen</th><th>Material</th>{labels.map(([l, u]) => <th key={l} className="n">{heading(l, u, "%")}</th>)}<th>Result</th></tr></thead>
       <tbody>{ready.map((x, i) => { const state = stateOf(a, x), items = itemsOf(a, x), p = problem(tasks[i]), r = a.results[x.id], open = [!x.modulus && "E window", !x.break_row && "break point"].filter(Boolean);
-        const said = state !== "current" ? [] : [...items.filter(q => !q.valid && !(!x.break_row && /break/i.test(q.reason ?? ""))).map(q => `${q.label}: ${q.reason}`), ...items.flatMap(q => (q.warnings ?? []).filter(w => x.break_row || !/No break point/.test(w)).map(w => `${q.label}: ${w}`)), ...r.errors, ...r.warnings];
+        const notes = state !== "current" ? [] : items.flatMap(q => [...(!q.valid && !(!x.break_row && /break/i.test(q.reason ?? "")) ? [[q.label, q.reason!]] : []), ...(q.warnings ?? []).filter(w => x.break_row || !/No break point/.test(w)).map(w => [q.label, w])]);
+        // A note that several results share is written once, with their names.
+        const said = state !== "current" ? [] : [...[...new Set(notes.map(n => n[1]))].map(w => `${[...new Set(notes.filter(n => n[1] === w).map(n => n[0]))].join(", ")}: ${w}`), ...r.errors, ...r.warnings];
         return <tr key={x.id} className={x.id === s.id ? "on" : ""}><td><button className="pickcurve" aria-pressed={x.id === s.id} onClick={() => setSelected(x.id)}><i style={{background: look[x.id].color}}/>{x.name}</button>
             {x.excluded_rows.length > 0 && <small>{x.excluded_rows.length} row{x.excluded_rows.length > 1 ? "s" : ""} left out</small>}</td><td>{x.material}</td>
           {labels.map(([l]) => { const q = items.find(o => o.label === l); return <td key={l} className="n">{q ? shown(q.value, q.unit, "%") : "—"}</td>; })}
@@ -97,16 +107,17 @@ export default function AnalyseStep({doc, setAnalysis, go, fail}: Frame<Analysis
     {current && <div className="next"><button onClick={() => csv("results", "tensile results.csv")}>Download results (CSV)</button>{means && (summary?.means.length ?? 0) > 0 && <button onClick={() => csv("means", "tensile means.csv")}>Download means (CSV)</button>}<button onClick={() => csv("curves", "tensile curves.csv")}>Download curves (CSV)</button></div>}
   </section><aside>
     <h2 className="dma-name"><i className="dot" style={{background: look[s.id].color}}/>{s.name}</h2>
-    <EWindow key={"window-" + s.id} value={s.modulus} onChange={modulus => edit(s.id, {modulus})}/>
+    <StrainRange key={"window-" + s.id} label="Strain window for E (%)" value={s.modulus} onChange={modulus => edit(s.id, {modulus})}/>
     <Field label="Break point (file row)" hint={s.break_row ? undefined : "Mark it on the curve, or type the row."}>{id => <NumberInput id={id} value={s.break_row} min={s.pick.first_row} max={s.pick.last_row} onChange={v => edit(s.id, {break_row: v === null ? null : Math.round(v)})}/>}</Field>
     {ready.length > 1 && <button disabled={!s.modulus} onClick={() => setAnalysis(x => ({...x, specimens: x.specimens.map(o => o.confirmed ? {...o, modulus: s.modulus} : o)}))}>Use this E window for all specimens</button>}
     <MoreMethods key={"more-" + s.id} s={s} a={a} items={itemsOf(a, s)} set={mechanics} choose={choose}/>
     {ready.length > 1 && <button disabled={same(s, ready)} onClick={() => setAnalysis(x => ({...x, specimens: x.specimens.map(o => !o.confirmed || o.id === s.id ? o : {...o, mechanics: {...s.mechanics,
       // A chosen crossing belongs to one curve, so it is never copied.
       offset_yield: s.mechanics.offset_yield && (o.mechanics.offset_yield?.offset === s.mechanics.offset_yield.offset ? o.mechanics.offset_yield : {offset: s.mechanics.offset_yield.offset})}})}))}>Use these methods and corrections for all specimens</button>}
-    <details open={corrected || a.basis === "corrected" || a.measures.strain === "true" || a.measures.stress === "true" || undefined}><summary>For all specimens</summary>
+    <details open={corrected || a.basis === "corrected" || a.measures.strain === "true" || a.measures.stress === "true" || Boolean(a.measures.window) || undefined}><summary>For all specimens</summary>
       <Select label="Strain" value={a.measures.strain} options={[["engineering", "Engineering, ΔL / L₀"], ["true", "True, ln(1 + ε)"]]} onChange={v => measure({strain: v as "true"})}/>
       <Select label="Stress" value={a.measures.stress} options={[["engineering", "Engineering, F / A₀"], ["true", "True, σ(1 + ε), constant volume"]]} onChange={v => measure({stress: v as "true"})}/>
+      <StrainRange label="Compare between two strains (%)" value={a.measures.window} onChange={window => measure({window})}/><small>Work and mean stress of every specimen over the same strain window.</small>
       {(corrected || a.basis === "corrected") && <Select label="Curve for results and figures" value={a.basis} options={[["raw", "As measured"], ["corrected", "With the corrections"]]} onChange={v => setAnalysis(x => ({...x, basis: v as "raw"}))}/>}</details>
     <details><summary>Rows and use</summary><LeftOut rows={s.excluded_rows} first={s.pick.first_row} last={s.pick.last_row} onChange={excluded_rows => edit(s.id, {excluded_rows})}/>
       <Check label="Use in figures and means" checked={s.included} onChange={included => edit(s.id, {included})}/></details>

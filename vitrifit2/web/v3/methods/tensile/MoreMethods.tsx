@@ -4,12 +4,26 @@ import {Check, Field, NumberInput, Select} from "../../ui.tsx";
 import {shown, type Item} from "../dma/studio.tsx";
 import {corrects, fromPercent, toPercent, type Analysis, type Mechanics, type Specimen} from "./model.ts";
 
-export default function MoreMethods({s, a, items, set, choose}: {s: Specimen; a: Analysis; items: Item[]; set: (m: Mechanics) => void; choose: (k: number) => void}) {
-  const m = s.mechanics, c = m.corrections, put = (patch: Partial<Mechanics>) => set({...m, ...patch}), correct = (patch: Partial<Mechanics["corrections"]>) => put({corrections: {...c, ...patch}});
-  const number = (label: string, value: number, change: (v: number) => void, percent = true) => <Field label={label}>{id => <NumberInput id={id} value={percent ? toPercent(value) : value} onChange={v => v !== null && change(percent ? fromPercent(v) : v)}/>}</Field>;
-  const offset = items.find(i => i.quantity === "offset_yield_stress"), found: {strain: number; stress: number}[] = offset?.candidates ?? [];
+const number = (label: string, value: number, change: (v: number) => void, percent = true) => <Field label={label}>{id => <NumberInput id={id} value={percent ? toPercent(value) : value} onChange={v => v !== null && change(percent ? fromPercent(v) : v)}/>}</Field>;
+
+/** The zero of each axis and the compliance of the machine. Tests to the break and loading cycles use the same ones. */
+export function Zeros({c, displacement, correct}: {c: Mechanics["corrections"]; displacement: boolean; correct: (patch: Partial<Mechanics["corrections"]>) => void}) {
   // Compliance needs a number, a unit and a declaration, so nothing is applied before all of it is given.
   const [value, setValue] = useState<number | null>(null), [unit, setUnit] = useState("");
+  return <>
+    <Check label="Zero of strain" checked={Boolean(c.strain_zero)} onChange={on => correct({strain_zero: on ? {value: 0, unit: "%"} : null})}/>
+    {c.strain_zero && ("value" in c.strain_zero ? number(`Strain to take off (${c.strain_zero.unit})`, c.strain_zero.value, v => correct({strain_zero: {value: v, unit: (c.strain_zero as {unit: string}).unit}}), false) : <small>The strain of file row {c.strain_zero.row_id} is taken off.</small>)}
+    <Check label="Zero of stress" checked={Boolean(c.stress_zero)} onChange={on => correct({stress_zero: on ? {value: 0, unit: "MPa"} : null})}/>
+    {c.stress_zero && ("value" in c.stress_zero ? number(`Stress to take off (${c.stress_zero.unit})`, c.stress_zero.value, v => correct({stress_zero: {value: v, unit: (c.stress_zero as {unit: string}).unit}}), false) : <small>The stress of file row {c.stress_zero.row_id} is taken off.</small>)}
+    {c.compliance ? <p>Machine compliance {c.compliance.value} {c.compliance.unit} is taken off the crosshead displacement. <button className="link" onClick={() => correct({compliance: null})}>Remove</button></p>
+      : <fieldset><legend>Machine compliance</legend><div className="two"><Field label="Value">{id => <NumberInput id={id} min={0} value={value} onChange={setValue}/>}</Field><Select label="Unit" value={unit} options={[["", "Unit?"], ["mm/N", "mm/N"], ["µm/N", "µm/N"], ["mm/kN", "mm/kN"]]} onChange={setUnit}/></div>
+        <p>Only for strain from the crosshead that the instrument has not corrected yet.</p><button disabled={value === null || !unit || !displacement} onClick={() => correct({compliance: {value: value!, unit, signal: "crosshead", already_applied: false}})}>Take it off</button></fieldset>}
+  </>;
+}
+
+export default function MoreMethods({s, a, items, set, choose}: {s: Specimen; a: Analysis; items: Item[]; set: (m: Mechanics) => void; choose: (k: number) => void}) {
+  const m = s.mechanics, c = m.corrections, put = (patch: Partial<Mechanics>) => set({...m, ...patch}), correct = (patch: Partial<Mechanics["corrections"]>) => put({corrections: {...c, ...patch}});
+  const offset = items.find(i => i.quantity === "offset_yield_stress"), found: {strain: number; stress: number}[] = offset?.candidates ?? [];
   return <><details open={Boolean(m.secant || m.tangent || m.offset_yield || m.observed_yield) || undefined}><summary>More moduli and yield</summary>
     <Check label="Offset yield" checked={Boolean(m.offset_yield)} onChange={on => put({offset_yield: on ? {offset: .002} : null})}/>
     {m.offset_yield && <>{number("Offset (% strain)", m.offset_yield.offset, offset => put({offset_yield: {offset}}))}{!s.modulus && <small>Set the E window first. The offset line is parallel to it.</small>}
@@ -26,13 +40,7 @@ export default function MoreMethods({s, a, items, set, choose}: {s: Specimen; a:
   <details open={corrects(s) || undefined}><summary>Corrections</summary>
     <p>They make a second curve. The measured curve stays as it is.</p>
     <Check label="Toe compensation, with the E window" checked={c.toe} onChange={toe => correct({toe})}/>
-    <Check label="Zero of strain" checked={Boolean(c.strain_zero)} onChange={on => correct({strain_zero: on ? {value: 0, unit: "%"} : null})}/>
-    {c.strain_zero && ("value" in c.strain_zero ? number(`Strain to take off (${c.strain_zero.unit})`, c.strain_zero.value, v => correct({strain_zero: {value: v, unit: (c.strain_zero as {unit: string}).unit}}), false) : <small>The strain of file row {c.strain_zero.row_id} is taken off.</small>)}
-    <Check label="Zero of stress" checked={Boolean(c.stress_zero)} onChange={on => correct({stress_zero: on ? {value: 0, unit: "MPa"} : null})}/>
-    {c.stress_zero && ("value" in c.stress_zero ? number(`Stress to take off (${c.stress_zero.unit})`, c.stress_zero.value, v => correct({stress_zero: {value: v, unit: (c.stress_zero as {unit: string}).unit}}), false) : <small>The stress of file row {c.stress_zero.row_id} is taken off.</small>)}
-    {c.compliance ? <p>Machine compliance {c.compliance.value} {c.compliance.unit} is taken off the crosshead displacement. <button className="link" onClick={() => correct({compliance: null})}>Remove</button></p>
-      : <fieldset><legend>Machine compliance</legend><div className="two"><Field label="Value">{id => <NumberInput id={id} min={0} value={value} onChange={setValue}/>}</Field><Select label="Unit" value={unit} options={[["", "Unit?"], ["mm/N", "mm/N"], ["µm/N", "µm/N"], ["mm/kN", "mm/kN"]]} onChange={setUnit}/></div>
-        <p>Only for strain from the crosshead that the instrument has not corrected yet.</p><button disabled={value === null || !unit || s.pick.strain_from === "strain"} onClick={() => correct({compliance: {value: value!, unit, signal: "crosshead", already_applied: false}})}>Take it off</button></fieldset>}
+    <Zeros key={s.id} c={c} displacement={s.pick.strain_from !== "strain"} correct={correct}/>
     {a.results[s.id]?.corrected?.history?.map(h => <small key={h.kind}>{h.formula}{h.warnings.map(w => <span key={w} className="doubt"> {w}</span>)}</small>)}
   </details></>;
 }

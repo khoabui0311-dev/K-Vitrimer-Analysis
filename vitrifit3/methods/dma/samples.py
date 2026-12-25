@@ -5,12 +5,15 @@ file bytes on every use. Its row IDs are the row numbers of the file.
 """
 from __future__ import annotations
 
+from math import isclose
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
 from vitrifit3.common import Source, Strict, canonical, digest, table
 from vitrifit_dma import engine
+
+from .holds import Hold, check_holds
 
 MAX_SAMPLES = 60
 Range = Annotated[list[float], Field(min_length=2, max_length=2)]
@@ -32,6 +35,9 @@ class Pick(Strict):
     tan_column: Column | None = None
     time_column: Column | None = None
     time_unit: StrictStr = ""
+    frequency: float | None = Field(default=None, gt=0)  # stated by the file or by the researcher. Only the Arrhenius fit uses it.
+    frequency_unit: Literal["", "Hz", "rad/s"] = ""
+    frequency_column: Column | None = None  # with a column, only its rows at `frequency` belong to this ramp
 
 
 class Peak(Strict):
@@ -79,9 +85,48 @@ class Sample(Strict):
     confirmed: StrictBool = False
 
 
+class Transition(Strict):
+    """One transition, read in the same way on every run that is compared."""
+    kind: Literal["tan_delta_peak", "loss_peak", "onset"]
+    label: StrictStr = Field(min_length=1, max_length=40)
+    t_low: float | None = None
+    t_high: float | None = None
+    glassy: Range | None = None
+    transition: Range | None = None
+
+
+class Run(Strict):
+    """One heating or cooling run of a sample. Its rows are stored, so that it never moves to other rows by itself."""
+    sample: StrictStr
+    segment: StrictInt = Field(ge=0)
+    first_row: StrictInt
+    last_row: StrictInt
+    reference: StrictBool = False
+
+
+class Cycles(Strict):
+    reversal_threshold_c: float = Field(default=2.0, gt=0)
+    runs: list[Run] = Field(default_factory=list, max_length=200)
+    temperatures_c: list[float] = Field(default_factory=list, max_length=20)
+    method: Literal["", "exact_row", "linear_consecutive"] = ""
+    max_step_c: float | None = Field(default=None, gt=0)
+    transitions: list[Transition] = Field(default_factory=list, max_length=12)
+
+
+class FrequencyFit(Strict):
+    """ln f against 1/T. Nothing is fitted before the researcher chooses the result and the points."""
+    definition: StrictStr = ""  # label of the transition that gives the temperatures
+    points: list[StrictStr] = Field(default_factory=list, max_length=MAX_SAMPLES)
+
+
 class Dma(Strict):
     samples: list[Sample] = Field(default_factory=list, max_length=MAX_SAMPLES)
     results: dict[StrictStr, dict[str, Any]] = Field(default_factory=dict)
+    cycles: Cycles = Field(default_factory=Cycles)
+    frequency_fit: FrequencyFit = Field(default_factory=FrequencyFit)
+    holds: list[Hold] = Field(default_factory=list, max_length=MAX_SAMPLES)
+    hold_results: dict[StrictStr, dict[str, Any]] = Field(default_factory=dict)
+    hold_tolerance_c: float | None = Field(default=None, ge=0)  # how far measured hold temperatures may differ in one mean
 
     def current(self) -> dict:
         """Results that still answer the settings on screen, by sample."""
@@ -104,13 +149,19 @@ def columns(source: Source, pick: Pick) -> tuple[list[int], dict]:
     parts = [(role, at, unit, quantity) for role, at, unit, quantity in (
         ("temperature", pick.temperature_column, pick.temperature_unit, "Temperature"), ("storage", pick.storage_column, pick.storage_unit, "Storage modulus"),
         ("loss", pick.loss_column, pick.loss_unit, "Loss modulus"), ("tan_delta", pick.tan_column, "1", "Loss factor"),
-        ("time", pick.time_column, pick.time_unit, "Time")) if at is not None]
+        ("time", pick.time_column, pick.time_unit, "Time"), ("frequency", pick.frequency_column, pick.frequency_unit, "Frequency")) if at is not None]
     if len({p[1] for p in parts}) != len(parts):
         raise ValueError("Each quantity needs its own column")
     ds = table(source, pick.source, pick.sheet, pick.first_row, pick.last_row, pick.decimal_comma,
                [{"id": role, "at": at, "name": quantity, "unit": unit, "quantity": quantity} for role, at, unit, quantity in parts])
-    return ([pick.first_row + i for i in range(len(ds["rows"]))],
-            {p[0]: [r[k] for r in ds["rows"]] for k, p in enumerate(parts)})
+    names, own = [p[0] for p in parts], enumerate(ds["rows"], pick.first_row)
+    if "frequency" in names:
+        at = names.index("frequency")
+        own = [(row, cells) for row, cells in own if isinstance(cells[at], float) and pick.frequency and isclose(cells[at], pick.frequency, rel_tol=1e-6)]  # instruments round the last digit
+        if not own:
+            raise ValueError("No row has this frequency. Choose the frequency column and its value again.")
+    own = list(own)
+    return [row for row, _ in own], {name: [cells[k] for _, cells in own] for k, name in enumerate(names) if name != "frequency"}
 
 
 def unusable(source: Source, s: Sample) -> list[dict]:
@@ -155,7 +206,7 @@ def build(source: Source, req: dict) -> dict:
 
 
 def _curve(trace):
-    return {"rows": [int(r) for r in trace["row_ids"]], **{k: trace[k] for k in ("temperature_c", "storage_pa", "loss_pa", "tan_delta")}}
+    return {"rows": [int(r) for r in trace["row_ids"]], **{k: trace[k] for k in ("temperature_c", "storage_pa", "loss_pa", "tan_delta", "time_s")}}
 
 
 def _signature(record):
@@ -191,13 +242,23 @@ def rows_of(s: Sample, record: dict) -> list[dict]:
     return [{"sample_id": s.id, **r} for r in record["rows"]]
 
 
+def groups(a: Dma) -> dict:
+    """The name under which each sample is averaged: its material, and the frequency when the material was measured at several."""
+    def at(s):
+        return f"{s.pick.frequency:.6g} {s.pick.frequency_unit}" if s.pick.frequency else "frequency not given"
+    named, seen = [s for s, _ in a.included() if s.material.strip()], {}
+    for s in named:
+        seen.setdefault(s.material.strip(), set()).add(at(s))
+    return {s.id: s.material.strip() + (f", {at(s)}" if len(seen[s.material.strip()]) > 1 else "") for s in named}
+
+
 def summary(a: Dma) -> list[dict]:
     """Mean and SD (n − 1) of each result per material, by the 2.1 rule. Invalid values are named, never used."""
-    out, names = [], {s.id: s.name for s in a.samples}
-    for material in dict.fromkeys(s.material.strip() for s, _ in a.included() if s.material.strip()):
+    out, names, group = [], {s.id: s.name for s in a.samples}, groups(a)
+    for material in dict.fromkeys(group.values()):
         by_label: dict = {}
         for s, record in a.included():
-            if s.material.strip() == material:
+            if group.get(s.id) == material:
                 for r in rows_of(s, record):
                     by_label.setdefault((r["label"], r["quantity"], r["unit"]), []).append((s.id, r))
         for (label, quantity, unit), values in by_label.items():
@@ -208,8 +269,26 @@ def summary(a: Dma) -> list[dict]:
     return out
 
 
+def upgrade(saved: dict) -> dict:
+    """An analysis of an older version with the settings that came later, at their defaults. The numbers of a result stay as they are."""
+    a = {**Dma().model_dump(), **saved}
+    more = {"frequency": None, "frequency_unit": "", "frequency_column": None}
+    a["samples"] = [{**s, "pick": {**more, **s["pick"]}} for s in a["samples"]]
+    a["results"] = {}
+    for key, record in saved.get("results", {}).items():
+        curve, pick = record["curve"], {**more, **record["request"]["pick"]}
+        if "time_s" not in curve and pick.get("time_column") is not None:
+            continue  # its times are only in the source, so this sample is calculated again
+        if "time_s" not in curve or pick != record["request"]["pick"]:
+            record = {**record, "curve": {"time_s": None, **curve}, "request": {**record["request"], "pick": pick}}
+            record["result_digest"] = _signature(record)
+        a["results"][key] = record
+    return a
+
+
 def check(a: Dma, sources: dict) -> bool:
     """Refuses results that do not belong to their data. True if another version of the engine made them."""
+    old_holds = check_holds(a, sources)
     ids = [s.id for s in a.samples]
     if len(set(ids)) != len(ids) or set(a.results) - set(ids):
         raise ValueError("The analysis file names a sample twice or keeps a result without its sample")
@@ -222,10 +301,13 @@ def check(a: Dma, sources: dict) -> bool:
             continue
         try:
             trace = build(sources[record["request"]["pick"]["source"]], record["request"])
+            curve = _curve(trace)
+            if "time_s" not in record["curve"]:
+                del curve["time_s"]  # saved before results held it
             same = (record["result_digest"] == _signature(record) and record["data_sha256"] == trace["data_sha256"]
-                    and canonical(record["curve"]) == canonical(_curve(trace)))
+                    and canonical(record["curve"]) == canonical(curve))
         except (KeyError, TypeError, AttributeError, IndexError, ValueError):
             same = False
         if not same:
             raise ValueError(f"The saved result of {s.name or s.id} does not match its data. The analysis file is damaged or was edited.")
-    return any(r["engine_version"] != engine.ENGINE_VERSION for r in a.results.values())
+    return old_holds or any(r["engine_version"] != engine.ENGINE_VERSION for r in a.results.values())

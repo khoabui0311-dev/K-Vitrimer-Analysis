@@ -10,8 +10,9 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
 from vitrifit3.common import Source, Strict, canonical, digest, table
-from vitrifit_dma import engine, tensile, tensile_compare
+from vitrifit_dma import engine, tensile, tensile_compare, tensile_cyclic
 from vitrifit_dma import tensile_mechanics as tm
+from vitrifit_dma.vendor import kpa_tensile_mech as mech
 from vitrifit_dma.vendor.kpa_tensile_mech import MechError
 
 MAX_SPECIMENS = 60
@@ -33,6 +34,8 @@ class Pick(Strict):
     strain_from: Literal["length", "displacement", "strain"]
     strain_column: Column
     strain_unit: StrictStr
+    time_column: Column | None = None  # only for loading cycles, to give their duration and the rests between them
+    time_unit: StrictStr = ""
 
 
 class Window(Strict):
@@ -61,6 +64,20 @@ class Measures(Strict):
     """One choice for every specimen, so that materials compare like with like."""
     strain: Literal["engineering", "true"] = "engineering"
     stress: Literal["engineering", "true"] = "engineering"
+    window: Window | None = None  # work and mean stress of every specimen between the same two strains
+
+
+class CycleCompare(Strict):
+    """Which cycle of each specimen is compared, and how alike the peak strains must be."""
+    cycle: StrictInt = Field(default=1, ge=1)
+    target_peak_strain: float | None = None
+    peak_tolerance: float = Field(default=0, ge=0)
+
+
+class Cyclic(Strict):
+    """A specimen whose test loads and unloads. Pick, size and rows are those of any tensile test."""
+    specimen: Specimen
+    recipe: dict[StrictStr, Any] = Field(default_factory=tensile_cyclic.default_recipe)
 
 
 class Tensile(Strict):
@@ -69,6 +86,9 @@ class Tensile(Strict):
     basis: Literal["raw", "corrected"] = "raw"  # which curve enters tables and figures
     representatives: dict[StrictStr, StrictStr] = Field(default_factory=dict)  # material -> the specimen that the researcher chose
     results: dict[StrictStr, dict[str, Any]] = Field(default_factory=dict)
+    cyclic: list[Cyclic] = Field(default_factory=list, max_length=tensile_cyclic.MAX_CYCLIC)
+    cyclic_results: dict[StrictStr, dict[str, Any]] = Field(default_factory=dict)
+    cycle_compare: CycleCompare = Field(default_factory=CycleCompare)
 
     def current(self) -> dict:
         """Results that still answer the settings on screen, by specimen."""
@@ -98,6 +118,10 @@ def columns(source: Source, pick: Pick) -> tuple[list[int], dict]:
         raise ValueError("Stress and strain need their own columns")
     parts = [("stress", pick.stress_column, pick.stress_unit, pick.stress_from.capitalize()),
              ("strain", pick.strain_column, pick.strain_unit, pick.strain_from.capitalize())]
+    if pick.time_column is not None:
+        parts.append(("time", pick.time_column, pick.time_unit, "Time"))
+        if pick.time_column in (pick.stress_column, pick.strain_column):
+            raise ValueError("Time needs its own column")
     ds = table(source, pick.source, pick.sheet, pick.first_row, pick.last_row, pick.decimal_comma,
                [{"id": role, "at": at, "name": quantity, "unit": unit, "quantity": quantity} for role, at, unit, quantity in parts])
     return [pick.first_row + i for i in range(len(ds["rows"]))], {p[0]: [r[k] for r in ds["rows"]] for k, p in enumerate(parts)}
@@ -125,6 +149,7 @@ def build(source: Source, req: dict) -> dict:
         sample_id="specimen", label="specimen", row_ids=[str(rows[i]) for i in keep],
         geometry={"width_mm": req["width_mm"], "thickness_mm": req["thickness_mm"], "gauge_length_mm": req["length_mm"]},
         stress_source=pick.stress_from, strain_source=pick.strain_from,
+        **({"time": [cells["time"][i] for i in keep], "time_unit": pick.time_unit} if "time" in cells else {}),
         strain_measure=req["measures"]["strain"], stress_measure=req["measures"]["stress"],
         **{pick.stress_from: [cells["stress"][i] for i in keep], f"{pick.stress_from}_unit": pick.stress_unit,
            pick.strain_from: [cells["strain"][i] for i in keep], f"{pick.strain_from}_unit": pick.strain_unit})
@@ -138,18 +163,35 @@ def _signature(record):
     return digest({k: v for k, v in record.items() if k != "result_digest"})
 
 
+def _window_items(trace, recipe, window) -> list[dict]:
+    """The rows that a 2.1 comparison over a common strain window gives for one specimen."""
+    end, marked = tensile_compare._break_end(trace, recipe)
+    r = mech.window_work(trace["strain"], trace["stress_pa"], end=end, **window)
+    warnings = r.get("warnings", []) + ([] if marked else ["No break selected: window checked against all rows"])
+    return [{"quantity": quantity, "label": label, "unit": unit, "value": r.get(key) if r["available"] else None, "valid": r["available"], "reason": r["reason"],
+             "definition_id": r["definition_id"], "warnings": warnings}
+            for quantity, label, unit, key in (("window_work", "W window", "J/m³", "value"), ("window_stress_low", "σ(ε low)", "Pa", "stress_low"),
+                                               ("window_stress_high", "σ(ε high)", "Pa", "stress_high"), ("window_mean_stress", "mean σ window", "Pa", "mean_stress"))]
+
+
 def _results(source, req, strict):
     """The curve and all results. Corrections make a second curve beside the measured one."""
     trace, recipe = build(source, req), recipe_of(req)
     found = tensile.analyze(trace, recipe)
     more = tm.analyze(trace, recipe, req["mechanics"], strict=strict)
     raw = {"curve": _curve(trace), "data_sha256": trace["data_sha256"], "items": found["items"], "methods": more["raw"]["methods"]}
+    window = req["measures"].get("window")
+    if window:
+        window = tensile_compare._window(window)
+        raw["methods"] = raw["methods"] + _window_items(trace, recipe, window)
     corrected = None
     if more["corrected"]:
         curve = tm.basis_trace(trace, recipe, req["mechanics"], "corrected")
         found_c = more["corrected"]["analysis"]
         corrected = {"curve": _curve(curve), "data_sha256": curve["data_sha256"], "items": found_c["items"], "methods": more["corrected"]["methods"],
                      "history": more["corrected"]["history"]}
+        if window:
+            corrected["methods"] = corrected["methods"] + _window_items(curve, recipe, window)
         found = {**found, "errors": found["errors"] + [e for e in found_c["errors"] if e not in found["errors"]]}
     return {"engine_version": f"{tensile.TENSILE_ENGINE_VERSION}, {tm.MECHANICS_VERSION}", "stress_origin": trace["stress_origin"],
             "strain_origin": trace["strain_origin"], "raw": raw, "corrected": corrected, "errors": found["errors"] + more["errors"],
@@ -188,9 +230,12 @@ def rows_of(a: Tensile, s: Specimen, record: dict) -> list[dict]:
     items = tensile.summary_rows({"sample_id": s.id, "items": part["items"]})
     by_quantity = {i["quantity"]: i for i in part["items"]}
     for r in [*items, *({"sample_id": s.id, "value": None, "reason": None, **m} for m in part["methods"])]:
-        source = by_quantity.get(r["quantity"], r)
+        source, extra = by_quantity.get(r["quantity"], r), {}
+        if r["quantity"].startswith("window_"):
+            w = record["request"]["measures"]["window"]
+            extra = {"window": tm.percent(w["strain_low"], w["strain_high"])}
         out.append({k: r.get(k) for k in ("sample_id", "label", "quantity", "value", "unit", "valid", "reason", "definition_id")}
-                   | {"warnings": source.get("warnings", []), "parameters": tensile_compare._parameters(source, curve, recipe, m)})
+                   | {"warnings": source.get("warnings", []), "parameters": tensile_compare._parameters(source, curve, recipe, m) | extra})
     return out
 
 
@@ -221,6 +266,25 @@ def representatives(a: Tensile) -> list[dict]:
         out.append({"material": material, "proposed": proposal["proposed"], "chosen": chosen, "used": chosen or proposal["proposed"],
                     "reason": proposal["reason"], "warnings": proposal.get("warnings", []), "skipped": [names[i] for i in proposal["skipped"]]})
     return out
+
+
+def upgrade(saved: dict) -> dict:
+    """An analysis of an older version with the settings that came later, at their defaults. The numbers of a result stay as they are."""
+    def pick(p):
+        return {"time_column": None, "time_unit": "", **p}
+
+    a = {**Tensile().model_dump(), **saved}
+    a["measures"] = {"window": None, **a["measures"]}
+    a["specimens"] = [{**s, "pick": pick(s["pick"])} for s in a["specimens"]]
+    a["results"] = {}
+    for key, record in saved.get("results", {}).items():
+        req = record["request"]
+        new = {**req, "pick": pick(req["pick"]), "measures": {"window": None, **req["measures"]}}
+        if new != req:
+            record = {**record, "request": new}
+            record["result_digest"] = _signature(record)
+        a["results"][key] = record
+    return a
 
 
 def check(a: Tensile, sources: dict) -> bool:

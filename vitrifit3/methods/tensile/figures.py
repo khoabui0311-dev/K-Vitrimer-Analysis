@@ -3,17 +3,18 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import StrictBool, StrictStr
+from pydantic import Field, StrictBool, StrictStr
 
 from vitrifit3.figures import Axes, Look, Style, axis_settings, trace
 
+from . import cyclic
 from .specimens import Tensile, basis_of, representatives, rows_of, summary
 
 BAR_UNITS = {"1": "%", "J/m³": "MJ/m³"}
 
 
 class Figure(Style):
-    plot: Literal["curves", "representative", "bars"] = "curves"
+    plot: Literal["curves", "representative", "bars", "cyclic"] = "curves"
     stress_unit: Literal["Pa", "kPa", "MPa", "GPa"] = "MPa"
     show_break: StrictBool = True
     markers: StrictBool = False
@@ -23,6 +24,8 @@ class Figure(Style):
     curve_axes: Axes
     bar_axes: Axes
     specimens: dict[StrictStr, Look]
+    cyclic: dict[StrictStr, Look] = Field(default_factory=dict)
+    only_cycle: int | None = Field(default=None, ge=1)  # one cycle of every specimen, or the whole curves
 
 
 def _curves(a: Tensile, fig: Figure):
@@ -104,5 +107,34 @@ def _bars(a: Tensile, fig: Figure):
              "bars": {"arrangement": "grouped", "basis": "mean", "error": "sd", "width": .6, "gap": .2}}], notes
 
 
+def _cyclic(a: Tensile, fig: Figure):
+    traces, notes = [], []
+    for s, r in cyclic.included(a):
+        look, an = fig.cyclic.get(s.id), r["analysis"]
+        if not look or not look.visible:
+            continue
+        curve, first, end = r["curve"][an["basis"]], 0, len(r["curve"]["rows"])
+        if fig.only_cycle:
+            c = next((c for c in an["cycles"] or [] if c["cycle"] == fig.only_cycle), None)
+            if c is None:
+                notes.append(f"{look.label} · No confirmed cycle {fig.only_cycle}, not drawn.")
+                continue
+            first, end = c["start_row"], (c["peak_row"] if c["end_row"] is None else c["end_row"]) + 1
+        t = trace(fig, look, x=curve["strain"][first:end], y=curve["stress_pa"][first:end], rows=r["curve"]["rows"][first:end], label=look.label, role="data", plot="curve",
+                  pin={"title": s.name}, xUnit="1", yUnit="Pa", xQuantity="Strain", yQuantity="Stress") | {"dash": "solid"}
+        traces.append(t | ({"markEvery": max(1, (end - first) // 25)} if fig.markers else {"marker": "none"}))
+        if an["basis"] == "corrected":
+            notes.append(f"{look.label} · The corrected curve is drawn.")
+    if not traces:
+        raise ValueError(notes[0] if notes else "No current cyclic test to draw. Show at least one.")
+    if fig.only_cycle:
+        notes.insert(0, f"Cycle {fig.only_cycle} is drawn.")
+    notes.append("Stress is engineering stress, force / initial cross-section. Strain is engineering strain, change of length / initial length.")
+    axes = {"x": axis_settings(fig.curve_axes.x, "%", False), "y1": axis_settings(fig.curve_axes.y, fig.stress_unit, False)}
+    return [{"kind": "plot", "x_mode": "number", "axes": axes, "traces": traces}], notes
+
+
 def panels(a: Tensile, fig: Figure) -> tuple[list[dict], list[str]]:
+    if fig.plot == "cyclic":
+        return _cyclic(a, fig)
     return _bars(a, fig) if fig.plot == "bars" else _curves(a, fig)
