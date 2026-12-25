@@ -96,6 +96,20 @@ def numbers(report):
                                   "slope", "intercept", "r2", "r2_observations", "parameters", "warning")}
 
 
+def same(report, expected):
+    """Arrhenius is a closed formula: identical. VFT is an iterative solution, which repeats to about seven digits:
+    a last-digit change in tau, or another CPU path in the linear algebra library, moves it that much."""
+    found, wanted = numbers(report), dict(expected)
+    if wanted["parameters"]:
+        assert found.pop("parameters") == pytest.approx(wanted.pop("parameters"), rel=1e-5)
+        assert found.pop("r2") == pytest.approx(wanted.pop("r2"), rel=1e-12)
+    assert found == wanted
+
+
+def observed(report):
+    return [(o["temperature_c"], o["tau_s"]) for o in report["samples"][0]["observations"]]
+
+
 def refused(reply, text):
     assert reply.status_code == 422 and text in reply.json()["detail"], reply.text
 
@@ -106,11 +120,13 @@ def test_every_place_gives_the_same_numbers(lab, model):
     runs = lab.imported(lab.sample(), data)
     sample = lab.sample()
     points, sheets = zip(*(lab.sheet(sample, c, g) for c, g in data))
-    expected = numbers(lab.compare(runs, model).json())
+    first = lab.compare(runs, model).json()
+    expected = numbers(first)
     assert expected["n_observations"] == 7 and expected["n_distinct_temperatures"] == 5
-    assert numbers(lab.compare(list(sheets), model).json()) == expected
-    assert numbers(lab.workbook(model, previews=list(points)).json()["report"]) == expected
-    assert numbers(lab.workbook(model, run_ids=list(sheets)).json()["report"]) == expected
+    for report in (lab.compare(list(sheets), model).json(), lab.workbook(model, previews=list(points)).json()["report"],
+                   lab.workbook(model, run_ids=list(sheets)).json()["report"]):
+        assert np.asarray(observed(report)) == pytest.approx(np.asarray(observed(first)), rel=1e-9)
+        same(report, expected)
     if model == "Arrhenius":
         for selection in (runs, list(sheets)):
             group, = lab.matrix(selection).json()["kinetic_groups"]
