@@ -49,6 +49,19 @@ test("an unclear sign, range, kelvin or impossible temperature is never a value"
     const x = ip.readTemperature(name, grid, l, ip.readColumns(grid, l));
     assert.equal(x.value, "", name); assert.match(x.question, why, name); assert.deepEqual(x.readings.map(r => [r.value, r.unit]), readings, name);
   }
+  // Numbers and words that make it one end of a range, a second temperature or a difference from another one.
+  for (const [name, value, why] of [["P_140 to 160C", "160", /range/], ["140C to 160", "140", /range/], ["140C-160", "140", /range/], ["RT to 160C", "160", /range/], ["from 25C", "25", /range/], ["P 140 and 160C", "160", /range/], ["25 to -40C", "-40", /range/],
+    ["P_140_160C", "160", /another number/], ["T160_180C", "180", /another number/], ["P_4 0C", "0", /another number/], ["P_22_5C", "5", /another number/], ["140C_160", "140", /range/],
+    ["Tg plus 40C", "40", /relative/], ["P 40C below Tg", "40", /relative/], ["40C_above_Tg", "40", /relative/], ["40C over Tg", "40", /relative/], ["Tg 40C", "40", /relative/], ["dT 20C", "20", /relative/], ["under 40C", "40", /relative/]]) {
+    const x = ip.readTemperature(name, grid, l, ip.readColumns(grid, l));
+    assert.equal(x.value, "", name); assert.match(x.question, why, name); assert.deepEqual(x.readings, [{value, unit: "°C"}], name); assert.equal(ip.readSample(name, grid, l).value, "", name);
+  }
+  // An index, a date, a time or a composition beside a plain temperature is no reason to ask.
+  for (const [name, value, sample] of [["run_2_160C", "160", "run_2"], ["P_3_160C", "160", "P_3"], ["run 12 160C", "160", "run 12"], ["sample_10_160C", "160", "sample_10"], ["film_10_-40C", "-40", "film_10"], ["2026-12-25_160C", "160", ""], ["20261225_160C", "160", ""],
+    ["160C_2", "160", ""], ["160C-01", "160", ""], ["160C-30min", "160", "30min"], ["160C_100 s", "160", "100 s"], ["160C_run_12", "160", "run_12"], ["P 160C to failure", "160", ""], ["EP50_160C", "160", "EP50"]]) {
+    const x = ip.readTemperature(name, grid, l, ip.readColumns(grid, l));
+    assert.deepEqual([x.value, x.question, ip.readSample(name, grid, l).value], [value, "", sample], name);
+  }
   for (const name of ["PDMS_200K", "run_-300C", "P_140-160C"]) assert.equal(ip.readSample(name, grid, l).value, "", name);
   assert.equal(ip.readSample("PDMS−40C", grid, l).value, "PDMS");
   for (const [v, u, bad] of [["-273.15", "°C", true], ["-273.14", "°C", false], ["0", "K", true], ["-5", "K", true], ["0", "°C", false], ["14O", "°C", true], ["", "K", false]]) assert.equal(!!ip.temperatureProblem(v, u), bad, v + u);

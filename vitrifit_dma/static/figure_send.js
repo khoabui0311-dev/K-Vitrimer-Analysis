@@ -1,8 +1,8 @@
-// Which figure is wanted, which one is drawn, and what may be sent to Figure Studio.
+// Which figure is wanted, which one is drawn, and what may be exported or sent to Figure Studio.
 // Every change of ticks, settings, data or kind makes a new revision. Only the drawn figure of the latest revision
-// can be sent, and a reply counts only while that revision is still the latest. No page access here.
+// can be used, and a reply counts only while that revision is still the latest. No page access here.
 export function figureRevisions() {
-  let wanted = 0, asked = -1, drawn = null, sending = false;
+  let wanted = 0, asked = -1, drawn = null, sending = false, held = 0, holds = 0;
   const figure = () => drawn && drawn.run === wanted ? drawn : null;
   return {
     change() { wanted += 1; },
@@ -22,19 +22,36 @@ export function figureRevisions() {
     },
     get figure() { return figure(); },
     get sending() { return sending; },
-    get canSend() { return !sending && !!figure() && !blocked(figure()); },
+    get canSend() { return !sending && this.canExport; },
+    get canExport() { return !!figure() && !held && !blocked(figure()); },
+    get held() { return held > 0; },
+    /** A request that changes the project has started. Until its reply is here, the page may show other data than the server holds.
+     * Returns the function that ends this. */
+    hold() {
+      let open = true;
+      held += 1; holds += 1;
+      return () => { if (open) held -= 1; open = false; };
+    },
+    /** Asks for something made from the drawn figure. use gets the reply only if nothing changed meanwhile. */
+    async take(request, use, words) {
+      if (!this.canExport) throw Error('The preview of this selection is not ready yet.');
+      const wantedFigure = figure(), at = holds, reply = await request(wantedFigure);
+      if (figure() !== wantedFigure || holds !== at) throw Error(`The figure changed while it was being ${words[0]}. ${words[1]} again when the preview is ready.`);
+      return use(reply, wantedFigure);
+    },
+    /** A file of the drawn figure. */
+    export(request, save) { return this.take(request, save, ['exported', 'No file was saved. Export it']); },
     /** Sends the drawn figure once. deliver gets a reply only if it holds exactly this figure. */
     async send(request, deliver) {
       if (!this.canSend) return false;
-      const sent = figure();
       sending = true;
       try {
-        const transfer = await request(sent);
-        if (figure() !== sent) throw Error('The figure changed while it was being sent. Nothing was sent. Send it again when the preview is ready.');
-        const problem = difference(sent, transfer);
-        if (problem) throw Error(problem);
-        deliver(transfer);
-        return true;
+        return await this.take(request, (transfer, sent) => {
+          const problem = difference(sent, transfer);
+          if (problem) throw Error(problem);
+          deliver(transfer);
+          return true;
+        }, ['sent', 'Nothing was sent. Send it']);
       } finally { sending = false; }
     },
   };
@@ -44,9 +61,9 @@ export function figureRevisions() {
 const ONE = ['F1', 'F3'], ALL = ['F2', 'T1'], SOME = ['F4', 'T2'];
 const ticksUsed = template => [...ONE, ...ALL, ...SOME].includes(template);
 
-/** The reason why a drawn figure cannot be sent. Without ticks the server draws all specimens, which nobody selected. */
+/** The reason why a drawn figure cannot be sent or exported. Without ticks the server draws all specimens, which nobody selected. */
 export function blocked({template, samples}) {
-  return ticksUsed(template) && !samples.length ? 'Tick at least one to send.' : null;
+  return ticksUsed(template) && !samples.length ? 'Tick at least one to send or export.' : null;
 }
 
 /** Specimen ids of a panel in drawing order, of all traces or of its curves only. Group statistics name their members. */
