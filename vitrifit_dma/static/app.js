@@ -15,7 +15,7 @@ const TEMP_QUANTITIES = new Set(['tan_delta_peak_temperature', 'loss_modulus_pea
 const S = {state: null, tab: 'dma', sel: null, traces: {}, method: 'talpha', pending: null, onsetGlassy: null,
   zoom: null, mode: 'inspect', tempUnit: '°C', logE: true, showLoss: false, showCandidates: true,
   drawer: false, resultTab: 'parameters', results: 'open', explorer: true, page: 0, hover: null,
-  fig: {preview: null, checks: [], timer: null, error: null, rev: figureRevisions(), picked: {}, failed: {}, zoom: 1.5, font: null, notes: []},
+  fig: {preview: null, checks: [], timer: null, error: null, rev: figureRevisions(), picked: {}, failed: {}, open: new Set(), overlap: false, zoom: 1.5, font: null, notes: []},
   // tensile
   kind: 'dma', tsel: null, ttraces: {}, tmethod: 'modulus', tpending: null, tbreak: null, tzoom: null, tmode: 'inspect',
   strainUnit: '%'};
@@ -56,7 +56,15 @@ async function api(path, body, method) {
   // Every request that may change the project blocks Send and Export until its reply is here.
   const release = (body !== undefined || (method || 'GET') !== 'GET') && !path.startsWith('figure/') ? S.fig.rev.hold() : null;
   if (release) showSend();
-  try { return await request(path, body, method); } finally { if (release) { release(); showSend(); } }
+  const reply = request(path, body, method);
+  // Each figure request stores its ticks in the project. Of two at the same time, the older one may be stored last.
+  if (path.startsWith('figure/')) {
+    const F = S.fig;
+    F.overlap = F.open.size > 0;
+    F.open.add(reply);
+    reply.catch(() => {}).then(() => F.open.delete(reply));
+  }
+  try { return await reply; } finally { if (release) { release(); showSend(); } }
 }
 async function request(path, body, method) {
   const opts = body === undefined ? {method: method || 'GET'} : {method: method || 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
@@ -1061,7 +1069,8 @@ function updateFigure(f, samples, delay = 250) {
       if (!rev.isLastAsked(run)) return;
       delete S.fig.failed[kind];
       const C = kind === 'tensile' ? S.state.tensile : S.state;
-      C.figure_format = r.format; S.fig.picked[kind] = samples; keepPicked(); delete S.fig.picked[kind];
+      C.figure_format = r.format; S.fig.picked[kind] = samples; keepPicked();
+      if (!S.fig.overlap) delete S.fig.picked[kind];  // otherwise the project may still hold older ones
       if (!rev.draw(run, {kind, format: r.format, template: r.format.template, samples, included: C.samples.filter(s => s.included).map(s => s.sample_id)})) return;
       S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used; S.fig.notes = r.caption_notes || [];
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
@@ -1074,8 +1083,8 @@ function updateFigure(f, samples, delay = 250) {
 }
 /** Ticks and settings reach the project with their preview. A file saved before that would silently hold the earlier ones. */
 async function storeFigure() {
-  for (let flush; flush !== S.fig.flush;) { flush = S.fig.flush; await flush?.(); }
-  for (const [kind, samples] of Object.entries(S.fig.picked)) {  // ticked just before the other kind was opened
+  for (let flush; flush !== S.fig.flush;) { flush = S.fig.flush; await flush?.(); await Promise.allSettled(S.fig.open); }
+  for (const [kind, samples] of Object.entries(S.fig.picked)) {  // ticked just before the other kind was opened, or during another request
     const C = kind === 'tensile' ? S.state.tensile : S.state;
     // The ticks are stored before the drawing, so a selection that cannot be drawn is kept too.
     await api('figure/preview', {format: C.figure_format, samples, dpi: 50, figure_kind: kind}).catch(() => {});
