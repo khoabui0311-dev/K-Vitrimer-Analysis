@@ -49,7 +49,7 @@ def source(name, header, rows):
 
 def sweep(key, src, kind="frequency", units=("rad/s", "Pa"), rows=17, **more):
     pick = {"source": hashlib.sha256(base64.b64decode(src["base64"])).hexdigest(), "sheet": None, "first_row": 2, "last_row": rows + 1, "x_column": 0,
-            "storage_column": 1, "loss_column": 2, "x_unit": units[0], "modulus_unit": units[1], "decimal_comma": False, **more.pop("pick", {})}
+            "storage_column": 1, "loss_column": 2, "x_unit": units[0], "modulus_unit": units[1], "loss_unit": units[1], "decimal_comma": False, **more.pop("pick", {})}
     conditions = {"temperature": 160, "temperature_unit": "°C", "frequency": None, "frequency_unit": "rad/s", "strain_percent": None,
                   "specimen": "A-1", "geometry": "pp8", "state": "cured", **more.pop("conditions", {})}
     return {"id": key, "name": key, "kind": kind, "pick": pick, "conditions": conditions, "excluded_rows": [], "reference": None, "flags": [],
@@ -203,12 +203,28 @@ def test_refusals_name_the_file_row():
     s["excluded_rows"] = [2]
     assert "outside this sweep" in refusal("analyse", body)
     s["excluded_rows"] = []
-    for change, message in [({"x_unit": ""}, "unit of the frequency"), ({"x_unit": "%"}, "unit of the frequency"), ({"modulus_unit": "GPa"}, "Pa, kPa or MPa"),
+    for change, message in [({"x_unit": ""}, "unit of the frequency"), ({"x_unit": "%"}, "unit of the frequency"), ({"modulus_unit": "GPa"}, "Pa, kPa or MPa"), ({"loss_unit": ""}, "Pa, kPa or MPa"),
                             ({"loss_column": 1}, "three different columns"), ({"loss_column": 7}, "not in gaps.csv")]:
         assert message in refusal("analyse", {**body, "sweep": {**s, "pick": {**s["pick"], **change}}})
     assert "Confirm" in refusal("analyse", {**body, "sweep": {**s, "confirmed": False}})
     out = post("points", {"source": src, "kind": "frequency", "pick": s["pick"]}).json()
     assert out["rows"][0] == 3 and out["storage"][7] is None
+
+
+def test_moduli_in_different_units():
+    """A RheoCompass export writes G′ in MPa and G″ in Pa. The result is the one of the same data in Pa."""
+    g, both = [maxwell(w) for w in OMEGA], analyse(FREQUENCY, sweep("f", FREQUENCY))["results"]
+    src = source("m.csv", "Fréquence [Hz],Module de Stockage [MPa],Module de Perte [Pa]", [(w / (2 * math.pi), a / 1e6, b) for w, (a, b) in zip(OMEGA, g)])
+    s = sweep("m", src, units=("Hz", "MPa"), pick={"loss_unit": "Pa"})
+    out = analyse(src, s)
+    assert out["results"]["storage_modulus_pa"] == pytest.approx(both["storage_modulus_pa"]) and out["results"]["loss_modulus_pa"] == both["loss_modulus_pa"]
+    assert out["results"]["crossover_angular_frequency_rad_s"] == [pytest.approx(1 / TAU, rel=1e-9)] and out["unit_evidence"]["status"] == "stated"
+    shown = post("points", {"source": src, "kind": "frequency", "pick": s["pick"]}).json()
+    assert shown["storage"][0] == g[0][0] / 1e6 and shown["loss"][0] == g[0][1]
+    doc = {"kind": "rheology", "sources": {s["pick"]["source"]: src}, "analysis": {"sweeps": [s], "screening": SCREENING, "results": {"m": out}, "checks": {}}, "figure": {}}
+    assert client.post("/api/open", content=post("save", doc).content).status_code == 200
+    for wrong in ({"modulus_unit": "kPa"}, {"loss_unit": "kPa"}):
+        assert "not supported by the original column header" in refusal("analyse", {"source": src, "sweep": {**s, "pick": {**s["pick"], **wrong}}, "screening": SCREENING})
 
 
 @pytest.mark.parametrize("header,units", [("f (Hz),G' (Pa),G'' (Pa)", ("rad/s", "Pa")), ("f (kHz),G',G''", ("Hz", "Pa")), ("w,G' (kPa),G'' (kPa)", ("rad/s", "Pa")),

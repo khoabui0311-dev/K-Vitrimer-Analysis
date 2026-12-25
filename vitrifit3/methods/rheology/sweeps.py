@@ -17,6 +17,7 @@ from vitrifit3.common import Source, Strict, canonical, digest, sheet_cells, tab
 
 MAX_SWEEPS = 40
 UNITS = {"frequency": ("rad/s", "Hz"), "strain": ("%", "fraction"), "stress": ("Pa", "kPa", "MPa")}
+PASCAL = {"Pa": 1., "kPa": 1e3, "MPa": 1e6}  # the factors of the engine
 NAMES = {"frequency": "Frequency", "strain": "Strain", "stress": "Stress"}
 Text = StrictStr
 
@@ -30,7 +31,8 @@ class Pick(Strict):
     storage_column: StrictInt = Field(ge=0, le=16383)
     loss_column: StrictInt = Field(ge=0, le=16383)
     x_unit: Text
-    modulus_unit: Text  # one unit for G′ and G″, as in 2.1
+    modulus_unit: Text  # of G′
+    loss_unit: Text  # of G″: an instrument can write G′ in MPa and G″ in Pa
     decimal_comma: StrictBool = False
 
 
@@ -91,10 +93,10 @@ def dataset(source: Source, kind: str, pick: Pick) -> dict:
         raise ValueError(f"{NAMES[kind]}, G′ and G″ must be three different columns")
     if pick.x_unit not in UNITS[kind]:
         raise ValueError(f"Choose the unit of the {kind}")
-    if pick.modulus_unit not in UNITS["stress"]:
+    if pick.modulus_unit not in PASCAL or pick.loss_unit not in PASCAL:
         raise ValueError("Choose the unit of G′ and G″: Pa, kPa or MPa")
     at = {"x": pick.x_column, "storage": pick.storage_column, "loss": pick.loss_column}
-    unit = {"x": pick.x_unit, "storage": pick.modulus_unit, "loss": pick.modulus_unit}
+    unit = {"x": pick.x_unit, "storage": pick.modulus_unit, "loss": pick.loss_unit}
     quantity = {"x": NAMES[kind], "storage": "Storage modulus", "loss": "Loss modulus"}
     ds = table(source, pick.source, pick.sheet, pick.first_row, pick.last_row, pick.decimal_comma,
                [{"id": k, "at": at[k], "name": quantity[k], "unit": unit[k], "quantity": quantity[k]} for k in at])
@@ -108,6 +110,22 @@ def dataset(source: Source, kind: str, pick: Pick) -> dict:
     if headers:
         ds["workbook"]["headers"] = headers
     return nd.check_dataset(ds)
+
+
+def _one_unit(ds: dict, pick: Pick) -> tuple[dict, str]:
+    """2.1 takes one unit for both moduli. Different units are checked against their own headers here, then both become Pa."""
+    if pick.modulus_unit == pick.loss_unit:
+        return ds, pick.modulus_unit
+    headers = dict(ds["workbook"].get("headers", {}))
+    for key, unit in (("storage", pick.modulus_unit), ("loss", pick.loss_unit)):
+        evidence = ue._cells_evidence(headers.pop(key, None), unit, key + "_modulus")
+        if evidence["status"] == "contradictory":
+            raise ValueError(evidence["message"])
+    size = (1., PASCAL[pick.modulus_unit], PASCAL[pick.loss_unit])
+    rows = [[v * f if isinstance(v, float) else v for v, f in zip(row, size)] for row in ds["rows"]]
+    columns = [ds["columns"][0], *({**c, "unit": "Pa"} for c in ds["columns"][1:])]
+    workbook = {k: v for k, v in ds["workbook"].items() if k != "headers"}
+    return {**ds, "columns": columns, "rows": rows, "workbook": {**workbook, **({"headers": headers} if headers else {})}}, "Pa"
 
 
 def points(source: Source, kind: str, pick: Pick) -> dict:
@@ -148,10 +166,11 @@ def mapping(source: Source, req: dict) -> tuple[dict, dict]:
         if row[0] in seen:
             raise ValueError(f"File rows {seen[row[0]]} and {r} have the same {kind}. Choose the rows of one sweep, or leave one of them out.")
         seen[row[0]] = r
+    ds, modulus_unit = _one_unit(ds, pick)
     kelvin, temperature = nd.conversion("Temperature", req["temperature_unit"]), req["temperature"]
     conditions = {"temperature_c": None if temperature is None else temperature + kelvin["offset"],
                   "specimen_id": req["specimen"], "geometry_id": req["geometry"], "material_state_id": req["state"]}
-    config = {"x": "x", "storage": "storage", "loss": "loss", "x_unit": pick.x_unit, "modulus_unit": pick.modulus_unit, "first_row": 1,
+    config = {"x": "x", "storage": "storage", "loss": "loss", "x_unit": pick.x_unit, "modulus_unit": modulus_unit, "first_row": 1,
               "last_row": count, "excluded_rows": sorted(r - first for r in excluded)}
     if kind == "frequency":
         return ds, {**config, "method": "frequency_sweep", "conditions": {**conditions, "strain_percent": req["strain_percent"]}}

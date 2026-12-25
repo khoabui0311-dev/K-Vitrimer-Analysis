@@ -7,7 +7,7 @@ import {MARKERS, SERIES_COLORS, axisText, baseStyle, fmt, ramp, same, type AxisT
 
 export type Kind = "frequency" | "strain" | "stress";
 export type Pick = {source: string; sheet: string | null; first_row: number; last_row: number; x_column: number; storage_column: number; loss_column: number;
-  x_unit: string; modulus_unit: string; decimal_comma: boolean};
+  x_unit: string; modulus_unit: string; loss_unit: string; decimal_comma: boolean};
 export type Conditions = {temperature: number | null; temperature_unit: "°C" | "K"; frequency: number | null; frequency_unit: "rad/s" | "Hz";
   strain_percent: number | null; specimen: string; geometry: string; state: string};
 export type Sweep = {id: string; name: string; kind: Kind; pick: Pick; conditions: Conditions; excluded_rows: number[]; reference: [number, number] | null;
@@ -59,7 +59,7 @@ export function missing(s: Sweep): string[] {
   const p = s.pick, out = [];
   if (new Set([p.x_column, p.storage_column, p.loss_column]).size !== 3) out.push("three different columns");
   if (!UNITS[s.kind].includes(p.x_unit)) out.push(`${s.kind} unit`);
-  if (!p.modulus_unit) out.push("modulus unit");
+  if (!p.modulus_unit || !p.loss_unit) out.push("modulus unit");
   if (!s.name.trim()) out.push("name");
   return out;
 }
