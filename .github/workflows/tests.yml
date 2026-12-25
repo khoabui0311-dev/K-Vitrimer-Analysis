@@ -7,12 +7,17 @@ permissions:
   contents: read
 jobs:
   tests:
+    name: tests (${{ matrix.run.os }}, ${{ matrix.python }}, ${{ matrix.run.shard }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
         python: ['3.11', '3.13']
-    runs-on: ${{ matrix.os }}
+        # Windows is about three times slower, so its tests are split by file into two parallel jobs.
+        run:
+          - {os: ubuntu-latest, shard: 1/1}
+          - {os: windows-latest, shard: 1/2}
+          - {os: windows-latest, shard: 2/2}
+    runs-on: ${{ matrix.run.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -24,4 +29,4 @@ jobs:
       - run: python -m pip check
       - run: python -m flake8 can_relax desktop tests --select=E9,F63,F7,F82 --jobs=1
       - run: python -m bandit -r can_relax -ll
-      - run: python -m pytest -q --tb=short
+      - run: python -m pytest -q --tb=short --shard ${{ matrix.run.shard }}
