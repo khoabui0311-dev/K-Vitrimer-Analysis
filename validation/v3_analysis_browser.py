@@ -11,11 +11,13 @@ A  open ten files, one answer for the dash in their names, fit, set a window (ty
 B  Ctrl+S writes to the opened file again; a refused save leaves the mark "Unsaved changes"
 C  a closed page with unsaved work is offered again
 D  a file without units cannot be fitted before the units are chosen; "1,250" is asked about; a damaged file is refused
+F  a file with many results below each other: only the relaxation intervals, their temperature, and the time from the loading
 E  a two-mode model needs a chosen mode, and unqualified times enter only by choice, marked as exploratory
 """
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
+
+from validation.v3_interval_export import EA, LOADING, export
 
 ROOT = Path(__file__).parents[1]
 SR01 = ROOT / "examples" / "workbook" / "sr01"
@@ -291,6 +295,67 @@ def run(browser, shots):
     page.set_input_files('input[aria-label="Analysis file"]', str(saved))
     expect(page.get_by_role("alert")).to_contain_text("damaged or was edited outside VitriFit")
     expect(page.get_by_role("heading", name="Check the data")).to_be_visible()
+    context.close()
+
+    # F
+    context = browser.new_context(viewport={"width": 1366, "height": 860}, accept_downloads=True)
+    context.add_init_script(NO_PICKERS)
+    page, many = new_page(context), Path(tempfile.mkdtemp()) / "export.csv"
+    many.write_bytes(export(test="Material A 1/2"))
+    load(page, str(many))
+    expect(page.get_by_text("5 relaxation curves found. 5 other intervals hold no relaxation modulus")).to_be_visible()
+    expect(page.get_by_text("160 °C was measured more than once")).to_be_visible()
+    expect(page.get_by_text(f"t₀ is at {LOADING:g} s of the file.")).to_have_count(5)
+    expect(page.get_by_label("Temperature of 150 C Test 1")).to_have_value("150")
+    expect(page.locator(".file")).to_contain_text("Material A 1-2 relaxation.vitrifit")  # a file name cannot hold a slash
+    button(page, "Confirm 5 curves and continue").click()
+    button(page, "Fit all 5 curves").click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(5)
+    # t0 is suggested, and the researcher chooses it: from the list, as a number, on the plot, for the series
+    page.locator("tbody tr").nth(1).get_by_role("button").first.click()
+    source, zero, stale = page.get_by_label("Time counts from"), page.get_by_label("t₀ in the file (s)"), page.get_by_text("Stale, fit again")
+    expect(source).to_have_value("loading")
+    source.select_option("first")
+    expect(zero).to_have_value("55.1")
+    expect(stale).to_have_count(1)
+    zero.fill("56")
+    page.keyboard.press("Enter")
+    expect(source).to_have_value("own")
+    button(page, "Fit 1 changed curve").click()
+    expect(stale).to_have_count(0)
+    button(page, "Undo").click()
+    expect(zero).to_have_value("55.1")
+    source.select_option("file")
+    button(page, "Use this choice for the series").click()
+    expect(stale).to_have_count(5)
+    source.select_option("loading")
+    button(page, "Use this choice for the series").click()
+    expect(stale).to_have_count(1)
+    button(page, "Pick t₀ on the plot").click()
+    page.wait_for_timeout(500)
+    spot = page.evaluate("""() => { const el = document.querySelector('.chart'), i = el.data.findIndex(d => d.opacity === 1 && d.mode === 'markers' && d.x.length > 40), d = el.data[i], n = 45,
+      xa = el._fullLayout.xaxis, ya = el._fullLayout.yaxis, b = el.getBoundingClientRect(); return [b.x + xa._offset + xa.l2p(Math.log10(d.x[n])), b.y + ya._offset + ya.l2p(d.y[n])]; }""")
+    page.mouse.move(*spot)
+    page.wait_for_timeout(200)
+    page.mouse.click(*spot)
+    expect(source).to_have_value("own")
+    assert float(zero.input_value()) > LOADING + 1
+    source.select_option("loading")
+    page.wait_for_timeout(500)
+    page.mouse.move(spot[0], spot[1] - 60)
+    page.mouse.move(*spot)
+    page.wait_for_timeout(200)
+    page.mouse.click(*spot)  # a point inside the shaded window of the selected curve
+    expect(page.get_by_text("1 point removed.")).to_have_count(1)
+    button(page, "Undo").click()
+    expect(page.get_by_text("1 point removed.")).to_have_count(0)
+    button(page, "Fit 1 changed curve").click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(5)
+    shot(page, "7-time-zero")
+    button(page, "Continue to kinetics").click()
+    ea = page.locator("tbody tr").first.locator("td").nth(1)
+    expect(ea).to_have_text(re.compile(r"\d"))
+    assert math.isclose(float(ea.inner_text()), EA / 1000, rel_tol=2e-3), ea.inner_text()
     context.close()
     assert not problems, problems
 

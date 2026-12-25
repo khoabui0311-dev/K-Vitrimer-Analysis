@@ -6,9 +6,11 @@ import type {Fit as Fit2} from "../../../src/relaxationSeries.ts";
 import {MARKERS, SERIES_COLORS, axisText, baseStyle, fmt, ramp, same, type AxisText, type Doc, type Look, type State, type Style} from "../../common.ts";
 
 export type Pick = {source: string; sheet: string | null; first_row: number; last_row: number; time_column: number; modulus_column: number;
-  time_unit: string; modulus_unit: string; decimal_comma: boolean};
+  time_unit: string; modulus_unit: string; decimal_comma: boolean;
+  /** Time of loading as the file counts it. Left out when the file counts from loading. */ time_zero?: number};
 export type Curve = {id: string; name: string; series: string; pick: Pick; temperature: number | null; temperature_unit: "°C" | "K";
-  start_s: number | null; end_s: number | null; excluded_rows: number[]; in_kinetics: boolean; evidence: string; doubts: string[]; confirmed: boolean};
+  start_s: number | null; end_s: number | null; excluded_rows: number[]; in_kinetics: boolean; evidence: string; doubts: string[]; confirmed: boolean;
+  /** Where the file itself shows the start of the loading, in its own time and unit. Only a suggestion for t₀. */ loading?: number | null};
 export type Method = {model: string; component: string; plateau_mode: string; fixed_plateau_mpa: number | null};
 export type Fit = Omit<Fit2, "saved" | "csv" | "mapping"> & {request: unknown; unqualified: string | null; fit_digest: string;
   mapping: Fit2["mapping"] & {source_rows: number[]}};
@@ -29,6 +31,13 @@ export const newAnalysis = (): Analysis => ({curves: [], fits: {}, kinetics: nul
 
 export const curveRequest = (c: Curve, method: Method) => ({pick: c.pick, temperature: c.temperature, temperature_unit: c.temperature_unit,
   start_s: c.start_s, end_s: c.end_s, excluded_rows: [...c.excluded_rows].sort((a, b) => a - b), method});
+const SECONDS: Record<string, number> = {s: 1, min: 60, h: 3600};
+/** The curve with time counted from `zero` of the file. A chosen window stays on the same points, and removed rows stay removed. */
+export function withZero(c: Curve, zero: number | undefined): {pick: Pick; start_s: number | null; end_s: number | null} {
+  const by = ((c.pick.time_zero ?? 0) - (zero ?? 0)) * (SECONDS[c.pick.time_unit] ?? 1), {time_zero: _, ...pick} = c.pick;
+  const move = (t: number | null) => t === null ? null : Number((t + by).toPrecision(12)), start = move(c.start_s), end = move(c.end_s);
+  return {pick: zero === undefined ? pick : {...pick, time_zero: zero}, start_s: start !== null && start < 0 ? null : start, end_s: end !== null && end <= 0 ? null : end};
+}
 export function fitState(a: Analysis, c: Curve): State {
   const f = a.fits[c.id];
   return !f ? "none" : same(f.request, curveRequest(c, a.method)) ? "current" : "stale";

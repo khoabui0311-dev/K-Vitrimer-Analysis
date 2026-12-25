@@ -61,7 +61,7 @@ export default function App() {
     } catch (e) { said.push(`${file.name}: ${text(e)}`); }
     setBusy(""); setNotes(said);
     if (analysis === base.analysis) { if (!live.current) setError(said.join(" ") || `No ${nameOf(kind)} data was found.`); return; }
-    if (!live.current) { setName(method.fileName(analysis) + suffix); setSaved(null); handle.current = null; }
+    if (!live.current) { setName(method.fileName(analysis).replace(/[\\/:*?"<>|\s]+/g, c => /^\s+$/.test(c) ? " " : "-") + suffix); setSaved(null); handle.current = null; }
     setGrids(g => ({...g, ...read})); setDoc({...base, sources, analysis}); setTab(method.steps[0].name);
   };
   const paste = async () => {
@@ -132,13 +132,15 @@ export default function App() {
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, []);
 
   const steps = doc ? METHODS[doc.kind].steps : [], first = tab === steps[0]?.name, View = steps.find(s => s.name === tab)?.view;
-  const step: Step | null = doc && {doc, name, fonts: info?.fonts ?? FONTS, setAnalysis, setFigure, go: setTab, fail, grids, notes, add: () => dataInput.current?.click(), paste: () => setPasting("")};
+  // What was said while reading the data is settled once the first step is left.
+  const go = (t: string) => { if (first && t !== tab) setNotes([]); setTab(t); };
+  const step: Step | null = doc && {doc, name, fonts: info?.fonts ?? FONTS, setAnalysis, setFigure, go, fail, grids, notes, add: () => dataInput.current?.click(), paste: () => setPasting("")};
   return <div className={over ? "app over" : "app"} onDragOver={e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } }} onDragLeave={e => { if (!e.relatedTarget) setOver(false); }}
     onDrop={e => { e.preventDefault(); setOver(false); addFiles(Array.from(e.dataTransfer.files)); }}>
     <header className="bar"><button className="brand" onClick={close} disabled={!doc && !chosen} title={doc ? "Close this analysis and go to the start screen" : undefined}>VitriFit</button>
       {doc && <div className="file"><b>{name}</b><span role="status">{busy || (dirty ? (saved ? "Unsaved changes" : "Not saved yet") : "Saved")}</span></div>}
       {doc && <div className="actions"><button onClick={open}>Open</button>{handle.current && <button onClick={() => save(true)}>Save as</button>}<button className="light" onClick={() => save()}>Save analysis</button></div>}</header>
-    {doc && <nav aria-label="Steps"><b>{nameOf(doc.kind)}</b>{steps.map(({name: t}) => <button key={t} aria-current={t === tab ? "step" : undefined} onClick={() => setTab(t)}>{t}</button>)}</nav>}
+    {doc && <nav aria-label="Steps"><b>{nameOf(doc.kind)}</b>{steps.map(({name: t}) => <button key={t} aria-current={t === tab ? "step" : undefined} onClick={() => go(t)}>{t}</button>)}</nav>}
     {error && <div className="alert" role="alert"><span>{error}</span><button className="link" onClick={() => setError("")}>Close</button></div>}
     {!first && doc && notes.length > 0 && <div className="alert note" role="status"><span>{notes.join(" ")}</span><button className="link" onClick={() => setNotes([])}>Close</button></div>}
     {!step && chosen && <main className="start"><button className="link" onClick={close}>All methods</button><h1>{nameOf(chosen)}</h1><p>{METHODS[chosen].hint}</p>

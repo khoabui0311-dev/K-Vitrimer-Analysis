@@ -3,7 +3,7 @@
 Open data, analyse, save the analysis, export a figure. There is no library and there are no projects or samples: one
 analysis is one file that the researcher keeps where they like. Several materials can lie in one analysis as series.
 
-The start screen asks for the method first. Stress relaxation (fit, Arrhenius and VFT) is there now; the start screen names the methods
+The start screen asks for the method first. The methods in this version have a card there, and the screen names those
 that are still in 2.1. [METHODS.md](METHODS.md) tells how to add one.
 
 ## Start
@@ -23,6 +23,11 @@ file; other browsers download a copy at each save.
 `tests/test_v3_analysis.py` compares the results with 2.1 and with the equations that generated the example files.
 
 - Columns, units and temperatures are proposals until the researcher confirms them. What a file does not state stays empty.
+- A RheoCompass export with all results below each other is split into its relaxation intervals. The instrument clock runs on from one
+  interval to the next, so t₀ is suggested at the end of the interval before the loading.
+- The researcher chooses t₀ for each curve or a whole series: start of loading, first point, zero of the file, a number, or a point on the plot.
+  Points before t₀ are not used.
+- Removed points and the fit window are saved beside the source file, which keeps every point.
 - A result stays *current* while its inputs and settings are the ones it was calculated from. Otherwise it is marked stale and
   enters no kinetics, figure or CSV.
 - One model and one plateau setting apply to all curves of an analysis.

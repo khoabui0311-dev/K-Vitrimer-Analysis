@@ -2,6 +2,7 @@
  * researcher sees and confirms. What the file does not say stays empty; what can be read in two ways carries a doubt. */
 import {columnLetter, cellNumber, suggestLayout, type HeaderLayout} from "../../../src/workbookModel.ts";
 import {readColumns, readSample, readTemperature, temperaturesInName, type ColumnChoice} from "../../../src/importProposals.ts";
+import {intervalNumber, intervals, type Interval} from "../../intervals.ts";
 import type {ReadFile, Sheet} from "../../common.ts";
 import {MODULUS_UNITS, TIME_UNITS, type Curve} from "./model.ts";
 
@@ -40,6 +41,39 @@ function blocks(cells: string[][], i: number, first: number, last: number) {
 let counter = 0;
 const id = () => "c" + Date.now().toString(36) + (++counter).toString(36) + Math.random().toString(36).slice(2, 6);
 
+const TIME = /^(temps|time|zeit|tiempo|tempo)$/i, MODULUS = /^(module de relaxation|relaxation modulus|relaxationsmodul|módulo de relajación|modulo di rilassamento)$/i, TEMPERATURE = /^(temp[ée]rature|temperatur|temperatura)$/i;
+/** Relaxation curves of a file with many results below each other. An interval counts when it holds a positive relaxation modulus. */
+function fromIntervals(file: ReadFile, sheet: Sheet, found: Interval[], stem: string): {curves: Curve[]; notes: string[]} {
+  const curves: Curve[] = [], column = (v: Interval, name: RegExp) => v.names.findIndex(n => name.test(n));
+  for (const [i, v] of found.entries()) {
+    const t = column(v, TIME), g = column(v, MODULUS), T = column(v, TEMPERATURE), rows = sheet.cells.slice(v.first_row - 1, v.last_row);
+    const values = (c: number, w = v, r = rows) => r.map(x => intervalNumber(x[c], w.decimal_comma)).filter((n): n is number => n !== null);
+    const positive = g < 0 ? 0 : values(g).filter(n => n > 0).length;
+    if (t < 0 || positive < 8 || positive < rows.length / 2) continue;
+    const doubts: string[] = [], temperatures = T < 0 ? [] : values(T), low = Math.min(...temperatures), high = Math.max(...temperatures), whole = Math.round((low + high) / 2);
+    const steady = temperatures.length > 0 && low > whole - .5 && high < whole + .5, unit = v.units[T] === "K" ? "K" as const : "°C" as const;
+    if (temperatures.length && !steady) doubts.push(`The temperature varies from ${low} to ${high} ${unit}. Enter the test temperature.`);
+    const named = temperaturesInName(v.result);
+    if (steady && named.length === 1 && !named[0].doubt && named[0].unit === unit && Math.abs(Number(named[0].value) - whole) > 1) doubts.push(`The result is named “${v.result}”, but the file measured ${whole} ${unit}.`);
+    // The clock of the instrument runs on from interval to interval, so the loading is where the interval before ends.
+    const before = found[i - 1], start = values(t)[0], last = before && before.result === v.result && column(before, TIME) === t ? values(t, before, sheet.cells.slice(before.first_row - 1, before.last_row)).pop() : undefined;
+    const zero = last !== undefined && last <= start && before.units[t] === v.units[t] ? last : undefined;
+    if (zero === undefined && start > (values(t)[1] - start) * 10) doubts.push(`The time starts at ${start} ${v.units[t]}. If the loading was later than time 0, choose t₀ in the Fit step.`);
+    const same = curves.some(c => c.name === v.result);
+    curves.push({id: id(), name: (v.result || `${stem} · ${i + 1}`).slice(0, 180) + (same && v.number ? `, interval ${v.number}` : ""), series: (v.test || stem).slice(0, 80).trim(),
+      pick: {source: file.sha256, sheet: sheet.sheet, first_row: v.first_row, last_row: v.last_row, time_column: t, modulus_column: g, time_unit: TIME_UNITS.includes(v.units[t]) ? v.units[t] : "",
+        modulus_unit: MODULUS_UNITS.includes(v.units[g]) ? v.units[g] : "", decimal_comma: v.decimal_comma, ...(zero !== undefined ? {time_zero: zero} : {})},
+      temperature: steady ? whole : null, temperature_unit: unit, start_s: null, end_s: null, excluded_rows: [], in_kinetics: true, confirmed: false, ...(zero !== undefined ? {loading: zero} : {}),
+      evidence: steady ? `the temperature column, ${low === high ? low : `${low} to ${high}`} ${unit}` : "", doubts});
+  }
+  if (!curves.length) return {curves, notes: []};
+  const others = found.length - curves.length, count = new Map<number, number>();
+  for (const c of curves) if (c.temperature !== null) count.set(c.temperature, (count.get(c.temperature) ?? 0) + 1);
+  const twice = [...count].filter(([, n]) => n > 1).map(([v]) => v).sort((a, b) => a - b);
+  return {curves, notes: [`${file.name}: ${curves.length} relaxation curve${curves.length > 1 ? "s" : ""} found.${others ? ` ${others} other interval${others > 1 ? "s hold" : " holds"} no relaxation modulus and ${others > 1 ? "were" : "was"} not used.` : ""}`,
+    ...(twice.length ? [`${twice.join(", ")} ${curves[0].temperature_unit} ${twice.length > 1 ? "were" : "was"} measured more than once. Give the repeats another series name if they should be analysed apart.`] : [])]};
+}
+
 /** `defaultSeries` is used when the file names no sample. */
 export function propose(file: ReadFile, defaultSeries: string): {curves: Curve[]; notes: string[]} {
   const stem = file.name.replace(/\.[^.]+$/, ""), curves: Curve[] = [], notes: string[] = [], unread: {sheet: Sheet; layout: HeaderLayout; width: number}[] = [];
@@ -47,6 +81,8 @@ export function propose(file: ReadFile, defaultSeries: string): {curves: Curve[]
   for (const sheet of file.sheets) {
     const {cells} = sheet, where = several ? `${file.name}, sheet ${sheet.sheet}` : file.name;
     if (!cells.length) { if (!several) notes.push(`${where} is empty.`); continue; }
+    const tables = intervals(cells), read = tables.length ? fromIntervals(file, sheet, tables, stem) : null;
+    if (read?.curves.length) { curves.push(...read.curves); notes.push(...read.notes); continue; }
     const layout = suggestLayout(cells), width = cells[0].length, last = layout.endRow ?? cells.length;
     const columns = Array.from({length: width}, (_, i) => column(cells, layout, i));
     const add = (t: number, g: number, read: Read, rows: [number, number], doubts: string[], many: boolean) => {

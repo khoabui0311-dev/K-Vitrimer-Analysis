@@ -6,6 +6,7 @@ them until the researcher excludes these rows.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
@@ -28,6 +29,7 @@ class Pick(Strict):
     time_unit: StrictStr
     modulus_unit: StrictStr
     decimal_comma: StrictBool = False
+    time_zero: float | None = None  # t0 chosen by the researcher, in the time and unit of the file; None: the zero of the file
 
 
 class Curve(Strict):
@@ -43,6 +45,7 @@ class Curve(Strict):
     in_kinetics: StrictBool = True
     evidence: StrictStr = Field(default="", max_length=2000)  # what the file states about this curve, for display
     doubts: list[StrictStr] = Field(default_factory=list, max_length=20)  # what was read but needs the researcher's look
+    loading: float | None = None  # where the file itself shows the start of the loading, as a suggestion for time_zero
     confirmed: StrictBool = False  # the researcher accepted columns, units and temperature
 
 
@@ -57,10 +60,18 @@ def dataset(source: Source, pick: Pick) -> dict:
     """The curve as a 2.1 workbook dataset. Row 1 of the dataset is `pick.first_row` of the file."""
     if pick.time_column == pick.modulus_column:
         raise ValueError("Time and modulus must be different columns")
-    return table(source, pick.source, pick.sheet, pick.first_row, pick.last_row, pick.decimal_comma, [
+    ds = table(source, pick.source, pick.sheet, pick.first_row, pick.last_row, pick.decimal_comma, [
         {"id": "time", "at": pick.time_column, "name": "Time", "unit": pick.time_unit, "quantity": "Time"},
         {"id": "modulus", "at": pick.modulus_column, "name": "Relaxation modulus", "unit": pick.modulus_unit,
          "quantity": "Relaxation modulus"}])
+    if pick.time_zero is None:
+        return ds
+    zero, rows = Decimal(repr(pick.time_zero)), []
+    for t, g in ds["rows"]:
+        if isinstance(t, float):
+            t = float(Decimal(repr(t)) - zero)  # decimal, so that 1005.698 - 1005.598 is 0.1
+        rows.append([t, g])
+    return nd.check_dataset({**ds, "rows": rows, "workbook": {**ds["workbook"], "id": digest([ds["workbook"]["id"], pick.time_zero])}})
 
 
 def points(source: Source, pick: Pick) -> dict:
@@ -75,7 +86,10 @@ def points(source: Source, pick: Pick) -> dict:
 
 def request(curve: Curve, method: Method) -> dict:
     """Everything a fit depends on. A fit is current while this is equal to the request it was made from."""
-    return {"pick": curve.pick.model_dump(), "temperature": curve.temperature, "temperature_unit": curve.temperature_unit,
+    pick = curve.pick.model_dump()
+    if pick["time_zero"] is None:  # as the interface and older files write it
+        del pick["time_zero"]
+    return {"pick": pick, "temperature": curve.temperature, "temperature_unit": curve.temperature_unit,
             "start_s": curve.start_s, "end_s": curve.end_s, "excluded_rows": sorted(curve.excluded_rows),
             "method": method.model_dump()}
 
@@ -101,7 +115,12 @@ def mapping(source: Source, req: dict) -> tuple[dict, dict]:
     times = [t for _, t, _ in kept]
     if not times:
         raise ValueError("All rows are excluded")
-    start = min(times) if req["start_s"] is None else req["start_s"]
+    after = [t for t in times if t >= 0] if pick.time_zero is not None else times
+    if not after:
+        raise ValueError("Every point lies before t₀. Choose an earlier t₀.")
+    start = min(after) if req["start_s"] is None else req["start_s"]
+    if pick.time_zero is not None and start < 0:
+        raise ValueError("The time window starts before t₀")
     end = max(times) if req["end_s"] is None else req["end_s"]
     window = [(r, g) for r, t, g in kept if start <= t <= end]
     bad = [r for r, g in window if g is None or g <= 0]

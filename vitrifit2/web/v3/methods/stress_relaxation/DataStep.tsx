@@ -33,7 +33,7 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
     const unit = (["time_unit", "modulus_unit"] as const).find(k => k in patch), column = unit === "time_unit" ? "time_column" : "modulus_column";
     const others = unit && !c.pick[unit] ? a.curves.filter(o => o.id !== c.id && !o.pick[unit] && !o.confirmed && header(o, o.pick[column]) === header(c, c.pick[column])) : [];
     if (unit && others.length) setFilled(`${patch[unit]} was also set for ${others.length} other curve${others.length > 1 ? "s" : ""} whose file states no unit. Check them in the list.`);
-    setAnalysis(x => ({...x, curves: x.curves.map(o => o.id === c.id ? {...o, pick: {...o.pick, ...patch}, ...(rows ? {excluded_rows: [], start_s: null, end_s: null} : {})}
+    setAnalysis(x => ({...x, curves: x.curves.map(o => o.id === c.id ? {...o, pick: {...o.pick, ...patch, ...(rows ? {time_zero: undefined} : {})}, ...(rows ? {excluded_rows: [], start_s: null, end_s: null, loading: undefined} : {})}
       : unit && others.some(q => q.id === o.id) ? {...o, pick: {...o.pick, [unit]: patch[unit]}} : o)}));
   };
   const remove = (c: Curve) => setAnalysis(x => {
@@ -62,7 +62,8 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
         const need = missing(c), cells = cellsOf(c);
         return [<tr key={c.id}><td><b>{c.name}</b><small>{doc.sources[c.pick.source]?.name}{c.pick.sheet ? `, sheet ${c.pick.sheet}` : ""}, rows {c.pick.first_row} to {c.pick.last_row}</small></td>
           <td><TextInput aria-label={`Series of ${c.name}`} className="series" value={c.series} onChange={v => edit(c.id, {series: v.slice(0, 80)})}/></td>
-          {(["time", "modulus"] as const).map(k => <td key={k}><Column part={k} curve={c} cells={cells} change={p => pick(c, p)}/></td>)}
+          {(["time", "modulus"] as const).map(k => <td key={k}><Column part={k} curve={c} cells={cells} change={p => pick(c, p)}/>
+            {k === "time" && c.pick.time_zero !== undefined && <small>t₀ is at {c.pick.time_zero} {c.pick.time_unit} of the file. You can change it in the Fit step.</small>}</td>)}
           <td><div className="pair"><NumberInput aria-label={`Temperature of ${c.name}`} className={c.temperature === null ? "number empty" : "number"} value={c.temperature}
             onChange={v => edit(c.id, {temperature: v, evidence: v === null ? "" : "your entry", doubts: v === null ? c.doubts : noTemperatureDoubt(c)})}/>
             <select aria-label={`Temperature unit of ${c.name}`} className="unit" value={c.temperature_unit} onChange={e => edit(c.id, {temperature_unit: e.target.value as "°C"})}><option>°C</option><option>K</option></select></div>

@@ -3,7 +3,7 @@ import {columnLetter} from "../src/workbookModel.ts";
 import {Field, NumberInput} from "./ui.tsx";
 
 /** Header texts above the first data row, so a column can be recognised in the list. */
-const columnName = (cells: string[][], i: number, first: number) => columnLetter(i) + (cells.slice(Math.max(0, first - 3), first - 1).map(r => r[i]?.trim()).filter(Boolean).map(t => " · " + t).join("")).slice(0, 40);
+const columnName = (cells: string[][], i: number, first: number) => columnLetter(i) + (cells.slice(Math.max(0, first - 4), first - 1).map(r => r[i]?.trim()).filter(Boolean).map(t => " · " + t).join("")).slice(0, 40);
 
 /** `what` is the quantity and `of` the data it belongs to. An empty unit is one the file does not state. */
 export function ColumnPick({what, of, cells, firstRow, column, unit, units, onColumn, onUnit}: {what: string; of: string; cells: string[][]; firstRow: number;
