@@ -1,9 +1,11 @@
-"""One owner session on the combined 2.1 preview: import, confirm, fit, DMA, tensile, three Y axes, one five-panel figure.
+"""One owner session on the combined 2.1 preview: import, confirm, fit, DMA, tensile, cyclic tensile, three Y axes,
+one five-panel figure, the project saved and reopened between them.
 
     OUT=shots python validation/owner_preview_21_browser.py [1366|1093|911]
 
 1366 x 768 and the smaller windows that show the same screen at 125 and 150 %. Synthetic data in a temporary library.
 """
+import json
 import math
 import subprocess
 import sys
@@ -35,16 +37,18 @@ def session(u, fixture, size):
         assert len(got) == n, len(got)
         return got
 
-    # Four files. The range in one name is asked, never read as 160 °C.
+    # Five files. The range in two names is asked, never read as 160 °C.
     p.goto(u.base)
     u.b("Workbook").first.click()
-    u.f("Open data file").set_input_files([write(n, HEAD, curve(t)) for n, t in (("P_140C.csv", 140), ("P_160C.csv", 160), ("P_180C.csv", 180), ("Q_140 to 160C.csv", 150))])
-    settled(u, 4)
-    assert "one end of a range" in row(u, "Q_140 to 160C.csv").inner_text()
+    u.f("Open data file").set_input_files([write(n, HEAD, curve(t)) for n, t in (("P_140C.csv", 140), ("P_160C.csv", 160), ("P_180C.csv", 180), ("Q_140 to 160C.csv", 150), ("R_140ºC-160C.csv", 150))])
+    settled(u, 5)
+    for name in ("Q_140 to 160C.csv", "R_140ºC-160C.csv"):
+        assert " of a range" in row(u, name).inner_text() and u.f("Temperature of " + name).input_value() == "", (name, row(u, name).inner_text())
     shot("1-review")
     press(u, "Accept all without notes (3)")
     press(u, "Import accepted files (3)")
     u.f("Leave out Q_140 to 160C.csv").click()
+    u.f("Leave out R_140ºC-160C.csv").click()
     press(u, "Close without the other files")
     tool(u, "Stress relaxation")
     assert temperatures(u) == ["140", "160", "180"], temperatures(u)
@@ -61,25 +65,46 @@ def session(u, fixture, size):
     shot("3-kinetics")
     u.b("Send to Figure Studio").click()
     first = panels(1)
-    print("Workbook: three files fitted, the unclear one asked; Arrhenius plot sent", flush=True)
+    print("Workbook: three files fitted, the two unclear ones asked; Arrhenius plot sent", flush=True)
 
-    # DMA pair, then tensile curves with one unticked directly before Send.
+    # DMA, then tensile curves with one unticked directly before Send, then a cyclic test.
     m = Mechanical(u)
     u.b("Quick Analysis").first.click()
     u.b("DMA & Tensile").first.click()
     m.s.get_by_role("button", name="Load synthetic demo").click()
     m.s.locator("#topTag").wait_for()
-    m.figure("DMA", "F2", only="all")
-    m.send("Add as panels (b) to (c)")
-    panels(3)
+    m.figure("DMA", "F1", only="all")
+    m.send("Add as panel (b)")
+    panels(2)
     m.back()
     m.figure("Tensile", "T1")
     m.s.locator(".drawer-section .checklist").first.locator("label", has_text="Film A-2").locator("input").evaluate("i => i.click()")
     assert m.s.get_by_role("button", name="Send to Figure Studio").is_disabled()
-    m.send("Add as panel (d)")
-    names = [t["label"] for t in panels(4)[3]["snapshot"]["traces"] if t["role"] == "signal"]
+    m.send("Add as panel (c)")
+    names = [t["label"] for t in panels(3)[2]["snapshot"]["traces"] if t["role"] == "signal"]
     assert names == ["Film A-1", "Film A-3", "Blend B-1", "Blend B-2", "Blend B-3"], names
-    print("Studio: DMA pair and exactly the ticked tensile curves sent", flush=True)
+    m.back()
+    m.s.get_by_role("tab", name="Tensile methods", exact=True).click()
+    m.s.locator('[data-ext="cyclic"]').click()
+    m.s.get_by_role("button", name="Load synthetic cyclic demo").click()
+    m.s.locator("#send-cyclic").click()
+    u.b("Add as panel (d)").click()
+    cyclic = panels(4)[3]["snapshot"]
+    assert cyclic["traces"] and all(len(t["pin"]["raw_data_sha256"]) == 64 for t in cyclic["traces"]), cyclic["traces"][0]["pin"]
+    # The project file holds the cyclic test under the name that 2.0 refuses, and reopens with the same ticks.
+    u.b("← Back to source").click()
+    with p.expect_download() as d:
+        m.s.locator("#saveBtn").click()
+    path = fs02.OUT / f"{size[0]}-session.vdma"
+    d.value.save_as(path)
+    project = json.loads(path.read_text("utf-8"))
+    assert project["schema"] == "vitrifit-dma-project-2" and len(project["tensile"]["figure"]["samples"]) == 5
+    m.s.locator("#openFile").set_input_files(str(path))
+    m.s.locator("#status").filter(has_text="Opened").wait_for()
+    m.figure("Tensile", "T1")
+    ticks = m.s.locator(".drawer-section .checklist").first.locator("label")
+    assert [x.inner_text().strip() for x in ticks.all() if x.locator("input").is_checked()] == names
+    print("Studio: DMA, exactly the ticked tensile curves and a cyclic test sent; the project reopens the same", flush=True)
 
     # Three Y axes from the Workbook.
     u.b("Quick Analysis").first.click()

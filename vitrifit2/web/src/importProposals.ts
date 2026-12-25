@@ -178,6 +178,9 @@ export function temperaturesInName(stem: string): Found[] {
     // The number before a comma or a bracket may be a part of this one ("22,5C"), so no value is offered.
     if (TOUCHED.test(before)) return found(plus, `${quoted} is joined to the text before it`, [], true);
     if (RANGE.test(before)) return found(plus, `${quoted} may be the end of a range or a temperature`, [plus], true);
+    // The other temperature is written in a form that is not read ("140ºC-160C"), so neither value is offered.
+    if (SECOND_SPELLED.test(before + "|" + stem.slice(m.index + m[0].length)) && !new RegExp(IN_NAME).test(before + "|" + stem.slice(m.index + m[0].length)))
+      return found(plus, `${quoted} may be one end of a range or one of several temperatures`, [], true);
     // Only a sign that stands apart from the word before it is a minus sign, as in "film_-40C".
     if (sign && (!/^[-−]$/.test(sign[2]) || sign[3] || /[\p{L}\d.,)\]\-–—−]$/u.test(lead) && !sign[1])) return found(plus, `${quoted} can mean ${show(minus)}, or ${show(plus)} after a separator`, [minus, plus]);
     if (!sign && /[+±~<>≤≥]\s?$/.test(before)) return found(plus, `${quoted} may be relative to another temperature`, [plus], /\d\s*[+±~<>≤≥]\s?$/.test(before) || REFERENCE.test(stem));

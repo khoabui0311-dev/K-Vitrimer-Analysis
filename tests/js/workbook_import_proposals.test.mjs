@@ -81,7 +81,11 @@ test("an unclear sign, range, kelvin or impossible temperature is never a value"
   // One temperature in another spelling and one in plain letters, in both orders and with every joint.
   for (const other of ["140ºC", "140oC", "140celsius", "140 Celsius", "140˚C", "140degC", "140°C", "140degrees celsius", "413kelvin"])
     for (const joint of ["_", "-", " ", ",", "→", "_to_", "to"]) for (const name of [`film_${other}${joint}160C`, `film_160C${joint}${other}`]) {
-      if (joint !== "to" && joint !== ",") asks(name);
+      if (joint !== "to" && joint !== ",") {
+        asks(name);
+        // Offering only one of the two temperatures would hide the other one.
+        if (!/^140(?:°C|degC)$/.test(other)) assert.deepEqual(ip.readTemperature(name, grid, l, ip.readColumns(grid, l)).readings, [], name);
+      }
       // Text that touches the number hides it in "140Cto160C" and "140ºC,160C". Nothing is read then, and nothing is filled in.
       else assert.deepEqual([ip.readTemperature(name, grid, l, ip.readColumns(grid, l)).value, ip.readSample(name, grid, l).value], ["", ""], name);
     }

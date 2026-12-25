@@ -1,5 +1,5 @@
 """One local WB-02 demonstration in the alpha profile, the only one that shows its fit panel. In the full application the
-relaxation series does this work (validation/final_21_browser.py). Run from the repository root with a built UI and Playwright."""
+relaxation series does this work (validation/sr01_workbook_browser.py). Run from the repository root with a built UI and Playwright."""
 import hashlib
 import json
 import math
