@@ -15,6 +15,8 @@ on:
       - "validation/tga_workspace_browser.py"
       - "validation/guided_publication_browser.py"
       - "validation/fs06_recovery_browser.py"
+      - "validation/studio_transfer_browser.py"
+      - "validation/studio_export_browser.py"
       - "requirements*.txt"
       - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
@@ -33,6 +35,8 @@ on:
       - "validation/tga_workspace_browser.py"
       - "validation/guided_publication_browser.py"
       - "validation/fs06_recovery_browser.py"
+      - "validation/studio_transfer_browser.py"
+      - "validation/studio_export_browser.py"
       - "requirements*.txt"
       - "validation/js/**"
       - ".github/workflows/v2-browser.yml"
@@ -72,6 +76,11 @@ jobs:
       - name: Exercise DMA and Tensile Studio
         working-directory: .
         run: python -m validation.mechanical_studio_browser
+      - name: Send, export and save exactly the ticked curves
+        working-directory: .
+        run: |
+          python validation/studio_transfer_browser.py
+          python validation/studio_export_browser.py
       - name: Exercise real thermal workspace
         working-directory: .
         run: python -m validation.thermal_workspace_browser

@@ -1,0 +1,18 @@
+VitriFit 2.1 Owner Preview - for testing by the owner only
+
+This is not a release. It is unsigned, so Windows may warn about an unknown publisher.
+
+USE COPIES ONLY
+- Work on copies of your projects, libraries and data files.
+- VitriFit 2.0 cannot safely save a 2.1 project again. If 2.0 opens a 2.1 .vdma file and saves it, the DMA protocols, tensile corrections and cyclic tests are lost without a warning.
+- Never save a 2.1 project with VitriFit 2.0 or an earlier preview.
+
+IF "VITRIFIT 2 PREVIEW" IS ALREADY INSTALLED
+- This installer replaces its program files. Your library folder is not changed by the installer.
+- Download a complete library backup in the old version first, and keep its installer if you want to go back.
+
+SEPARATE TEST LIBRARY
+- The Start Menu entry "VitriFit 2.1 Owner Preview (separate test library)" and the launch at the end of this setup use the folder VitriFit-2.1-Owner-Test in your user folder.
+- The entry "VitriFit 2 Preview" opens the normal library. Do not use it for this test.
+
+Results from this preview need a check before you use them in research or a publication.
