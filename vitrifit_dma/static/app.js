@@ -4,7 +4,7 @@ import {dataToImagePoint, imagePointToData, dragExceeded} from './vendor/kpa_plo
 import {nearestCurve} from './vendor/kpa_curve_picking.mjs';
 import {mustChooseAgain, renderTensileExt} from './tensile_ext.js';  // Tensile Studio extension (methods, corrections, cyclic, compare)
 import {renderProtocols, resetProtocols} from './protocols.js';
-import {blocked, figureRevisions} from './figure_send.js';
+import {blocked, figureRevisions, unsaved} from './figure_send.js';
 
 const $ = s => document.querySelector(s);
 const K0 = 273.15;
@@ -15,7 +15,7 @@ const TEMP_QUANTITIES = new Set(['tan_delta_peak_temperature', 'loss_modulus_pea
 const S = {state: null, tab: 'dma', sel: null, traces: {}, method: 'talpha', pending: null, onsetGlassy: null,
   zoom: null, mode: 'inspect', tempUnit: '°C', logE: true, showLoss: false, showCandidates: true,
   drawer: false, resultTab: 'parameters', results: 'open', explorer: true, page: 0, hover: null,
-  fig: {preview: null, checks: [], timer: null, error: null, rev: figureRevisions(), picked: {}, zoom: 1.5, font: null, notes: []},
+  fig: {preview: null, checks: [], timer: null, error: null, rev: figureRevisions(), picked: {}, failed: {}, zoom: 1.5, font: null, notes: []},
   // tensile
   kind: 'dma', tsel: null, ttraces: {}, tmethod: 'modulus', tpending: null, tbreak: null, tzoom: null, tmode: 'inspect',
   strainUnit: '%'};
@@ -1005,7 +1005,7 @@ function renderFigure(main) {
     field('F4: Tα peak label (empty = highest tan δ peak)', txt('summary_peak_label')), el('div', {class: 'checklist'}, [chk('summary_show_groups', 'F4: show groups')]));
   advBody.append(
     el('h3', {text: 'Colours'}), colors,
-    el('div', {class: 'side-actions'}, [btn('Save format…', () => guard(async () => { await storeFigure(); return download(tens ? 'format/tensile' : 'format'); }, n => 'Format saved as ' + n), 'outline'),
+    el('div', {class: 'side-actions'}, [btn('Save format…', () => guard(() => saveChecked(tens ? 'format/tensile' : 'format', file => ({[tens ? 'tensile' : 'dma']: file}), n => 'Format saved as ' + n), m => m), 'outline'),
       btn('Load format…', loadFormat, 'outline'), btn('Reset to defaults', () => updateFigure({template: f.template}, figSamples()), 'outline')]));
   adv.append(advBody);
   body.append(el('div', {class: 'drawer-section'}, [adv]));
@@ -1049,7 +1049,7 @@ function keepPicked() {
   }
 }
 /** Another project is loaded. Ticks and late previews of the last one do not apply. */
-function forgetFigure() { clearTimeout(S.fig.timer); S.fig.flush = null; S.fig.refused = ''; S.fig.rev.forget(); S.fig.picked = {}; }
+function forgetFigure() { clearTimeout(S.fig.timer); S.fig.flush = null; S.fig.refused = ''; S.fig.rev.forget(); S.fig.picked = {}; S.fig.failed = {}; }
 function updateFigure(f, samples, delay = 250) {
   clearTimeout(S.fig.timer);
   const rev = S.fig.rev, run = rev.ask(), kind = S.kind;  // a slower, earlier preview must not replace this one
@@ -1059,13 +1059,14 @@ function updateFigure(f, samples, delay = 250) {
     try {
       const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: kind});
       if (!rev.isLastAsked(run)) return;
+      delete S.fig.failed[kind];
       const C = kind === 'tensile' ? S.state.tensile : S.state;
       C.figure_format = r.format; S.fig.picked[kind] = samples; keepPicked(); delete S.fig.picked[kind];
       if (!rev.draw(run, {kind, format: r.format, template: r.format.template, samples, included: C.samples.filter(s => s.included).map(s => s.sample_id)})) return;
       S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used; S.fig.notes = r.caption_notes || [];
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
       status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
-    } catch (e) { if (!rev.isLatest(run)) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
+    } catch (e) { if (rev.isLastAsked(run)) S.fig.failed[kind] = {format: f, samples}; if (!rev.isLatest(run)) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
     if (S.tab === 'figure') render();
   };
   S.fig.flush = () => { clearTimeout(S.fig.timer); return drawing ??= draw(); };
@@ -1079,6 +1080,21 @@ async function storeFigure() {
     // The ticks are stored before the drawing, so a selection that cannot be drawn is kept too.
     await api('figure/preview', {format: C.figure_format, samples, dpi: 50, figure_kind: kind}).catch(() => {});
   }
+}
+/** What a saved file lacks of the last change of each figure kind. The preview stores ticks and settings, so after a failed one the
+ * file may hold the earlier ones. The content of the file decides; it is never changed here. */
+function missingIn(figures) {
+  return [...new Set(Object.entries(S.fig.failed).flatMap(([kind, wanted]) => {
+    const C = kind === 'tensile' ? S.state.tensile : S.state;
+    return figures[kind] ? unsaved({...wanted, shown: C.figure_format, specimens: C.samples}, figures[kind]) : [];
+  }))];
+}
+/** Saves the file in any case. If it lacks the last change, the message says so and is shown as a warning. */
+async function saveChecked(path, figures, said, also = () => '') {
+  await storeFigure();
+  const file = await fetchFile(path), content = JSON.parse(await file.blob.text()), missing = missingIn(figures(content)), name = saveFile(file), more = also(content);
+  if (missing.length) throw Error(`Saved as ${name} WITHOUT your last figure change: its preview failed, so the file holds the earlier ${missing.join(' and ')}. Check the Figure tab and save again.${more}`);
+  return said(name) + more;
 }
 function loadFormat() {
   const inp = el('input', {type: 'file', accept: '.vdmafmt,application/json'});
@@ -1269,12 +1285,12 @@ function showParts21(parts) {
     el('p', {text: 'Keep this 2.1 file. Save under another name if you must use 2.0.'})], [btn('Close', closeModal, 'primary')]);
 }
 $('#saveBtn').onclick = () => guard(async () => {
-  const project = await (await api('project')).json(), parts = parts21(project);
-  await storeFigure();
-  const name = await download('project');
-  showParts21(parts);
-  return `Project saved as ${name} (original files, settings and windows; results are recomputed on open).` +
-    (parts.length ? ` Keep this file: VitriFit 2.0 would drop its ${parts.join(', ')} if it saved it.` : '');
+  return saveChecked('project', p => ({dma: p.figure, tensile: p.tensile?.figure}),
+    name => `Project saved as ${name} (original files, settings and windows; results are recomputed on open).`, project => {
+      const parts = parts21(project);
+      showParts21(parts);
+      return parts.length ? ` Keep this file: VitriFit 2.0 would drop its ${parts.join(', ')} if it saved it.` : '';
+    });
 }, m => m);
 $('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Changes that are not in a saved .vdma file will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => { const st = await api('new', {}); forgetFigure(); showParts21([]); return refresh(st); }, 'Empty project.'); }, 'primary')]);
 $('#openBtn').onclick = () => $('#openFile').click();

@@ -119,18 +119,42 @@ export const openQuestions = (c: ColumnChoice) => c.questions.filter(q => !c[q.f
 
 // ------------------------------------------------------------------ temperature and sample
 // "160C", "160 °C" or "433K" as its own part of the filename. "5C-min" is a rate, and "A160C" may be a sample code.
-const IN_NAME = /(?<![\p{L}\d.,)\]])(\d+(?:\.\d+)?)(?:\s?(°C|℃|degC)|(C|K))(?![\p{L}\d]|[\s_\-./]*(?:per[\s_-]*)?(?:min|s|sec|h)(?![\p{L}]))/gu;
+const JOIN = "to|until|till|through|thru|and|or|vs|bis|und";
+/** Text that touches the number and still makes it part of a range, a list or a difference: "140,160C", "(140)160C", "140to160C", "140C160C", "Tg40C". */
+const TOUCHES = String.raw`(?<=\d[.,)\]]|\d(?:°?C|℃|degC|K)|(?:^|[^\p{L}])(?:[tT][gGmMvVcC]|RT|(?:from|${JOIN})))`;
+const IN_NAME = new RegExp(String.raw`(?:(?<![\p{L}\d.,)\]])|${TOUCHES})(\d+(?:\.\d+)?)(?:\s?(°C|℃|degC)|(C|K))(?![\p{L}\d]|[\s_\-./]*(?:per[\s_-]*)?(?:min|s|sec|h)(?![\p{L}]))`, "gu");
+const TOUCHED = new RegExp(TOUCHES + "$", "u");
 const DASH = "[-‐‑‒–—―−﹣－]", SIGN = new RegExp(`(\\s?)(${DASH})(\\s?)$`), RANGE = new RegExp(`(?:^|[^\\p{L}\\d.])\\d+(?:\\.\\d+)?\\s*${DASH}\\s*$`, "u");
 /** Numbers and words beside a temperature that make it the end of a range, a second temperature or a difference from another one.
- * A labelled index ("run 12_160C"), a single digit ("P_2_160C") and a date are no temperature. */
+ * Whatever cannot be told apart is asked about, whichever word or specimen name stands before it. */
 const WORD_END = String.raw`(?:^|[^\p{L}])`, NO_WORD = String.raw`(?![\p{L}])`;
-const JOIN = "to|until|till|through|thru|and|or|vs|bis|und";
-const RANGE_BEFORE = new RegExp(`${WORD_END}(?:from|between|(?:${JOIN}))[\\s_]*$`, "iu");
-const RANGE_AFTER = new RegExp(`^[\\s_]*(?:(?:${JOIN})[\\s_]*(?:\\d|RT${NO_WORD}|T[gmvc]${NO_WORD})|[\\s_]*${DASH}[\\s_]*[1-9]\\d{1,2}(?![\\d.]|[\\s_]*\\p{L})|[\\s_]+[1-9]\\d\\d(?![\\d.]|[\\s_]*[\\p{L}%]))`, "iu");
-const NUMBER_BEFORE = /(?:^|[^\p{L}\d.]|(?:^|[^\p{L}])T[\s_=]*)\d{2,3}(?:\.\d+)?[\s_]+$/u, DIGIT_BEFORE = /(?:^|[^\p{L}\d.])\d[\s_]+$/u;
-const INDEX = /(?:^|[^\p{L}])(?:run|rep|replicate|sample|specimen|film|test|batch|lot|series|no|nr|exp|scan|part)[\s_.#-]*\d+[\s_]+$/iu, DATE = /(?:\d{4}[-_.]\d{1,2}[-_.]\d{1,2}|\d{1,2}[-_.]\d{1,2}[-_.]\d{4})[\s_]+$/;
+const RANGE_BEFORE = new RegExp(`${WORD_END}(?:from|between|(?:${JOIN}))[\\s_]*$|[→⇒➝➔…]\\s*$`, "iu");
+const RANGE_AFTER = new RegExp(`^[\\s_]*(?:[→⇒➝➔…]|[.]{2}|(?:${JOIN})[\\s_]*(?:\\d|RT${NO_WORD}|T[gmvc]${NO_WORD})|[\\s_]*${DASH}[\\s_]*[1-9]\\d{1,2}(?![\\d.]|[\\s_]*\\p{L})|[\\s_]+[1-9]\\d\\d(?![\\d.]|[\\s_]*[\\p{L}%]))`, "iu");
+const DATE = /(?<!\d)(?:(?:19|20)\d\d([-_.])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])([-_.])(?:0?[1-9]|[12]\d|3[01])\2(?:19|20)\d\d)(?!\d)/g;
+/** Words that do not make the number after them a sample code: "film140_160C" is read like "film 140_160C". */
+const LABEL = new RegExp(`${WORD_END}(?:T|T[gmvc]|at|from|between|${JOIN}|run|rep|replicate|sample|specimen|film|test|batch|lot|series|no|nr|exp|scan|part)$`, "iu");
+const UNIT_AFTER = /^[\s_]*(?:%|(?:s|sec|min|h|hr|d|days?|[kMG]?Pa|Hz|N|mm|cm|nm|[µμ]m|um|m?g|kg|wt|mol|vol|phr|rpm|eq)(?!\p{L}))/u;
+/** Another number of the name that may be a temperature or a part of this one, anywhere in the name. These are none: a date, a number with a unit,
+ * a code such as EP50, a number of four or more digits, one with a leading zero, and a single digit 1 to 9 unless a sign such as "," or "→" joins it
+ * to the temperature or both can be one split number ("4 0C", "1_60C"). */
+function otherNumber(stem: string, at: number, end: number, split: boolean): boolean {
+  // Other temperatures of the name are compared with this one later.
+  const known = [...stem.matchAll(DATE), ...stem.matchAll(IN_NAME)].map(d => [d.index, d.index + d[0].length]);
+  return [...stem.matchAll(/\d+(?:\.\d+)?/g)].some(m => {
+    const from = m.index, to = from + m[0].length, before = stem.slice(0, from), after = stem.slice(to), whole = m[0].split(".")[0];
+    if (from < end && to > at || known.some(([a, b]) => from >= a && to <= b)) return false;
+    if (/\p{L}$/u.test(before) && !LABEL.test(before)) return false;
+    if (UNIT_AFTER.test(after) || /^\p{L}/u.test(after) && !new RegExp(`^(?:${JOIN}|deg|[CFK](?!\\p{L}))`, "iu").test(after)) return false;
+    const between = to <= at ? stem.slice(to, at) : stem.slice(end, from);
+    if (/^[^\p{L}\d]*[^\p{L}\d\s_.#()[\]\-‐-―−%][^\p{L}\d]*$/u.test(between)) return true;
+    if (whole.length > 3 || /^0\d/.test(whole)) return false;
+    return whole.length > 1 || m[0] === "0" || split && to <= at && /^[\s_]*$/.test(between);
+  });
+}
 const RELATIVE_BEFORE = new RegExp(`${WORD_END}(?:plus|above|over|under|offset|delta|[dΔ∆]T|T[gmvc])[\\s_=]*$`, "iu");
-const RELATIVE_AFTER = new RegExp(`^[\\s_-]*(?:above|below|over|under|plus|minus|from|past|higher|lower|hotter|colder)${NO_WORD}`, "iu");
+const RELATIVE_AFTER = new RegExp(`^[\\s_-]*(?:above|below|over|under|plus|minus|from|past|higher|lower|hotter|colder|offset|delta|relative)${NO_WORD}`, "iu");
+/** A reference temperature anywhere in the name: "20C_Tg", "Tg film 20C", "RT_160C". */
+const REFERENCE = new RegExp(`${WORD_END}(?:(?:[dΔ∆]|delta[\\s_]*)?T(?:[gmvcαx]|ref)|RT|glass[\\s_-]*transition)${NO_WORD}`, "iu");
 /** `doubt` says why this may mean something else; `readings` are then the possible values. `code`: it may not be a temperature at all. */
 type Found = Reading & {text: string; at: number; end: number; doubt: string; readings: Reading[]; code: boolean};
 const kelvin = (r: Reading) => cellNumber(r.value)! + (r.unit === "K" ? 0 : 273.15);
@@ -148,18 +172,21 @@ export function temperaturesInName(stem: string): Found[] {
     const lead = sign ? before.slice(0, sign.index) : before, text = (sign ? sign[2] + sign[3] : /[+±~<>≤≥]\s?$/.exec(before)?.[0] ?? "") + m[0], quoted = `“${text}” in the filename`;
     const found = (value: Reading, doubt = "", readings: Reading[] = [], code = false): Found =>
       ({...value, text, at: m.index - (text.length - m[0].length), end: m.index + m[0].length, doubt, readings: readings.filter(r => kelvin(r) > 0), code});
+    // The number before a comma or a bracket may be a part of this one ("22,5C"), so no value is offered.
+    if (TOUCHED.test(before)) return found(plus, `${quoted} is joined to the text before it`, [], true);
     if (RANGE.test(before)) return found(plus, `${quoted} may be the end of a range or a temperature`, [plus], true);
     // Only a sign that stands apart from the word before it is a minus sign, as in "film_-40C".
     if (sign && (!/^[-−]$/.test(sign[2]) || sign[3] || /[\p{L}\d.,)\]\-–—−]$/u.test(lead) && !sign[1])) return found(plus, `${quoted} can mean ${show(minus)}, or ${show(plus)} after a separator`, [minus, plus]);
-    if (!sign && /[+±~<>≤≥]\s?$/.test(before)) return found(plus, `${quoted} may be relative to another temperature`, [plus]);
+    if (!sign && /[+±~<>≤≥]\s?$/.test(before)) return found(plus, `${quoted} may be relative to another temperature`, [plus], /\d\s*[+±~<>≤≥]\s?$/.test(before) || REFERENCE.test(stem));
     if (!sign && /(?:^|[^\p{L}])(?:minus|neg|negative|below|sub)[\s_]*$/iu.test(before)) return found(plus, `“${before.split(/[\s_]+/).filter(Boolean).pop()} ${m[0]}” in the filename may mean ${show(minus)}`, [minus, plus]);
     const after = stem.slice(m.index + m[0].length);
-    if (RELATIVE_BEFORE.test(lead) || RELATIVE_AFTER.test(after)) return found(sign ? minus : plus, `${quoted} may be relative to another temperature`, [sign ? minus : plus], true);
+    if (RELATIVE_BEFORE.test(lead) || RELATIVE_AFTER.test(after) || (REFERENCE.test(stem) && !RANGE_BEFORE.test(lead) && !RANGE_AFTER.test(after))) return found(sign ? minus : plus, `${quoted} may be relative to another temperature`, [sign ? minus : plus], true);
     if (RANGE_BEFORE.test(lead) || RANGE_AFTER.test(after)) return found(sign ? minus : plus, `${quoted} may be one end of a range or one of several temperatures`, [sign ? minus : plus], true);
-    if (!INDEX.test(lead) && !DATE.test(lead) && (NUMBER_BEFORE.test(lead) || (DIGIT_BEFORE.test(lead) && Number(m[1]) < 10)))
-      return found(sign ? minus : plus, `${quoted} follows another number, which may belong to it or be a second temperature`, [sign ? minus : plus], true);
+    if (otherNumber(stem, lead.length, m.index + m[0].length, !sign && Number(m[1]) < 100))
+      return found(sign ? minus : plus, `${quoted} stands beside another number, which may belong to it or be a second temperature`, [sign ? minus : plus], true);
     const value = sign ? minus : plus;
     if (kelvin(value) <= 0) return found(value, `${quoted} is not above absolute zero`, [], true);
+    if (/\.\d\d/.test(m[1])) return found(value, `${quoted} can be one number or two`, [value], true);
     if (m[3] === "K") return found(value, `${quoted} can be a temperature in kelvin or a molar mass`, [value], true);
     return found(value);
   });

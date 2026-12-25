@@ -34,7 +34,7 @@ test("ambiguous names, units and duplicates become questions", () => {
 test("temperatures in filenames", () => {
   const t = s => ip.temperaturesInName(s).filter(f => !f.doubt).map(f => [f.value, f.unit]);
   for (const [name, want] of [["PolymerA_160C", [["160", "°C"]]], ["a_-40C", [["-40", "°C"]]], ["-40C", [["-40", "°C"]]], ["film -40C", [["-40", "°C"]]], ["film(-40C)", [["-40", "°C"]]],
-    ["a −40°C", [["-40", "°C"]]], ["x 160 °C", [["160", "°C"]]], ["ramp_5C-min", []], ["ramp_5Cmin", []], ["10K_per_min", []], ["A160C", []], ["22,5C", []],
+    ["a −40°C", [["-40", "°C"]]], ["x 160 °C", [["160", "°C"]]], ["ramp_5C-min", []], ["ramp_5Cmin", []], ["10K_per_min", []], ["A160C", []],
     ["160", []], ["sample 3 C", []], ["140C_160C", [["140", "°C"], ["160", "°C"]]]]) {
     assert.deepEqual(t(name), want, name); assert.equal(ip.temperaturesInName(name).some(f => f.doubt), false, name);
   }
@@ -57,11 +57,29 @@ test("an unclear sign, range, kelvin or impossible temperature is never a value"
     assert.equal(x.value, "", name); assert.match(x.question, why, name); assert.deepEqual(x.readings, [{value, unit: "°C"}], name); assert.equal(ip.readSample(name, grid, l).value, "", name);
   }
   // An index, a date, a time or a composition beside a plain temperature is no reason to ask.
-  for (const [name, value, sample] of [["run_2_160C", "160", "run_2"], ["P_3_160C", "160", "P_3"], ["run 12 160C", "160", "run 12"], ["sample_10_160C", "160", "sample_10"], ["film_10_-40C", "-40", "film_10"], ["2026-12-25_160C", "160", ""], ["20261225_160C", "160", ""],
-    ["160C_2", "160", ""], ["160C-01", "160", ""], ["160C-30min", "160", "30min"], ["160C_100 s", "160", "100 s"], ["160C_run_12", "160", "run_12"], ["P 160C to failure", "160", ""], ["EP50_160C", "160", "EP50"]]) {
+  for (const [name, value, sample] of [["run_2_160C", "160", "run_2"], ["P_3_160C", "160", "P_3"], ["film_2_-40C", "-40", "film_2"], ["film_01_160C", "160", "film_01"], ["sample_1_160C", "160", "sample_1"], ["P 40 wt% 160C", "160", "P 40 wt%"], ["film_2.5 mm_160C", "160", "film_2.5 mm"], ["160C (2)", "160", ""], ["P_162.5C", "162.5", "P"], ["25.12.2026_160C", "160", ""], ["2026-12-25_160C", "160", ""], ["20261225_160C", "160", ""],
+    ["160C_2", "160", ""], ["160C-01", "160", ""], ["160C-30min", "160", "30min"], ["160C_100 s", "160", "100 s"], ["160C_run_2", "160", "run_2"], ["P 160C to failure", "160", ""], ["EP50_160C", "160", "EP50"]]) {
     const x = ip.readTemperature(name, grid, l, ip.readColumns(grid, l));
     assert.deepEqual([x.value, x.question, ip.readSample(name, grid, l).value], [value, "", sample], name);
   }
+  // Review of #72: the word or specimen name before a number, and the sign between two numbers, never decide what it means.
+  const asks = (name, value) => {
+    const x = ip.readTemperature(name, grid, l, ip.readColumns(grid, l));
+    assert.equal(x.value, "", name); assert.match(x.question, /Enter the test temperature/, name); assert.equal(ip.readSample(name, grid, l).value, "", name);
+    if (value !== undefined) assert.deepEqual(x.readings, value === null ? [] : [{value, unit: "°C"}], name);
+  };
+  for (const word of ["film", "sample", "test", "specimen", "run", "batch", "scan", "series", "part", "rep", "replicate", "lot", "no", "nr", "exp", "P", "PolymerA", "EP50"]) {
+    for (const join of ["_", " ", "__", ", ", " & ", ";", "; ", "→", "…", " → ", "/", "+", "~", "|", ":", "=", " - ", "–", "_to_", " and ", " bis "]) {
+      asks(`${word}_140${join}160C`, "160"); asks(`${word} 80${join}120C`, "120"); asks(`${word} 5${/[ _]$/.test(join) && !/[^ _]/.test(join) ? ", " : join}160C`, "160");
+    }
+    for (const join of [",", ")", "to", "and"]) asks(`${word}_140${join}160C`, null);
+    asks(`${word}_140.160C`, "140.160"); asks(`${word}_12_160C`, "160"); asks(`${word}_0_160C`, "160");
+    for (const name of ["4 0C", "1 60C", "1_60C", "16 0C"]) asks(`${word}_${name}`, name.split(/[ _]/)[1].slice(0, -1));
+    for (const name of ["20C_Tg", "20C Tg", "Tg_20C", "Tg film 20C", "20C_film_Tg", "20C-Tg", "Tg + 20C", "dTg 20C", "20C_offset", "20C above Tg", "RT 20C"]) asks(`${word}_${name}`, "20");
+    for (const name of ["160C_140", "160C, 140", "160C_80", "160C→180", "160C…180", "160C & 180", "160C;5", "160C±2", "160C_film_140"]) asks(`${word}_${name}`, "160");
+  }
+  for (const name of ["film140_160C", "sample80_120C", "run12_160C", "film_140_2_160C", "film_140_x_160C", "140°_160C", "140 C_160C", "140deg_160C", "(140) 160C"]) asks(name);
+  for (const name of ["22,5C", "Tg40C", "140C160C", "(140)160C"]) asks(name, null);
   for (const name of ["PDMS_200K", "run_-300C", "P_140-160C"]) assert.equal(ip.readSample(name, grid, l).value, "", name);
   assert.equal(ip.readSample("PDMS−40C", grid, l).value, "PDMS");
   for (const [v, u, bad] of [["-273.15", "°C", true], ["-273.14", "°C", false], ["0", "K", true], ["-5", "K", true], ["0", "°C", false], ["14O", "°C", true], ["", "K", false]]) assert.equal(!!ip.temperatureProblem(v, u), bad, v + u);

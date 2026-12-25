@@ -1,7 +1,7 @@
 // Send to Figure Studio: only the drawn figure of the latest selection, once, and only if the reply holds its curves.
 import assert from "node:assert/strict";
 import {pathToFileURL} from "node:url";
-const {blocked, difference, figureRevisions, specimens} = await import(process.argv[2] ? pathToFileURL(process.argv[2]) : new URL("../../vitrifit_dma/static/figure_send.js", import.meta.url));
+const {blocked, difference, figureRevisions, specimens, unsaved} = await import(process.argv[2] ? pathToFileURL(process.argv[2]) : new URL("../../vitrifit_dma/static/figure_send.js", import.meta.url));
 
 const IDS = ["A-1", "A-2", "B-1"];
 const drawing = (samples, more = {}) => ({kind: "tensile", template: "T1", format: {template: "T1"}, samples, included: IDS, ...more});
@@ -126,5 +126,20 @@ for (const redrawn of [false, true]) {
   wait.done(reply(...IDS));
   await assert.rejects(sending, /changed while it was being sent/);
   assert.equal(await rev.send(async () => reply(...IDS), () => {}), true);
+}
+// After a failed preview the saved file decides whether the last change is in it.
+{
+  const old = {template: "T1", height_mm: 70, colors: {}}, all = IDS.map(sample_id => ({sample_id, included: sample_id !== "B-1"}));
+  const lacks = (change, samples, format = old) => unsaved({format: old, samples: ["A-1"], shown: old, specimens: all, ...change}, {format, ...(samples === undefined ? {} : {samples})});
+  assert.deepEqual(lacks({}, ["A-1"]), []);
+  assert.deepEqual(lacks({}, IDS), ["ticks"]);
+  assert.deepEqual(lacks({format: {...old, height_mm: 80}}, IDS), ["ticks", "settings"]);
+  assert.deepEqual(lacks({format: {...old, height_mm: 80}}, ["A-1"], {...old, height_mm: 80}), []);   // stored, although it could not be drawn
+  assert.deepEqual(lacks({format: {...old, height_mm: 80}}, undefined), ["settings"]);                // a format file has no ticks
+  assert.deepEqual(lacks({format: {template: "T1"}}, ["A-1"]), ["settings"]);                         // a reset that was not stored
+  assert.deepEqual(lacks({format: {template: "T1"}}, ["A-1"], {...old, height_mm: 60}), []);
+  assert.deepEqual(lacks({samples: ["A-1", "A-2"]}, null), []);                                       // null: all included specimens
+  assert.deepEqual(lacks({}, null), ["ticks"]);
+  assert.deepEqual(lacks({samples: ["A-1", "removed"]}, ["A-1"]), []);
 }
 console.log("Send to Figure Studio: revisions, late replies, repeated presses and curve ids");

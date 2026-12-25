@@ -81,3 +81,14 @@ export function difference({template, samples, included}, transfer) {
   return transfer.panels.length && transfer.panels.every(matches) ? null :
     'The curves in the reply do not match the selection. Nothing was sent. Check the ticks and send again.';
 }
+
+/** What a saved figure lacks of a change whose preview failed: 'ticks', 'settings', both or nothing. shown: the settings that the last good
+ * preview stored. A format file has no ticks, and null means all included specimens. */
+export function unsaved({format, samples, shown, specimens: all}, file) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), ids = all.map(s => s.sample_id);
+  const kept = file.samples === null ? all.filter(s => s.included).map(s => s.sample_id) : file.samples;
+  const ticks = kept !== undefined && !same(samples.filter(id => ids.includes(id)), kept);
+  // A reset names only the template. The other settings are then the defaults, which only the server knows.
+  const reset = Object.keys(file.format).some(k => !(k in format)) && Object.keys(shown).every(k => same(shown[k], file.format[k]));
+  return [...(ticks ? ['ticks'] : []), ...(reset || Object.keys(format).some(k => !same(format[k], file.format[k])) ? ['settings'] : [])];
+}

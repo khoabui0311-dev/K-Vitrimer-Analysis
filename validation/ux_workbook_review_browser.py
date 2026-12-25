@@ -147,6 +147,17 @@ def doubts(u, fixture):
         ("film_−45°C.csv", HEAD, "-45", "°C", True, ""),
         ("P_160C.csv", HEAD, "160", "°C", True, ""),
         ("P_170C_same.csv", [*META, "Temperature,170,C", "End,", *HEAD], "170", "°C", False, "not imported as values"),
+        # Review of #72: the words before a number do not make it safe.
+        ("film_140_160C.csv", HEAD, "", "°C", False, "another number"),
+        ("sample_140_160C.csv", HEAD, "", "°C", False, "another number"),
+        ("P_140, 160C.csv", HEAD, "", "°C", False, "another number"),
+        ("test_140→160C.csv", HEAD, "", "°C", False, "range"),
+        ("run_2_160C.csv", HEAD, "160", "°C", True, ""),
+        ("film_4 0C.csv", HEAD, "", "°C", False, "another number"),
+        ("20C_Tg.csv", HEAD, "", "°C", False, "relative"),
+        ("scan 140 & 160C.csv", HEAD, "", "°C", False, "another number"),
+        ("P_140,160C.csv", HEAD, "", "°C", False, "joined"),
+        ("film_01_160C.csv", HEAD, "160", "°C", True, ""),
     ]
     for at in range(0, len(files), 5):
         some = files[at:at + 5]

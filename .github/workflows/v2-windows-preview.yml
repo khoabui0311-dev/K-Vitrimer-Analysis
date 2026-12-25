@@ -124,7 +124,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Package manifest failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: VitriFit-2.1-OwnerPreview-2-Windows-x64
+          name: VitriFit-2.1-OwnerPreview-3-Windows-x64
           if-no-files-found: error
           path: |
             dist/VitriFit_2.1_OwnerPreview_Setup_x64.exe

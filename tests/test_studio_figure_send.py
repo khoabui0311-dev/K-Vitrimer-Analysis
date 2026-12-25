@@ -38,6 +38,9 @@ def test_only_the_current_figure_is_sent_once():
     ("&& !blocked(figure())", ""),
     ("sending = false; }", "}"),
     ("samples.filter(id => included.includes(id))", "samples"),
+    ("...(ticks ? ['ticks'] : [])", ""),
+    ("(reset || ", "("),
+    ("all.filter(s => s.included)", "all"),
 ])
 def test_each_guard_is_needed(tmp_path, line, broken):
     source = MODULE.read_text(encoding="utf-8")

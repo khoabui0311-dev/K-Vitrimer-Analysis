@@ -1,6 +1,6 @@
 """Exports and saving from the Figure tab of the DMA & Tensile Studio: they hold the ticks and settings on the screen, or nothing.
 
-    OUT=shots python validation/studio_export_browser.py [quick|late|empty|reset|save|kinds|project|recover]
+    OUT=shots python validation/studio_export_browser.py [quick|late|empty|reset|save|kinds|project|recover|unsaved]
 
 Synthetic data in a temporary library. Replies are held and released by the test. Without an argument all parts run.
 """
@@ -202,7 +202,40 @@ def recover(u, fixture):
     print("Recover: both work again after a failure", flush=True)
 
 
-PARTS = {"quick": quick, "late": late, "empty": empty, "reset": reset, "save": save, "kinds": kinds, "project": project, "recover": recover}
+def unsaved(u, fixture):
+    """The server refuses the previews of the last change. The file is saved, and the message says what it does not hold."""
+    f = Export(u)
+    f.p.unroute("**/mechanical-studio/api/figure/preview")
+    refuse = lambda r: r.fulfill(status=503, json={"error": "Synthetic failure"})  # noqa: E731
+    f.p.route("**/mechanical-studio/api/figure/preview", refuse)
+    f.tick("Film A-1")
+    f.say("Synthetic failure")
+    samples = f.project()[1]["tensile"]["figure"]["samples"]
+    f.say("WITHOUT your last figure change")
+    said = f.s.locator("#status")
+    assert samples is None or len(samples) == 6
+    assert "earlier ticks." in said.inner_text() and "Project saved" not in said.inner_text() and "error" in said.get_attribute("class")
+    f.p.screenshot(path=fs02.OUT / "save-without-change.png")
+    f.height("80")
+    f.say("Synthetic failure")
+    with f.p.expect_download() as d:
+        f.s.locator("button", has_text="Save format…").evaluate("b => b.click()")
+    assert json.loads(Path(d.value.path()).read_text("utf-8"))["format"]["height_mm"] != 80
+    f.say("earlier settings.")
+    f.p.unroute("**/mechanical-studio/api/figure/preview", refuse)
+    # The server works again: saving stores the ticks, the refused height is no longer on the screen and is still named.
+    assert len(f.project()[1]["tensile"]["figure"]["samples"]) == 5
+    f.say("earlier settings.")
+    f.height("80")
+    f.settle()
+    figure = f.project()[1]["tensile"]["figure"]
+    assert len(figure["samples"]) == 5 and figure["format"]["height_mm"] == 80
+    f.say("Project saved as")
+    assert "error" not in (said.get_attribute("class") or "")
+    print("Unsaved: a file without the last change is never called saved without saying so", flush=True)
+
+
+PARTS = {"quick": quick, "late": late, "empty": empty, "reset": reset, "save": save, "kinds": kinds, "project": project, "recover": recover, "unsaved": unsaved}
 for part, work in PARTS.items():
     setattr(fs02, "export_" + part, work)
     fs02.PORTS["export_" + part] = 8000
