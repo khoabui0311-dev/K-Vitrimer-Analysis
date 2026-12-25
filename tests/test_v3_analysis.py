@@ -375,3 +375,21 @@ def test_an_instrument_reader_serves_every_method(monkeypatch):
     c = curve("a", src, 100, 13, first=2, pick={"sheet": "two"})
     assert post("points", {"source": src, "pick": c["pick"]}).json()["modulus_mpa"][:2] == [2., 1.9]
     assert "no part named" in refusal("points", {"source": src, "pick": {**c["pick"], "sheet": "three"}})
+
+
+def test_a_workbook_is_read_as_the_21_reader_reads_it():
+    from openpyxl import Workbook
+    book = Workbook()
+    book.active.title = "first"
+    book.active.append(["Time (s)", "G (MPa)", None])
+    for i in range(70):
+        ws = book.create_sheet(f"step {i}")
+        for k in range(3):
+            ws.append([k, 1 / (k + 3), True, None])
+    out = io.BytesIO()
+    book.save(out)
+    got = post("read", source("many.xlsx", out.getvalue())).json()["sheets"]
+    assert len(got) == 71
+    for s in got[:3]:
+        assert s["cells"] == nd.read_sheet("many.xlsx", out.getvalue(), s["sheet"])["cells"]
+    assert "could not be opened" in refusal("read", source("broken.xls", b"no workbook"))

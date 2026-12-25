@@ -4,9 +4,12 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import io
 import math
 import re
 from functools import lru_cache
+from itertools import islice
+from zipfile import ZipFile
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
@@ -14,7 +17,9 @@ from vitrifit2 import numeric_dataset as nd
 
 from .readers import reader_for
 
-MAX_SHEETS = 60
+MAX_SHEETS = 100
+MAX_SOURCE = 64 * 1024 * 1024
+MAX_EXPANDED = 512 * 1024 * 1024
 _COMMA = re.compile(r"[+-]?\d*,\d+(?:[eE][+-]?\d+)?")
 
 
@@ -50,33 +55,74 @@ def digest(value) -> str:
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
-@lru_cache(maxsize=32)
-def _instrument_sheets(name, data):
-    return reader_for(name)(name, data)
+def _excel(name, data):
+    """Every sheet of a workbook that is opened once. The cells are the text that `numeric_dataset.read_sheet` gives."""
+    old = name.lower().endswith(".xls")
+    try:
+        if old:
+            import xlrd
+            book = xlrd.open_workbook(file_contents=data, on_demand=True)
+            names = book.sheet_names()
+        else:
+            from openpyxl import load_workbook
+            with ZipFile(io.BytesIO(data)) as packed:
+                if sum(e.file_size for e in packed.infolist()) > MAX_EXPANDED:
+                    raise ValueError(f"{name} is too large when unpacked. Split it into several files.")
+            book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            names = [ws.title for ws in book.worksheets]
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError(f"{name} could not be opened. Save it again from Excel as .xlsx or CSV.") from None
+    out = []
+    try:
+        if len(names) > MAX_SHEETS:
+            raise ValueError(f"{name} has {len(names)} sheets. Split it into files with up to {MAX_SHEETS} sheets.")
+        for n in names:
+            if old:
+                ws = book.sheet_by_name(n)
+                rows = ([nd._cell_text(v) for v in ws.row_values(r, 0, nd.MAX_SHEET_COLUMNS + 1)] for r in range(ws.nrows))
+            else:
+                rows = ([nd._cell_text(v) for v in row] for row in book[n].iter_rows(values_only=True))
+            try:
+                out.append({"sheet": n, "cells": nd._trim_grid(islice(rows, nd.MAX_ROWS + 21)), "notes": []})
+            except ValueError as exc:
+                raise ValueError(f"{name}, sheet {n}: {exc}") from None
+            if old:
+                book.unload_sheet(n)
+    finally:
+        book.release_resources() if old else book.close()
+    return out
 
 
-@lru_cache(maxsize=32)
-def sheet_cells(name, data, sheet):
-    """One sheet as {sheets, sheet, cells, notes}. Without a name it is the first."""
-    if not reader_for(name):
-        return nd.read_sheet(name, data, sheet)
-    found = _instrument_sheets(name, data)
-    one = next((s for s in found if sheet in (None, s["sheet"])), None)
-    if one is None:
-        raise ValueError(f"{name} has no part named '{sheet}'" if found else f"{name} holds no data")
-    return {"sheets": [s["sheet"] for s in found], **one}
+@lru_cache(maxsize=6)
+def _sheets(name, data):
+    reader = reader_for(name)
+    if len(data) > MAX_SOURCE:
+        raise ValueError(f"{name} is above the 64 MiB limit")
+    if not data:
+        raise ValueError(f"{name} is empty")
+    if reader or name.lower().endswith((".xls", ".xlsx")):
+        found = (reader or _excel)(name, data)
+        if not found:
+            raise ValueError(f"{name} holds no data")
+        return found
+    one = nd.read_sheet(name, data)
+    return [{"sheet": None, "cells": one["cells"], "notes": one["notes"]}]
+
+
+def sheet_cells(name, data, sheet) -> dict:
+    """One sheet as {sheet, cells, notes}. Without a name it is the first. The cells are shared, so never change them."""
+    found = next((s for s in _sheets(name, data) if sheet in (None, s["sheet"])), None)
+    if found is None:
+        raise ValueError(f"{name} has no part named '{sheet}'")
+    return found
 
 
 def read_file(source: Source) -> dict:
     """Every sheet as text cells. Nothing is interpreted here."""
     data = source.data()
-    first = sheet_cells(source.name, data, None)
-    names = first["sheets"] or [None]
-    if len(names) > MAX_SHEETS:
-        raise ValueError(f"{source.name} has {len(names)} sheets. Split it into files with up to {MAX_SHEETS} sheets.")
-    sheets = [first if n == first["sheet"] else sheet_cells(source.name, data, n) for n in names]
-    return {"name": source.name, "sha256": hashlib.sha256(data).hexdigest(),
-            "sheets": [{"sheet": s["sheet"], "cells": s["cells"], "notes": s["notes"]} for s in sheets]}
+    return {"name": source.name, "sha256": hashlib.sha256(data).hexdigest(), "sheets": _sheets(source.name, data)}
 
 
 def cell_value(text, decimal_comma):
