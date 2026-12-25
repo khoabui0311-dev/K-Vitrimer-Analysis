@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from pydantic import Field, StrictStr, ValidationError
 
+from can_relax.core.kinetic_inputs import LEGACY_MODES_UNVERIFIED, MODES_UNRESOLVED, TAU_OUTSIDE_WINDOW
 from vitrifit2.arrhenius_policy import LEGACY_POLICY, MEAN_POLICY
 from vitrifit2.comparison import compare_records
 from vitrifit2.fit_reliability import engine_identity
@@ -28,6 +29,12 @@ from .curves import Curve, Method, Source, Strict, canonical, check_fit, dataset
 FORMAT, SCHEMA, SUFFIX = "vitrifit-analysis", 1, ".vitrifit"
 MAX_BYTES = 200 * 1024 * 1024
 MAX_CURVES = 80
+# The reason codes of the engine in words. The file and the CSV keep the codes.
+REASONS = {
+    TAU_OUTSIDE_WINDOW: "τ is longer or shorter than the times inside the fit window, so it was not measured directly.",
+    MODES_UNRESOLVED: "The two modes could not be told apart in this curve.",
+    LEGACY_MODES_UNVERIFIED: "This fit was saved without the check that tells the two modes apart.",
+}
 
 
 class KineticSettings(Strict):

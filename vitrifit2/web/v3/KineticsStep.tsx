@@ -1,13 +1,13 @@
 import {useEffect, useMemo, useState} from "react";
 import type {Data} from "plotly.js";
-import {ALL_POLICY, MEAN_POLICY, fitState, fmt, halfWidth, kineticRequest, kineticsCurrent, looks, ordered, seriesOf, temperatureText, type Kinetics, type KineticSettings} from "./model.ts";
+import {ALL_POLICY, MEAN_POLICY, fitState, fmt, halfWidth, kineticRequest, kineticsCurrent, looks, ordered, reasonText, temperatureText, type Kinetics, type KineticSettings} from "./model.ts";
 import {download, light, post, postJson} from "./files.ts";
 import {Chart, Chip, Select} from "./ui.tsx";
 import type {Step} from "./App.tsx";
 
 export default function KineticsStep({doc, setAnalysis, setFigure, go, fail}: Step) {
   const a = doc.analysis, request = kineticRequest(a), current = kineticsCurrent(a), look = useMemo(() => looks(doc), [doc]), key = JSON.stringify(request);
-  const [error, setError] = useState(""), curves = ordered(a), names = seriesOf(a);
+  const [error, setError] = useState(""), curves = ordered(a);
   // The regression follows the fits and the settings on this screen. A saved one with the same request is kept as it is.
   useEffect(() => {
     setError("");
@@ -31,10 +31,11 @@ export default function KineticsStep({doc, setAnalysis, setFigure, go, fail}: St
   const waiting = curves.filter(c => c.in_kinetics && fitState(a, c) !== "current"), used = curves.filter(c => c.in_kinetics).length;
   const csv = () => post("export/kinetics", light(doc)).then(async r => download(await r.blob(), "kinetics.csv"), fail);
   return <main className="split"><section>
-    <header className="title"><div><h1>{vft ? "Temperature dependence" : "Activation energy"}</h1><p>{names.length} series from the current fits.</p></div></header>
+    <header className="title"><div><h1>{vft ? "Temperature dependence" : "Activation energy"}</h1><p>{s.model} model for every series.</p></div></header>
     {error && <p className="notes bad" role="alert">{error}</p>}
     {waiting.length > 0 && <p className="notes" role="status">{waiting.length} included curve{waiting.length > 1 ? "s have" : " has"} no current fit. <button className="link" onClick={() => go("Fit")}>Fit {waiting.length > 1 ? "them" : "it"}</button> or leave {waiting.length > 1 ? "them" : "it"} out below.</p>}
     {!waiting.length && used < 2 && <p className="notes" role="status">Kinetics needs at least two fitted temperatures.</p>}
+    {k && !k.report.samples.length && <p className="notes" role="status">None of these relaxation times can be used. The reasons are in the table below.</p>}
     {k && <Chart data={data} layout={layout} label="Logarithm of the relaxation time against reciprocal temperature. The values are in the tables below."/>}
     {k && <div className="scroll"><table><thead><tr><th>Series</th>{vft ? <><th className="n">A</th><th className="n">B (K)</th><th className="n">T₀ (K)</th></> : <><th className="n">Eₐ (kJ/mol)</th><th className="n">95 % interval</th></>}<th className="n">R²</th><th className="n">Temperatures</th></tr></thead>
       <tbody>{k.report.samples.map(q => <tr key={q.sample_id}><td><i className="dot" style={{background: look.series[q.sample_id].color}}/><b>{q.sample_id}</b>
@@ -47,7 +48,7 @@ export default function KineticsStep({doc, setAnalysis, setFigure, go, fail}: St
       const f = a.fits[c.id], state = fitState(a, c), name = `${c.series}, ${temperatureText(c)}`;
       return <tr key={c.id}><td><input type="checkbox" aria-label={`Use ${name}`} checked={c.in_kinetics} onChange={e => include(c.id, e.target.checked)}/></td><td>{c.series}</td><td>{temperatureText(c)}</td><td className="n">{fmt(f?.results.tau_s)}</td>
         <td>{!c.in_kinetics ? <Chip kind="plain">Left out by you</Chip> : state !== "current" ? <Chip kind="warn">{state === "stale" ? "Stale fit" : "Not fitted"}</Chip> : reasons[c.id] ? <Chip kind="warn">Not used</Chip> : k ? <Chip kind={loose.has(c.id) ? "warn" : "good"}>{loose.has(c.id) ? "Exploratory" : "Used"}</Chip> : null}
-          {c.in_kinetics && (reasons[c.id] || warned[c.id]) && <small className="doubt">{reasons[c.id] ?? warned[c.id]}</small>}
+          {c.in_kinetics && (reasons[c.id] || warned[c.id]) && <small className="doubt">{reasonText(reasons[c.id] ?? warned[c.id])}</small>}
           {c.in_kinetics && state === "current" && f.unqualified && <label className="check"><input type="checkbox" checked={s.exploratory.includes(c.id)} onChange={e => set({exploratory: e.target.checked ? [...s.exploratory, c.id] : s.exploratory.filter(x => x !== c.id)})}/>Use it anyway, marked as exploratory</label>}</td></tr>;
     })}</tbody></table></div>
   </section><aside>

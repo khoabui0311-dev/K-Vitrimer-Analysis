@@ -61,7 +61,7 @@ class Drawing(Analysis):
 @app.get("/api/info")
 def info():
     return {"version": __version__, "suffix": document.SUFFIX, "limits": {"points": curves.MIN_POINTS, "curves": document.MAX_CURVES},
-            **figures.options()}
+            "reasons": document.REASONS, **figures.options()}
 
 
 @app.post("/api/read")

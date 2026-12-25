@@ -17,7 +17,7 @@ from vitrifit2.figure_composer import render_composition
 from vitrifit2.qualification import unqualified_runs
 
 from .curves import Strict
-from .document import Relaxation, kinetic_request
+from .document import REASONS, Relaxation, kinetic_request
 
 COLOR = r"^#[0-9a-fA-F]{6}$"
 NO_LIBRARY = "Source not saved in the Research Library"  # there is no library in version 3
@@ -108,7 +108,7 @@ def curve_panel(a: Relaxation, fig: Figure):
                                  rows=[first + i for i in f["grid"]["rows"]], label=look.label + " fit", role="fit", pin=pin,
                                  **unit) | {"marker": "none", "dash": "solid", "inLegend": False})
         if reason:
-            notes.append(f"{look.label} · {reason}")
+            notes.append(f"{look.label} · {REASONS.get(reason, reason)}")
     if not traces:
         raise ValueError("No current fit to draw. Fit the curves first.")
     if normalized:
@@ -155,7 +155,7 @@ def kinetic_panel(a: Relaxation, fig: Figure):
     if not traces:
         raise ValueError("Show at least one series")
     names = {c.id: f"{c.series}, {c.temperature:g} {c.temperature_unit}" for c in a.curves}
-    notes += [f"{names[e['run_id']]} · Not in the regression and not drawn: {e['reason']}" for e in report["eligibility"]["excluded"]]
+    notes += [f"{names[e['run_id']]} · Not in the regression and not drawn. {REASONS.get(e['reason'], e['reason'])}" for e in report["eligibility"]["excluded"]]
     if intervals:
         notes.append("± is the half width of the 95 % confidence interval of the regression.")
     axes = {"x": _axis(fig.kinetic_axes.x, "K⁻¹", False), "y1": _axis(fig.kinetic_axes.y, "1", False)}

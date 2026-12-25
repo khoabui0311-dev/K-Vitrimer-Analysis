@@ -338,7 +338,8 @@ def test_figure_names_times_the_regression_leaves_out():
     pairs[0][1]["end_s"] = 200.  # shorter than the relaxation time of 259 s
     a = analysis(pairs)
     out = post("figure/preview", {"analysis": a, "figure": figure(a, plot="kinetics")}).json()
-    assert any(n.startswith("Epoxy, 120 °C · Not in the regression") for n in out["notes"])
+    note = next(n for n in out["notes"] if n.startswith("Epoxy, 120 °C · Not in the regression"))
+    assert "τ is longer or shorter than the times inside the fit window" in note and "tau_outside_window" not in note
 
 
 def test_csv_exports(arrhenius):

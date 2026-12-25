@@ -62,7 +62,12 @@ def run(browser, shots):
     shot(page, "1-start")
 
     # A
-    load(page, *[str(SR01 / f"{s}-{t}C.csv") for s in ("Arrhenius", "VFT") for t in (120, 140, 160, 180, 200)])
+    # The example files under the names of two materials, so no series is named like a model.
+    folder = Path(tempfile.mkdtemp())
+    for s, name in (("Arrhenius", "Material A"), ("VFT", "Material B")):
+        for t in (120, 140, 160, 180, 200):
+            (folder / f"{name}-{t}C.csv").write_bytes((SR01 / f"{s}-{t}C.csv").read_bytes())
+    load(page, *sorted(map(str, folder.iterdir())))
     expect(button(page, "Confirm 10 curves and continue")).to_be_disabled()
     button(page, "A separator: 120 °C").click()
     shot(page, "2-data")
@@ -82,7 +87,7 @@ def run(browser, shots):
     x, y = line["x"] + line["width"] / 2, line["y"] + line["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(x - 60, y, steps=5)
+    page.mouse.move(x - 25, y, steps=5)
     page.mouse.up()
     dragged = float(page.get_by_label("End (s)").input_value())
     assert 100 < dragged < 450, dragged
@@ -99,6 +104,7 @@ def run(browser, shots):
     button(page, "Continue to kinetics").click()
     row = page.locator("tbody tr").first
     expect(row.locator("td").nth(1)).to_have_text("62")
+    expect(page.get_by_text("Arrhenius model for every series.")).to_be_visible()
     shot(page, "4-kinetics")
     button(page, "Make a figure").click()
     page.get_by_label("Plot", exact=True).select_option("both")
@@ -158,9 +164,37 @@ def run(browser, shots):
     expect(page.locator(".file span")).to_have_text("Unsaved changes")
     assert page.evaluate("disk.writes") == 2
 
+    # A window shorter than the relaxation time: the reason is a sentence, not a code
+    page.get_by_label("Model").select_option("Single_KWW")
+    page.evaluate("disk.fail = false")
+    load(page, str(SR01 / "Arrhenius-120C.csv"), str(SR01 / "Arrhenius-180C.csv"), str(SR01 / "Arrhenius-200C.csv"))
+    button(page, "A separator: 120 °C").click()
+    button(page, "Confirm 3 curves and continue").click()
+    page.get_by_label("Series shown").select_option("Arrhenius")
+    page.locator("tbody tr").first.get_by_role("button").click()
+    page.get_by_label("End (s)").fill("200")
+    page.keyboard.press("Enter")
+    button(page, "Fit all 4 curves").click()
+    expect(page.get_by_text("Current", exact=True)).to_have_count(3)
+    button(page, "Continue to kinetics").click()
+    expect(page.get_by_text("τ is longer or shorter than the times inside the fit window")).to_be_visible()
+    assert "tau_outside_window" not in page.inner_text("main")
+    # No usable time at all: the page says so
+    for name in ("Prony", "200 °C"):
+        for box in page.locator("tbody tr").filter(has_text=name).get_by_role("checkbox").all():
+            box.uncheck()
+    button(page, "Fit", exact=True).click()
+    page.locator("tbody tr").filter(has_text="180").get_by_role("button").first.click()
+    page.get_by_label("End (s)").fill("15")
+    page.keyboard.press("Enter")
+    button(page, "Fit 1 changed curve").click()
+    button(page, "Kinetics", exact=True).click()
+    expect(page.get_by_text("None of these relaxation times can be used")).to_be_visible()
+    button(page, "Fit", exact=True).click()
+
     # E
     page.get_by_label("Model").select_option("Dual_KWW")
-    expect(button(page, "Fit this curve")).to_be_disabled()
+    expect(button(page, "Fit all 4 curves")).to_be_disabled()
     page.once("dialog", lambda q: q.accept())
     button(page, "VitriFit").click()
     load(page, *[str(SR01 / f"Arrhenius-{t}C.csv") for t in (140, 160, 180)])

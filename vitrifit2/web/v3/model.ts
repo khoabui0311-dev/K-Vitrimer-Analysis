@@ -114,6 +114,10 @@ export function figureSettings(doc: Doc, fonts: string[]): FigureSettings & {cur
     curve_axes: {x: axis("Time", curve_axes?.x), y: axis(normalized ? "Normalized modulus" : "Relaxation modulus", curve_axes?.y)},
     kinetic_axes: {x: axis("1000 / T", kinetic_axes?.x), y: axis("ln(τ / s)", kinetic_axes?.y)}, ...looks(doc)};
 }
+/** Reason codes of the engine in words, as the service gives them. An unknown code is shown as it is. */
+let reasons: Record<string, string> = {};
+export const setReasons = (r: Record<string, string>) => { reasons = r; };
+export const reasonText = (code: string) => reasons[code] ?? code;
 export const fmt = (n?: number | null, digits = 4) => n == null || !Number.isFinite(n) ? "—"
   : Math.abs(n) >= 1e7 || n !== 0 && Math.abs(n) < 1e-3 ? n.toExponential(digits - 1) : (+n.toPrecision(digits)).toLocaleString("en-US", {maximumFractionDigits: 12});
 /** Half width of the 95 % interval. */

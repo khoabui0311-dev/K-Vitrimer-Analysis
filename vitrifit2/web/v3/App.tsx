@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from "react";
 import {propose} from "./propose.ts";
-import {kineticsCurrent, newDoc, summary, type Analysis, type Doc, type FigureSettings, type Sheet} from "./model.ts";
+import {kineticsCurrent, newDoc, setReasons, summary, type Analysis, type Doc, type FigureSettings, type Sheet} from "./model.ts";
 import {base64, choosePlace, download, dropUnsaved, forgetFile, keepUnsaved, pickAnalysis, post, postJson, recentFiles, rememberFile, unsavedWork, writeTo, type Handle, type Recent, type Unsaved} from "./files.ts";
 import DataStep from "./DataStep.tsx";
 import FitStep from "./FitStep.tsx";
@@ -10,7 +10,7 @@ import FigureStep from "./FigureStep.tsx";
 const TABS = ["Data", "Fit", "Kinetics", "Figure"] as const;
 type Tab = typeof TABS[number];
 export type Step = {doc: Doc; setAnalysis: (f: (a: Analysis) => Analysis) => void; setFigure: (patch: Partial<FigureSettings> | null) => void; go: (t: Tab) => void; fail: (e: unknown) => void};
-type Info = {version: string; suffix: string; fonts: string[]; limits: {curves: number}};
+type Info = {version: string; suffix: string; fonts: string[]; limits: {curves: number}; reasons: Record<string, string>};
 const text = (e: unknown) => e instanceof Error ? e.message : String(e);
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
 
@@ -23,7 +23,7 @@ export default function App() {
   const suffix = info?.suffix ?? ".vitrifit", dirty = doc !== null && doc !== saved && doc.analysis.curves.length > 0;
   const fail = useCallback((e: unknown) => setError(text(e)), []);
   const start = useCallback(() => { unsavedWork().then(setUnsaved, () => {}); recentFiles().then(setRecent, () => {}); }, []);
-  useEffect(() => { fetch("/api/info").then(r => r.json()).then(setInfo).catch(() => setError("VitriFit does not answer. Start it again.")); start(); }, []);
+  useEffect(() => { fetch("/api/info").then(r => r.json()).then((i: Info) => { setReasons(i.reasons); setInfo(i); }).catch(() => setError("VitriFit does not answer. Start it again.")); start(); }, []);
   useEffect(() => { if (pasting !== null) dialog.current?.showModal(); else dialog.current?.close(); }, [pasting !== null]);
   useEffect(() => { document.title = doc ? `${dirty ? "• " : ""}${name} · VitriFit` : "VitriFit 3"; }, [doc, name, dirty]);
   // Unsaved work is copied into this browser, so a closed tab or a crash does not lose it.

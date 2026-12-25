@@ -2,7 +2,7 @@ import {useEffect, useMemo, useRef, useState} from "react";
 import type {Data} from "plotly.js";
 import {PRONY, multi, uncertaintyNote} from "../src/relaxationSeries.ts";
 import {trimRegion} from "../src/trimRegion.ts";
-import {fitState, fmt, looks, ordered, seriesOf, temperatureText, type Curve, type Fit, type Method} from "./model.ts";
+import {fitState, fmt, looks, ordered, reasonText, seriesOf, temperatureText, type Curve, type Fit, type Method} from "./model.ts";
 import {light, post, postJson, download} from "./files.ts";
 import {Chart, Check, Chip, Field, NumberInput, Select} from "./ui.tsx";
 import type {Step} from "./App.tsx";
@@ -139,7 +139,7 @@ export default function FitStep({doc, setAnalysis, go, fail}: Step) {
           <td className="n">{fmt(f?.results.tau_s)}</td><td className="n">{fmt(f?.results.beta, 3)}</td><td className="n">{f ? f.results.r2.toFixed(4) : "—"}</td>
           <td>{state === "current" ? <Chip kind="good">Current</Chip> : state === "stale" ? <Chip kind="warn">Stale, fit again</Chip> : <Chip kind="plain">{c.confirmed ? "Not fitted" : "Not confirmed"}</Chip>}
             {problem && <small className="doubt" role="alert">{problem}</small>}
-            {f && [...new Set([...(f.unqualified ? [f.unqualified] : []), ...f.results.flags, ...f.results.warnings])].map(x => <small key={x} className="doubt">{x}</small>)}</td></tr>;
+            {f && [...new Set([...(f.unqualified ? [reasonText(f.unqualified)] : []), ...f.results.flags, ...f.results.warnings])].map(x => <small key={x} className="doubt">{x}</small>)}</td></tr>;
       })}</tbody></table></div>
     {any && <div className="next"><button onClick={() => csv("fits", "fit results.csv")}>Download results (CSV)</button><button onClick={() => csv("points", "curves and fits.csv")}>Download curves (CSV)</button></div>}
   </section><aside>
