@@ -1317,19 +1317,59 @@ $('#saveBtn').onclick = () => guard(async () => {
       return parts.length ? ` It contains ${parts.join(', ')}, so VitriFit 2.0 refuses it. For 2.0, press “${$('#compatTag').textContent.trim()}”.` : '';
     });
 }, m => m);
-$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Changes that are not in a saved .vdma file will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => { const st = await api('new', {}); forgetFigure(); showParts21([]); return refresh(st); }, 'Empty project.'); }, 'primary')]);
+$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Changes that you did not save, to the library or as a .vdma file, will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => { const st = await api('new', {}); forgetFigure(); showParts21([]); return refresh(st); }, 'Empty project.'); }, 'primary')]);
 $('#openBtn').onclick = () => $('#openFile').click();
 $('#openFile').onchange = async () => {
   const f = $('#openFile').files[0]; $('#openFile').value = ''; if (!f) return;
-  await guard(async () => { const project = JSON.parse(await f.text()); const r = await api('project', project); showParts21(parts21(project)); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; forgetFigure(); await refresh(r.state);
-    const changed = r.report.filter(x => !x.data_identical);
-    const outdated = r.report.filter(x => x.outdated).map(x => x.outdated), say = [];
-    // The status line soon shows the next preview, so this stays until it is closed.
-    if (changed.length) say.push(el('p', {text: `The stored files of ${changed.map(x => x.sample_id || x.dataset_id).join(', ')} no longer give the data that were saved. Results are recalculated from the files. Check them before you use them.`}));
-    if (outdated.length) say.push(el('p', {id: 'outdatedNote', text: `Calculation rules were corrected since this project was saved. Affected: ${outdated.join('; ')}. Saved protocol results are withheld until you press Review & confirm. Tensile values are recalculated and marked until you apply or confirm their settings again. The file was not changed.`}));
-    if (say.length) modal(changed.length ? 'Data differ from the saved project' : 'Some results are outdated', say, [btn('Close', closeModal, 'primary')]);
-    return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
+  await guard(async () => { const project = JSON.parse(await f.text()); return showOpened(await api('project', project), project, f.name); }, m => m);
 };
+/** Another project was opened from a file, or from the library, which sends no file. */
+async function showOpened(r, project, name) {
+  resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; forgetFigure(); await refresh(r.state);
+  showParts21(parts21(project ?? await projectFile()));
+  const changed = r.report.filter(x => !x.data_identical);
+  const outdated = r.report.filter(x => x.outdated).map(x => x.outdated), say = [];
+  // The status line soon shows the next preview, so this stays until it is closed.
+  if (changed.length) say.push(el('p', {text: `The stored files of ${changed.map(x => x.sample_id || x.dataset_id).join(', ')} no longer give the data that were saved. Results are recalculated from the files. Check them before you use them.`}));
+  if (outdated.length) say.push(el('p', {id: 'outdatedNote', text: `Calculation rules were corrected since this project was saved. Affected: ${outdated.join('; ')}. Saved protocol results are withheld until you press Review & confirm. Tensile values are recalculated and marked until you apply or confirm their settings again. The file was not changed.`}));
+  if (say.length) modal(changed.length ? 'Data differ from the saved project' : 'Some results are outdated', say, [btn('Close', closeModal, 'primary')]);
+  return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${name} · all analyses recomputed from the stored files.`;
+}
+// ---- research library. Only inside VitriFit; the standalone studio has none and shows no buttons.
+const projectFile = async () => (await api('project')).json();
+const savedAt = iso => new Date(iso).toLocaleString();
+const holds = c => [[c.dma, 'DMA'], [c.tensile, 'tensile'], [c.cyclic, 'cyclic'], [c.protocols, 'protocol']].filter(([n]) => n).map(([n, what]) => `${n} ${what}`).join(', ') || 'empty';
+async function saveToLibrary(name, as_new) {
+  const project = S.state.project_token;
+  await storeFigure();
+  if (S.state.project_token !== project) throw Error('Another project was opened before this one was saved. Nothing was saved.');
+  const {entry, figures} = await api('library/save', {name, as_new});
+  const missing = missingIn(figures);
+  S.state.name = entry.name;
+  render();
+  const where = `“${entry.name}”, version ${entry.version}`;
+  if (missing.length) throw Error(`Saved to the library as ${where} WITHOUT your last figure change: it holds the earlier ${missing.join(' and ')}. Check the Figure tab and save again.`);
+  return entry.unchanged ? `Nothing changed since ${where}. No new version was added.` : `Saved to the library as ${where}. The library backup includes it.`;
+}
+$('#libSaveBtn').onclick = () => guard(async () => {
+  const {open} = await api('library');
+  const name = el('input', {type: 'text', id: 'libName', maxlength: '120', value: open?.name ?? S.state.name});
+  const save = as_new => { const typed = name.value.trim(); if (!typed) { name.focus(); return; } closeModal(); guard(() => saveToLibrary(typed, as_new), m => m); };
+  modal('Save to library', [field('Project name', name),
+    el('p', {text: open ? `This project was opened from or saved as version ${open.version} of “${open.name}”. Earlier versions stay as they are.` : 'The project is kept in the research library with its original files and settings.'})],
+  [btn('Cancel', closeModal, 'outline'), open ? btn('Save as new project', () => save(true), 'outline') : null,
+    btn(open ? 'Save new version' : 'Save', () => save(false), 'primary')].filter(Boolean));
+});
+$('#libOpenBtn').onclick = () => guard(async () => {
+  const {projects} = await api('library');
+  const row = (v, latest) => el('tr', {}, [el('td', {text: latest ? v.name : `${v.name} (earlier)`}), el('td', {text: String(v.version)}), el('td', {text: savedAt(v.created_at)}), el('td', {text: holds(v.contents)}),
+    el('td', {}, [btn('Open', () => { closeModal(); guard(async () => { return showOpened(await api('library/open', {id: v.id}), null, `“${v.name}”, version ${v.version}`); }, m => m); }, 'outline', {'aria-label': `Open ${v.name} version ${v.version}`})])]);
+  modal('Open from library', projects.length ? [
+    el('p', {text: 'Opening replaces the project that is open now. Save that one first if you need it.'}),
+    el('table', {id: 'libTable'}, [el('thead', {}, [el('tr', {}, ['Project', 'Version', 'Saved', 'Contains', ''].map(t => el('th', {text: t})))]),
+      el('tbody', {}, projects.flatMap(p => p.versions.map((v, i) => row(v, i === 0))))])]
+    : [el('p', {text: 'The library holds no DMA & Tensile projects yet. Use “Save to library” to add this one.'})], [btn('Close', closeModal, 'outline')], true);
+});
 window.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || $('#dialog').open) return;
   if (S.pending || S.onsetGlassy || S.tpending || S.tbreak != null) { S.pending = null; S.onsetGlassy = null; S.tpending = null; S.tbreak = null; render(); status('Proposal discarded.'); }
@@ -1338,4 +1378,4 @@ const first = requestedTab();
 if (first) S.kind = S.tab = first;
 refresh().then(() => status(S.state.samples.length || S.state.tensile.samples.length ? 'Ready.' : 'Import DMA or tensile files, or load the synthetic demo to start.'))
   // A reloaded page keeps the project, so it keeps the notice.
-  .then(async () => { showParts21(parts21(await (await api('project')).json())); }).catch(e => status(e.message, true));
+  .then(async () => { showParts21(parts21(await projectFile())); const {available} = await api('library'); $('#libOpenBtn').hidden = $('#libSaveBtn').hidden = !available; }).catch(e => status(e.message, true));

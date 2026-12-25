@@ -24,13 +24,14 @@ STATIC = Path(__file__).with_name("static")
 MAX_BODY = 40 * 1024 * 1024
 DEFAULT_PORT = 8770
 PROJECT_HEADER = "X-VitriFit-Project"
-STARTS_PROJECT = ("project", "new", "demo")  # POST: replaces the open project, whichever it is
+STARTS_PROJECT = ("project", "new", "demo", "library/open")  # POST: replaces the open project, whichever it is
 mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/javascript", ".js")
 
 
 class App:
-    def __init__(self):
+    def __init__(self, library=None):
+        self.library = library  # the research library, only inside VitriFit. The standalone app has none
         self.ws = Workspace()
         self.lock = threading.Lock()
 
@@ -69,6 +70,8 @@ class WorkspaceRoutes:
         if method == "GET" and path == "format/tensile":
             return self._download(dumps(ws.format_file("tensile")).encode("utf-8"), "application/json",
                                   "tensile_figure_format.vdmafmt")
+        if parts[0] == "library":
+            return self._library(method, parts[1:])
         if parts[0] == "tensile":
             return self._tensile(method, parts[1:])
         if parts[0] == "protocols":  # isothermal hold, cycles, multifrequency and batch (protocol_workspace.py)
@@ -142,6 +145,32 @@ class WorkspaceRoutes:
             fmt = ws.read_format_file(body)
             (ws.tensile if figures.template_kind(fmt["template"]) == "tensile" else ws).set_figure_format(fmt)
             return self._json(ws.state())
+        return self._error("Not found", HTTPStatus.NOT_FOUND)
+
+    def _library(self, method, parts):
+        """Save to and reopen from the research library. The stored file is the same .vdma that a download gives."""
+        ws, library = self.app.ws, self.app.library
+        if method == "GET" and not parts:
+            return self._json({"available": library is not None, "projects": library.listed() if library else [],
+                               "open": ws.library_entry})
+        if library is None or method != "POST":
+            return self._error("Not found", HTTPStatus.NOT_FOUND)
+        body = self._body()
+        if parts == ["save"]:
+            name = str(body.get("name") or "").strip()[:120]
+            if not name:
+                raise WorkspaceError("Name the project before saving it to the library")
+            project = {**ws.to_project(), "name": name}
+            base = None if body.get("as_new") or not ws.library_entry else ws.library_entry["id"]
+            entry = library.save(dumps(project).encode("utf-8"), base)
+            ws.name, ws.library_entry = name, entry
+            # The page compares the stored figures with the ones it shows.
+            return self._json({"entry": entry, "figures": {"dma": project["figure"], "tensile": project["tensile"].get("figure")}})
+        if parts == ["open"]:
+            project, entry = library.load(str(body.get("id")))
+            report = ws.load_project(project)
+            ws.library_entry = entry
+            return self._json({"report": report, "state": ws.state(), "entry": entry})
         return self._error("Not found", HTTPStatus.NOT_FOUND)
 
     def _tensile(self, method, parts):

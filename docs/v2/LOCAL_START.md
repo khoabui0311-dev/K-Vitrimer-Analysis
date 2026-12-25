@@ -65,8 +65,12 @@ in another terminal, and open http://127.0.0.1:5173.
   workspace, stop v2 and relaunch with the original --data-dir (or normal
   shortcut for the default library); in source mode restore the previous
   VITRIFIT2_DATA_DIR setting.
-- DMA & Tensile Studio uses an independent in-memory workspace. Save its `.vdma`
-  project explicitly; the research library ZIP does not contain it.
+- DMA & Tensile Studio uses an independent in-memory workspace. **Save to library**
+  keeps the project in the research library, and the library ZIP contains every
+  saved version. A `.vdma` file that you save yourself is not in the ZIP. A ZIP
+  with studio projects has the format `vitrifit2-backup-v4`: older versions refuse
+  it. An older version that opens such a library leaves the project files out of
+  the backup it makes, so make backups with this version.
 - The library ZIP covers persistent library records and their raw blobs;
   it is not a backup of all transient UI state. For FTIR, separately use
   **Save FTIR session** (pinned original bytes and settings), retain the

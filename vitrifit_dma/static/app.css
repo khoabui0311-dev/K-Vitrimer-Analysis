@@ -53,3 +53,7 @@ dialog.wide{width:min(760px,calc(100vw - 24px))}
 .status-label.current{background:#e4f3ec;color:#125c45;border-color:#bfe0d1}.status-label.stale{background:#fdf0dc;color:#7f4408;border-color:#efd3a5}
 .status-label.withheld{background:#fbe9e7;color:#8f2a1d;border-color:#efc8c2}
 .compat-tag{background:#fdf0dc;color:#7f4408;border-color:#efd3a5;font-size:11px;font-weight:650;padding:4px 9px}.compat-tag[hidden]{display:none}
+/* Seven header buttons: narrow windows give up the decoration first, so that every button stays in view. */
+@media(max-width:1200px){.topbar{gap:7px;padding:0 9px}.topbar .brand .subtle,.topbar .hline,.topbar .breadcrumb{display:none}.topbar .top-tag{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.topbar button{flex:none}}
+@media(max-width:960px){.topbar{gap:5px}.topbar .wordmark{display:none}.topbar .outline,.topbar .compat-tag{padding-left:7px;padding-right:7px;font-size:12px}}
+@media(max-width:780px){.topbar{overflow-x:auto}}

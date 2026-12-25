@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+from . import studio_library
 from .numeric_dataset import verify_archived
 
 _SHA = re.compile(r"^[a-f0-9]{64}$")
@@ -43,7 +44,7 @@ def verify_backup_bytes(payload: bytes) -> dict:
             if not isinstance(manifest, dict):
                 raise ValueError("Backup manifest must be a JSON object")
             if manifest.get("format") not in (
-                    "vitrifit2-backup-v1", "vitrifit2-backup-v2", "vitrifit2-backup-v3"):
+                    "vitrifit2-backup-v1", "vitrifit2-backup-v2", "vitrifit2-backup-v3", "vitrifit2-backup-v4"):
                 raise ValueError("Unsupported backup format")
             declared = manifest.get("original_file_hashes")
             if not isinstance(declared, list):
@@ -84,7 +85,13 @@ def verify_backup_bytes(payload: bytes) -> dict:
                     if "v2_generic_datasets" in tables:
                         generic_count = connection.execute(
                             "SELECT COUNT(*) FROM v2_generic_datasets").fetchone()[0]
-                    if generic_count and manifest["format"] != "vitrifit2-backup-v3":
+                    studio_hashes = studio_library.archived_hashes(connection)
+                    if studio_hashes and manifest["format"] != "vitrifit2-backup-v4":
+                        raise ValueError("This backup lacks the files of its DMA & Tensile Studio projects. An older VitriFit "
+                                         "made it. Make a new backup of that library with this version")
+                    if manifest["format"] == "vitrifit2-backup-v4" and not studio_hashes:
+                        raise ValueError("A v4 backup must carry its saved studio projects")
+                    if generic_count and manifest["format"] not in ("vitrifit2-backup-v3", "vitrifit2-backup-v4"):
                         raise ValueError("Saved numeric datasets require a vitrifit2-backup-v3 archive")
                     if manifest["format"] == "vitrifit2-backup-v3" and not generic_count:
                         raise ValueError("A v3 backup must carry its saved numeric datasets")
@@ -92,6 +99,8 @@ def verify_backup_bytes(payload: bytes) -> dict:
                         referenced.update(r[0] for r in connection.execute(
                             "SELECT DISTINCT source_sha256 FROM v2_generic_datasets"))
                         verify_archived(connection, sizes)
+                    referenced |= studio_hashes
+                    studio_count = studio_library.verify_archived(connection, sizes) if studio_hashes else 0
                 finally:
                     connection.close()
             if referenced != set(declared):
@@ -99,6 +108,7 @@ def verify_backup_bytes(payload: bytes) -> dict:
             return {"status": "verified", "format": manifest["format"],
                     "raw_blob_count": len(declared),
                     "numeric_dataset_count": generic_count,
+                    "studio_project_count": studio_count,
                     "database_integrity": "ok",
                     "safe_to_consider_restore": True,
                     "warning": "Verification does not perform a restore."}

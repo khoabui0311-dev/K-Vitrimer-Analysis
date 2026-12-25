@@ -40,6 +40,7 @@ class Workspace:
     def reset(self):
         self.token = uuid.uuid4().hex  # names this open project. A page that shows another one is refused
         self.name = "Untitled DMA project"
+        self.library_entry = None  # the saved version in the research library that this project came from
         self.samples = {}  # sample_id -> dict
         self.order = []
         self.groups = []

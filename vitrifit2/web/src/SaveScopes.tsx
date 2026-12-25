@@ -15,12 +15,13 @@ export default function SaveScopes({alpha}:{alpha:boolean}) {
       <table className="results scope-table"><thead><tr><th>Work</th><th>Kept in</th><th>In the library backup</th></tr></thead><tbody>
         <tr><th scope="row">Quick Analysis workbook</th><td>This window only. Closing it discards datasets and results that were not saved to the library.</td><td>No, until saved</td></tr>
         <tr><th scope="row">Research project</th><td>The local library: samples, specimens, saved datasets with their original files, saved results{alpha?"":", figures and styles"}.</td><td>Yes</td></tr>
-        {!alpha&&<><tr><th scope="row">DMA &amp; Tensile Studio project</th><td>A .vdma file that you save yourself. Until then it is only in memory and is lost when VitriFit closes.</td><td><strong>No.</strong> Keep a copy of the .vdma files</td></tr>
+        {!alpha&&<><tr><th scope="row">DMA &amp; Tensile Studio project</th><td>The local library, after <em>Save to library</em> in the studio, or a .vdma file that you save yourself. Until then it is only in memory and is lost when VitriFit closes.</td><td>Yes, once saved to the library. <strong>Not</strong> the .vdma files: keep a copy of those</td></tr>
         <tr><th scope="row">IR / FTIR and TGA file previews</th><td>This window only. Export what you need.</td><td>No</td></tr>
         <tr><th scope="row">Figure drafts</th><td>This window only, until you save the figure.</td><td>No, until saved</td></tr></>}
       </tbody></table>
       <p><a href="/api/backup" download>Download library backup</a> <span className="hint">One ZIP with the database and the original files.</span></p>
-      {!alpha&&<><h3>Opening 2.1 work in VitriFit 2.0</h3>
+      {!alpha&&<><p className="warning" role="note">Versions before this one do not know DMA &amp; Tensile projects in the library. A backup that holds them opens only in this version or later, and a backup made with an older version leaves their files out. Make backups with this version.</p>
+      <h3>Opening 2.1 work in VitriFit 2.0</h3>
       <p className="warning" role="note">VitriFit 2.0 refuses a .vdma project that holds protocols, tensile corrections and cyclic tests, because it would drop them when it saves. The studio can save a separate copy without these parts for 2.0. Projects that the 2.1 Owner Previews 1 to 3 saved are not protected until you open and save them here.</p></>}
       <h3>Status labels</h3>
       <dl className="scope-status">{statusMeanings.map(([s,text])=><div key={s}><dt><StatusLabel status={s}/></dt><dd>{text}.</dd></div>)}</dl>

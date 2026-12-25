@@ -302,7 +302,7 @@ export default function SampleProfile({sampleId,open,openRevision}:{sampleId:str
     </section>}
     {selected&&!workbookRecord(selected)&&((selected.technique==="DMA"&&selected.method==="temperature_ramp")||(selected.technique==="DSC"&&selected.method==="calorimetry"))&&
       <ThermalWorkspace key={measurementId} measurementId={measurementId} technique={selected.technique as "DMA"|"DSC"}/>}</div>
-    {selected?.technique==="Tensile"&&<section className="card"><h3>DMA &amp; Tensile Studio</h3><p className="muted">Use the dedicated studio for manually selected modulus and break points, multiple specimens and publication figures. Save the project as .vdma. The existing project-linked CSV records below retain their original format.</p><a href="/api/mechanical-studio/" target="_blank" rel="noopener noreferrer">Open dedicated studio</a></section>}
+    {selected?.technique==="Tensile"&&<section className="card"><h3>DMA &amp; Tensile Studio</h3><p className="muted">Use the dedicated studio for manually selected modulus and break points, multiple specimens and publication figures. Save the project to the library or as .vdma. The existing project-linked CSV records below retain their original format.</p><a href="/api/mechanical-studio/" target="_blank" rel="noopener noreferrer">Open dedicated studio</a></section>}
     {selected&&!workbookRecord(selected)&&<details className="card legacy-records" open={selected.technique!=="DMA"&&selected.technique!=="DSC"}><summary>Original files and legacy analyses</summary><section>
       <h2>{selected.method} · Original files and legacy analyses</h2>
       {!((selected.technique==="Rheology"&&["amplitude_sweep","frequency_sweep"].includes(selected.method))||

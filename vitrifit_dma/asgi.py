@@ -2,7 +2,8 @@
 
 The parent's local-only and alpha-profile middleware remains authoritative.
 The studio has the same single local workspace semantics as the standalone app;
-users explicitly save .vdma files, not research database records.
+users explicitly save a .vdma file, or a version in the research library when the
+parent passes one (vitrifit2/studio_library.py).
 """
 from fastapi import FastAPI, Request
 from fastapi.responses import Response, JSONResponse
@@ -46,9 +47,9 @@ def sent_path(scope, decoded):
     return quote(decoded)
 
 
-def create_studio():
+def create_studio(library=None):
     studio = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    state = App()
+    state = App(library)
 
     def dispatch(method, path, body, shown):
         with state.lock:

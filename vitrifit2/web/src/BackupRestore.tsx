@@ -2,10 +2,11 @@ import { useState } from "react";
 
 // CL-56: restore a verified backup into a NEW library folder (API: POST /api/v2/backup/restore).
 // The active library is never written: the server refuses it and any non-empty folder (409).
-type Verified = { status: string; format: string; raw_blob_count: number; database_integrity: string; numeric_dataset_count?: number };
+type Verified = { status: string; format: string; raw_blob_count: number; database_integrity: string; numeric_dataset_count?: number; studio_project_count?: number };
 type Restored = Verified & { target_dir: string };
 
 const files = (n: number) => `${n} original file${n === 1 ? "" : "s"}`;
+const studio = (n?: number) => n ? `${n} saved DMA & Tensile project version${n === 1 ? "" : "s"}` : "";
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 
 async function post<T>(url: string, body: FormData, action: "verify" | "restore"): Promise<T> {
@@ -64,7 +65,7 @@ export default function BackupRestore() {
         disabled={busy} onChange={e => chooseFile(e.target.files?.[0] || null)} /></label>
       <button className="subtle" disabled={!file || busy} onClick={verify}>Verify backup</button>
     </div>
-    {report && <p className="ok-text" role="status" id="restore-verified">Verified: {report.format} · {files(report.raw_blob_count)}{report.numeric_dataset_count ? ` · ${report.numeric_dataset_count} saved numeric dataset(s)` : ""} · database integrity {report.database_integrity}. Nothing has been restored yet.</p>}
+    {report && <p className="ok-text" role="status" id="restore-verified">Verified: {report.format} · {files(report.raw_blob_count)}{report.numeric_dataset_count ? ` · ${report.numeric_dataset_count} saved numeric dataset(s)` : ""}{report.studio_project_count ? ` · ${studio(report.studio_project_count)}` : ""} · database integrity {report.database_integrity}. Nothing has been restored yet.</p>}
 
     <h3 className="small-heading">2. Choose a new destination folder</h3>
     <label className="field">Destination folder (full path; must not exist yet, or be empty)
@@ -83,7 +84,7 @@ export default function BackupRestore() {
 
     {error && <p className="error" role="alert">{error}</p>}
     {restored && <div role="status" id="restore-done">
-      <p className="ok-text">Restored and verified: {files(restored.raw_blob_count)}{restored.numeric_dataset_count ? ` (${restored.numeric_dataset_count} saved numeric dataset(s))` : ""} and the database were written to <code>{restored.target_dir}</code>. The library open now is unchanged.</p>
+      <p className="ok-text">Restored and verified: {files(restored.raw_blob_count)}{restored.numeric_dataset_count ? ` (${restored.numeric_dataset_count} saved numeric dataset(s))` : ""}{restored.studio_project_count ? `, ${studio(restored.studio_project_count)}` : ""} and the database were written to <code>{restored.target_dir}</code>. The library open now is unchanged.</p>
       <p><strong>To open the restored library</strong></p>
       <ol className="muted">
         <li>Close VitriFit.</li>

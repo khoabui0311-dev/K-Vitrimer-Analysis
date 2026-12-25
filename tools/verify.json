@@ -5,8 +5,8 @@
   "tiers": {
     "quick": ["lint", "web-types", "contracts"],
     "numeric": ["numeric"],
-    "browser": ["web-build", "studio-shell", "mechanical", "thermal", "thermal-import", "ftir", "ftir-comparison", "ftir-guided", "tga", "publication", "exact-send", "exact-export", "owner-session"],
-    "full": ["lint", "security", "pytest", "web-build", "web-smokes", "studio-shell", "mechanical", "thermal", "thermal-import", "ftir", "ftir-comparison", "ftir-guided", "tga", "publication", "exact-send", "exact-export", "owner-session", "windows-tests", "windows-native"]
+    "browser": ["web-build", "studio-shell", "mechanical", "studio-library", "thermal", "thermal-import", "ftir", "ftir-comparison", "ftir-guided", "tga", "publication", "exact-send", "exact-export", "owner-session"],
+    "full": ["lint", "security", "pytest", "web-build", "web-smokes", "studio-shell", "mechanical", "studio-library", "thermal", "thermal-import", "ftir", "ftir-comparison", "ftir-guided", "tga", "publication", "exact-send", "exact-export", "owner-session", "windows-tests", "windows-native"]
   },
   "checks": {
     "lint": { "run": "{python} -m flake8 can_relax desktop tests --select=E9,F63,F7,F82 --jobs=1", "needs": "py:flake8", "lane": "static" },
@@ -23,6 +23,7 @@
     "web-smokes": { "run": "npm run -s test:ftir", "cwd": "vitrifit2/web", "needs": "vitrifit2/web/node_modules" },
     "studio-shell": { "run": "{python} -m validation.studio_shell_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"], "about": "all browser checks use port 8000: one at a time" },
     "mechanical": { "run": "{python} -m validation.mechanical_studio_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
+    "studio-library": { "run": "{python} -m validation.studio_library_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
     "thermal": { "run": "{python} -m validation.thermal_workspace_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
     "thermal-import": { "run": "{python} -m validation.thermal_import_studio_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
     "ftir": { "run": "{python} -m validation.ftir_workspace_browser", "after": "web-build", "port": 8000, "needs": ["py:chromium", "py:fastapi", "vitrifit2/web/dist/index.html"] },
@@ -48,7 +49,7 @@
       { "match": "^vitrifit2/web/src/.*([Tt]hermal|dmaFigure)", "checks": ["web-smokes", "thermal", "thermal-import"] },
       { "match": "^vitrifit2/web/src/.*Tga", "checks": ["tga"] },
       { "match": "^vitrifit2/web/src/.*(Figure|Publication)", "checks": ["publication"] },
-      { "match": "^vitrifit_dma/", "checks": ["mechanical"] },
+      { "match": "^(vitrifit_dma/|vitrifit2/(studio_library|backup_|persistence))", "checks": ["mechanical", "studio-library"] },
       { "match": "^(desktop|desktop_v2)/", "checks": ["windows-native"] }
     ]
   }

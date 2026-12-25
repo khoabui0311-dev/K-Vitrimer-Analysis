@@ -1363,7 +1363,8 @@ app.include_router(rheology_router)
 
 # Full-profile only: the parent alpha allowlist refuses every mechanical-studio path.
 from vitrifit_dma.asgi import create_studio
-app.mount("/api/mechanical-studio", create_studio(), name="mechanical-studio")
+from .studio_library import StudioLibrary
+app.mount("/api/mechanical-studio", create_studio(StudioLibrary(lambda: get_store())), name="mechanical-studio")
 
 # In production, serve the prebuilt React interface from the same origin.
 # In development, Vite proxies /api to the localhost backend.

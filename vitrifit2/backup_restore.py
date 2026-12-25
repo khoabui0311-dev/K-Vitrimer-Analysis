@@ -81,6 +81,7 @@ def restore_backup_bytes(payload: bytes, target_dir: str, current_root: Path) ->
     return {"status": "restored", "verified_before_restore": True, "target_dir": str(target),
             "format": report["format"], "raw_blob_count": report["raw_blob_count"],
             "numeric_dataset_count": report["numeric_dataset_count"],
+            "studio_project_count": report["studio_project_count"],
             "database_integrity": "ok",
             "note": "The running app still uses the current library. To open the restored library, "
                     "restart VitriFit with VITRIFIT2_DATA_DIR set to target_dir."}

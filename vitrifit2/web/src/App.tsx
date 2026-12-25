@@ -722,7 +722,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             setFormulationBatch(b);openTab("Synthesis formulation");}}/>}
         <p className="sidebar-hint">Original files and saved analyses stay in your local library. Samples are only placed in a batch when you assign them.</p>
         <a className="studio-backup" href="/api/backup" download>Download library backup</a>
-        {!alpha&&<p className="sidebar-hint">The backup does not contain .vdma files or unsaved work.</p>}
+        {!alpha&&<p className="sidebar-hint">The backup contains DMA &amp; Tensile projects that you saved to the library. It does not contain .vdma files or unsaved work.</p>}
       </aside>}
       <main className="main studio-main">
         {mode==="Research Workspace"&&<nav className="studio-toolbar" aria-label="Research tools">
@@ -738,7 +738,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         {mode==="Research Workspace"&&<div className="studio-context-line" aria-label="Research context"><p className="studio-breadcrumb">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId&&researchContext?.material?" / "+researchContext.material+" / "+researchContext.batch:""}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>{sampleId&&researchContext?.unassigned&&<span className="tag">Unassigned (legacy sample)</span>}</div>}
         <p className="eyebrow">{mode.toUpperCase()}</p><h1 ref={title} tabIndex={-1}>{pageLabel(tab)}</h1>
         <p className="lead">{tab==="New Measurement"?"Choose what you measured, the physical specimen, then import the original file":tab==="Quick Analysis"?"Start from a file on this computer. No project is needed.":tab==="Library"?(sampleId?"Saved measurements for the selected sample":"Choose a sample in the explorer, then add measurements"):
-          tab==="Mechanical Studio"?"Analyze DMA and tensile directly. The studio project is only in memory until you save its .vdma file.":
+          tab==="Mechanical Studio"?"Analyze DMA and tensile directly. The studio project is only in memory until you save it to the library or as a .vdma file.":
           tab==="Sample Profile"?"Project-linked specimen records; for multi-specimen DMA and tensile use Quick Analysis → DMA & Tensile.":
           tab==="Notes"?"Record specimen history and analysis decisions":
           isRelaxation(tab)?"Prepare data, fit and overlay curves, and run kinetics for one relaxation run. Raw measurements and every saved revision are kept.":
@@ -780,7 +780,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           </div>
           <div className="studio-scopes">
             <div><h3>Quick: temporary</h3>
-              <p className="muted">Import, analyze, plot, then send the plot to Figure Studio. Workbook data and results stay in this window until you save them to a project and sample. DMA &amp; Tensile opens the dedicated studio without a saved sample. It saves its own .vdma file.</p></div>
+              <p className="muted">Import, analyze, plot, then send the plot to Figure Studio. Workbook data and results stay in this window until you save them to a project and sample. DMA &amp; Tensile opens the dedicated studio without a saved sample. Its project can be saved to the library or as a .vdma file.</p></div>
             <div><h3>Research Workspace: project-linked</h3>
               <p className="muted">Records are kept with a project, sample and specimen, and are part of the library backup. LCE actuation also needs a specimen.</p>
               <button className="subtle" onClick={()=>openTab("Library")}>Open Research Workspace</button></div>
