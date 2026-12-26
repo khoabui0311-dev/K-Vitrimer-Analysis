@@ -95,8 +95,10 @@ def run(browser, shots):
     x, y = line["x"] + line["width"] / 2, line["y"] + line["height"] * .8
     page.mouse.move(x, y)
     page.mouse.down()
+    before = page.get_by_label("Limit to").input_value()
     page.mouse.move(x - 18, y, steps=5)
     page.mouse.up()
+    expect(page.get_by_label("Limit to")).not_to_have_value(before)
     dragged = float(page.get_by_label("Limit to").input_value())
     assert 1725 < dragged < 1800 and dragged % 5 == 0, dragged
     assert float(page.get_by_label("Baseline to").input_value()) == dragged
