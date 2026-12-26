@@ -23,6 +23,9 @@ for dist in metadata.distributions():
 for name in ("LICENSE.txt", "LICENSE_PYTHON.txt"):
     if (Path(sys.base_prefix) / name).is_file():
         datas.append((str(Path(sys.base_prefix) / name), "third_party_licenses/Python"))
+# ... and of the interface, whose built file carries no notices
+for package in ("react", "react-dom", "scheduler", "plotly.js"):
+    datas.append((str(root / "vitrifit2/web/node_modules" / package / "LICENSE"), f"third_party_licenses/{package}"))
 # Methods and readers are found by folder name at run time, so PyInstaller has to be told about them.
 hiddenimports = collect_submodules("vitrifit3") + collect_submodules("uvicorn") + [
     "openpyxl", "xlrd", "matplotlib.backends.backend_agg", "matplotlib.backends.backend_pdf", "matplotlib.backends.backend_svg"]
