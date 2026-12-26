@@ -68,12 +68,13 @@ in another terminal, and open http://127.0.0.1:5173.
 - DMA & Tensile Studio uses an independent in-memory workspace. Save its `.vdma`
   project explicitly; the research library ZIP does not contain it.
 - The library ZIP covers persistent library records and their raw blobs;
-  it is not a backup of all transient UI state. For FTIR, separately use
+  it is not a backup of all transient UI state. FTIR and TGA results saved from
+  the Workbook are in it. The older file viewers save nothing: for FTIR, use
   **Save FTIR session** (pinned original bytes and settings), retain the
   raw input files and **Download exact result JSON**. Reopening the session
   reparses the spectra; analysis selections and results are not restored.
   For TGA, retain the original input and **Download exact result JSON**;
-  TGA is currently stateless, not a stored library analysis.
+  the older TGA viewer stores no library analysis.
 - Do not share backup ZIPs or FTIR sessions publicly: they contain raw
   data. Integrity verification does not authenticate or encrypt them.
 - Keep independent offline backups, especially before upgrading the software.
@@ -93,7 +94,7 @@ samples, specimens, immutable uploads and revision-pinned relaxation fits;
 saved comparisons, presets and Figure Composer compositions/templates
 (including explicitly pinned guided thermal windows);
 saved guided DMA/DSC window analyses, actuation/stability reports, legacy
-thermal and tensile workflows; separate FTIR and TGA candidate workspaces;
+thermal and tensile workflows; FTIR and TGA in the Workbook, saved with a specimen;
 Quick Analysis → DMA & Tensile Studio for the recovered multi-specimen workflow.
 See [mechanical integration](../MECHANICAL_STUDIO_INTEGRATION.md).
 A Windows installer preview is available through the branch CI, subject
@@ -101,7 +102,7 @@ to the exact artifact's test results.
 
 Still incomplete: representative instrument-file acceptance, full v1
 publication parity, guided thermal quantitative Material Matrix integration,
-integrated FTIR/TGA persistence and a restore wizard. See
+and a restore wizard. See
 [CX-51 backup and publication acceptance](CX51_BACKUP_ACCEPTANCE.md) and
 [CX-52 guided thermal publication](CX52_GUIDED_PUBLICATION.md).
 

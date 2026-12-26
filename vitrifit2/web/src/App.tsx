@@ -42,7 +42,7 @@ import NumericWorkspace from "./NumericWorkspace";
 import SaveScopes from "./SaveScopes";
 import StatusLabel from "./StatusLabel";
 import {WorkbookReturns} from "./workbookReturns";
-import {TECHNIQUES,type Technique,type WorkbookTool} from "./techniques";
+import {TECHNIQUES,type OlderViewer,type Technique,type WorkbookTool} from "./techniques";
 import {APP_VERSION,sourceText} from "./buildInfo";
 import { api, apiBlob, errorMessage } from "./api";
 import { curveDisplayData, curveDisplayFromSettings, type CurveDisplay } from "./comparisonCurveDisplay";
@@ -74,8 +74,11 @@ type ToolLink = {tab:Tab; label:string; description?:string};
 const quickTools:ToolLink[] = [
   {tab:"Mechanical Studio",label:"DMA & Tensile",description:"Analyze temperature ramps and tensile specimens, compare replicates and export publication figures"},
   {tab:"Numeric Data",label:"Workbook",description:"Paste from Excel or Origin, open CSV / XLSX, edit and plot right away"},
-  {tab:"FTIR",label:"IR / FTIR",description:"Inspect, analyse and compare spectra"},
-  {tab:"TGA",label:"TGA",description:"Mass loss, decomposition and onsets"},
+];
+// Not in any menu. The Workbook links to them for what it cannot open yet.
+const olderViewers:ToolLink[] = [
+  {tab:"FTIR",label:"Older FTIR viewer"},
+  {tab:"TGA",label:"Older TGA viewer"},
 ];
 const researchTools:ToolLink[] = [
   {tab:"Library",label:"Overview"},
@@ -98,13 +101,13 @@ const figureTools:ToolLink[] = [
 ];
 const modes:Mode[]=["Quick Analysis","Research Workspace","Figure Studio"];
 const entry:Record<Mode,Tab>={"Quick Analysis":"Quick Analysis","Research Workspace":"Library","Figure Studio":"Multi-panel Studio"};
-const modeOf=(t:Tab):Mode=>t==="Quick Analysis"||quickTools.some(x=>x.tab===t)?"Quick Analysis":
+const modeOf=(t:Tab):Mode=>t==="Quick Analysis"||[...quickTools,...olderViewers].some(x=>x.tab===t)?"Quick Analysis":
   figureTools.some(x=>x.tab===t)?"Figure Studio":"Research Workspace";
 // CL-68: Prepare Data, Fit & Overlay and Kinetics are three views of one Stress Relaxation Analysis workspace.
 const relaxationViews:{tab:Tab;label:string}[]=[{tab:"Preparation",label:"1 · Prepare Data"},{tab:"Analysis",label:"2 · Fit & Overlay"},{tab:"Relaxation Kinetics",label:"3 · Kinetics"}];
 const isWorkbook=(t:Tab)=>t==="Numeric Data"||t==="Sample Numeric Data";
 const isRelaxation=(t:Tab)=>relaxationViews.some(v=>v.tab===t);
-const pageLabel=(t:Tab)=>isRelaxation(t)?"Stress Relaxation Analysis":t==="New Measurement"?"New measurement":[...quickTools,...researchTools,...advancedTools,...figureTools].find(x=>x.tab===t)?.label??t;
+const pageLabel=(t:Tab)=>isRelaxation(t)?"Stress Relaxation Analysis":t==="New Measurement"?"New measurement":[...quickTools,...olderViewers,...researchTools,...advancedTools,...figureTools].find(x=>x.tab===t)?.label??t;
 /** Run/curve context is meaningful only on the two individual relaxation pages. */
 const usesCurveSelectors=(t:Tab)=>isRelaxation(t);
 const initialStyle: Record<string, unknown> = {
@@ -179,7 +182,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   // The chosen card is removed with its page. Keyboard and screen-reader users continue at the title of the new page.
   const title=useRef<HTMLHeadingElement>(null);
   const showTitle=()=>requestAnimationFrame(()=>title.current?.focus());
-  function openWorkbook(tool:WorkbookTool){setRequest(tool);openTab("Numeric Data");showTitle();}
+  function openWorkbook(tool:WorkbookTool,page:"Numeric Data"|"Sample Numeric Data"="Numeric Data"){setRequest(tool);openTab(page);showTitle();}
+  const openOlder=(viewer:OlderViewer)=>{openTab(viewer);showTitle();};
   function openTechnique(to:Technique["open"]){
     if("workbook" in to){openWorkbook(to.workbook);return;}
     // The address only names the tab to show. The open studio project is not touched.
@@ -747,8 +751,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           tab==="Reliability"?"Inspect optimizer evidence, residuals, uncertainty and controlled window sensitivity":
           tab==="Advanced Relaxation"?"Explore TTS master curve candidates and regularized relaxation spectra":
           tab==="Multi-panel Studio"?"Make a figure from a plot you send here, or from saved analyses":
-          tab==="FTIR"?"Inspect and analyse spectral bands with explicit source settings. Results stay in this window; export what you need.":
-          tab==="TGA"?"Review mass-loss intervals, measured DTG minima and extrapolated onsets. Results stay in this window; export what you need.":
+          tab==="FTIR"?"For saved FTIR session files and formats the Workbook cannot open yet. Results are not saved to the library. To save them, use FTIR in the Workbook.":
+          tab==="TGA"?"For files with a gas column and the legacy onset rule. Results are not saved to the library. To save them, use TGA in the Workbook.":
           tab==="Comparison"?"Compare samples at matching temperatures and across kinetic windows":
           tab==="Material Matrix"?"Compare material properties across saved specimen analyses":
           tab==="LCE Actuation"?"Review thermomechanical length cycles and thermal stability":
@@ -777,7 +781,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             {TECHNIQUES.map(t=>{const {other}=t;return <div key={t.id} className="studio-technique-card" data-technique={t.id}>
               <button className="studio-technique" onClick={()=>openTechnique(t.open)}>
                 <strong>{t.label}</strong><span>{t.description}</span><small>Opens in {t.opens} →</small></button>
-              {other&&<button className="link-button" onClick={()=>"tab" in other?(openTab(other.tab),showTitle()):openWorkbook(other.workbook)}>{other.label}</button>}
+              {other&&<button className="link-button" onClick={()=>openWorkbook(other.workbook)}>{other.label}</button>}
             </div>;})}
           </div>
           <div className="studio-scopes">
@@ -794,8 +798,9 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         <SendPlot.Provider value={alpha?null:sendPlot}>
         <WorkbookReturns.Provider value={workbookReturns}>
         <div hidden={!isWorkbook(tab)}>
-        {workbookTab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null} request={request} opened={()=>setRequest(null)}/>}
+        {workbookTab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null} request={request} opened={()=>setRequest(null)} openOlder={openOlder}/>}
         {workbookTab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId+"/"+revisionOpened} revision={revision}
+          request={request} opened={()=>setRequest(null)} openOlder={openOlder}
           consumed={()=>setRevision(undefined)} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
           :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open its workbook.</p></section>)}
         </div>
@@ -821,7 +826,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           openRevision={(id,technique)=>{setRevision({id,technique});setRevisionOpened(n=>n+1);openTab("Sample Numeric Data");}}/>}
         {tab==="New Measurement"&&<NewMeasurement sample={sampleId?{id:sampleId,name:samples.find(s=>s.id===sampleId)?.name??"Sample"}:null}
           context={researchContext?.material?`${researchContext.material} › ${researchContext.batch}`:researchContext?.unassigned?"Unassigned (legacy sample)":""}
-          samples={samples} onOpenMeasurement={openMeasurement} onOpenTool={openTab}
+          samples={samples} onOpenMeasurement={openMeasurement} onOpenTool={openTab} onOpenWorkbook={tool=>openWorkbook(tool,"Sample Numeric Data")}
           onRelaxationSaved={()=>{setExperimentRefresh(n=>n+1);setListRefresh(n=>n+1);}}/>}
         {tab==="Synthesis formulation"&&(formulationBatch?<FormulationEditor key={formulationBatch.batch_id} batch={formulationBatch} onDirtyChange={setFormulationDirty}/>
           :<section className="card"><p className="muted">Choose a synthesis batch in Data Explorer › Materials and batches, then “Open formulation”.</p></section>)}

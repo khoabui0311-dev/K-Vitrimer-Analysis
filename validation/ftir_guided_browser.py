@@ -19,6 +19,7 @@ from decimal import Decimal as D
 from urllib.request import urlopen
 
 from playwright.sync_api import sync_playwright
+from validation.workspace_nav import open_older_viewer
 
 BASE = "http://127.0.0.1:8000"
 
@@ -54,7 +55,7 @@ def main():
                 browser = p.chromium.launch(**opts)
                 page = browser.new_page(viewport={"width": 1440, "height": 1300})
                 page.goto(BASE)
-                page.get_by_role("button", name="IR / FTIR", exact=True).click()
+                open_older_viewer(page, "FTIR")
                 combo = lambda n: page.get_by_role("combobox", name=n, exact=True)
                 # A
                 page.get_by_label("Spectrum file").set_input_files({"name": "xy.csv", "mimeType": "text/csv", "buffer": raw})

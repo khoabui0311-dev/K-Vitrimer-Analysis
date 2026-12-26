@@ -41,6 +41,7 @@ def transmittance_trough():
 
 def main():
     from playwright.sync_api import expect, sync_playwright
+    from validation.workspace_nav import open_older_viewer
     shots = Path(os.environ["CL66_SCREENSHOTS"]) if os.environ.get("CL66_SCREENSHOTS") else None
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
@@ -81,7 +82,7 @@ def main():
 
                 def run(name, raw, signal, feature, expected_peak, band, anchors, slug):
                     page.goto(BASE)
-                    page.get_by_role("button", name="IR / FTIR", exact=True).click()
+                    open_older_viewer(page, "FTIR")
                     page.get_by_label("Spectrum file").set_input_files({"name": name, "mimeType": "text/csv", "buffer": raw})
                     for label, value in (("Encoding", "utf-8"), ("Delimiter", ","), ("Decimal mark", "."), ("Axis unit", "cm-1"), ("Signal", signal)):
                         page.get_by_role("combobox", name=label, exact=True).select_option(value)

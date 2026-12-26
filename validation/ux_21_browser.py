@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation import fs02_figure_stability_browser as fs02  # noqa: E402
 from validation.fs01_figure_browser import EX  # noqa: E402
 from validation.gp01_generic_plot_browser import builder, drawn, pick  # noqa: E402
+from validation.workspace_nav import open_older_viewer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD = ROOT / "tests/fixtures/tensile_v45_demo.vdma"
@@ -94,11 +95,11 @@ def start(u, fixture):
     card(u, "tensile").click()
     s.get_by_role("tab", name="Tensile", exact=True, selected=True).wait_for()
     # Other routes stay available.
-    for name, text, page in (("dma", "One scan, saved with a specimen", "Workbook"), ("tga", "File preview, not saved to the library", "TGA"),
-                             ("ftir", "File preview, not saved to the library", "IR / FTIR")):
-        u.b("Quick Analysis").click()
-        u.p.locator(f'[data-technique="{name}"]').get_by_role("button", name=text).click()
-        title(u, page)
+    u.b("Quick Analysis").click()
+    u.p.locator('[data-technique="dma"]').get_by_role("button", name="One scan, saved with a specimen").click()
+    title(u, "Workbook")
+    for name in ("TGA", "FTIR"):
+        open_older_viewer(u.p, name)
     print("Start: 8 techniques reach their tools; datasets, quantities and units unchanged", flush=True)
 
 

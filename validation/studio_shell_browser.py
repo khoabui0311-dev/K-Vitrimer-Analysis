@@ -60,11 +60,13 @@ def main():
                 expect(page.get_by_text("opens the dedicated studio without a saved sample", exact=False)).to_be_visible()
                 expect(page.get_by_label("Project", exact=True)).to_have_count(0)
                 expect(button("LCE Actuation")).to_have_count(0)
-                for label in ("IR / FTIR", "TGA", "DMA & Tensile"):
+                for label in ("Workbook", "DMA & Tensile"):
                     button(label).click()
                     expect(heading(label)).to_be_visible()
                     expect(page.get_by_label("Project", exact=True)).to_have_count(0)
                     button("Quick Analysis").click()
+                for label in ("IR / FTIR", "TGA"):   # FTIR and TGA start in the Workbook only
+                    expect(button(label)).to_have_count(0)
                 button("Research Workspace").click()
                 expect(heading("Overview")).to_be_visible()
                 expect(page.locator("#library-backup-download")).to_be_visible()

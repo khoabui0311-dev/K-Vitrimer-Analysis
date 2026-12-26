@@ -4,7 +4,10 @@ CX-65 integrates Claude CL-43 (`efd8921b`) and CL-44 (`ff4a697b`) on accepted
 CX-64. Their implementation, independent oracle and byte-preserving synthetic
 fixtures are reused. Numerical band/ratio algorithms and session schema remain unchanged.
 
-1. Open **IR / FTIR** and choose a text export. The picker includes `.csv`, `.txt`,
+FTIR analysis starts in the Workbook, where results can be saved. This page describes the
+older file viewer. It is in no menu: open **FTIR** in the Workbook, then **Open the older FTIR viewer**.
+
+1. Open the older viewer and choose a text export. The picker includes `.csv`, `.txt`,
    `.tsv`, `.dat`, `.dpt`, `.prn` and `.asc`; content validation still decides support.
 2. **Suggest file settings** proposes encoding, separator, decimal mark, header/footer
    and two-column layout for XYDATA or one unambiguous ordinary numeric block.

@@ -1,7 +1,7 @@
 import WorkbookThermal from "./WorkbookThermal";
 import WorkbookFtir from "./WorkbookFtir";
 import type {WorkbookTechnique} from "./ThermalPlot";
-import {TOOL_GUIDE,type WorkbookTool} from "./techniques";
+import {TOOL_GUIDE,type OlderViewer,type WorkbookTool} from "./techniques";
 import StatusLabel from "./StatusLabel";
 import {SendToStudio,workbookTransfer} from "./figureTransfer";
 import {useContext, useEffect, useMemo, useRef, useState} from "react";
@@ -68,8 +68,8 @@ function originalFile(file: File) {
 }
 const hasContent = (d: WbDataset) => d.cells.some(r => r.some(c => c.trim())) || d.columns.some(c => c.name.trim() || c.unit.trim() || c.quantity.trim());
 
-export default function NumericWorkspace({context, alpha = false,revision,consumed,request,opened}: {context: NumericContext; alpha?: boolean;
-  revision?:{id:string;technique:WorkbookTechnique};consumed?:()=>void;request?:WorkbookTool|null;opened?:()=>void}) {
+export default function NumericWorkspace({context, alpha = false,revision,consumed,request,opened,openOlder}: {context: NumericContext; alpha?: boolean;
+  revision?:{id:string;technique:WorkbookTechnique};consumed?:()=>void;request?:WorkbookTool|null;opened?:()=>void;openOlder?:(viewer:OlderViewer)=>void}) {
   const [thermal,setThermal]=useState<WorkbookTechnique|null>(revision?.technique??null);
   const [relaxation, setRelaxation] = useState(false);
   const [rheology, setRheology] = useState(false);
@@ -180,6 +180,7 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
   }, [request, seriesBusy, busy]);
   const technique = thermal ?? (held && held.datasets === wb.datasets && held.active === wb.active ? held.technique : null);
 
+  const chosen = tool ?? guide, older = chosen === "FTIR" || chosen === "TGA" ? chosen : null;
   const active = wb.datasets.find(d => d.key === wb.active) ?? wb.datasets[0] ?? null;
   const update = (d: WbDataset) => setWb(w => ({...w, datasets: w.datasets.map(x => x.key === d.key ? d : x)}));
   const add = (d: WbDataset, replace?: string) => setWb(w => ({...w, active: d.key,
@@ -445,6 +446,8 @@ export default function NumericWorkspace({context, alpha = false,revision,consum
       setBusy={toolBusy} updateSheet={update} saveSheet={saveSheet} loadSheets={loadSheets}
       chooseLibrary={()=>setShowLibrary(true)} edit={key=>{setWb(w=>({...w,active:key}));setRheology(false);}}/>}
     {plotting && <PlotBuilder datasets={wb.datasets} active={wb.active} draft={wb.plotDraft} setDraft={plotDraft=>setWb(w=>({...w,plotDraft}))}/>}
+    {older && openOlder && <p className="hint">{older === "FTIR" ? "A saved FTIR session, a .dpt, .dat, .prn or .asc file, or a spectrum in µm?" : "A file with a gas column, or the legacy onset rule?"}{" "}
+      <button className="link-button" disabled={busy || seriesBusy} onClick={() => openOlder(older)}>Open the older {older} viewer</button></p>}
     {!tool && <>
     {guide && <div className="wb-guide" role="note" aria-label="Next step">
       <p><strong>{TOOL_GUIDE[guide].label}</strong> · {empty ? "add your data first. " : ""}{TOOL_GUIDE[guide].needs} Check names and units before you continue.</p>

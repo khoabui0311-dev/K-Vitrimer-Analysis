@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 from playwright.sync_api import expect
+from validation.workspace_nav import open_older_viewer
 
 
 def open_axis(scope, index):
@@ -248,7 +249,7 @@ def large_plot_draft(page, scope, count, started, label):
 def large_ftir(page, base):
     import time
     page.goto(base)
-    page.get_by_role('button',name='IR / FTIR',exact=True).click()
+    open_older_viewer(page, "FTIR")
     raw=('axis,signal\n'+''.join(f'{200000-i},{1+(i%997)/1000:.3f}\n' for i in range(200000))).encode()
     page.get_by_label('Spectrum file').set_input_files({'name':'synthetic-max-ftir.csv','mimeType':'text/csv','buffer':raw})
     for label,value in [('Encoding','utf-8'),('Delimiter',','),('Decimal mark','.'),('Axis unit','cm-1'),('Signal','absorbance')]:
