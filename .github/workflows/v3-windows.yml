@@ -101,4 +101,4 @@ jobs:
           (cd files && tr -d '\r' < VitriFit3_Setup_x64.exe.sha256 | sha256sum --check)
           test "$(tr -d '\r\n' < files/source-commit.txt)" = "$(git rev-parse HEAD)"
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "VitriFit ${GITHUB_REF_NAME#v}" --notes-file docs/v3/RELEASE_NOTES_3.0.md \
-            files/VitriFit3_Setup_x64.exe files/VitriFit3_Setup_x64.exe.sha256 files/dependencies.txt files/source-commit.txt LICENSE CITATION.cff
+            files/VitriFit3_Setup_x64.exe files/VitriFit3_Setup_x64.exe.sha256 files/dependencies.txt files/source-commit.txt LICENSE desktop_v3/CITATION.cff
