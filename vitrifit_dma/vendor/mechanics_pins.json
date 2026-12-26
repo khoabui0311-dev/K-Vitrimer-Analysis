@@ -1,0 +1,15 @@
+{
+  "MECH-TENSILE-01": {
+    "tool_id": "MECH-TENSILE-01",
+    "repository": "khoabui0311-dev/Library",
+    "commit": "256244236aae17645baef3b618c29299989c0cc4",
+    "file": "toolbox/kpa_tensile_mech.py",
+    "blob": "4b5e83c963164f8ca44406c4e70a629001230ba9",
+    "local": "vitrifit_dma/vendor/kpa_tensile_mech.py",
+    "status": "experimental; Library draft PR, not merged; this file accepted in an independent review",
+    "license": "KPA original code (no third-party code copied)",
+    "pull_request": 69,
+    "sha256": "ba5f66efa3332e335842b3509e99ebedc9ac4e928031489e85bfa03117f462eb",
+    "review": "https://github.com/khoabui0311-dev/Library/pull/69#issuecomment-8066135718"
+  }
+}

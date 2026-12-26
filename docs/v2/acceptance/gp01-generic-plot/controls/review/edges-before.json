@@ -1,0 +1,54 @@
+{
+ "seen": {
+  "count: counts in the record": [
+   1,
+   1,
+   2,
+   0,
+   1,
+   2,
+   1,
+   0,
+   1,
+   2
+  ],
+  "count: bar heights in the SVG": [
+   1.0,
+   1.0,
+   2.0,
+   1.0,
+   2.0,
+   1.0,
+   1.0,
+   2.0
+  ],
+  "width: counts in the record": [
+   1,
+   1,
+   2,
+   0,
+   1,
+   2,
+   1,
+   0,
+   1,
+   2
+  ],
+  "width: bar heights in the SVG": [
+   1.0,
+   1.0,
+   2.0,
+   1.0,
+   2.0,
+   1.0,
+   1.0,
+   2.0
+  ]
+ },
+ "wrong": [
+  "count: counts in the record",
+  "count: bar heights in the SVG",
+  "width: counts in the record",
+  "width: bar heights in the SVG"
+ ]
+}

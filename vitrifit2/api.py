@@ -5,6 +5,7 @@ to the internet or a laboratory LAN.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictFloat, StrictBool, StrictInt, ConfigDict, field_validator
 
+from . import figure_library
 from .comparison import compare_runs, curve_series
 from .arrhenius_policy import MEAN_POLICY
 from .comparison_export import comparison_csv
@@ -200,6 +202,7 @@ class CompositionPanel(BaseModel):
     source_panel: StrictInt | None = None
     time_unit: str = "s"
     snapshot: dict | None = None
+    title: str | None = Field(default=None, max_length=200)
     kind: str
     run_ids: list[str] = Field(default_factory=list, max_length=40)
     session_ids: list[str] = Field(default_factory=list, max_length=6)
@@ -209,10 +212,18 @@ class CompositionPanel(BaseModel):
     modulus: str = "observed"
     legend: bool = True
     legend_position: str = "best"
+    legend_at: list[float] | None = Field(default=None, max_length=2)
+    curve_styles: dict | None = None
+    axis_settings: dict | None = None
+    annotations: list[dict] = Field(default_factory=list, max_length=40)
     kinetic_model: str = "Arrhenius"
     arrhenius_policy: str = MEAN_POLICY
     windows: dict[str, list[float]] = Field(default_factory=dict)
     exploratory_run_ids: list[str] = Field(default_factory=list)
+
+
+class LibraryName(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
 
 
 class CompositionDraft(BaseModel):
@@ -223,6 +234,7 @@ class CompositionDraft(BaseModel):
 
 class NewComposition(CompositionDraft):
     name: str = Field(min_length=1, max_length=200)
+    opened_name: str | None = None  # the name the page showed when it opened the figure
 
 
 class ImportedFigureTemplate(BaseModel):
@@ -511,7 +523,11 @@ def save_comparison(req: SavedComparison, store: VitriFitStore = Depends(get_sto
 
 @app.get("/api/comparisons/{comparison_id}")
 def load_comparison(comparison_id: str, store: VitriFitStore = Depends(get_store)):
-    return store.get_comparison(comparison_id)
+    session = store.get_comparison(comparison_id)
+    if session["mode"] == "kinetics":
+        from .kinetic_rules import saved_notes
+        session["rule_notes"] = saved_notes(store, session["run_ids"])
+    return session
 
 
 @app.get("/api/comparisons/{comparison_id}/export.csv")
@@ -1076,6 +1092,18 @@ def _panel_notes(manifest, *fields):
     return [f"({p['panel']}) {note}" for p in manifest["panels"] for k in fields for note in p.get(k) or []]
 
 
+def _notices(manifest):
+    """Warnings about the sources and points of a figure. The same list goes with every preview, export and record."""
+    points = [f"({p['panel']}) {word}: {e['temperature_c']} °C · {str(e['reason']).replace('_', ' ')}" for p in manifest["panels"]
+              for key, word in (("excluded", "Excluded from the fit"), ("warnings", "Review")) for e in (p.get("eligibility") or {}).get(key) or []]
+    return _panel_notes(manifest, "disclosures") + list(dict.fromkeys(points))
+
+
+def _notice_header(manifest):
+    notices = _notices(manifest)
+    return {"X-VitriFit-Notices": json.dumps(notices, ensure_ascii=True)} if notices else {}
+
+
 @app.post("/api/figure-compositions/provenance")
 def draft_provenance(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
     """Current sources, checks and warnings of an unsaved plot. Nothing is stored."""
@@ -1105,41 +1133,106 @@ def preview_composition(req: CompositionDraft, store: VitriFitStore = Depends(ge
     if advisory:
         headers["X-VitriFit-Preflight"] = json.dumps(advisory, ensure_ascii=True)
     record_sources(store, req.model_dump(), manifest)
-    return Response(content, media_type=mime, headers={**headers, **_figure_notices(manifest)})
+    headers.update(_notice_header(manifest))
+    return Response(content, media_type=mime, headers=headers)
 
 
-def _figure_notices(manifest):
-    notices = _panel_notes(manifest, "disclosures")
-    return {"X-VitriFit-Notices": json.dumps(notices, ensure_ascii=True)} if notices else {}
+@app.get("/api/figure-studio/options")
+def figure_options():
+    """Fonts that can be drawn on this computer, and the page rules with the source of each."""
+    from .figure_layout import JOURNALS
+    from .figure_text import fonts
+
+    return {"fonts": fonts(), "journals": JOURNALS}
+
+
+@app.post("/api/figure-compositions/studio-preview")
+def preview_transferred(req: CompositionDraft, store: VitriFitStore = Depends(get_store)):
+    """Preview with everything the editor shows beside it. Nothing is stored."""
+    from .figure_layout import source_check
+    from .snapshot_panel import record_sources
+
+    advisory, studio = {}, {}
+    try:
+        content, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True,
+                                                          preview_checks=advisory, studio=studio)
+    except IOError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    record_sources(store, design, manifest)
+    notices = _notices(manifest)
+    studio["checks"].append(source_check(notices))
+    return JSONResponse({"png_base64": base64.b64encode(content).decode("ascii"), "advisory": advisory or None,
+                         "notices": notices, "caption": _panel_notes(manifest, "caption_notes"), **studio},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/figure-compositions/export")
-def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300):
-    """Render a temporary plot without recalculating a fit. A library is read only to check units of saved sources."""
+def export_plot_draft(req: CompositionDraft, fmt: str, dpi: int = 300, store: VitriFitStore = Depends(get_store)):
+    """Render a temporary plot from its own coordinates. The library is read only to report whether they match and
+    what supports the frequency units of saved sources."""
+    from .snapshot_panel import record_sources
+
     if any(p.kind != "snapshot" for p in req.panels):
         raise ValueError("Send a workbook or analysis plot to export an unsaved composition")
-    design = req.model_dump()
-    saved = any(t.get("pin", {}).get("rheology_id") or t.get("pin", {}).get("dataset_id") for p in design["panels"]
-                for t in (p.get("snapshot") or {}).get("traces") or [] if isinstance(t, dict) and isinstance(t.get("pin", {}), dict))
     try:
-        content, mime, _, manifest = render_composition(get_store() if saved else None, design, fmt, dpi)
+        content, mime, design, manifest = render_composition(store, req.model_dump(), fmt, dpi)
+        record_sources(store, design, manifest)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return Response(content, media_type=mime, headers={"Cache-Control": "no-store", **_figure_notices(manifest)})
+    return Response(content, media_type=mime, headers={"Cache-Control": "no-store", **_notice_header(manifest)})
 
 
-@app.post("/api/figure-compositions", status_code=201)
-def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
+def _store_composition(req, store, base_id=None):
     # Validate the full render before storing anything; save frozen design and provenance.
     from .snapshot_panel import record_sources, verify_sources
 
     try:
-        _, _, design, manifest = render_composition(store, req.model_dump(), "png", 300, preview=True)
+        _, _, design, manifest = render_composition(store, req.model_dump(exclude={"opened_name"}), "png", 300, preview=True)
         verify_sources(store, design)
         record_sources(store, design, manifest)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return store.save_figure_composition(req.name, design, manifest)
+    try:
+        return store.save_figure_composition(req.name, design, manifest, base_id=base_id,
+                                             name_typed=req.opened_name is None or req.name.strip() != req.opened_name.strip())
+    except figure_library.NewerVersion as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/figure-compositions", status_code=201)
+def save_composition(req: NewComposition, store: VitriFitStore = Depends(get_store)):
+    return _store_composition(req, store)
+
+
+@app.post("/api/figure-compositions/{figure_id}/versions", status_code=201)
+def save_composition_changes(figure_id: str, req: NewComposition, store: VitriFitStore = Depends(get_store)):
+    """Add a version to a figure. figure_id is the latest version the person has seen."""
+    return _store_composition(req, store, base_id=figure_id)
+
+
+@app.get("/api/figure-library/{kind}/removed")
+def list_removed(kind: str, store: VitriFitStore = Depends(get_store)):
+    return figure_library.removed(store, kind)
+
+
+@app.post("/api/figure-library/{kind}/{item_id}/name")
+def rename_library_item(kind: str, item_id: str, req: LibraryName, store: VitriFitStore = Depends(get_store)):
+    """Show another name. The stored record keeps the one it was saved with."""
+    figure_library.rename(store, kind, item_id, req.name)
+    return {"id": item_id}
+
+
+@app.post("/api/figure-library/{kind}/{item_id}/hide")
+def hide_library_item(kind: str, item_id: str, store: VitriFitStore = Depends(get_store)):
+    """Take an item off the lists. The record itself stays and can be restored."""
+    figure_library.remove(store, kind, item_id)
+    return {"id": item_id}
+
+
+@app.post("/api/figure-library/{kind}/{item_id}/restore")
+def restore_library_item(kind: str, item_id: str, store: VitriFitStore = Depends(get_store)):
+    figure_library.restore(store, kind, item_id)
+    return {"id": item_id}
 
 
 @app.get("/api/figure-compositions/{figure_id}")
@@ -1150,6 +1243,8 @@ def load_composition(figure_id: str, store: VitriFitStore = Depends(get_store)):
 @app.get("/api/figure-compositions/{figure_id}/export")
 def export_composition(figure_id: str, fmt: str = "tiff", dpi: int = 300, inline: bool = False,
                        store: VitriFitStore = Depends(get_store)):
+    from .snapshot_panel import record_sources
+
     saved = store.get_figure_composition(figure_id)
     if any(p["kind"] == "kinetics" and not p.get("kinetic_report") and not p.get("comparison_id")
            for p in saved["design"]["panels"]):
@@ -1157,12 +1252,13 @@ def export_composition(figure_id: str, fmt: str = "tiff", dpi: int = 300, inline
     if inline and fmt != "png":
         raise ValueError("Inline preview requires PNG")
     try:
-        content, mime, _, manifest = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+        content, mime, design, manifest = render_composition(store, saved["design"], fmt, dpi, preview=inline)
+        record_sources(store, design, manifest)
     except IOError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     disposition = "inline" if inline else "attachment"
     return Response(content, media_type=mime,
-                    headers={"Cache-Control": "no-store", **_figure_notices(manifest), "Content-Disposition":
+                    headers={"Cache-Control": "no-store", **_notice_header(manifest), "Content-Disposition":
                              f'{disposition}; filename="VitriFit_Composition_{figure_id[:8]}.{fmt}"'})
 
 

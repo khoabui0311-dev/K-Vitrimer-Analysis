@@ -38,3 +38,18 @@ dialog.wide{width:min(760px,calc(100vw - 24px))}
 .results{max-height:36%}
 .kind-switch{display:flex;gap:2px;border:1px solid var(--line);border-radius:6px;padding:2px;margin:0 12px 8px}.kind-switch button{flex:1;border:0;font-size:12px;padding:5px 6px}
 .rep-star{color:#b7791f;margin-left:4px;font-size:12px}.score-table{border-collapse:collapse;font-size:11px;width:100%;margin-top:6px}.score-table th,.score-table td{border-bottom:1px solid var(--line-soft);padding:3px 5px;text-align:right}.score-table th:first-child,.score-table td:first-child{text-align:left}.score-table tr.best td{font-weight:650;color:var(--brand)}.ref-table tr.rep-row td{color:var(--muted);font-size:11px}.geom-table{table-layout:fixed;width:100%;min-width:0}.geom-table th,.geom-table td{white-space:normal;padding:4px 6px}.geom-table th:first-child,.geom-table td:first-child{width:24%;overflow:hidden;text-overflow:ellipsis}.geom-table input{width:100%;min-width:0;box-sizing:border-box;padding:4px 5px;border:1px solid var(--line);border-radius:4px}
+/* ---- Tensile Studio extension (tensile_ext.js) ---- */
+.ext-page{flex:1;min-height:0;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.ext-tabs{display:flex;gap:4px;flex-wrap:wrap}.ext-tabs button{border:1px solid var(--line);background:white;font-size:12px}.ext-tabs button.active{background:var(--active);color:var(--brand);font-weight:650}
+.ext-box{background:white;border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:7px;min-width:0}.ext-box h3{margin:0;font-size:13px}.ext-box h4{margin:6px 0 0;font-size:12px}
+.ext-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}@media(max-width:1100px){.ext-grid{grid-template-columns:1fr}}
+.ext-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}.ext-row input,.ext-row select{border:1px solid var(--line);border-radius:5px;padding:4px 6px;background:white}
+.ext-check{display:inline-flex;gap:5px;align-items:center;font-size:12px}.ext-actions{display:flex;gap:8px;flex-wrap:wrap}
+.ext-note{margin:0;font-size:11px;color:var(--muted);line-height:1.45}.ext-error{margin:0;font-size:12px;color:#a5382c}.ext-warn{margin:0;font-size:11px;color:var(--amber)}
+.ext-table{border-collapse:collapse;font-size:11px;width:100%}.ext-table th,.ext-table td{border-bottom:1px solid var(--line-soft);padding:3px 6px;text-align:left;vertical-align:top}.ext-table th{background:var(--side);color:var(--muted);font-weight:600}.ext-table tr.invalid td{color:var(--muted)}
+.ext-plot{width:100%;height:auto;max-height:340px}.ext-send{border-top:1px solid var(--line-soft);padding-top:6px;display:flex;flex-direction:column;gap:5px}.ext-empty{padding:20px}
+/* Status words and colours are the ones of the VitriFit interface around this studio. */
+.status-label{display:inline-block;text-transform:capitalize;border-radius:5px;padding:1px 7px;font-size:11px;font-weight:700;border:1px solid transparent;white-space:nowrap}
+.status-label.current{background:#e4f3ec;color:#125c45;border-color:#bfe0d1}.status-label.stale{background:#fdf0dc;color:#7f4408;border-color:#efd3a5}
+.status-label.withheld{background:#fbe9e7;color:#8f2a1d;border-color:#efc8c2}
+.compat-tag{background:#fdf0dc;color:#7f4408;border-color:#efd3a5;font-size:11px;font-weight:650;padding:4px 9px}.compat-tag[hidden]{display:none}

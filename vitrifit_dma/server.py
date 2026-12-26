@@ -17,12 +17,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import dataio, engine, figures
+from . import dataio, engine, figure_transfer, figures, protocol_workspace, tensile_routes
 from .workspace import Workspace, WorkspaceError, dumps
 
 STATIC = Path(__file__).with_name("static")
 MAX_BODY = 40 * 1024 * 1024
 DEFAULT_PORT = 8770
+PROJECT_HEADER = "X-VitriFit-Project"
+STARTS_PROJECT = ("project", "new", "demo")  # POST: replaces the open project, whichever it is
 mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/javascript", ".js")
 
@@ -39,6 +41,10 @@ class WorkspaceRoutes:
     def _api(self, method, path):
         ws = self.app.ws
         parts = [unquote(p) for p in path.split("/")]
+        shown = self._shown_project()
+        if shown and shown != ws.token and path != "state" and not (method == "POST" and path in STARTS_PROJECT):
+            return self._error("This belongs to another project than the one that is open now. Nothing was changed, saved or exported. "
+                               "Reload the page to see the open project", HTTPStatus.CONFLICT)
         if method == "GET" and path == "state":
             return self._json(ws.state())
         if method == "GET" and parts[0] == "trace":
@@ -51,6 +57,12 @@ class WorkspaceRoutes:
         if method == "GET" and path == "project":
             name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in ws.name).strip() or "project"
             return self._download(dumps(ws.to_project()).encode("utf-8"), "application/json", f"{name}.vdma")
+        if method == "GET" and path == "project-for-2.0":
+            copy = ws.compatible_copy()
+            if not copy["compatible_copy"]["left_out"]:
+                return self._error("VitriFit 2.0 knows everything in this project. Save the project as usual")
+            name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in ws.name).strip() or "project"
+            return self._download(dumps(copy).encode("utf-8"), "application/json", f"{name} - copy for 2_0.vdma")
         if method == "GET" and path == "format":
             return self._download(dumps(ws.format_file()).encode("utf-8"), "application/json",
                                   "figure_format.vdmafmt")
@@ -59,6 +71,9 @@ class WorkspaceRoutes:
                                   "tensile_figure_format.vdmafmt")
         if parts[0] == "tensile":
             return self._tensile(method, parts[1:])
+        if parts[0] == "protocols":  # isothermal hold, cycles, multifrequency and batch (protocol_workspace.py)
+            out = protocol_workspace.route(ws, method, parts[1:], self._body() if method == "POST" else {})
+            return self._json(out[1]) if out[0] == "json" else self._download(*out[1:])
         if method != "POST" and method != "DELETE":
             return self._error("Not found", HTTPStatus.NOT_FOUND)
         body = self._body() if method == "POST" else {}
@@ -97,11 +112,13 @@ class WorkspaceRoutes:
         if path == "groups":
             ws.set_groups(body.get("enabled", False), body.get("groups", []))
             return self._json(ws.state())
-        if path in ("figure/preview", "figure/export"):
+        if path in ("figure/preview", "figure/export", "figure/transfer"):
             target = ws.tensile if body.get("figure_kind") == "tensile" else ws
             target.set_figure_format(body.get("format"), body.get("samples"))
             samples, groups = target.figure_inputs()
             fmt = target.figure_format
+            if path == "figure/transfer":
+                return self._json(figure_transfer.build(samples, fmt, groups, ws.name))
             if path == "figure/preview":
                 png, checks = figures.preview_png(samples, fmt, groups=groups, dpi=float(body.get("dpi", 160)))
                 return self._json({"png_base64": base64.b64encode(png).decode("ascii"), "checks": checks,
@@ -129,6 +146,9 @@ class WorkspaceRoutes:
 
     def _tensile(self, method, parts):
         ws, ts = self.app.ws, self.app.ws.tensile
+        ext = tensile_routes.dispatch(self, method, parts)  # Tensile Studio extension routes
+        if ext is not tensile_routes.NOT_MATCHED:
+            return ext
         if method == "GET" and parts[0] == "trace":
             return self._json(ts.trace_view(parts[1]))
         if method == "GET" and parts == ["results.csv"]:
@@ -189,6 +209,9 @@ def make_handler(app: App):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
+
+        def _shown_project(self):
+            return self.headers.get(PROJECT_HEADER)
 
         def _json(self, obj, status=HTTPStatus.OK):
             self._send(status, dumps(obj))

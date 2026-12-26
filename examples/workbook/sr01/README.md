@@ -1,9 +1,10 @@
 # SR-01 synthetic relaxation series
 
-Open the full profile and choose **Quick Analysis → Workbook**. Open the five Arrhenius files one at a time.
-The names are in row 1 and units in row 2. Declare column A as **Time** and B as **Relaxation modulus**
-on the last sheet. Choose **Stress relaxation → Apply quantities to matching blanks** and confirm the matching files.
-Enter each temperature in °C from the filename. The workbook never interprets the filename as an experimental condition.
+Open the full profile and choose **Quick Analysis → Workbook**. Select the five Arrhenius files together in **Open CSV / Excel**.
+The review lists each file with what its headers and name state: the quantities, the units in row 2 and the temperature.
+Check them, accept the files and import them, then choose **Stress relaxation**. The workbook never applies a filename or
+header on its own: a value is used only after you accept the file, and an unclear one stays empty with the reason beside it.
+A single file opens with its earlier dialog, where these proposals are used only when ticked.
 
 1. Select the 120 °C dataset. Drag over the chart, set start to 0 s, end near 950 s, and exclude row 45.
    Apply the interval to the series. Only the time interval is copied. Verify the retained counts.

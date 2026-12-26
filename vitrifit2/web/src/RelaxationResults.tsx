@@ -1,4 +1,5 @@
 import {UnqualifiedNote,unqualifiedRuns} from "./Qualification";
+import StatusLabel from "./StatusLabel";
 import {SendToStudio,kineticTransfer} from "./figureTransfer";
 import {fmt, MEANS, modelLabel, multi, REASONS, uncertaintyNote, type Fit} from "./relaxationSeries";
 import {kineticTraces} from "./RelaxationKinetics";
@@ -60,7 +61,7 @@ export type Regression = {
   report:{preview_id?:string; kinetic_model:string; arrhenius_policy:string|null; samples:Sample[]; warning?:string;
     tau_definition?:string; eligibility:{excluded:Reason[];warnings:Reason[];included_run_ids:string[];unqualified?:Reason[]}};
 };
-export function KineticResult({data}:{data:Regression}) {
+export function KineticResult({data,stale}:{data:Regression;stale:boolean}) {
   const {csv,...snapshot}=data;
   const r=data.report,s=r.samples[0],model=r.kinetic_model,vft=model==="VFT";
   const traces=kineticTraces(r,model);
@@ -79,7 +80,7 @@ export function KineticResult({data}:{data:Regression}) {
       <div><KineticPlot traces={traces} title={model+" regression"}/>
         {s.fit_available && <SendToStudio capture={()=>kineticTransfer(data,traces)}/>}</div>
       <div className="sr-detail">
-        <strong>{data.id?data.name+" · saved":model+" · preview"}</strong>
+        <strong>{data.id?data.name+" · saved":model+" · preview"}</strong> <StatusLabel status={stale?"stale":data.id?"current":"draft"}/>{!s.fit_available&&<> <StatusLabel status="withheld"/></>}
         <p>{s.n_observations} included · {s.n_distinct_temperatures} temperatures · {s.retained_temperature_range_c.join("–")} °C</p>
         {s.fit_available && <>
           <div className="sr-stats">{vft?<>

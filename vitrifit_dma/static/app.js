@@ -2,6 +2,9 @@
 // displays them and sends confirmed recipes. Temperature display unit changes display only.
 import {dataToImagePoint, imagePointToData, dragExceeded} from './vendor/kpa_plot_geometry.mjs';
 import {nearestCurve} from './vendor/kpa_curve_picking.mjs';
+import {mustChooseAgain, renderTensileExt} from './tensile_ext.js';  // Tensile Studio extension (methods, corrections, cyclic, compare)
+import {renderProtocols, resetProtocols} from './protocols.js';
+import {blocked, figureRevisions, unsaved} from './figure_send.js';
 
 const $ = s => document.querySelector(s);
 const K0 = 273.15;
@@ -12,7 +15,7 @@ const TEMP_QUANTITIES = new Set(['tan_delta_peak_temperature', 'loss_modulus_pea
 const S = {state: null, tab: 'dma', sel: null, traces: {}, method: 'talpha', pending: null, onsetGlassy: null,
   zoom: null, mode: 'inspect', tempUnit: '°C', logE: true, showLoss: false, showCandidates: true,
   drawer: false, resultTab: 'parameters', results: 'open', explorer: true, page: 0, hover: null,
-  fig: {preview: null, checks: [], busy: false, timer: null, error: null, zoom: 1.5, font: null, notes: []},
+  fig: {preview: null, checks: [], timer: null, error: null, rev: figureRevisions(), picked: {}, asked: {}, open: new Set(), overlap: false, zoom: 1.5, font: null, notes: []},
   // tensile
   kind: 'dma', tsel: null, ttraces: {}, tmethod: 'modulus', tpending: null, tbreak: null, tzoom: null, tmode: 'inspect',
   strainUnit: '%'};
@@ -50,7 +53,23 @@ const tFromDisp = d => S.tempUnit === 'K' ? d - K0 : d;      // display -> °C
 const tText = (c, sig = 4) => fmt(tDisp(c), sig);
 function status(msg, error = false) { const s = $('#status'); s.textContent = msg; s.classList.toggle('error', error); }
 async function api(path, body, method) {
-  const opts = body === undefined ? {method: method || 'GET'} : {method: method || 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+  // Every request that may change the project blocks Send and Export until its reply is here.
+  const release = (body !== undefined || (method || 'GET') !== 'GET') && !path.startsWith('figure/') ? S.fig.rev.hold() : null;
+  if (release) showSend();
+  const reply = request(path, body, method);
+  // Each figure request stores its ticks in the project. Of two at the same time, the older one may be stored last.
+  if (path.startsWith('figure/')) {
+    const F = S.fig;
+    F.overlap = F.open.size > 0;
+    F.open.add(reply);
+    reply.catch(() => {}).then(() => F.open.delete(reply));
+  }
+  try { return await reply; } finally { if (release) { release(); showSend(); } }
+}
+async function request(path, body, method) {
+  // The project that this page shows. The server refuses a request that arrives after another project was opened.
+  const headers = S.state?.project_token ? {'X-VitriFit-Project': S.state.project_token} : {};
+  const opts = body === undefined ? {method: method || 'GET', headers} : {method: method || 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body)};
   const r = await fetch('api/' + path, opts);
   const ct = r.headers.get('Content-Type') || '';
   if (!ct.includes('application/json') || r.headers.get('Content-Disposition')) {
@@ -61,11 +80,15 @@ async function api(path, body, method) {
   if (!r.ok) throw Error(j.error || 'Request failed');
   return j;
 }
-async function download(path, body) {
+async function download(path, body) { return saveFile(await fetchFile(path, body)); }
+async function fetchFile(path, body) {
   const r = await api(path, body);
   const blob = await r.blob();
   const cd = r.headers.get('Content-Disposition') || '';
   const name = (cd.match(/filename="([^"]+)"/) || [])[1] || 'download';
+  return {blob, name};
+}
+function saveFile({blob, name}) {
   const a = el('a', {href: URL.createObjectURL(blob), download: name});
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -82,7 +105,8 @@ const color = (id, kind = S.kind) => { const c = kind === 'tensile' ? S.state.te
 // ------------------------------------------------------------------ data flow
 async function refresh(state) {
   S.state = state || await api('state');
-  if (S.tab === 'figure') { S.fig.preview = null; S.fig.error = null; }  // data changed: redraw the preview
+  keepPicked();
+  dropPreview();  // data changed: redraw the preview
   const ids = S.state.samples.map(s => s.sample_id);
   if (!ids.includes(S.sel)) { S.sel = ids[0] || null; S.pending = null; S.onsetGlassy = null; S.zoom = null; }
   for (const k of Object.keys(S.traces)) if (!ids.includes(k)) delete S.traces[k];
@@ -108,6 +132,9 @@ async function setRecipe(sid, recipe, msg) {
   return true;
 }
 const recipeOf = sid => JSON.parse(JSON.stringify(sample(sid).recipe));
+// Protocol workflows (protocols.js) use the same helpers and the studio state; numbers come from the engine.
+const PROTOCOL_CTX = {get inVitriFit() { return inVitriFit; }, el, btn, field, fmt, status, guard, api, download, modal, closeModal, toB64, splitLine, state: () => S.state,
+  refreshStudio: async () => { S.traces = {}; await refresh(); }};
 
 // ------------------------------------------------------------------ render root
 function render() {
@@ -117,13 +144,15 @@ function render() {
   $('#statusRight').textContent = `Engines ${st.engine_version}, ${st.tensile.engine_version} · local only`;
   $('#body').classList.toggle('no-explorer', !S.explorer);
   for (const b of document.querySelectorAll('#tabs [role=tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === S.tab));
-  $('#settingsBtn').hidden = S.tab === 'figure';
+  $('#settingsBtn').hidden = S.tab === 'figure' || S.tab === 'protocols';
   $('#settingsBtn').classList.toggle('active', S.drawer);
   $('#settingsBtn').setAttribute('aria-expanded', String(S.drawer));
   renderExplorer();
   const main = $('#main'); main.replaceChildren();
   const showDrawer = S.drawer && S.tab !== 'figure' && curSel();
   $('#content').classList.toggle('with-drawer', !!showDrawer);
+  if (S.tab === 'tmech') { renderTensileExt(main, {S, api, download, guard, refresh, el, btn, field, fmt, status, openImport, render}); renderDrawer(false); return; }  // extension
+  if (S.tab === 'protocols') { $('#content').classList.remove('with-drawer'); renderDrawer(false); renderProtocols(main, PROTOCOL_CTX); return; }
   if (!K().samples.length) { main.append(emptyView()); renderDrawer(false); return; }
   if (S.tab === 'data') (S.kind === 'tensile' ? renderTensileData : renderData)(main);
   else if (S.tab === 'figure') renderFigure(main);
@@ -138,7 +167,7 @@ function emptyView() {
     el('p', {text: 'Import CSV, TXT or XLSX exports of temperature ramps (E′, E″ and/or tan δ versus temperature).'}),
     el('div', {class: 'row'}, [btn('Import files…', openImport, 'primary'), S.state.tensile.samples.length ? null : btn('Load synthetic demo', loadDemo, 'outline')])])]);
 }
-async function loadDemo() { const st = await guard(() => api('demo', {}), 'Synthetic demo loaded (DMA and tensile) · generated curves, not measurements.'); if (st) { S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; if (S.tab !== 'tensile') S.tab = 'dma'; await refresh(st); } }
+async function loadDemo() { resetProtocols(); const st = await guard(() => api('demo', {}), 'Synthetic demo loaded (DMA and tensile) · generated curves, not measurements.'); if (st) { forgetFigure(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; if (S.tab !== 'tensile') S.tab = 'dma'; await refresh(st); } }
 
 // ------------------------------------------------------------------ explorer
 function renderExplorer() {
@@ -179,7 +208,7 @@ function renderExplorer() {
 }
 function switchKind(k) {
   if (S.kind === k) return;
-  S.kind = k; S.fig.preview = null; S.fig.error = null; S.fig.checks = [];
+  S.kind = k; dropPreview(); S.fig.checks = [];
   if (S.tab === 'dma' && k === 'tensile') S.tab = 'tensile';
   if (S.tab === 'tensile' && k === 'dma') S.tab = 'dma';
   render();
@@ -434,7 +463,9 @@ async function setTRecipe(sid, recipe, msg) {
   S.ttraces[sid] = r.trace;
   await refresh(r.state);
   const s = tsample(sid);
-  status(s.errors.length ? 'Saved · ' + s.errors.join(' · ') : (msg || 'Results recomputed.'), s.errors.length > 0);
+  const again = mustChooseAgain(s.mechanics_result) ? ['Offset yield withheld: the crossings have changed. Choose the crossing again in Tensile methods.'] : [];
+  const bad = [...s.errors, ...again];
+  status(bad.length ? 'Saved · ' + bad.join(' · ') : (msg || 'Results recomputed.'), bad.length > 0);
   return true;
 }
 function tHint() {
@@ -920,7 +951,7 @@ function renderFigure(main) {
   stage.append(paper);
   if (S.fig.preview && S.fig.notes.length) stage.append(el('section', {'aria-label': 'Caption notes', style: 'padding:10px 14px'}, [
     el('h3', {text: 'For the caption (not printed on the artwork)'}), ...S.fig.notes.map(text => el('p', {class: 'subtle', text})),
-    btn('Download caption notes', () => guard(() => download('figure/export', {format: f, samples: chosen, kind: 'caption', figure_kind: S.kind}), n => 'Saved ' + n), 'outline')]));
+    btn('Download caption notes', () => guard(() => exportFigure('caption'), n => 'Saved ' + n), 'outline', {'data-figure': ''})]));
   const panel = el('aside', {class: 'figure-panel', 'aria-label': 'Figure settings'});
   layout.append(panel);
   const body = el('div', {class: 'drawer-body'}); panel.append(el('div', {class: 'drawer-head'}, [el('span', {text: 'Figure'})]), body);
@@ -928,7 +959,7 @@ function renderFigure(main) {
     // T2 has four panels: suggest a taller default when switching between T1 and T2 at default heights.
     if (k === 'template' && tens && [62, 90].includes(f.height_mm)) f.height_mm = v === 'T2' ? 90 : 62;
     if (k === 'template') { S.fig.preview = null; S.fig.error = null; }
-    updateFigure(f, chosen); };
+    updateFigure(f, figSamples()); };
   const sel = (k, opts) => { const s = el('select'); opts.forEach(([v, l]) => s.append(el('option', {value: v, text: l, selected: String(f[k]) === String(v)}))); s.onchange = () => set(k, s.value); return s; };
   const num = (k, attrs = {}) => { const i = el('input', {type: 'number', step: 'any', value: f[k], ...attrs}); i.onchange = () => { const v = Number(i.value); if (Number.isFinite(v)) set(k, v); }; return i; };
   const txt = k => { const i = el('input', {value: f[k]}); i.onchange = () => set(k, i.value); return i; };
@@ -939,7 +970,7 @@ function renderFigure(main) {
   const width = el('select', {'aria-label': 'Width preset'}); [['single', 'ACS single column (82.55 mm)'], ['double', 'ACS double column (177.8 mm)'], ['custom', 'Custom width']].forEach(([v, l]) => width.append(el('option', {value: v, text: l, selected: v === preset})));
   width.onchange = () => { if (width.value !== 'custom') set('width_mm', S.state.width_presets[width.value]); else render(); };
   const samplesBox = el('div', {class: 'checklist'});
-  for (const s of C.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const ids = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : chosen.includes(id)); updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
+  for (const s of C.samples) { const i = el('input', {type: 'checkbox', checked: chosen.includes(s.sample_id)}); i.onchange = () => { const now = figSamples(), ids = C.samples.map(x => x.sample_id).filter(id => id === s.sample_id ? i.checked : now.includes(id)); K().figure_samples = S.fig.picked[S.kind] = ids; updateFigure(f, ids); }; samplesBox.append(el('label', {}, [i, s.label])); }
   body.append(el('div', {class: 'drawer-section'}, [el('div', {class: 'subtle', text: tens ? 'Tensile figures (switch to DMA in the explorer)' : 'DMA figures (switch to Tensile in the explorer)'}),
     field('Template', sel('template', Object.entries(templates))),
     el('span', {class: 'subtle', text: f.template === 'T3' ? 'One representative curve per material (★, set in Materials…), labelled with the material name.' : f.template === 'T4' ? 'One bar per material: mean ± SD (n−1) with each specimen as a point. Needs materials and “Calculate mean ± SD”.' : f.template === 'T1' ? 'All ticked specimens; curves end at each selected break unless changed in Advanced settings.' : f.template === 'T2' ? (C.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped specimens shown alone.' : 'One point per specimen (turn on mean ± SD in the explorer to show groups).') : f.template === 'F1' || f.template === 'F3' ? 'Uses the first ticked sample.' : f.template === 'F4' ? (S.state.averaging && f.summary_show_groups ? 'Each group: individual points and mean ± SD; ungrouped samples shown alone.' : 'One point per sample (turn on mean ± SD in the explorer to show groups).') : 'All ticked samples, shared temperature axis.'}),
@@ -951,12 +982,13 @@ function renderFigure(main) {
   const checks = el('div', {class: 'checks'});
   for (const c of S.fig.checks) checks.append(el('div', {}, [el('span', {class: 'chip ' + c.status, text: c.status}), el('span', {text: `${c.rule.replaceAll('_', ' ')} · ${c.detail}`})]));
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'ACS preflight (warnings only)'}), field('Journal profile', sel('journal', [['macromolecules', 'Macromolecules'], ['acs-ami', 'ACS Appl. Mater. Interfaces'], ['acs-macro-letters', 'ACS Macro Letters']])), checks]));
-  const exportBtn = (k, l) => btn(l, () => guard(() => download('figure/export', {format: f, samples: chosen, kind: k, figure_kind: S.kind}), n => `Exported ${n} · ${S.fig.checks.filter(c => c.status === 'FAIL').length} preflight warning(s).`), 'outline');
+  const exportBtn = (k, l) => btn(l, () => guard(() => exportFigure(k), n => `Exported ${n} · ${S.fig.checks.filter(c => c.status === 'FAIL').length} preflight warning(s).`), 'outline', {'data-figure': ''});
   body.append(el('div', {class: 'drawer-section'}, [el('h3', {text: 'Export'}), el('div', {class: 'export-row'}, [exportBtn('svg', 'SVG'), exportBtn('pdf', 'PDF'), exportBtn('tiff', 'TIFF'), exportBtn('png', 'PNG'), exportBtn('csv', 'Data CSV')]),
+    sendButton(), el('div', {id: 'sendNote', class: 'subtle', role: 'status'}),
     el('p', {class: 'drawer-note', text: 'SVG keeps editable text; PDF embeds TrueType fonts; TIFF/PNG are RGB at the chosen dpi. Data CSV holds the exact plotted numbers.'})]));
   const colors = el('div', {class: 'fields2'});
-  if (f.template === 'T3' || f.template === 'T4') C.groups.forEach((g, i) => { const i2 = el('input', {type: 'color', value: f.colors?.[g.name] || S.state.palette[i % S.state.palette.length]}); i2.onchange = () => { f.colors = {...f.colors, [g.name]: i2.value}; updateFigure(f, chosen); }; colors.append(field(g.name, i2)); });
-  else C.samples.filter(s => chosen.includes(s.sample_id)).forEach(s => { const i = el('input', {type: 'color', value: color(s.sample_id)}); i.onchange = () => { f.colors = {...f.colors, [s.sample_id]: i.value}; updateFigure(f, chosen); }; colors.append(field(s.label, i)); });
+  if (f.template === 'T3' || f.template === 'T4') C.groups.forEach((g, i) => { const i2 = el('input', {type: 'color', value: f.colors?.[g.name] || S.state.palette[i % S.state.palette.length]}); i2.onchange = () => { f.colors = {...f.colors, [g.name]: i2.value}; updateFigure(f, figSamples()); }; colors.append(field(g.name, i2)); });
+  else C.samples.filter(s => chosen.includes(s.sample_id)).forEach(s => { const i = el('input', {type: 'color', value: color(s.sample_id)}); i.onchange = () => { f.colors = {...f.colors, [s.sample_id]: i.value}; updateFigure(f, figSamples()); }; colors.append(field(s.label, i)); });
   const adv = el('details', {id: 'advanced', open: S.fig.advancedOpen}, [el('summary', {text: 'Advanced settings'})]);
   adv.ontoggle = () => { S.fig.advancedOpen = adv.open; };
   const advBody = el('div', {class: 'drawer-body', style: 'padding:10px 0 0'});
@@ -983,26 +1015,109 @@ function renderFigure(main) {
     field('F4: Tα peak label (empty = highest tan δ peak)', txt('summary_peak_label')), el('div', {class: 'checklist'}, [chk('summary_show_groups', 'F4: show groups')]));
   advBody.append(
     el('h3', {text: 'Colours'}), colors,
-    el('div', {class: 'side-actions'}, [btn('Save format…', () => guard(() => download(tens ? 'format/tensile' : 'format'), n => 'Format saved as ' + n), 'outline'),
-      btn('Load format…', loadFormat, 'outline'), btn('Reset to defaults', () => updateFigure({template: f.template}, chosen), 'outline')]));
+    el('div', {class: 'side-actions'}, [btn('Save format…', () => guard(() => saveChecked(tens ? 'format/tensile' : 'format', file => ({[tens ? 'tensile' : 'dma']: file}), n => 'Format saved as ' + n), m => m), 'outline'),
+      btn('Load format…', loadFormat, 'outline'), btn('Reset to defaults', () => updateFigure({template: f.template}, figSamples()), 'outline')]));
   adv.append(advBody);
   body.append(el('div', {class: 'drawer-section'}, [adv]));
-  if (!S.fig.preview && !S.fig.busy && !S.fig.error) updateFigure(f, chosen, 0);
+  if (!S.fig.preview && !S.fig.error && !S.fig.rev.asked) updateFigure(f, chosen, 0);
+  showSend();
 }
+// Inside VitriFit the plotted values go to Figure Studio directly. The standalone app has no such target.
+const inVitriFit = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
+function sendButton() {
+  if (!inVitriFit) return null;
+  const row = el('div', {class: 'side-actions'}, [btn('Send to Figure Studio', () => guard(async () => {
+    await leaving(S.fig.rev.send(({format, samples, kind}) => api('figure/transfer', {format, samples, figure_kind: kind}),
+      transfer => window.parent.postMessage({type: 'vitrifit-figure-transfer', transfer}, location.origin)));
+  }), 'primary', {id: 'sendFigure', title: 'Copies the plotted values, statistics and sources. This project stays as it is.'})]);
+  return row;
+}
+/** Exports the drawn figure: its ticks and settings, not those of the last redraw of the page. */
+const exportFigure = what => leaving(S.fig.rev.export(({format, samples, kind}) => fetchFile('figure/export', {format, samples, kind: what, figure_kind: kind}), saveFile));
+/** A refusal stays beside the buttons until the next press. The status line soon shows the next preview instead. */
+async function leaving(work) {
+  S.fig.refused = S.fig.tell = '';
+  showSend();
+  try { return await work; } catch (e) { S.fig.refused = e.message; if (!S.fig.rev.figure) S.fig.tell = e.message; throw e; } finally { showSend(); }
+}
+/** Send and Export are available only for the drawn figure of the current selection. */
+function showSend(root = document) {
+  const note = root.querySelector('#sendNote'), button = root.querySelector('#sendFigure'), rev = S.fig.rev;
+  if (!note) return;
+  if (button) button.disabled = !rev.canSend;
+  for (const b of root.querySelectorAll('[data-figure]')) b.disabled = !rev.canExport;
+  note.textContent = S.fig.error ? '' : rev.sending ? 'Sending…' : rev.canExport ? S.fig.refused || '' : rev.held ? 'Waiting for the changed project…' :
+    rev.figure ? blocked(rev.figure) : 'Waiting for the preview of this selection…';
+}
+/** The drawn preview no longer belongs to the data, the kind or the page. */
+function dropPreview() { S.fig.rev.change(); S.fig.preview = null; S.fig.error = null; }
+/** Ticks that no preview has stored yet stay when the state is read again. */
+function keepPicked() {
+  for (const [kind, ids] of Object.entries(S.fig.picked)) {
+    const C = kind === 'tensile' ? S.state.tensile : S.state, left = ids.filter(id => C.samples.some(s => s.sample_id === id));
+    if (left.length || !ids.length) C.figure_samples = left;
+  }
+}
+/** Another project is loaded. Ticks and late previews of the last one do not apply. */
+function forgetFigure() { clearTimeout(S.fig.timer); S.fig.flush = null; S.fig.refused = S.fig.tell = ''; S.fig.rev.forget(); S.fig.picked = {}; S.fig.asked = {}; }
 function updateFigure(f, samples, delay = 250) {
   clearTimeout(S.fig.timer);
-  S.fig.timer = setTimeout(async () => {
-    S.fig.busy = true;
+  const rev = S.fig.rev, run = rev.ask(), kind = S.kind;  // a slower, earlier preview must not replace this one
+  const change = S.fig.asked[kind] = {format: f, samples, failed: false};  // until its preview arrives
+  showSend();
+  let drawing = null;
+  const draw = async () => {
     try {
-      const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: S.kind});
+      const r = await api('figure/preview', {format: f, samples, dpi: 150, figure_kind: kind});
+      if (!rev.isLastAsked(run)) return;
+      if (S.fig.asked[kind] === change) delete S.fig.asked[kind];
+      const C = kind === 'tensile' ? S.state.tensile : S.state;
+      C.figure_format = r.format; S.fig.picked[kind] = samples; keepPicked();
+      if (!S.fig.overlap) delete S.fig.picked[kind];  // otherwise the project may still hold older ones
+      if (!rev.draw(run, {kind, format: r.format, template: r.format.template, samples, included: C.samples.filter(s => s.included).map(s => s.sample_id)})) return;
       S.fig.preview = r.png_base64; S.fig.checks = r.checks; S.fig.error = null; S.fig.font = r.font_used; S.fig.notes = r.caption_notes || [];
-      K().figure_format = r.format; K().figure_samples = samples;
       const fails = r.checks.filter(c => c.status === 'FAIL').length;
-      status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
-    } catch (e) { S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
-    S.fig.busy = false;
+      // The buttons may be out of sight, so the reason of a refusal stays here for one more preview.
+      if (S.fig.tell) { status(S.fig.tell, true); S.fig.tell = ''; }
+      else status(fails ? `Preview updated · ${fails} ACS preflight warning(s); export is still allowed.` : 'Preview updated · ACS checks passed (manual review still needed).');
+    } catch (e) { change.failed = true; if (!rev.isLatest(run)) return; S.fig.error = e.message; S.fig.preview = null; S.fig.checks = []; S.fig.notes = []; status(e.message, true); }
     if (S.tab === 'figure') render();
-  }, delay);
+  };
+  S.fig.flush = () => { clearTimeout(S.fig.timer); return drawing ??= draw(); };
+  S.fig.timer = setTimeout(S.fig.flush, delay);
+}
+/** Ticks and settings reach the project with their preview. A file saved before that would silently hold the earlier ones. */
+async function storeFigure() {
+  for (let flush; flush !== S.fig.flush;) { flush = S.fig.flush; await flush?.(); await Promise.allSettled(S.fig.open); }
+  for (const [kind, samples] of Object.entries(S.fig.picked)) {  // ticked just before the other kind was opened, or during another request
+    const C = kind === 'tensile' ? S.state.tensile : S.state;
+    // The ticks are stored before the drawing, so a selection that cannot be drawn is kept too.
+    const left = samples.filter(id => C.samples.some(s => s.sample_id === id));  // one may have been removed since
+    if (left.length || !samples.length) await api('figure/preview', {format: C.figure_format, samples: left, dpi: 50, figure_kind: kind}).catch(() => {});
+  }
+}
+/** What a saved file lacks of the figures on the screen. The preview stores ticks and settings, so after a failed one, or one that is
+ * still under way, the file may hold earlier ones. The content of the file decides; it is never changed here. */
+function missingIn(figures) {
+  const missing = new Set();
+  for (const kind of ['dma', 'tensile']) {
+    const C = kind === 'tensile' ? S.state.tensile : S.state, change = S.fig.asked[kind];
+    if (!figures[kind] || !C.samples.length) continue;
+    const samples = change?.samples ?? S.fig.picked[kind] ?? C.figure_samples ?? C.samples.filter(s => s.included).map(s => s.sample_id);
+    for (const what of unsaved({format: change?.format ?? C.figure_format, samples, shown: C.figure_format, specimens: C.samples}, figures[kind])) missing.add(what);
+  }
+  return [...missing];
+}
+/** Saves the file in any case. If it lacks the last change, the message says so and is shown as a warning. */
+async function saveChecked(path, figures, said, also = () => '') {
+  const project = S.state.project_token;
+  await storeFigure();
+  const file = await fetchFile(path), content = JSON.parse(await file.blob.text());
+  if (S.state.project_token !== project) throw Error('Another project was opened before the file was ready. Nothing was saved. Save again to keep the open project.');
+  const missing = missingIn(figures(content)), name = saveFile(file), more = also(content);
+  const why = Object.values(S.fig.asked).some(c => c.failed) ? 'its preview failed, so the file' : 'the file';
+  if (missing.length) throw Error(`Saved as ${name} WITHOUT your last figure change: ${why} holds the earlier ${missing.join(' and ')}. Check the Figure tab and save again.${more}`);
+  return said(name) + more;
 }
 function loadFormat() {
   const inp = el('input', {type: 'file', accept: '.vdmafmt,application/json'});
@@ -1104,11 +1219,12 @@ function importForm(files, bufs, p) {
     for (let i = 0; i < files.length; i++) {
       const label = tens ? perFile[i].label : files.length === 1 ? labelIn.value : files[i].name.replace(/\.[^.]+$/, '');
       const {label: _l, ...geometry} = perFile[i];
-      try { last = await api(tens ? 'tensile/import' : 'import', tens ? {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, geometry, sources, material: $('#importMaterial')?.value.trim() || null}
+      try { last = await api(tens ? (S.cyclicImport ? 'tensile/cyclic/import' : 'tensile/import') : 'import', tens ? {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, geometry, sources, material: $('#importMaterial')?.value.trim() || null}
         : {filename: files[i].name, data_base64: toB64(bufs[i]), label, mapping, units, options, tan_delta_source: tanSrc.value}); }
       catch (e) { err.textContent = `${files[i].name}: ${e.message}`; if (last) await refresh(last.state); return; }
     }
     closeModal();
+    if (tens && S.cyclicImport) { S.cyclicImport = false; S.tab = 'tmech'; S.extSection = 'cyclic'; await refresh(last.state); status(`${files.length} cyclic file(s) imported · propose and confirm the cycles.`); return; }  // extension
     if (tens) { S.tsel = last.sample_id; S.tab = 'tensile'; S.tmode = 'select'; S.tmethod = 'modulus'; await refresh(last.state);
       status(`${files.length} file(s) imported · zoom into the initial region and drag the linear part for E; then pick the break point.`); return; }
     S.sel = last.sample_id; S.tab = 'dma'; S.mode = 'select'; await refresh(last.state);
@@ -1160,25 +1276,66 @@ function openGroups() {
 }
 
 // ------------------------------------------------------------------ top-level wiring
-for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => {
-  S.tab = b.dataset.tab;
+for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => showTab(b.dataset.tab);
+function showTab(tab) {
+  S.tab = tab;
   if (S.tab === 'dma' || S.tab === 'tensile') S.kind = S.tab;
-  if (S.tab === 'figure' || S.tab === 'dma' || S.tab === 'tensile') { S.fig.preview = null; S.fig.error = null; S.fig.checks = []; }
+  if (S.tab === 'tmech') S.kind = 'tensile';  // extension tab
+  if (S.tab === 'figure' || S.tab === 'dma' || S.tab === 'tensile') { dropPreview(); S.fig.checks = []; }
   render();
-};
+}
+// VitriFit names the tab to show (#dma or #tensile). The name is removed, so that the same choice works again.
+function requestedTab() {
+  const tab = location.hash.slice(1);
+  if (!['dma', 'tensile'].includes(tab)) return null;
+  history.replaceState(null, '', location.pathname);
+  return tab;
+}
+window.addEventListener('hashchange', () => { const tab = requestedTab(); if (tab && S.state) showTab(tab); });
 $('#settingsBtn').onclick = () => { S.drawer = !S.drawer; render(); };
 $('#explorerToggle').onclick = () => { S.explorer = !S.explorer; if (window.innerWidth <= 780) $('#body').classList.toggle('mobile-open', S.explorer); render(); };
 $('#modalClose').onclick = closeModal;
-$('#saveBtn').onclick = () => guard(() => download('project'), n => `Project saved as ${n} (original files, settings and windows; results are recomputed on open).`);
-$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Unsaved changes in the current project will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; await guard(async () => refresh(await api('new', {})), 'Empty project.'); }, 'primary')]);
+// VitriFit 2.0 does not know these parts. A project that holds one is saved under a schema name that 2.0 refuses, so
+// that it cannot drop them. They are read from the project file itself, which holds the keys only when they contain something.
+function parts21(project) {
+  const t = project.tensile || {};
+  return [project.protocols && 'protocols', (t.samples || []).some(s => s.mechanics) && 'tensile corrections', t.cyclic && 'cyclic tests'].filter(Boolean);
+}
+function showParts21(parts) {
+  $('#compatTag').hidden = !parts.length;
+  $('#compatTag').onclick = () => modal('Using this project in VitriFit 2.0', [
+    el('p', {text: `This project contains ${parts.join(', ')}. VitriFit 2.0 does not know these parts and refuses the file, so it cannot drop them. The first 2.1 previews (1 to 3) refuse it as well.`}),
+    el('p', {text: 'You can save a separate copy for 2.0. It leaves these parts out and says so in the file. Keep your 2.1 file: the parts cannot be brought back from the copy.'})],
+  [btn('Close', closeModal, 'outline'), btn('Save copy without these parts', () => { closeModal(); guard(() => saveChecked('project-for-2.0', p => ({dma: p.figure, tensile: p.tensile?.figure}),
+    name => `Copy for 2.0 saved as ${name}.`, p => ` Left out: ${p.compatible_copy.left_out.join(', ')}.`), m => m); }, 'primary')]);
+}
+$('#saveBtn').onclick = () => guard(async () => {
+  return saveChecked('project', p => ({dma: p.figure, tensile: p.tensile?.figure}),
+    name => `Project saved as ${name} (original files, settings and windows; results are recomputed on open).`, project => {
+      const parts = parts21(project);
+      showParts21(parts);
+      return parts.length ? ` It contains ${parts.join(', ')}, so VitriFit 2.0 refuses it. For 2.0, press “${$('#compatTag').textContent.trim()}”.` : '';
+    });
+}, m => m);
+$('#newBtn').onclick = () => modal('Start a new project?', [el('p', {text: 'Changes that are not in a saved .vdma file will be lost.'})], [btn('Cancel', closeModal, 'outline'), btn('New project', async () => { closeModal(); S.traces = {}; S.ttraces = {}; resetProtocols(); await guard(async () => { const st = await api('new', {}); forgetFigure(); showParts21([]); return refresh(st); }, 'Empty project.'); }, 'primary')]);
 $('#openBtn').onclick = () => $('#openFile').click();
 $('#openFile').onchange = async () => {
   const f = $('#openFile').files[0]; $('#openFile').value = ''; if (!f) return;
-  await guard(async () => { const r = await api('project', JSON.parse(await f.text())); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; S.fig.preview = null; await refresh(r.state);
-    const changed = r.report.filter(x => !x.data_identical); return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
+  await guard(async () => { const project = JSON.parse(await f.text()); const r = await api('project', project); showParts21(parts21(project)); resetProtocols(); S.traces = {}; S.ttraces = {}; S.sel = null; S.tsel = null; forgetFigure(); await refresh(r.state);
+    const changed = r.report.filter(x => !x.data_identical);
+    const outdated = r.report.filter(x => x.outdated).map(x => x.outdated), say = [];
+    // The status line soon shows the next preview, so this stays until it is closed.
+    if (changed.length) say.push(el('p', {text: `The stored files of ${changed.map(x => x.sample_id || x.dataset_id).join(', ')} no longer give the data that were saved. Results are recalculated from the files. Check them before you use them.`}));
+    if (outdated.length) say.push(el('p', {id: 'outdatedNote', text: `Calculation rules were corrected since this project was saved. Affected: ${outdated.join('; ')}. Saved protocol results are withheld until you press Review & confirm. Tensile values are recalculated and marked until you apply or confirm their settings again. The file was not changed.`}));
+    if (say.length) modal(changed.length ? 'Data differ from the saved project' : 'Some results are outdated', say, [btn('Close', closeModal, 'primary')]);
+    return changed.length ? `Opened · data differ for ${changed.map(x => x.sample_id || x.dataset_id).join(', ')}` : `Opened ${f.name} · all analyses recomputed from the stored files.`; }, m => m);
 };
 window.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || $('#dialog').open) return;
   if (S.pending || S.onsetGlassy || S.tpending || S.tbreak != null) { S.pending = null; S.onsetGlassy = null; S.tpending = null; S.tbreak = null; render(); status('Proposal discarded.'); }
 });
-refresh().then(() => status(S.state.samples.length || S.state.tensile.samples.length ? 'Ready.' : 'Import DMA or tensile files, or load the synthetic demo to start.')).catch(e => status(e.message, true));
+const first = requestedTab();
+if (first) S.kind = S.tab = first;
+refresh().then(() => status(S.state.samples.length || S.state.tensile.samples.length ? 'Ready.' : 'Import DMA or tensile files, or load the synthetic demo to start.'))
+  // A reloaded page keeps the project, so it keeps the notice.
+  .then(async () => { showParts21(parts21(await (await api('project')).json())); }).catch(e => status(e.message, true));

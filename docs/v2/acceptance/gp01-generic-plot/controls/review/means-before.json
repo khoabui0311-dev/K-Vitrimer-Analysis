@@ -1,0 +1,19 @@
+{
+ "seen": {
+  "Workbook asks": true,
+  "Figure Studio asks": false,
+  "it says what is missing": false,
+  "saving is blocked": false,
+  "export is blocked": false,
+  "saved choice": "sd",
+  "asked again after another rule": false,
+  "no error bars can be chosen": "none"
+ },
+ "wrong": [
+  "Figure Studio asks",
+  "it says what is missing",
+  "saving is blocked",
+  "export is blocked",
+  "asked again after another rule"
+ ]
+}

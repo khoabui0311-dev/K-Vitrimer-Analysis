@@ -13,6 +13,7 @@ import io
 import re
 
 from . import dataio, engine, figures, synthetic, tensile
+from . import tensile_compare, tensile_mechanics, tensile_cyclic  # Tensile Studio extension (CP1–CP4)
 
 MAX_SAMPLES = 60
 _ID = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
@@ -32,6 +33,7 @@ class TensileSet:
         self.figure_samples = None
         # How strain and stress are calculated, the same for every specimen so materials compare like with like.
         self.measures = {"strain": "engineering", "stress": "engineering"}
+        self.cyclic = tensile_cyclic.CyclicSet()  # extension: cyclic specimens, kept apart from monotonic ones
 
     # ------------------------------------------------------------- samples
     def _unique_id(self, wanted):
@@ -44,7 +46,8 @@ class TensileSet:
         return sid
 
     def add_sample(self, raw, *, filename, label, mapping, units, options, geometry, sources=None, material=None,
-                   recipe=None, sample_id=None, visible=True, included=True, synthetic_data=False):
+                   recipe=None, sample_id=None, visible=True, included=True, synthetic_data=False, mechanics=None,
+                   mechanics_version=None):
         if len(self.samples) >= MAX_SAMPLES:
             raise TensileError(f"At most {MAX_SAMPLES} tensile specimens per project")
         sid = sample_id if sample_id and sample_id not in self.samples else self._unique_id(label or filename)
@@ -55,11 +58,18 @@ class TensileSet:
              "import": {"mapping": dict(mapping), "units": dict(units), "options": dict(options),
                         "geometry": dict(geometry or {}), "sources": dict(sources or {})},
              "trace": trace, "recipe": tensile.default_recipe(), "analysis": None,
-             "visible": bool(visible), "included": bool(included), "synthetic": bool(synthetic_data)}
+             "visible": bool(visible), "included": bool(included), "synthetic": bool(synthetic_data),
+             "mechanics": tensile_mechanics.default_mechanics(), "mechanics_version": tensile_mechanics.MECHANICS_VERSION}
         self.samples[sid] = s
         self.order.append(sid)
         try:
             self.set_recipe(sid, recipe or tensile.default_recipe())
+            if mechanics:  # stored settings: an outdated choice makes one result unavailable, never the project
+                try:
+                    s["mechanics"] = tensile_mechanics.opened(mechanics)
+                    s["mechanics_version"] = str(mechanics_version or tensile_mechanics.EARLIER_VERSION)
+                except engine.DMAError as exc:
+                    raise TensileError(str(exc)) from exc
         except TensileError:
             self.remove(sid)
             raise
@@ -95,7 +105,7 @@ class TensileSet:
             if g.get("representative") == sid:  # the app proposes again from the remaining specimens
                 g["representative"] = None
         if self.figure_samples:
-            self.figure_samples = [x for x in self.figure_samples if x != sid] or None
+            self.figure_samples = [x for x in self.figure_samples if x != sid]
 
     def update_meta(self, sid, *, label=None, visible=None, included=None):
         s = self.get(sid)
@@ -155,6 +165,27 @@ class TensileSet:
             raise TensileError(str(exc)) from exc
         s["recipe"], s["analysis"] = analysis["recipe"], analysis
         return analysis
+
+    # ------------------------------------------------------------- extension: methods and corrections
+    def set_mechanics(self, sid, mechanics):
+        """Corrections and additional methods for one specimen. The accepted monotonic analysis is unchanged."""
+        s = self.get(sid)
+        try:
+            m = tensile_mechanics.with_selection(s["trace"], s["recipe"], mechanics, s.get("mechanics"))
+            result = tensile_mechanics.analyze(s["trace"], s["recipe"], m, strict=True)
+        except engine.DMAError as exc:
+            raise TensileError(str(exc)) from exc
+        s["mechanics"], s["mechanics_version"] = m, tensile_mechanics.MECHANICS_VERSION
+        return result
+
+    def mechanics_view(self, sid):
+        s = self.get(sid)
+        out = tensile_mechanics.analyze(s["trace"], s["recipe"], s.get("mechanics"), saved_with=s["mechanics_version"])
+        out["corrected_curve"] = None
+        if out["corrected"]:
+            ct = tensile_mechanics.basis_trace(s["trace"], s["recipe"], s["mechanics"], "corrected")
+            out["corrected_curve"] = {"row_ids": ct["row_ids"], "strain": ct["strain"], "stress_pa": ct["stress_pa"]}
+        return out
 
     # ------------------------------------------------------------- groups / results
     def set_groups(self, enabled, groups):
@@ -272,12 +303,16 @@ class TensileSet:
 
     # ------------------------------------------------------------- project
     def to_project(self):
+        """The extension's keys are written only when they hold something, so projects without it keep the 2.0 layout."""
+        plain = tensile_mechanics.default_mechanics()
         return {"engine_version": tensile.TENSILE_ENGINE_VERSION, "samples": [{"sample_id": sid, "label": s["label"], "visible": s["visible"], "included": s["included"],
                              "file": {"name": s["filename"], "sha256": hashlib.sha256(s["raw"]).hexdigest(),
                                       "data_base64": base64.b64encode(s["raw"]).decode("ascii")},
                              "import": s["import"], "recipe": s["recipe"], "data_sha256": s["trace"]["data_sha256"],
-                             "synthetic": s["synthetic"]}
+                             "synthetic": s["synthetic"],
+                             **({"mechanics": s["mechanics"], "mechanics_version": s["mechanics_version"]} if s.get("mechanics") not in (None, plain) else {})}
                             for sid, s in ((sid, self.samples[sid]) for sid in self.order)],
+                **({"cyclic": self.cyclic.to_project()} if self.cyclic.order else {}),
                 "groups": self.groups, "averaging": self.averaging, "measures": self.measures,
                 "figure": {"format": self.figure_format, "samples": self.figure_samples}}
 
@@ -293,13 +328,19 @@ class TensileSet:
             s = new.add_sample(raw, filename=item["file"]["name"], label=item["label"], mapping=imp["mapping"],
                                units=imp["units"], options=imp["options"], geometry=imp.get("geometry"),
                                sources=imp.get("sources"), recipe=item["recipe"], sample_id=item["sample_id"], visible=item.get("visible", True),
-                               included=item.get("included", True), synthetic_data=item.get("synthetic", False))
+                               included=item.get("included", True), synthetic_data=item.get("synthetic", False),
+                               mechanics=item.get("mechanics"), mechanics_version=item.get("mechanics_version"))
+            old = tensile_mechanics.analyze(s["trace"], s["recipe"], s["mechanics"], saved_with=s["mechanics_version"])["outdated"]
             report.append({"sample_id": s["sample_id"], "kind": "tensile",
-                           "data_identical": s["trace"]["data_sha256"] == item.get("data_sha256")})
+                           "data_identical": s["trace"]["data_sha256"] == item.get("data_sha256"),
+                           **({"outdated": f"{s['label']}: {', '.join(old)}"} if old else {})})
         new.set_groups((obj or {}).get("averaging", False), (obj or {}).get("groups", []))
+        new.cyclic, cyc_report = tensile_cyclic.CyclicSet.from_project((obj or {}).get("cyclic"))
+        report.extend(cyc_report)
         fig = (obj or {}).get("figure") or {}
         new.figure_format = figures.validate_format(fig.get("format"), kind="tensile")
-        new.figure_samples = [x for x in (fig.get("samples") or []) if x in new.samples] or None
+        saved = fig.get("samples")  # None: all included samples. An empty list was chosen and stays empty.
+        new.figure_samples = saved if saved in (None, []) else [x for x in saved if x in new.samples] or None
         return new, report
 
     # ------------------------------------------------------------- demo
@@ -352,12 +393,17 @@ class TensileSet:
                         "strain_origin": tr["strain_origin"], "data_sha256": tr["data_sha256"],
                         "calculation": tr["calculation"], "sources": s["import"].get("sources") or {},
                         "mapped": sorted(s["import"]["mapping"]),
-                        "synthetic": s["synthetic"]})
-        return {"samples": out, "groups": self.groups, "averaging": self.averaging,
+                        "synthetic": s["synthetic"], "mechanics": s.get("mechanics"),
+                        "mechanics_result": tensile_mechanics.analyze(tr, s["recipe"], s.get("mechanics"), saved_with=s["mechanics_version"])})
+        hashes = {s["sample_id"]: s["mechanics_result"]["inputs_sha256"] for s in out}
+        return {"samples": out, "groups": self.groups,
+                "comparison_inputs": {"monotonic": tensile_compare.monotonic_inputs(self, hashes),
+                                      "cyclic": tensile_compare.cyclic_inputs(self.cyclic)}, "averaging": self.averaging,
                 "group_summaries": self.group_summaries(), "figure_format": self.figure_format,
                 "figure_samples": self.figure_samples, "definitions": tensile.DEFINITIONS,
                 "measures": self.measures, "representatives": self.representatives(),
-                "engine_version": tensile.TENSILE_ENGINE_VERSION}
+                "engine_version": tensile.TENSILE_ENGINE_VERSION,
+                "cyclic": self.cyclic.state(), "mechanics_definitions": tensile_mechanics.DEFINITIONS}
 
     def trace_view(self, sid):
         tr = self.get(sid)["trace"]

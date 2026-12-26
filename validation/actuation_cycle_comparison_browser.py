@@ -3,6 +3,7 @@ Run after web build: python -m validation.actuation_cycle_comparison_browser
 Uses disposable synthetic reports, local server and existing Chromium/Playwright.
 """
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -20,14 +21,16 @@ def main():
     root=Path(__file__).resolve().parents[1]
     if not (root/"vitrifit2/web/dist/index.html").exists():
         raise RuntimeError("Build web application before browser smoke")
-    executable=os.environ.get("CHROMIUM_EXECUTABLE","/usr/bin/chromium")
+    # Without this variable the browser that Playwright installed is used.
+    executable=os.environ.get("CHROMIUM_EXECUTABLE")
     with TemporaryDirectory() as tmp:
         store=VitriFitStore(Path(tmp)/"store")
         a,_=make_report(store,"A",[25,23,20.5,22,24.5,22,21,23,24])
         b,_=make_report(store,"B",[12,12.5,13.5,13,12,12.3,11,11.4,12.2],kind="thermal_stability",excluded=True)
+        port=8000  # the application answers a page only on its own ports
         with socket.socket() as sock:
-            sock.bind(("127.0.0.1",0))
-            port=sock.getsockname()[1]
+            sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            sock.bind(("127.0.0.1",port))  # never use a library that is already running
         url=f"http://127.0.0.1:{port}"
         with open(Path(tmp)/"server.log","w+") as log:
             server=subprocess.Popen([sys.executable,"-m","uvicorn","vitrifit2.api:app","--host","127.0.0.1","--port",str(port)],
@@ -59,14 +62,17 @@ def main():
                             page=context.new_page()
                             page.on("pageerror",lambda e:errors.append(str(e)))
                             page.goto(url,wait_until="domcontentloaded")
-                            page.get_by_role("button",name="LCE Actuation",exact=True).click()
+                            page.get_by_role("button",name="Research Workspace",exact=True).click()
+                            page.get_by_role("navigation",name="Research tools").get_by_role("button",name="+ New measurement").click()
+                            page.get_by_role("radio",name="LCE actuation").check()
+                            page.get_by_role("button",name="Open LCE actuation").click()
                             panel=page.locator(".matrix-result").filter(has=page.get_by_role("heading",name="Cross-report cycle comparison & constant-load work",exact=True))
-                            pick=panel.get_by_label("Saved report",exact=True)
+                            pick=panel.get_by_label(re.compile("^Saved report"))
                             for report,number in ((a,3),(b,9)):
                                 pick.select_option(report["id"])
-                                panel.get_by_label("Included cycle",exact=True).select_option(str(number))
+                                panel.get_by_label(re.compile("^Included cycle")).select_option(str(number))
                                 panel.get_by_role("button",name="Add cycle",exact=True).click()
-                            panel.get_by_label("Work calculation",exact=True).first.select_option("constant_force_cold_area")
+                            panel.get_by_label(re.compile("^Work calculation")).first.select_option("constant_force_cold_area")
                             panel.get_by_label("Force (N)",exact=True).fill("2.5")
                             panel.get_by_label("Cold area (mm²)",exact=True).fill("2")
                             panel.get_by_text("I confirm a constant tensile load",exact=False).click()

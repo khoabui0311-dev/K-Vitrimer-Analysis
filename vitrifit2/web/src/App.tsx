@@ -3,6 +3,7 @@ import {REASONS} from "./relaxationSeries";
 import {useTimeAxis} from "./useTimeAxis";
 import {clickedRow} from "./relaxationPick";
 import {SendPlot, type Transfer} from "./figureTransfer";
+import {useStudioTransfer} from "./studioTransfer";
 import {trimRegion} from "./trimRegion";
 import { ProvenanceNotice, type Provenance } from "./ProvenanceNotice";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -38,6 +39,11 @@ import ParameterTrends from "./ParameterTrends";
 import RelaxationCrossings from "./RelaxationCrossings";
 import ObservedKinetics from "./ObservedKinetics";
 import NumericWorkspace from "./NumericWorkspace";
+import SaveScopes from "./SaveScopes";
+import StatusLabel from "./StatusLabel";
+import {WorkbookReturns} from "./workbookReturns";
+import {TECHNIQUES,type Technique,type WorkbookTool} from "./techniques";
+import {APP_VERSION,sourceText} from "./buildInfo";
 import { api, apiBlob, errorMessage } from "./api";
 import { curveDisplayData, curveDisplayFromSettings, type CurveDisplay } from "./comparisonCurveDisplay";
 
@@ -87,15 +93,16 @@ const advancedTools:ToolLink[] = [
   {tab:"Material Matrix",label:"Material Matrix"},
 ];
 const figureTools:ToolLink[] = [
-  {tab:"Figure Studio",label:"Saved publication figures"},
-  {tab:"Multi-panel Studio",label:"Multi-panel Studio"},
+  {tab:"Multi-panel Studio",label:"Figure Composer"},
+  {tab:"Figure Studio",label:"Legacy publication figures"},
 ];
 const modes:Mode[]=["Quick Analysis","Research Workspace","Figure Studio"];
-const entry:Record<Mode,Tab>={"Quick Analysis":"Quick Analysis","Research Workspace":"Library","Figure Studio":"Figure Studio"};
+const entry:Record<Mode,Tab>={"Quick Analysis":"Quick Analysis","Research Workspace":"Library","Figure Studio":"Multi-panel Studio"};
 const modeOf=(t:Tab):Mode=>t==="Quick Analysis"||quickTools.some(x=>x.tab===t)?"Quick Analysis":
   figureTools.some(x=>x.tab===t)?"Figure Studio":"Research Workspace";
 // CL-68: Prepare Data, Fit & Overlay and Kinetics are three views of one Stress Relaxation Analysis workspace.
 const relaxationViews:{tab:Tab;label:string}[]=[{tab:"Preparation",label:"1 · Prepare Data"},{tab:"Analysis",label:"2 · Fit & Overlay"},{tab:"Relaxation Kinetics",label:"3 · Kinetics"}];
+const isWorkbook=(t:Tab)=>t==="Numeric Data"||t==="Sample Numeric Data";
 const isRelaxation=(t:Tab)=>relaxationViews.some(v=>v.tab===t);
 const pageLabel=(t:Tab)=>isRelaxation(t)?"Stress Relaxation Analysis":t==="New Measurement"?"New measurement":[...quickTools,...researchTools,...advancedTools,...figureTools].find(x=>x.tab===t)?.label??t;
 /** Run/curve context is meaningful only on the two individual relaxation pages. */
@@ -133,13 +140,22 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   const [figureSource,setFigureSource]=useState<Tab|null>(null);
   const studioOpen=tab==="Multi-panel Studio";
   const [composerVisited,setComposerVisited]=useState(false);
-  const workbookTab=studioOpen ? figureSource : tab;
+  // The last workbook and the DMA & Tensile Studio stay open, hidden, while another page is shown. Their settings are kept.
+  const [keptWorkbook,setKeptWorkbook]=useState<Tab|null>(null);
+  const workbookTab=alpha ? tab : keptWorkbook;
+  const [workbookReturns,setWorkbookReturns]=useState(0);
+  const [request,setRequest]=useState<WorkbookTool|null>(null);
+  const [revisionOpened,setRevisionOpened]=useState(0);
+  const [mechanicalPage,setMechanicalPage]=useState<string|null>(null);
   function sendPlot(plot:Transfer){
     setIncoming(plot);
     setFigureSource(tab);
     openTab("Multi-panel Studio");
     window.scrollTo(0,0);
   }
+  // Plots sent by the embedded DMA & Tensile Studio, from its Figure tab or its Tensile methods tab.
+  const mechanicalFrame=useRef<HTMLIFrameElement>(null);
+  useStudioTransfer(mechanicalFrame, alpha?null:sendPlot);
   const [formulationBatch,setFormulationBatch]=useState<BatchRef|null>(null);
   const [formulationDirty,setFormulationDirty]=useState(false);
   // Unsaved formulation edits are never discarded silently by in-app navigation (CL-60).
@@ -147,8 +163,29 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   function openTab(next:Tab){
     if(tab==="Synthesis formulation"&&next!==tab&&!leaveFormulationOk())return;
     if(next==="Multi-panel Studio")setComposerVisited(true);
+    // Fits saved in a workbook since the last visit are offered as figure sources.
+    if(!alpha&&modeOf(next)==="Figure Studio"&&next!==tab)refreshRuns().catch(e=>setError(errorMessage(e)));
+    if(next==="Mechanical Studio")setMechanicalPage(p=>p??"");
+    if(isWorkbook(next)){
+      setKeptWorkbook(next);
+      if(next===keptWorkbook&&next!==tab){
+        setWorkbookReturns(n=>n+1);
+        requestAnimationFrame(()=>window.dispatchEvent(new Event("resize"))); // plots drawn while hidden take their size again
+      }
+    }
     setTab(next);setError("");if(isRelaxation(next))setLastRelaxationView(next);
     if(modeOf(next)==="Research Workspace"&&!sampleId) setExplorerOpen(true);
+  }
+  // The chosen card is removed with its page. Keyboard and screen-reader users continue at the title of the new page.
+  const title=useRef<HTMLHeadingElement>(null);
+  const showTitle=()=>requestAnimationFrame(()=>title.current?.focus());
+  function openWorkbook(tool:WorkbookTool){setRequest(tool);openTab("Numeric Data");showTitle();}
+  function openTechnique(to:Technique["open"]){
+    if("workbook" in to){openWorkbook(to.workbook);return;}
+    // The address only names the tab to show. The open studio project is not touched.
+    if(mechanicalPage===null)setMechanicalPage("#"+to.mechanical);
+    else{const at=mechanicalFrame.current?.contentWindow?.location;at?.replace(at.pathname+"#"+to.mechanical);}
+    openTab("Mechanical Studio");showTitle();
   }
   const [projects, setProjects] = useState<Item[]>([]);
   const [projectId, setProjectId] = useState("");
@@ -198,6 +235,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
   const [arrheniusPolicy, setArrheniusPolicy] = useState("equal_temperature_mean_ln_tau_v1");
   const [fitWindows, setFitWindows] = useState<Record<string, [number, number]>>({});
   const [savedComparisons, setSavedComparisons] = useState<SavedComparison[]>([]);
+  const [ruleNotes,setRuleNotes]=useState<{id:string;notes:string[]}|null>(null);
   const [selectionOnly,setSelectionOnly] = useState(false);
   const [regressionSource,setRegressionSource]=useState<{key:string;comparison_id?:string;source_figure_id?:string}|null>(null);
   const [activeComparisonId, setActiveComparisonId] = useState("");
@@ -472,6 +510,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
     await run(async () => {
       const saved:any = await api("/comparisons/" + id);
       setActiveComparisonId(id);
+      setRuleNotes({id,notes:saved.rule_notes??[]});
       setSelectedRuns(saved.run_ids); setCompareMode(saved.mode);
       setCurveDisplay(curveDisplayFromSettings(saved.settings.curve_display));
       setTemperature(Number(saved.settings.temperature_c ?? 100));
@@ -667,7 +706,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         {shownModes.map(m=><button key={m} className={mode===m?"active":""}
           data-workspace-entry={m} aria-current={mode===m?"page":undefined} onClick={()=>openTab(entry[m])}>{m}</button>)}
       </nav>
-      <div className="head-note"><span className="dot"/> Local library{alpha?" · Structural Alpha":""}</div>
+      <SaveScopes alpha={alpha}/>
     </header>
     <div className={"shell studio-shell "+(mode==="Research Workspace"&&explorerOpen?"with-explorer":"without-explorer")}>
       {mode==="Research Workspace"&&explorerOpen&&<aside className="sidebar studio-explorer" id="data-explorer" aria-label="Data Explorer">
@@ -685,6 +724,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             setFormulationBatch(b);openTab("Synthesis formulation");}}/>}
         <p className="sidebar-hint">Original files and saved analyses stay in your local library. Samples are only placed in a batch when you assign them.</p>
         <a className="studio-backup" href="/api/backup" download>Download library backup</a>
+        {!alpha&&<p className="sidebar-hint">The backup does not contain .vdma files or unsaved work.</p>}
       </aside>}
       <main className="main studio-main">
         {mode==="Research Workspace"&&<nav className="studio-toolbar" aria-label="Research tools">
@@ -696,29 +736,29 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           {!alpha&&<StudioAdvanced tools={advancedTools} activeTab={tab} onSelect={openTab}/>}
         </nav>}
         {mode==="Figure Studio"&&<nav className="studio-toolbar" aria-label="Figure tools">{figureTools.map(navButton)}</nav>}
-        {mode==="Quick Analysis"&&tab!=="Quick Analysis"&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{shownQuick.map(navButton)}</nav>}
+        {mode==="Quick Analysis"&&(!alpha||tab!=="Quick Analysis")&&<nav className="studio-toolbar" aria-label="Quick analysis tools">{shownQuick.map(navButton)}</nav>}
         {mode==="Research Workspace"&&<div className="studio-context-line" aria-label="Research context"><p className="studio-breadcrumb">{projects.find(p=>p.id===projectId)?.name??"No project selected"}{sampleId&&researchContext?.material?" / "+researchContext.material+" / "+researchContext.batch:""}{sampleId?" / "+(samples.find(s=>s.id===sampleId)?.name??"Sample"):""}</p>{sampleId&&researchContext?.unassigned&&<span className="tag">Unassigned (legacy sample)</span>}</div>}
-        <p className="eyebrow">{mode.toUpperCase()}</p><h1>{pageLabel(tab)}</h1>
-        <p className="lead">{tab==="New Measurement"?"Choose what you measured, the physical specimen, then import the original file":tab==="Quick Analysis"?"Open an existing analysis tool without creating a project.":tab==="Library"?(sampleId?"Saved measurements for the selected sample":"Choose a sample in the explorer, then add measurements"):
-          tab==="Mechanical Studio"?"Analyze DMA and tensile directly. Save the studio project (.vdma) to keep raw files, recipes and figures.":
+        <p className="eyebrow">{mode.toUpperCase()}</p><h1 ref={title} tabIndex={-1}>{pageLabel(tab)}</h1>
+        <p className="lead">{tab==="New Measurement"?"Choose what you measured, the physical specimen, then import the original file":tab==="Quick Analysis"?"Start from a file on this computer. No project is needed.":tab==="Library"?(sampleId?"Saved measurements for the selected sample":"Choose a sample in the explorer, then add measurements"):
+          tab==="Mechanical Studio"?"Analyze DMA and tensile directly. The studio project is only in memory until you save its .vdma file.":
           tab==="Sample Profile"?"Project-linked specimen records; for multi-specimen DMA and tensile use Quick Analysis → DMA & Tensile.":
           tab==="Notes"?"Record specimen history and analysis decisions":
           isRelaxation(tab)?"Prepare data, fit and overlay curves, and run kinetics for one relaxation run. Raw measurements and every saved revision are kept.":
           tab==="Reliability"?"Inspect optimizer evidence, residuals, uncertainty and controlled window sensitivity":
           tab==="Advanced Relaxation"?"Explore TTS master curve candidates and regularized relaxation spectra":
-          tab==="Multi-panel Studio"?"Compose publication-ready panels from pinned fits and advanced relaxation sessions":
-          tab==="FTIR"?"Inspect and analyse spectral bands with explicit source settings":
-          tab==="TGA"?"Review mass-loss intervals, measured DTG minima and extrapolated onsets":
+          tab==="Multi-panel Studio"?"Make a figure from a plot you send here, or from saved analyses":
+          tab==="FTIR"?"Inspect and analyse spectral bands with explicit source settings. Results stay in this window; export what you need.":
+          tab==="TGA"?"Review mass-loss intervals, measured DTG minima and extrapolated onsets. Results stay in this window; export what you need.":
           tab==="Comparison"?"Compare samples at matching temperatures and across kinetic windows":
           tab==="Material Matrix"?"Compare material properties across saved specimen analyses":
           tab==="LCE Actuation"?"Review thermomechanical length cycles and thermal stability":
           tab==="Network Density"?"Estimate apparent elastic network strand concentration from a confirmed rubbery window":
           tab==="Numeric Data"||tab==="Sample Numeric Data"?"Datasets with explicit column names, physical quantities and units. Plot raw data immediately; nothing is interpreted for you.":
           tab==="Synthesis formulation"?"Record planned and as-made synthesis quantities for a batch as immutable revisions":
-          "Save publication styles without changing the original v1 rendering standards"}</p>
+          "Figures and styles made with the original v1 publication settings. For new figures, use Figure Composer."}</p>
         {error&&<div className="error"><strong>Action failed:</strong> {error}<button onClick={()=>setError("")}>×</button></div>}
         {busy&&<p className="loading">Processing…</p>}
-        {tab==="Quick Analysis"&&<section className="card studio-entry">
+        {tab==="Quick Analysis"&&(alpha?<section className="card studio-entry">
           <div className="card-head"><h2>Choose a technique</h2></div>
           <p className="muted">These tools can start from a local file, without a project.</p>
           <div className="studio-techniques">
@@ -726,26 +766,40 @@ export default function App({alpha=false}:{alpha?:boolean}) {
               <strong>{tool.label}</strong><span>{tool.description}</span><small>Open tool →</small>
             </button>)}
           </div>
-          {alpha?<div className="studio-research-bridge">
+          <div className="studio-research-bridge">
             <h2>Research Workbook</h2>
             <p className="muted">Open Workbook in a project to save, reopen and back up sample datasets. The Structural Alpha includes single KWW and Maxwell fits on synthetic data.</p>
             <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
-          </div>:<div className="studio-research-bridge">
-            <h2>Project-linked analysis</h2>
-            <p className="muted">For stress relaxation, open Workbook and choose Stress relaxation. DMA, DSC and TGA temperature scans and FTIR spectra open from the same toolbar. Send workbook plots and results directly to Figure Studio. DMA & Tensile opens the dedicated studio without a saved sample. For project-linked records, use Research Workspace. LCE also needs a specimen with a DMA / other measurement.</p>
-            <button className="primary" onClick={()=>openTab("Library")}>Open Research Workspace</button>
-          </div>}
-        </section>}
-        {!alpha&&tab==="Mechanical Studio"&&<section className="card" style={{padding:0,overflow:"hidden"}}>
-          <iframe title="DMA and Tensile Studio" src="/api/mechanical-studio/" style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
+          </div>
+        </section>:<section className="card studio-entry">
+          <h2>What did you measure?</h2>
+          <div className="studio-techniques">
+            {TECHNIQUES.map(t=>{const {other}=t;return <div key={t.id} className="studio-technique-card" data-technique={t.id}>
+              <button className="studio-technique" onClick={()=>openTechnique(t.open)}>
+                <strong>{t.label}</strong><span>{t.description}</span><small>Opens in {t.opens} →</small></button>
+              {other&&<button className="link-button" onClick={()=>"tab" in other?(openTab(other.tab),showTitle()):openWorkbook(other.workbook)}>{other.label}</button>}
+            </div>;})}
+          </div>
+          <div className="studio-scopes">
+            <div><h3>Quick: temporary</h3>
+              <p className="muted">Import, analyze, plot, then send the plot to Figure Studio. Workbook data and results stay in this window until you save them to a project and sample. DMA &amp; Tensile opens the dedicated studio without a saved sample. It saves its own .vdma file.</p></div>
+            <div><h3>Research Workspace: project-linked</h3>
+              <p className="muted">Records are kept with a project, sample and specimen, and are part of the library backup. LCE actuation also needs a specimen.</p>
+              <button className="subtle" onClick={()=>openTab("Library")}>Open Research Workspace</button></div>
+          </div>
+        </section>)}
+        {!alpha&&mechanicalPage!==null&&<section className="card" hidden={tab!=="Mechanical Studio"} style={{padding:0,overflow:"hidden"}}>
+          <iframe ref={mechanicalFrame} title="DMA and Tensile Studio" src={"/api/mechanical-studio/"+mechanicalPage} style={{display:"block",width:"100%",height:"max(680px, 75vh)",border:0}}/>
         </section>}
         <SendPlot.Provider value={alpha?null:sendPlot}>
-        <div hidden={studioOpen}>
-        {workbookTab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null}/>}
-        {workbookTab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId} revision={revision}
+        <WorkbookReturns.Provider value={workbookReturns}>
+        <div hidden={!isWorkbook(tab)}>
+        {workbookTab==="Numeric Data"&&<NumericWorkspace alpha={alpha} context={null} request={request} opened={()=>setRequest(null)}/>}
+        {workbookTab==="Sample Numeric Data"&&(sampleId?<NumericWorkspace alpha={alpha} key={sampleId+"/"+revisionOpened} revision={revision}
           consumed={()=>setRevision(undefined)} context={{sampleId,label:(projects.find(p=>p.id===projectId)?.name??"Project")+" / "+(samples.find(x=>x.id===sampleId)?.name??"Sample")}}/>
           :<section className="card"><p className="muted">Choose a project and sample in Data Explorer to open its workbook.</p></section>)}
         </div>
+        </WorkbookReturns.Provider>
         </SendPlot.Provider>
         {isRelaxation(tab)&&<nav className="relaxation-views" aria-label="Stress relaxation views">{relaxationViews.map(v=>
           <button key={v.tab} className={"studio-tool"+(tab===v.tab?" active":"")} aria-current={tab===v.tab?"page":undefined} onClick={()=>openTab(v.tab)}>{v.label}</button>)}
@@ -764,7 +818,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           {experimentId&&<RelaxationSpecimenLink experimentId={experimentId} curveId={curveId}/>}
         </section>}
         {tab==="Sample Profile"&&<SampleProfile key={sampleId} sampleId={sampleId} open={profileTarget}
-          openRevision={(id,technique)=>{setRevision({id,technique});openTab("Sample Numeric Data");}}/>}
+          openRevision={(id,technique)=>{setRevision({id,technique});setRevisionOpened(n=>n+1);openTab("Sample Numeric Data");}}/>}
         {tab==="New Measurement"&&<NewMeasurement sample={sampleId?{id:sampleId,name:samples.find(s=>s.id===sampleId)?.name??"Sample"}:null}
           context={researchContext?.material?`${researchContext.material} › ${researchContext.batch}`:researchContext?.unassigned?"Unassigned (legacy sample)":""}
           samples={samples} onOpenMeasurement={openMeasurement} onOpenTool={openTab}
@@ -913,6 +967,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
               {savedComparisons.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </label>
+          {ruleNotes?.id===activeComparisonId && ruleNotes.notes.map(note=><p className="warning" key={note}>{note}</p>)}
           {activeComparisonId && <p><a href={"/api/comparisons/" + encodeURIComponent(activeComparisonId) + "/export.csv"} download="vitrifit-comparison.csv">Download saved comparison CSV (includes revision provenance)</a></p>}
           {savedComparisons.find(s=>s.id===activeComparisonId)?.mode==="curves" && <div className="hint">
             <button disabled={busy} onClick={()=>downloadComparisonPlot(activeComparisonId,"points")}>Download saved curve points CSV</button>
@@ -932,7 +987,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
             <input type="checkbox" checked={selectedRuns.includes(r.id)} onChange={e=>{
               setComparison(null);setSelectedRuns(a=>e.target.checked?[...a,r.id]:a.filter(x=>x!==r.id));}}/>
             <span><strong>{r.sample_name}</strong><small>{r.project_name} · {r.original_filename} · {r.source_curve_id} · {r.temperature_c}°C · {r.model}</small></span>
-            <span className="run-tau">{r.results.tau_s?.toPrecision(4)} s {r.is_current?"":"⚠ stale"}</span>
+            <span className="run-tau">{r.results.tau_s?.toPrecision(4)} s {!r.is_current&&<StatusLabel status="stale"/>}</span>
           </label>)}{!runs.length&&<p className="muted">No saved analyses yet.</p>}</div>
           <div className="controls"><label className="field">Comparison<select aria-label="Comparison" value={compareMode} onChange={e=>{setCompareMode(e.target.value);setComparison(null);}}>
             <option value="kinetics">Kinetics (Arrhenius / VFT)</option><option value="fixed_temperature">τ at measured temperature</option><option value="curves">Relaxation overlay</option>
@@ -989,7 +1044,8 @@ export default function App({alpha=false}:{alpha?:boolean}) {
         {tab==="Network Density"&&<NetworkDensity/>}
         {tab==="LCE Actuation"&&<Actuation/>}
         {(studioOpen || composerVisited) && <div hidden={!studioOpen}>
-          <FigureComposer visible={studioOpen} runs={runs} presets={presets} incoming={incoming} received={()=>setIncoming(null)}
+          <FigureComposer visible={studioOpen} runs={runs} presets={presets} reloadPresets={refreshPresets} incoming={incoming} received={()=>setIncoming(null)}
+            plotData={()=>openWorkbook("plot")} analyses={()=>{openTab("Quick Analysis");showTitle();}} legacy={()=>{openTab("Figure Studio");showTitle();}}
             back={figureSource?()=>{openTab(figureSource);requestAnimationFrame(()=>window.dispatchEvent(new Event("resize")));}:undefined}/>
         </div>}
         {tab==="Figure Studio"&&<section className="card"><div className="card-head"><h2>Publication settings</h2><span className="tag">v1 standards protected</span></div>
@@ -1157,7 +1213,7 @@ export default function App({alpha=false}:{alpha?:boolean}) {
           </div>
           <p className="hint">Saving a style does not alter current v1 exports. Figure snapshots and presets are stored separately.</p>
         </section>}
-        <footer>VitriFit Studio · Local-first · Original data preserved</footer>
+        <footer>VitriFit {APP_VERSION} · source {sourceText} · Local-first · Original data preserved</footer>
       </main>
     </div>
   </div>;

@@ -1,3 +1,4 @@
+import StatusLabel from "./StatusLabel";
 import {useState, type ReactNode} from "react";
 import {api} from "./api";
 import {fmt} from "./relaxationSeries";
@@ -51,7 +52,7 @@ export function RheologyReview({report,adjust,save,sampleId}:{
   const amplitude=c.method==="amplitude_sweep";
   const metric=(title:string,v:string)=><div className="th-value"><span>{title}</span><b>{v}</b></div>;
   return <div className="th-panel">
-    <h3>{report.id?"Saved revision · "+report.id.slice(0,8):"Sweep result"}</h3>
+    <h3>{report.id?"Saved revision · "+report.id.slice(0,8):"Sweep result"} <StatusLabel status={report.id?"current":"draft"}/></h3>
     <strong>{[report.sample_name,report.title].filter(Boolean).join(" · ")}</strong>
     <p>{temperature(cond.temperature_c)}
       {amplitude && cond.frequency_hz!=null&&" · "+value(cond.frequency_hz,"Hz")}

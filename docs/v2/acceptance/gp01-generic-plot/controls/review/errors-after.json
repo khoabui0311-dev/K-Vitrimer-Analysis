@@ -1,0 +1,13 @@
+{
+ "seen": {
+  "X error cut and missing": [
+   "⚠ Height · 1 point(s) without an X error value are shown without X error bar.",
+   "⚠ Height · 2 X error bar(s) are cut at the axis limits."
+  ],
+  "preflight": true,
+  "bar error below zero, log Y": [
+   "Height · 1 error bar(s) reach zero or below and are cut on the log axis."
+  ]
+ },
+ "wrong": []
+}

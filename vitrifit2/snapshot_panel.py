@@ -9,6 +9,7 @@ import numpy as np
 from matplotlib import ticker
 
 from . import numeric_dataset as nd
+from . import mechanical_panel
 from .qualification import NOTE, unqualified_runs
 
 # Snapshots of saved workbook analyses: series with construction lines and markers.
@@ -21,6 +22,7 @@ DISPLAY_GROUPS = [nd._UNITS[q][1] for q in ("time", "relaxation modulus", "dimen
     {"W": 1, "mW": .001}, {"W/g": 1, "mW/mg": 1}, {"cm-1": 1, "cm⁻¹": 1},
     {"1": 1, "dimensionless": 1},
     {"mg": 1, "g": 1000, "µg": .001}, {"mg/s": 1, "mg/min": 1/60}, {"%/s": 1, "%/min": 1/60},
+    {"J/m³": 1, "kJ/m³": 1e3, "MJ/m³": 1e6},
 ]
 
 
@@ -68,6 +70,21 @@ def _values(values, unit, axis, offset=0.):
     if axis["scale"] == "log":
         result[result <= 0] = np.nan
     return result
+
+
+def lonely_points(x, y):
+    """Places of points that no line can show: gaps on both sides, or equal points between gaps."""
+    known = np.flatnonzero(np.isfinite(x) & np.isfinite(y))
+    if not len(known):
+        return []
+    runs = np.split(known, np.flatnonzero(np.diff(known) > 1) + 1)
+    return [int(run[0]) for run in runs if np.all(x[run] == x[run[0]]) and np.all(y[run] == y[run[0]])]
+
+
+def marked_points(x, y, every):
+    """Marker spacing of a line for Matplotlib. A point without a line keeps its marker, whatever the spacing."""
+    lonely = lonely_points(x, y) if every and every > 1 else []
+    return sorted({*range(0, len(x), every), *lonely}) if lonely else every
 
 
 def _check_axis(axis):
@@ -124,6 +141,13 @@ def verify_sources(store, design, caches=None):
                     checked_fit(key, source)
         for trace in snap["traces"]:
             pin = trace["pin"]
+            if snap["kind"] == "plot":
+                from .generic_panel import verify
+                verify(store, trace, datasets)
+                continue
+            if snap["kind"] in mechanical_panel.KINDS:
+                mechanical_panel.check_trace(snap, trace)
+                continue
             if snap["kind"] in THERMAL:
                 from .thermal_revisions import verify_curve
                 verify_curve(store, trace, snap["kind"], thermal)
@@ -223,6 +247,8 @@ def _names(items, limit=4):
 def _unsaved(snap, trace):
     """True when a curve has no saved record that verify_sources could compare with."""
     pin = trace["pin"]
+    if snap["kind"] in mechanical_panel.KINDS:
+        return True
     if snap.get("kinetics"):
         return not snap["kinetics"].get("id")
     if trace["role"] == "rheology":
@@ -241,14 +267,20 @@ def record_sources(store, design, manifest):
     for panel, entry in zip(design["panels"], manifest["panels"]):
         if panel["kind"] != "snapshot":
             continue
-        snap, differs, missing = panel["snapshot"], [], []
+        snap, differs, missing, later = panel["snapshot"], [], [], {}
+        generic = snap["kind"] == "plot"
         for trace, source in zip(snap["traces"], entry["sources"], strict=True):
             source["coordinates_sha256"] = hashlib.sha256(nd.canonical(
-                {k: trace[k] for k in ("x", "y", "rows", "xUnit", "yUnit")}).encode()).hexdigest()
+                {k: trace[k] for k in ("x", "y", "rows", "xUnit", "yUnit", *(("categories", "errors") if generic else ())) if k in trace}
+                ).encode()).hexdigest()
             name = str(trace["pin"].get("title") or trace["label"])
             try:
                 verify_sources(store, {"panels": [{"kind": "snapshot", "snapshot": {**snap, "traces": [trace]}}]}, caches)
                 source["verification"] = "not_saved" if _unsaved(snap, trace) else "matches_library"
+                if generic and trace["pin"].get("dataset_id"):
+                    from .generic_panel import newer_version
+                    if (at := newer_version(store, trace["pin"])):
+                        source["newer_version"] = later[name] = at
             except KeyError:
                 source["verification"] = "not_found"
                 missing.append(name)
@@ -260,11 +292,17 @@ def record_sources(store, design, manifest):
         if missing:
             entry["disclosures"].append("Saved source not found in this library: " + _names(missing)
                                         + ". Coordinates cannot be verified.")
+        if later:
+            entry["disclosures"].append("A later version of the sheet is in the library: " + _names([f"{n} ({at[:10]})" for n, at in later.items()])
+                                        + ". This plot shows the earlier one.")
     return manifest
 
 
 def prepare_snapshot(snap, index, remaining):
-    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", *THERMAL):
+    if isinstance(snap, dict) and snap.get("kind") == "plot":
+        from .generic_panel import prepare
+        return prepare(snap, index, remaining)
+    if not isinstance(snap, dict) or snap.get("kind") not in ("workbook", "relaxation", "Arrhenius", "VFT", *THERMAL, *mechanical_panel.KINDS):
         raise ValueError("Missing plot snapshot")
     axes, traces = snap.get("axes"), snap.get("traces")
     if not isinstance(axes, dict) or set(axes) not in ({"x","y1"}, {"x","y1","y2"}):
@@ -280,12 +318,16 @@ def prepare_snapshot(snap, index, remaining):
         roles = tuple(expected)
     elif kinetic is not None:
         raise ValueError("Unexpected kinetic report")
+    elif snap["kind"] in mechanical_panel.KINDS:
+        roles = mechanical_panel.ROLES[snap["kind"]]
+        if snap["kind"] == "Statistics":
+            mechanical_panel.check_statistics(snap)
     elif thermal:
         roles = ("signal","baseline","marker","reference")
     else:
         roles = ("raw", "rheology") if snap["kind"] == "workbook" else ("measured", "fit")
     sources, visible, notes = [], [], []
-    clipped, unitless, unsaved = [], [], []
+    clipped, unitless, unsaved, hidden_alone = [], [], [], []
     count = 0
     for trace in traces:
         if not isinstance(trace, dict) or trace.get("axis") not in ("y1", "y2") or trace["axis"] not in axes:
@@ -314,12 +356,15 @@ def prepare_snapshot(snap, index, remaining):
         count += len(trace["x"])
         if count > remaining:
             raise ValueError("Composition exceeds 100,000 coordinates. Use fewer sources or panels.")
-        constructed = kinetic or (thermal and trace["role"] != "signal")
+        constructed = kinetic or (thermal and trace["role"] != "signal") or trace["role"] in ("group", "specimen") \
+            or snap["kind"] == "Mechanical" and trace["role"] == "fit"
         if (not trace["x"] or len(trace["x"]) != len(trace["y"])
                 or len(trace["rows"]) != len(trace["x"]) and (not constructed or trace["rows"])):
             raise ValueError("Coordinate and source row counts disagree")
         if any(type(r) is not int or r < 1 for r in trace["rows"]):
             raise ValueError("Expected positive workbook row numbers")
+        if snap["kind"] in mechanical_panel.KINDS:
+            mechanical_panel.check_trace(snap, trace)
         # A drawing offset separates stacked spectra. The stored coordinates stay those of the saved result.
         offset = _number(trace.get("offset", 0))
         if offset and snap["kind"] != "FTIR":
@@ -339,6 +384,22 @@ def prepare_snapshot(snap, index, remaining):
             continue
         if trace["marker"] == trace["dash"] == "none":
             raise ValueError("Show a line, markers or both on each visible curve")
+        if trace.get("fill", "filled") not in ("open", "filled"):
+            raise ValueError("Choose open or filled markers")
+        every = trace.get("markEvery")
+        if every is not None:
+            if type(every) is not int or not 1 <= every <= 10_000:
+                raise ValueError("Show a marker at every 1st to 10,000th point")
+            if trace["dash"] == "none":
+                raise ValueError("Marker spacing needs a line, so that every point stays drawn")
+            if every > 1 and trace["marker"] != "none":
+                lonely = len(lonely_points(x, y))
+                notes.append(f"{trace['label']} · Markers at 1 in {every} points. The line passes through all points"
+                             + (f" except {lonely} between gaps, which keep{'s' if lonely == 1 else ''} a marker." if lonely else "."))
+        alone = len(lonely_points(x, y)) if trace["marker"] == "none" and len(x) > 1 else 0
+        if alone:
+            hidden_alone.append(f"{trace['label'][:80]} · {alone} measured point(s) between gaps are not visible, because a line needs two points. "
+                         "Show markers to see them.")
         gaps = int((~(np.isfinite(x) & np.isfinite(y))).sum())
         if gaps == len(x):
             raise ValueError(f"{trace['label']} has no plottable values on these scales")
@@ -361,10 +422,20 @@ def prepare_snapshot(snap, index, remaining):
     if len(clipped) > 4:
         disclosures.append(f"{len(clipped)-4} more curve(s) · {sum(n for _, n, _ in clipped[4:])} point(s) "
                            "outside the axis limits, not drawn. Source data retained.")
+    earlier = [t["label"] for t, _, _ in visible if t["pin"].get("source") == "dma_protocols" and t["pin"].get("kind") == "hold"
+               and t["pin"].get("protocol_version") == "vitrifit-dma-protocols-1"]
+    if earlier:
+        disclosures.append("Outdated: " + _names(earlier) + " came from an earlier preview, whose hold could miss a row at its end. "
+                           "The figure is unchanged. Send the hold again to use the corrected rule.")
+    disclosures += hidden_alone[:4]
+    if len(hidden_alone) > 4:
+        disclosures.append(f"{len(hidden_alone) - 4} more curve(s) have measured points between gaps that a line cannot show.")
     if unitless:
         disclosures.append("Unit not set: " + _names(unitless) + ". Set it in the source workbook.")
     if unsaved:
-        disclosures.append("Source not saved in the Research Library: " + _names(unsaved)
+        disclosures.append(mechanical_panel.NOT_SAVED + _names(unsaved) + ". Save that project file (.vdma)."
+                           if snap["kind"] in mechanical_panel.KINDS else
+                           "Source not saved in the Research Library: " + _names(unsaved)
                            + ". Coordinates cannot be verified.")
     if kinetic and unqualified_runs(kinetic["report"]):
         disclosures.append(NOTE)
@@ -375,6 +446,10 @@ def prepare_snapshot(snap, index, remaining):
                   "run_ids":sorted(run_ids), "session_ids":[], "limitations":notes, "disclosures":disclosures,
                   "comparison_id":kinetic.get("id") if kinetic else None,
                   "snapshot_sha256":hashlib.sha256(nd.canonical(snap).encode()).hexdigest()}
+    if snap["kind"] in mechanical_panel.KINDS:
+        for trace, source in zip(traces, sources):
+            source.update({k: trace[k] for k in ("stats",) if k in trace})
+        provenance["caption_notes"] = mechanical_panel.caption_notes(snap, _factor) if snap["kind"] == "Statistics" else []
     if thermal:
         from .material_publication import WORKSPACE_SOURCE_PREFIX
         provenance["measurement_analysis_ids"] = sorted({
@@ -393,6 +468,7 @@ def apply_axis(ax, which, settings):
     get_limits = getattr(ax, "get_"+which+"lim")
     if settings["rangeMode"] == "manual":
         getattr(ax, "set_"+which+"lim")(_number(settings["min"]), _number(settings["max"]))
+    mechanical_panel.from_zero(ax, which, settings)
     if settings.get("reverse"):
         getattr(ax, "invert_"+which+"axis")()
     if settings.get("tickSpacing"):

@@ -1,0 +1,25 @@
+{
+ "seen": {
+  "vertices": 132,
+  "vertices with every point": 19859,
+  "note": "SVG and PDF contain a vertex for every point inside the axes",
+  "note gives both numbers": false,
+  "note with every point": "SVG and PDF contain a vertex for every point inside the axes",
+  "every point is said to be complete": true,
+  "Data JSON has the same values": true,
+  "Data JSON warnings": [
+   [
+    "(a) Signal · 143 of 20001 point(s) outside the axis limits, not drawn. Source data retained.",
+    "(a) Source not saved in the Research Library: dense. Coordinates cannot be verified."
+   ],
+   [
+    "(a) Signal · 143 of 20001 point(s) outside the axis limits, not drawn. Source data retained.",
+    "(a) Source not saved in the Research Library: dense. Coordinates cannot be verified."
+   ]
+  ],
+  "Data JSON names the hidden points": true
+ },
+ "wrong": [
+  "note gives both numbers"
+ ]
+}

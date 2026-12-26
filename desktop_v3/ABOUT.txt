@@ -1,0 +1,19 @@
+VitriFit 3.0
+
+VitriFit 3 opens your data, analyses it, saves the analysis as one file and exports figures.
+
+- It opens in your browser. Use Chrome or Edge to save back to the same analysis file.
+- A small black window stays open while VitriFit 3 runs. Close it to stop VitriFit 3.
+- Your data stay on this computer. Save each analysis as a file before you close the window.
+- VitriFit 2 and its library are not changed. The test build of VitriFit 3 is replaced.
+- This program is not signed, so Windows may warn about an unknown publisher.
+
+Not checked independently yet
+
+- the blocking force in LCE actuation, which is a new calculation
+- the reading of TA .tri files
+- the analysis file (.vitrifit), which is a new format
+- the DMA hold and tensile methods of the 2.1 preview, which were reviewed with synthetic data only
+
+Check these results in another way before you use them in a publication, and keep your original data files.
+The other calculations come from VitriFit 2.1.

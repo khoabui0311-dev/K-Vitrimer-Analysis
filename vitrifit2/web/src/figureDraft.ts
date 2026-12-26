@@ -32,7 +32,7 @@ const sourceName=(t:Trace)=>String(t.pin.title||t.pin.sample_name||t.pin.file||"
 const text=(v:unknown)=>typeof v==="string"&&v?v:null;
 /** Identity of the dataset behind a curve. The digest identifies content; an unsaved sheet has its own key and version. */
 function source(t:Trace) {
-  const digest=text(t.pin.dataset_sha256), sheet=text(t.pin.workbook_id);
+  const digest=text(t.pin.dataset_sha256)??text(t.pin.group_sha256), sheet=text(t.pin.workbook_id);
   const version=typeof t.pin.version==="number"?"v"+t.pin.version:"";
   if(digest)return {key:digest,tag:digest.slice(0,6)};
   return sheet?{key:sheet+version,tag:sheet.slice(-6)+(version&&"-"+version)}:null;

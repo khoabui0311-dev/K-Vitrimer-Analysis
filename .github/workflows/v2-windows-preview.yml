@@ -91,14 +91,17 @@ jobs:
       - name: Compile per-user installer
         run: |
           .\.github\scripts\install_inno.ps1
-          & .\.build-tools\InnoSetup\ISCC.exe /DAppVersion=2.0.0-preview.66 desktop_v2/installer.iss
+          # The app and its installer show the same version.
+          $version = [regex]::Match((Get-Content -Raw vitrifit2/web/src/buildInfo.ts), 'APP_VERSION="([^"]+)"').Groups[1].Value
+          if ($version -notmatch '^2\.1\.0-owner-preview\.\d+$') { throw "Not an owner preview version: '$version'" }
+          & .\.build-tools\InnoSetup\ISCC.exe "/DAppVersion=$version" desktop_v2/installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Test install, application and uninstall (hosted runner only)
         run: |
           if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Clean hosted runner required' }
           $target = Join-Path $env:RUNNER_TEMP 'VitriFit 2 installer test'
           if (Test-Path $target) { throw 'Test directory already exists' }
-          $setup = (Resolve-Path 'dist/VitriFit2_Preview_Setup_x64.exe').Path
+          $setup = (Resolve-Path 'dist/VitriFit_2.1_OwnerPreview_Setup_x64.exe').Path
           $process = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="' + $target + '"')) -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw 'Installer exit failure' }
           try {
@@ -106,6 +109,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Installed executable smoke failed' }
             python -m desktop_v2.native_smoke --report dist/native-installed-smoke.json (Join-Path $target 'desktop/VitriFit2Desktop.exe')
             if ($LASTEXITCODE -ne 0) { throw 'Installed native WebView2 smoke failed' }
+            if ((Get-Content (Join-Path $target 'source-commit.txt')).Trim() -ne (git rev-parse HEAD).Trim()) { throw 'Installed source commit differs' }
+            if (-not (Test-Path (Join-Path $target 'OWNER_PREVIEW_2.1.txt'))) { throw 'Owner preview notice missing' }
           } finally {
             $uninstaller = Join-Path $target 'unins000.exe'
             if (-not (Test-Path $uninstaller)) { throw 'Uninstaller missing' }
@@ -113,14 +118,19 @@ jobs:
             if ($uninstall.ExitCode -ne 0) { throw 'Uninstall failed' }
           }
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  VitriFit2_Preview_Setup_x64.exe" | Set-Content dist/VitriFit2_Preview_Setup_x64.exe.sha256 -Encoding ascii
+          "$hash  VitriFit_2.1_OwnerPreview_Setup_x64.exe" | Set-Content dist/VitriFit_2.1_OwnerPreview_Setup_x64.exe.sha256 -Encoding ascii
+          Copy-Item desktop_v2/OWNER_PREVIEW_2.1.txt dist/OWNER_PREVIEW_2.1.txt
+          python desktop_v2/package_manifest.py dist
+          if ($LASTEXITCODE -ne 0) { throw 'Package manifest failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: VitriFit2-Windows-Preview-x64
+          name: VitriFit-2.1-OwnerPreview-5-Windows-x64
           if-no-files-found: error
           path: |
-            dist/VitriFit2_Preview_Setup_x64.exe
-            dist/VitriFit2_Preview_Setup_x64.exe.sha256
+            dist/VitriFit_2.1_OwnerPreview_Setup_x64.exe
+            dist/VitriFit_2.1_OwnerPreview_Setup_x64.exe.sha256
+            dist/package-manifest.json
+            dist/OWNER_PREVIEW_2.1.txt
             dist/portable-smoke.json
             dist/installed-smoke.json
             dist/dependencies.txt

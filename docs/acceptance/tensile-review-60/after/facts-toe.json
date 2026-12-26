@@ -1,0 +1,14 @@
+{
+ "seen": {
+  "E raw and corrected (MPa)": [
+   "1000",
+   "1000"
+  ],
+  "yield strain moved by the toe only": true,
+  "states which rows": true,
+  "reason of the corrected secant is shown": true,
+  "warning of the corrected E is shown": true,
+  "page errors": []
+ },
+ "wrong": []
+}

@@ -235,7 +235,7 @@ def figure_notices(store, traces, cache):
     for trace in traces:
         pin = trace["pin"]
         key = pin.get("rheology_id") or pin.get("dataset_id")
-        if not key or trace["role"] not in ("rheology", "raw"):
+        if not key or trace["role"] not in ("rheology", "raw", "data"):  # "data": a plot of any workbook columns
             continue
         try:
             if trace["role"] == "rheology":

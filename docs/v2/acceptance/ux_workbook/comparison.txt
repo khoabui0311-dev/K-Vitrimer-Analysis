@@ -1,0 +1,9 @@
+names, first: clicks 16 -> 8; entries 5 -> 0; file dialogs 3 -> 1; confirmations 1 -> 0; total 25 -> 9; Ea 61.99999999998022 -> 61.99999999998022; fit plot in view 0.27 -> 1; kinetic plot in view 0.44 -> 0.97
+names, repeat: clicks 16 -> 8; entries 5 -> 0; file dialogs 3 -> 1; confirmations 1 -> 0; total 25 -> 9; Ea 61.99999999998022 -> 61.99999999998022; fit plot in view 0.27 -> 1; kinetic plot in view 0.44 -> 0.97
+rows, first: clicks 13 -> 8; entries 5 -> 0; file dialogs 3 -> 1; confirmations 1 -> 0; total 22 -> 9; Ea 61.99999999998022 -> 61.99999999998022; fit plot in view 0.27 -> 1; kinetic plot in view 0.44 -> 0.97
+rows, repeat: clicks 13 -> 8; entries 5 -> 0; file dialogs 3 -> 1; confirmations 1 -> 0; total 22 -> 9; Ea 61.99999999998022 -> 61.99999999998022; fit plot in view 0.27 -> 1; kinetic plot in view 0.44 -> 0.97
+unclear, first: clicks 13 -> 9; entries 5 -> 2; file dialogs 3 -> 1; confirmations 1 -> 0; total 22 -> 12; Ea 61.99999999998022 -> 61.99999999998022; fit plot in view 0.27 -> 1; kinetic plot in view 0.44 -> 0.97
+unclear, repeat: clicks 13 -> 9; entries 5 -> 0; file dialogs 3 -> 1; confirmations 1 -> 0; total 22 -> 10; Ea 61.99999999998022 -> 61.99999999998022; fit plot in view 0.27 -> 1; kinetic plot in view 0.44 -> 0.97
+The 18 fit requests, with all cells, names, units, headers and settings, and their results are identical
+150 %: {'fit plot in view': 0, 'kinetic plot in view': 0, 'sideways': 0} -> {'fit plot in view': 0.74, 'kinetic plot in view': 0.32, 'sideways': 0}
+temperatures lost of 3: {'edit one cell': 1, 'rename a dataset': 1, 'change a unit': 1, 'rename a column': 1, 'other workspace and back': 0, 'reload the page': 3} -> {'edit one cell': 0, 'rename a dataset': 0, 'change a unit': 0, 'rename a column': 0, 'other workspace and back': 0, 'reload the page': 0}

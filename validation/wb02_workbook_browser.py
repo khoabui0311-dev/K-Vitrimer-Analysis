@@ -1,4 +1,5 @@
-"""One local WB-02 demonstration. Run from the repository root with a built UI and Playwright."""
+"""One local WB-02 demonstration in the alpha profile, the only one that shows its fit panel. In the full application the
+relaxation series does this work (validation/sr01_workbook_browser.py). Run from the repository root with a built UI and Playwright."""
 import hashlib
 import json
 import math
@@ -148,7 +149,7 @@ if __name__ == "__main__":
         probe.listen()
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
-        env = dict(os.environ, VITRIFIT2_DATA_DIR=folder, VITRIFIT2_PROFILE="full")
+        env = dict(os.environ, VITRIFIT2_DATA_DIR=folder, VITRIFIT2_PROFILE="alpha")
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "vitrifit2.api:app", "--host", "127.0.0.1",
                                    "--port", "5173", "--no-access-log"], env=env)
         try:

@@ -58,7 +58,10 @@ def _cycle_ranges(report,cycle):
 
 def _project_report(store, report_id):
     """Keep only compact cycle evidence, not potentially huge traces in cache."""
-    r=get_actuation_report(store,report_id)
+    return compact_report(get_actuation_report(store,report_id))
+
+
+def compact_report(r):
     return {"id":r["id"],"name":r["name"],"series_kind":r["series_kind"],
             "snapshot_digest":r["snapshot_digest"],"source":r["trace"]["source"],
             "mapping":r["trace"]["mapping"],
@@ -98,6 +101,12 @@ def _validate_workbook_order(order_edges, selected_sheet_sets):
 
 
 def build_stability_series(store, *, entries, exposure_kind, exposure_unit):
+    return stability_from_reports(lambda rid: _project_report(store,rid), entries=entries,
+                                  exposure_kind=exposure_kind, exposure_unit=exposure_unit)
+
+
+def stability_from_reports(load, *, entries, exposure_kind, exposure_unit):
+    """The series from reports that `load(report_id)` returns as compact_report; needs no library."""
     if exposure_kind not in ("incremental","cumulative") or exposure_unit not in UNITS:
         raise ValueError("Choose incremental or cumulative exposure and explicit s, min or h units")
     if not isinstance(entries,list) or not 2<=len(entries)<=MAX_ENTRIES:
@@ -137,7 +146,7 @@ def build_stability_series(store, *, entries, exposure_kind, exposure_unit):
                 raise ValueError("Cumulative exposure must be strictly increasing and at most 1e9 hours")
         prior_value=cumulative
         if rid not in cache:
-            cache[rid]=_project_report(store,rid)
+            cache[rid]=load(rid)
         report=cache[rid]
         source=report["source"]
         if specimen_id is None:

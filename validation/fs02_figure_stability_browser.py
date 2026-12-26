@@ -19,8 +19,10 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation.fs01_figure_browser import EX, seed  # noqa: E402
+from validation.studio_parts import ORDER, choose, select_part, unfold  # noqa: E402
 
 OUT = Path(os.environ.get("OUT", "shots"))
+SCALE = 1
 PORTS = {"identity": 5173, "drafts": 8000}  # the app accepts these origins only
 DMA = ["Temperature", "Storage modulus", "Loss modulus", "Loss factor"]
 
@@ -37,8 +39,28 @@ class Studio:
             d.accept() if self.accept else d.dismiss()
         page.on("dialog", answer)
 
-    def b(self, name): return self.p.get_by_role("button", name=name, exact=True)
-    def f(self, name): return self.p.get_by_label(name, exact=True)
+    def b(self, name):
+        if name in ORDER:
+            select_part(self.p, name)
+        return self.p.get_by_role("button", name=name, exact=True)
+
+    def f(self, name):
+        select_part(self.p, name)
+        return self.p.get_by_label(name, exact=True)
+
+    def part(self, name): choose(self.p, name)
+
+    def fold(self, title, field="Journal size"):
+        """Open the folded settings with this title. They stand beside `field`, in Page and style by default."""
+        select_part(self.p, field)
+        unfold(self.p, title)
+
+    def view(self, name):
+        """Sources, Figure or Saved version of a figure from saved analyses."""
+        button = self.p.get_by_role("group", name="Show").get_by_role("button", name=name, exact=True)
+        if button.get_attribute("aria-pressed") != "true":
+            button.click()
+
     def ask(self): return self.p.get_by_role("dialog", name="Save changes to this figure?")
 
     def ready(self):
@@ -92,7 +114,9 @@ class Studio:
 
     def save(self):
         self.ready()
-        return self.saving(self.b("Save new figure"))
+        """Store an independent figure. The button is called Save copy once a saved figure is open."""
+        copy = self.b("Save copy")
+        return self.saving(copy if copy.count() else self.b("Save new figure"))
 
     def saving(self, button):
         with self.p.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/figure-compositions")) as reply:
@@ -236,7 +260,7 @@ def drafts(u, fixture):
     assert any("Unit not set" in n for n in u.notices()) and any("not saved in the Research Library: no_units" in n for n in u.notices())
     assert not any("outside" in n for n in u.notices())
     before = u.draft()[1]["panels"][0]["snapshot"]["traces"]
-    u.p.locator(".fs-axis summary").first.click()
+    u.part("Edit X axis")
     axis = u.p.locator(".fs-axis").first
     axis.locator("label.field").filter(has_text="X range").locator("select").select_option("manual")
     for i, limit in enumerate(("50", "100")):
@@ -291,7 +315,7 @@ def drafts(u, fixture):
     u.ask().get_by_role("button", name="Cancel").click()
     assert u.draft() == changed and u.f("Reopen composition").input_value() == second["id"]
     u.reopen(first)
-    third = u.saving(u.ask().get_by_role("button", name="Save as new figure"))
+    third = u.saving(u.ask().get_by_role("button", name="Save copy"))
     u.p.locator(".fs-status").filter(has_text=first["id"][:8]).wait_for()
     assert u.draft() == ("First", first["design"])
     assert third["design"]["panels"][0]["snapshot"]["traces"][0]["color"] == "#654321" and len(u.saved()) == 3
@@ -302,7 +326,7 @@ def drafts(u, fixture):
     # Page reload, with an empty workbook so that only the composer can ask.
     u.p.goto(u.base)
     u.b("Figure Studio").first.click()
-    u.b("Multi-panel Studio").click()
+    u.b("Figure Composer").click()
     u.p.locator("select").filter(has=u.p.locator(f"option[value='{first['id']}']")).select_option(first["id"])
     u.ready()
     u.dialogs.clear()
@@ -321,7 +345,7 @@ def drafts(u, fixture):
 
     # The computed-panel composer is protected when a plot arrives.
     u.b("Figure Studio").first.click()
-    u.b("Multi-panel Studio").click()
+    u.b("Figure Composer").click()
     u.p.get_by_label("Figure project name").fill("Computed draft")
     u.b("Quick Analysis").click()
     u.b("Workbook").click()  # the temporary sheet is restored after a reload
@@ -354,7 +378,7 @@ def run(part):
                     time.sleep(.25)
             with sync_playwright() as driver:
                 browser = driver.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"))
-                page = browser.new_page(viewport={"width": 1500, "height": 1000}, accept_downloads=True)
+                page = browser.new_page(viewport={"width": 1500, "height": 1000}, accept_downloads=True, device_scale_factor=SCALE)
                 u = Studio(page, base)
                 try:
                     globals()[part](u, fixture)
