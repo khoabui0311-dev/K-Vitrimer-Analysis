@@ -109,6 +109,7 @@ def run(browser, shots):
     page.mouse.down()
     page.mouse.move(x - 25, y, steps=5)
     page.mouse.up()
+    expect(page.get_by_label("End (s)")).not_to_have_value("500")
     dragged = float(page.get_by_label("End (s)").input_value())
     assert 100 < dragged < 450, dragged
     times = [float(r.split(",")[0]) for r in (SR01 / "Arrhenius-120C.csv").read_text().splitlines()[2:]]
@@ -395,6 +396,7 @@ def run(browser, shots):
     page.wait_for_timeout(200)
     page.mouse.click(*spot)
     expect(source).to_have_value("own")
+    expect(zero).not_to_have_value(f"{LOADING:g}")  # the number follows the choice one paint later
     assert float(zero.input_value()) > LOADING + 1
     source.select_option("loading")
     page.wait_for_timeout(500)

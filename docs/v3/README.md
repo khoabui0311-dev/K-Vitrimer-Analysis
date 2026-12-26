@@ -22,7 +22,8 @@ file; other browsers download a copy at each save.
 `vitrifit3/` calls the calculations of 2.1. For stress relaxation `numeric_relaxation.preview` fits, `comparison.compare_records`
 calculates Ea and VFT, and `figure_composer.render_composition` draws. The blocking force in LCE actuation is new in 3.0.
 
-**Not checked independently yet:** the blocking force, the reading of TA `.tri` files, and the analysis file format.
+**Not checked independently yet:** the blocking force, the reading of TA `.tri` files, and the analysis file format. The DMA hold
+and tensile methods of the 2.1 preview were reviewed with synthetic data only. See the [release notes](RELEASE_NOTES_3.0.md).
 
 `tests/test_v3_analysis.py` compares the results with 2.1 and with the equations that generated the example files.
 
