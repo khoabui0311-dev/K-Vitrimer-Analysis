@@ -7,5 +7,3 @@
 /vitrifit_dma/static/vendor/kpa_curve_picking.mjs text eol=lf
 /vitrifit_dma/vendor/kpa_pub_figure.py text eol=lf
 /vitrifit_dma/vendor/kpa_journal_preflight.py text eol=lf
-# Text of published articles; not for the source archives of a release
-/shared_review/scientific_review/sources.json export-ignore
