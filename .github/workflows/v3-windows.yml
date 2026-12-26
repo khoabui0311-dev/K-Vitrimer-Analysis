@@ -1,5 +1,6 @@
 name: VitriFit 3 Windows
-# The setup file of VitriFit 3, installed and tested. A tag v3.* also makes a draft release with it; the owner decides about publishing.
+# The setup file of VitriFit 3, installed and tested. On a tag v3.* it is added to the release of that
+# tag, or to a new draft. The owner publishes.
 on:
   workflow_dispatch:
   push:
@@ -82,7 +83,7 @@ jobs:
             dist/VitriFit3_Setup_x64.exe.sha256
             dist/dependencies.txt
             dist/source-commit.txt
-  draft-release:
+  release:
     if: github.ref_type == 'tag'
     needs: windows
     runs-on: ubuntu-latest
@@ -96,9 +97,14 @@ jobs:
         with:
           name: VitriFit3-Windows
           path: files
-      - name: Make the draft release
+      - name: Add the tested files to the release
         run: |
           (cd files && tr -d '\r' < VitriFit3_Setup_x64.exe.sha256 | sha256sum --check)
           test "$(tr -d '\r\n' < files/source-commit.txt)" = "$(git rev-parse HEAD)"
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "VitriFit ${GITHUB_REF_NAME#v}" --notes-file docs/v3/RELEASE_NOTES_3.0.md \
-            files/VitriFit3_Setup_x64.exe files/VitriFit3_Setup_x64.exe.sha256 files/dependencies.txt files/source-commit.txt LICENSE desktop_v3/CITATION.cff
+          files="files/VitriFit3_Setup_x64.exe files/VitriFit3_Setup_x64.exe.sha256 files/dependencies.txt files/source-commit.txt LICENSE desktop_v3/CITATION.cff"
+          # The owner makes the tag by publishing the release on GitHub, so it is there already. The tested files are added to it.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $files
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "VitriFit ${GITHUB_REF_NAME#v}" --notes-file docs/v3/RELEASE_NOTES_3.0.md $files
+          fi
