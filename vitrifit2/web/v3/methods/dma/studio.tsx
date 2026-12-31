@@ -38,7 +38,7 @@ export function OptionalColumn({what, none, column, unit, units, cells, firstRow
   cells: string[][]; firstRow: number; of: string; onChange: (column: number | null, unit: string) => void}) {
   if (column === null) return <select aria-label={`${what} column of ${of}`} value="" onChange={e => onChange(Number(e.target.value), "")}><option value="">{none}</option>
     {(cells[firstRow - 2] ?? cells[0] ?? []).map((_, i) => <option key={i} value={i}>{columnLetter(i)} {cells.slice(Math.max(0, firstRow - 3), firstRow - 1).map(r => r[i]?.trim()).filter(Boolean).join(" · ")}</option>)}</select>;
-  return <>{units.length ? <ColumnPick what={what} of={of} cells={cells} firstRow={firstRow} column={column} unit={unit} units={units} onColumn={c => onChange(c, unit)} onUnit={u => onChange(column, u)}/>
+  return <>{units.length ? <ColumnPick what={what} of={of} cells={cells} firstRow={firstRow} column={column} unit={unit} units={units} onColumn={(c, u) => onChange(c, u)} onUnit={u => onChange(column, u)}/>
     : <select aria-label={`${what} column of ${of}`} value={column} onChange={e => onChange(Number(e.target.value), "")}>{(cells[0] ?? []).map((_, i) => <option key={i} value={i}>{columnLetter(i)} {cells.slice(Math.max(0, firstRow - 3), firstRow - 1).map(r => r[i]?.trim()).filter(Boolean).join(" · ")}</option>)}</select>}
     <button className="link" aria-label={`Do not use the ${what} column of ${of}`} onClick={() => onChange(null, "")}>Do not use</button></>;
 }

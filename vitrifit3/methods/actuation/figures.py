@@ -9,9 +9,12 @@ from typing import Literal
 from pydantic import StrictBool, StrictStr
 
 from vitrifit2.actuation_comparison import contraction_pct
-from vitrifit3.figures import Axes, Look, Style, axis_settings, trace
+from vitrifit3.common import UNCONFIRMED, source_of
+from vitrifit3.figures import Axes, Axis, Look, Style, axis_settings, trace
+from vitrifit3.thermal import thinned
 
-from .blocking import DEFINITION
+from . import cycles
+from .blocking import DEFINITION, measured
 from .stability import Actuation, request as stability_request
 
 HOURS = {"s": 1 / 3600, "min": 1 / 60, "h": 1}
@@ -28,13 +31,16 @@ STABILITY = {
 
 
 class Figure(Style):
-    plot: Literal["curves", "cycles", "both", "work", "blocking", "stability"] = "curves"
+    plot: Literal["raw", "raw_force", "curves", "cycles", "both", "work", "blocking", "stability"] = "curves"
     curve_value: Literal["contraction", "length"] = "contraction"
     show_points: StrictBool = False
     cycle_value: Literal["cold_reference_contraction_pct", "hot_reference_amplitude_pct", "retention_pct", "cold_end_drift_pct"] = "cold_reference_contraction_pct"
     stability_value: Literal["retention_pct", "cold_reference_contraction_pct", "cold_start_length_change_pct"] = "retention_pct"
     blocking_value: Literal["stress", "force"] = "stress"
     time_unit: Literal["s", "min", "h"] = "h"
+    raw_axes: Axes = Axes(x=Axis(title="Time"), y=Axis(title="Length"))
+    raw_temperature_axis: Axis = Axis(title="Temperature")
+    raw_force_axes: Axes = Axes(x=Axis(title="Temperature"), y=Axis(title="Force"))
     curve_axes: Axes
     cycle_axes: Axes
     work_axes: Axes
@@ -169,6 +175,53 @@ def stability_panel(a: Actuation, fig: Figure):
     return _panel(fig, fig.stability_axes, fig.time_unit, "%", [trace_], [
         meaning, "The time is the total dwell at high temperature before each cycle, from the protocol.",
         *([f"Left out: {', '.join(left)}."] if left else [])])
+
+
+def _measured(runs, fig, sources, read):
+    """(run, its look, its measured points, notes) of every run that is switched on. A run that cannot be read is named."""
+    found, notes = [], []
+    for m in runs:
+        look = fig.series.get(m.id)
+        if not look or not look.visible:
+            continue
+        try:
+            found.append((m, look, read(source_of(sources, m.pick.source, m.name), m.pick)))
+        except ValueError as exc:
+            notes.append(f"{look.label} · Not drawn. {exc}")
+            continue
+        if not m.confirmed:
+            notes.append(f"{look.label} · {UNCONFIRMED}")
+    if not found:
+        raise ValueError(notes[0] if notes else "Show at least one run")
+    return found, notes
+
+
+def _drawn(fig, look, m, x, y, rows, label, **more):
+    """A measured run as a line. Of a long one the lowest and highest values of each stretch are drawn."""
+    x, y, rows = thinned(x, y, rows)
+    line = trace(fig, look, x=x, y=y, rows=rows, label=label, role="data", plot="curve", pin={"title": m.name, "workbook_id": m.id, "source_sha256": m.pick.source})
+    return line | {"dash": "solid", "marker": line["marker"] if fig.show_points else "none", **more}
+
+
+def raw_panel(a: Actuation, fig: Figure, sources: dict):
+    """Length and temperature against time as measured. No cycle is needed."""
+    found, notes = _measured(a.measurements, fig, sources, cycles.points)
+    traces = []
+    for m, look, p in found:
+        places = list(range(1, len(p["rows"]) + 1)) if p["sheets"] else p["rows"]  # file rows repeat from sheet to sheet
+        traces.append(_drawn(fig, look, m, p["time_s"], p["length_mm"], places, look.label, xUnit="s", yUnit="mm", xQuantity="Time", yQuantity="Length"))
+        traces.append(_drawn(fig, look, m, p["time_s"], p["temperature_c"], places, f"{look.label}, temperature", axis="y2", dash="dot", marker="none", inLegend=False,
+                             xUnit="s", yUnit="°C", xQuantity="Time", yQuantity="Temperature"))
+    axes = {"x": axis_settings(fig.raw_axes.x, "min", False), "y1": axis_settings(fig.raw_axes.y, "mm", False), "y2": axis_settings(fig.raw_temperature_axis, "°C", False)}
+    return [{"kind": "plot", "x_mode": "number", "traces": traces, "axes": axes}], [*notes, "Solid lines are the measured length, dotted lines the measured temperature."]
+
+
+def raw_force_panel(a: Actuation, fig: Figure, sources: dict):
+    """Force against temperature as measured, with nothing subtracted."""
+    found, notes = _measured(a.blocking, fig, sources, measured)
+    traces = [_drawn(fig, look, b, p["temperature_c"], p["force_n"], p["rows"], look.label, xUnit="°C", yUnit="N", xQuantity="Temperature", yQuantity="Force") for b, look, p in found]
+    return [{"kind": "plot", "x_mode": "number", "traces": traces, "axes": {"x": axis_settings(fig.raw_force_axes.x, "°C", False),
+             "y1": axis_settings(fig.raw_force_axes.y, "N", False)}}], [*notes, "The force is shown as measured. Nothing is subtracted."]
 
 
 PANELS = {"curves": [curve_panel], "cycles": [cycle_panel], "both": [curve_panel, cycle_panel], "work": [work_panel], "blocking": [blocking_panel],

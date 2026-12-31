@@ -61,14 +61,23 @@ async function run<T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObject
   const t = (await db()).transaction(store, mode), r = act(t.objectStore(store));
   return new Promise((done, fail) => { t.oncomplete = () => done(r.result); t.onerror = t.onabort = () => fail(t.error); });
 }
-/** One copy per browser tab. A lock tells whether the tab that wrote it is still open. */
-const tab = (() => { let id = sessionStorage.getItem("vitrifit3-tab"); if (!id) sessionStorage.setItem("vitrifit3-tab", id = Math.random().toString(36).slice(2)); return id; })();
-navigator.locks?.request("vitrifit3-" + tab, () => new Promise(() => {}));
-export const keepUnsaved = (doc: Doc, name: string) => run("unsaved", "readwrite", s => s.put({id: tab, name, at: new Date().toISOString(), doc}));
-export const dropUnsaved = (id = tab) => run("unsaved", "readwrite", s => s.delete(id));
+/** One copy per browser tab. A lock tells whether the tab that wrote it is still open. A duplicated tab inherits the session
+ * storage, so an id that another open tab holds is exchanged for a new one. A tab that is loaded again finds its own id free. */
+const holds = (id: string) => new Promise<boolean>(done => { navigator.locks.request("vitrifit3-" + id, {ifAvailable: true}, lock => { done(Boolean(lock)); return lock ? new Promise(() => {}) : undefined; }).catch(() => done(false)); });
+const tab: Promise<string> = (async () => {
+  const fresh = () => Math.random().toString(36).slice(2), own = sessionStorage.getItem("vitrifit3-tab");
+  let id = fresh();
+  // The page before a reload may let go of its lock a moment later.
+  if (own && navigator.locks) for (let i = 0; i < 5; i++) { if (await holds(own)) { id = own; break; } await new Promise(r => setTimeout(r, 100)); }
+  if (id !== own && navigator.locks) await holds(id);
+  sessionStorage.setItem("vitrifit3-tab", id);
+  return id;
+})();
+export const keepUnsaved = async (doc: Doc, name: string) => { const id = await tab; return run("unsaved", "readwrite", s => s.put({id, name, at: new Date().toISOString(), doc})); };
+export const dropUnsaved = async (id?: string) => { const which = id ?? await tab; return run("unsaved", "readwrite", s => s.delete(which)); };
 export async function unsavedWork(): Promise<Unsaved[]> {
-  const all = await run<Unsaved[]>("unsaved", "readonly", s => s.getAll()), held = (await navigator.locks?.query())?.held?.map(l => l.name) ?? [];
-  return all.filter(u => u.id === tab || !held.includes("vitrifit3-" + u.id));
+  const own = await tab, all = await run<Unsaved[]>("unsaved", "readonly", s => s.getAll()), held = (await navigator.locks?.query())?.held?.map(l => l.name) ?? [];
+  return all.filter(u => u.id === own || !held.includes("vitrifit3-" + u.id));
 }
 export const recentFiles = async () => (await run<Recent[]>("recent", "readonly", s => s.getAll())).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
 export const rememberFile = (r: Recent) => run("recent", "readwrite", s => s.put(r));

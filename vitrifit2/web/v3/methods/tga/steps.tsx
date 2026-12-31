@@ -4,7 +4,8 @@ import {Axes, FigureFrame, Looks} from "../../FigureFrame.tsx";
 import type {Step} from "../../method.ts";
 import {AnalyseStep, ListInput, type Interval, type OptionProps, type Spec} from "../../thermal/AnalyseStep.tsx";
 import {DataStep, type Cell} from "../../thermal/DataStep.tsx";
-import {stateOf, viewOf, type Span} from "../../thermal/model.ts";
+import {useViews} from "../../thermal/useViews.ts";
+import {readable, stateOf, viewOf, type Span} from "../../thermal/model.ts";
 import {Check, Field, NumberInput, Select, TextInput} from "../../ui.tsx";
 import {parseRows, showRows} from "../../trim.tsx";
 import {KINDS, MASS_UNITS, REFERENCE_UNITS, TIME_UNITS, absolute, figureSettings, main, make, marked, type Analysis, type Curve, type Figure, type Task} from "./model.ts";
@@ -61,9 +62,10 @@ const spec: Spec<Curve, Task> = {kinds: KINDS.map(k => k.key === "supplied" ? {.
 export const AnalysePage = (step: Props) => <AnalyseStep step={step as Step<any, any>} spec={spec}/>;
 
 export function FigurePage(step: Props) {
+  const failed = useViews(step as Step<any, any>);
   const {doc, fonts, setFigure, go} = step, f = useMemo(() => figureSettings(doc, fonts), [doc, fonts]), a = doc.analysis, list = a.curves.filter(c => viewOf(a, c));
   const rate = a.tasks.some(t => ["dtg", "supplied", "maxdtg"].includes(t.method) && stateOf(a, t) === "current"), own = doc.figure.dtg_axis;
-  const missing = !list.length ? <>No curve has been read yet. <button className="link" onClick={() => go("Analyse")}>Open Analyse</button></> : f.plot !== "mass" && !rate ? <>There is no current DTG. <button className="link" onClick={() => go("Analyse")}>Add a DTG</button></> : null;
+  const missing = !list.length ? <>{Object.values(failed)[0] ?? (a.curves.some(readable) ? "Reading the curves…" : "Choose the units first.")} <button className="link" onClick={() => go("Data")}>Check the data</button></> : f.plot !== "mass" && !rate ? <>There is no current DTG. <button className="link" onClick={() => go("Analyse")}>Add a DTG</button></> : null;
   return <FigureFrame step={step} settings={f} title={f.plot === "both" ? "TGA and DTG" : f.plot === "dtg" ? "DTG" : "TGA"} missing={missing} plot={<Select label="Plot" value={f.plot} options={[["mass", "Mass"], ["dtg", "DTG"], ["both", "Mass and DTG"]]} onChange={v => setFigure({plot: v as "both"})}/>}>
     <details open><summary>Curves</summary><Select label="Mark on the curves" value={f.marks} options={[["none", "Nothing"], ...KINDS.filter(k => k.key === f.marks || marked(a).includes(k.key)).map((k): [string, string] => [k.key, k.name])]} onChange={v => setFigure({marks: v as "none"})}/><Check label="Write the value in the legend" checked={f.show_values} onChange={show_values => setFigure({show_values})}/>
       <Axes step={step} name="axes" value={f.axes}/>{f.plot !== "mass" && <fieldset><legend>DTG axis</legend><Field label="Title">{id => <TextInput id={id} value={f.dtg_axis.title} onChange={title => setFigure({dtg_axis: {...f.dtg_axis, ...own, title}})}/>}</Field>

@@ -23,6 +23,7 @@ export type Kinetics = {request: unknown; records: unknown[]; engine_identity: u
 export type KineticSettings = {model: "Arrhenius" | "VFT"; policy: string; exploratory: string[]};
 export type Analysis = {curves: Curve[]; method: Method; fits: Record<string, Fit>; kinetic_settings: KineticSettings; kinetics: Kinetics | null;
   /** Files from before the master curve and the spectrum lack these four. Read them with `masterSettings`, `spectrumSettings` and `spectra`. */
+  /** The plateau choice that comes back when a model that has a plateau is chosen again. No result depends on it. */ kept_plateau?: {plateau_mode: string; fixed_plateau_mpa: number | null} | null;
   master_settings?: MasterSettings; master?: Master | null; spectrum_settings?: SpectrumSettings; spectra?: Record<string, Spectrum>};
 export type MasterSettings = {series: string; reference: string; modulus: "observed" | "absolute"; left_out: string[]};
 export type Master = {request: unknown; report: {limitations: string[]; settings: {reference_temperature_c: number; reference_tau_s: number};
@@ -48,6 +49,18 @@ export function withZero(c: Curve, zero: number | undefined): {pick: Pick; start
   const by = ((c.pick.time_zero ?? 0) - (zero ?? 0)) * (SECONDS[c.pick.time_unit] ?? 1), {time_zero: _, ...pick} = c.pick;
   const move = (t: number | null) => t === null ? null : Number((t + by).toPrecision(12)), start = move(c.start_s), end = move(c.end_s);
   return {pick: zero === undefined ? pick : {...pick, time_zero: zero}, start_s: start !== null && start < 0 ? null : start, end_s: end !== null && end <= 0 ? null : end};
+}
+/** Dual KWW has no plateau. The choice made for the other models is kept and comes back with them. */
+export function chooseModel(a: Analysis, model: string, component: string): Analysis {
+  const was = a.method.model === "Dual_KWW", m = {...a.method, model, component}, kept = a.kept_plateau;
+  if (model === "Dual_KWW") return {...a, method: {...m, plateau_mode: "Zero", fixed_plateau_mpa: null},
+    ...(was ? {} : {kept_plateau: {plateau_mode: m.plateau_mode, fixed_plateau_mpa: m.fixed_plateau_mpa ?? kept?.fixed_plateau_mpa ?? null}})};
+  return was && kept ? {...a, method: {...m, plateau_mode: kept.plateau_mode, fixed_plateau_mpa: kept.plateau_mode === "Fixed" ? kept.fixed_plateau_mpa : null}} : {...a, method: m};
+}
+/** A fixed value that was entered comes back when "Fixed value" is chosen again. */
+export function choosePlateau(a: Analysis, plateau_mode: string): Analysis {
+  const value = a.method.fixed_plateau_mpa ?? a.kept_plateau?.fixed_plateau_mpa ?? null;
+  return {...a, kept_plateau: {plateau_mode, fixed_plateau_mpa: value}, method: {...a.method, plateau_mode, fixed_plateau_mpa: plateau_mode === "Fixed" ? value : null}};
 }
 export function fitState(a: Analysis, c: Curve): State {
   const f = a.fits[c.id];
@@ -85,6 +98,8 @@ export function spectrumOf(a: Analysis, c: Curve): Spectrum | null {
   return s && fitState(a, c) === "current" && same(s.request, {curve: c.id, fit_digest: a.fits[c.id].fit_digest, ...spectrumSettings(a)}) ? s : null;
 }
 
+/** Whether the measured points can be read. Temperature, series and confirmation matter only for a fit. */
+export const readable = (c: Curve) => Boolean(c.pick.time_unit && c.pick.modulus_unit) && c.pick.time_column !== c.pick.modulus_column;
 /** What still has to be entered before the curve can be confirmed. */
 export function missing(c: Curve): string[] {
   const out = [];
@@ -112,9 +127,9 @@ export function temperatureNames(a: Analysis): Record<string, string> {
 }
 
 // ------------------------------------------------------------------ look
-export type FigureSettings = Style & {plot: "curves" | "kinetics" | "both" | "master" | "shifts" | "spectrum" | "rebuilt"; modulus: "absolute" | "normalized"; time_unit: string; log_time: boolean;
+export type FigureSettings = Style & {plot: "raw" | "curves" | "kinetics" | "both" | "master" | "shifts" | "spectrum" | "rebuilt"; modulus: "absolute" | "normalized"; time_unit: string; log_time: boolean;
   log_modulus: boolean; show_fit: boolean; show_ea: boolean;
-  curve_axes: {x: AxisText; y: AxisText}; kinetic_axes: {x: AxisText; y: AxisText};
+  raw_axes: {x: AxisText; y: AxisText}; curve_axes: {x: AxisText; y: AxisText}; kinetic_axes: {x: AxisText; y: AxisText};
   master_axes: {x: AxisText; y: AxisText}; shift_axes: {x: AxisText; y: AxisText}; spectrum_axes: {x: AxisText; y: AxisText}; rebuilt_axes: {x: AxisText; y: AxisText};
   curves: Record<string, Partial<Look>>; series: Record<string, Partial<Look>>};
 export type Relaxation = Doc<Analysis, FigureSettings>;
@@ -125,7 +140,7 @@ export function looks(doc: Relaxation): {curves: Record<string, Look>; series: R
   const temperatures = [...new Set(a.curves.map(celsius).filter((t): t is number => t !== null))].sort((x, y) => x - y);
   const seen = new Map<string, number>();
   const curves = Object.fromEntries(ordered(a).map(c => {
-    const rank = temperatures.indexOf(celsius(c) ?? NaN), text = (names.length > 1 ? c.series.trim() + ", " : "") + temperatureText(c);
+    const rank = temperatures.indexOf(celsius(c) ?? NaN), text = (names.length > 1 ? c.series.trim() + ", " : "") + (c.temperature === null ? c.name || "Curve" : temperatureText(c));
     const n = (seen.get(text) ?? 0) + 1; seen.set(text, n);
     return [c.id, {color: ramp(rank < 1 ? 0 : rank / (temperatures.length - 1)), marker: MARKERS[names.indexOf(c.series.trim()) % MARKERS.length],
       label: n > 1 ? `${text} (${n})` : text, visible: true, ...figure.curves?.[c.id]}];
@@ -136,9 +151,10 @@ export function looks(doc: Relaxation): {curves: Record<string, Look>; series: R
 }
 /** Every setting of the figure. The document stores only what the researcher changed. */
 export function figureSettings(doc: Relaxation, fonts: string[]): FigureSettings & {curves: Record<string, Look>; series: Record<string, Look>} {
-  const f = doc.figure, normalized = (f.modulus ?? "normalized") === "normalized", plot = f.plot ?? "curves";
+  const f = doc.figure, normalized = (f.modulus ?? "normalized") === "normalized", plot = f.plot ?? (Object.keys(doc.analysis.fits).length ? "curves" : "raw");
   return {...baseStyle(f, fonts, plot === "both" ? 2 : 1), plot, modulus: f.modulus ?? "normalized", time_unit: f.time_unit ?? "s", log_time: f.log_time ?? true,
     log_modulus: f.log_modulus ?? false, show_fit: f.show_fit ?? true, show_ea: f.show_ea ?? true,
+    raw_axes: {x: axisText("Time", f.raw_axes?.x), y: axisText("Relaxation modulus", f.raw_axes?.y)},
     curve_axes: {x: axisText("Time", f.curve_axes?.x), y: axisText(normalized ? "Normalized modulus" : "Relaxation modulus", f.curve_axes?.y)},
     kinetic_axes: {x: axisText("1000 / T", f.kinetic_axes?.x), y: axisText("ln(τ / s)", f.kinetic_axes?.y)},
     master_axes: {x: axisText("Reduced time t / a_T", f.master_axes?.x), y: axisText(masterSettings(doc.analysis).modulus === "absolute" ? "Relaxation modulus" : "Normalized modulus", f.master_axes?.y)},

@@ -320,3 +320,20 @@ def test_csv_names_file_and_row(two_cycles, forced):
     rows = {t: list(csv.DictReader(io.StringIO(post("actuation/export/" + t, body).content.decode("utf-8-sig")))) for t in ("cycles", "blocking", "stability")}
     assert rows["cycles"][0]["source_file"] == "film.csv" and rows["cycles"][0]["hot_endpoint_file_row"] == "4"
     assert float(rows["blocking"][0]["blocking_stress_mpa"]) == pytest.approx(.03) and rows["stability"][1]["dwell_incremental_min"] == "30"
+
+
+def test_measured_data_needs_no_cycles_no_size_and_no_confirmation(forced):
+    src = source("film.csv", text(ROWS))
+    force, b, _ = forced
+    b = {**b, "width_mm": None, "thickness_mm": None, "specimen": "", "confirmed": False}
+    a = analysis([{**measurement(src, []), "specimen": "", "confirmed": False}], {}, blocking=[b])
+    body = {"analysis": a, "source_names": {}, "sources": {sha(src): src, sha(force): force}}
+    rows = lambda name: list(csv.DictReader(io.StringIO(post("actuation/export/" + name, body).content.decode("utf-8-sig"))))
+    assert [(float(r["time_s"]), float(r["temperature_c"]), float(r["length_mm"])) for r in rows("measured")] == ROWS
+    points = post("actuation/force", {"source": force, "pick": b["pick"]}).json()
+    assert [float(r["force_n"]) for r in rows("measured_force")] == points["force_n"] and rows("measured_force")[0]["file_row"] == str(points["rows"][0])
+    for plot in ("raw", "raw_force"):
+        out = post("actuation/figure/preview", {**body, "figure": figure(plot)}).json()
+        assert any("not confirmed" in n for n in out["notes"]), plot
+    assert "missing" in refusal("actuation/figure/preview", {**body, "sources": {}, "figure": figure("raw")})
+    assert "Confirm" in refusal("actuation/blocking", {"source": force, "measurement": b})

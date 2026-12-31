@@ -10,7 +10,7 @@ from vitrifit2 import numeric_dataset as nd
 from vitrifit2 import numeric_thermal as nt
 from vitrifit2.vendor import kpa_tga as core
 from vitrifit3 import thermal
-from vitrifit3.common import Source, Strict, sheet_cells
+from vitrifit3.common import UNCONFIRMED, Source, Strict, sheet_cells
 from vitrifit3.figures import Axes, Axis, Look, Style, axis_settings
 from vitrifit3.methods import Method
 
@@ -132,13 +132,18 @@ def _normalized(curve):
     return curve.percent and curve.pick.columns["mass"].unit in ABSOLUTE
 
 
+def _referenced(curve):
+    """Whether it was said what 100 % is. Until then the measured mass is shown in the unit of the file."""
+    return bool(curve.reference) and (curve.reference, curve.reference_row) != ("row", None) and (curve.reference, curve.reference_mass) != ("mass", None)
+
+
 def view(source: Source, curve: Curve) -> dict:
     """The measured curve in °C and mg or %, the instrument DTG if there is one, the scans, and where the atmosphere changes."""
     ds, first = data(source, curve), curve.pick.first_row
     supplied = "dtg" in curve.pick.columns
     seen = nt.trace(ds, "supplied" if supplied else "mass", {k: k for k in ("t", "mass", *(["dtg"] if supplied else []))})
     curves = seen["curves"]
-    if _normalized(curve):
+    if _normalized(curve) and _referenced(curve):
         ref = nt._positive(reference(ds, curve)["mass"], "Sample mass")["converted"]
         curves[0] = {**curves[0], "unit": "%", "y": [None if v is None else v / ref * 100 for v in curves[0]["y"]]}
     runs = []
@@ -247,8 +252,10 @@ def panels(a: Tga, fig: Figure):
                     traces += thermal.constructions(fig, look, r, first, mass["unit"], "y1")
             if len(shown["gases"]) > 1:
                 notes.append(f"{look.label} · Atmosphere: " + ", ".join(f"{g['gas'] or 'not stated'} from file row {g['first']}" for g in shown["gases"]) + ".")
-            elif shown["gases"][0]["gas"]:
-                notes.append(f"{look.label} · Atmosphere: {shown['gases'][0]['gas']}.")
+            else:
+                notes.append(f"{look.label} · Atmosphere: {shown['gases'][0]['gas'] or 'not stated'}.")
+            if not c.confirmed:
+                notes.append(f"{look.label} · {UNCONFIRMED}")
         if fig.plot != "mass":
             if not rate:
                 notes.append(f"{look.label} · No current DTG, not drawn.")

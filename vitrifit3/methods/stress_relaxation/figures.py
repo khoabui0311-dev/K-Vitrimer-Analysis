@@ -12,20 +12,23 @@ from pydantic import StrictBool, StrictStr
 from can_relax.core.qualification import SHORT_NOTE
 from vitrifit2.advanced_relaxation import tts_unqualified
 from vitrifit2.qualification import unqualified_runs
-from vitrifit3.figures import Axes, Look, Style, axis_settings, trace
+from vitrifit3.common import UNCONFIRMED
+from vitrifit3.figures import Axes, Axis, Look, Style, axis_settings, trace
 
 from .advanced import current_spectra, master_request
+from .curves import measured
 from .kinetics import REASONS, Relaxation, kinetic_request
 
 
 class Figure(Style):
-    plot: Literal["curves", "kinetics", "both", "master", "shifts", "spectrum", "rebuilt"] = "curves"
+    plot: Literal["raw", "curves", "kinetics", "both", "master", "shifts", "spectrum", "rebuilt"] = "curves"
     modulus: Literal["absolute", "normalized"] = "normalized"
     time_unit: Literal["s", "min", "h"] = "s"
     log_time: StrictBool = True
     log_modulus: StrictBool = False
     show_fit: StrictBool = True
     show_ea: StrictBool = True
+    raw_axes: Axes = Axes(x=Axis(title="Time"), y=Axis(title="Relaxation modulus"))
     curve_axes: Axes
     kinetic_axes: Axes
     master_axes: Axes
@@ -70,6 +73,32 @@ def curve_panel(a: Relaxation, fig: Figure):
     axes = {"x": axis_settings(fig.curve_axes.x, fig.time_unit, fig.log_time),
             "y1": axis_settings(fig.curve_axes.y, "1" if normalized else "MPa", fig.log_modulus)}
     return {"kind": "relaxation", "axes": axes, "traces": traces}, notes
+
+
+def raw_panel(a: Relaxation, fig: Figure, sources: dict):
+    """What was measured, without a fit: every point of the chosen rows, also those that a fit leaves out."""
+    traces, notes = [], []
+    for c in a.curves:
+        look = fig.curves.get(c.id)
+        if not look or not look.visible:
+            continue
+        try:
+            p = measured(c, sources)
+        except ValueError as exc:
+            notes.append(f"{look.label} · Not drawn. {exc}")
+            continue
+        traces.append(trace(fig, look, x=p["time_s"], y=p["modulus_mpa"], rows=p["rows"], label=look.label, role="measured",
+                            pin={"title": c.name, "workbook_id": p["dataset_id"], "source_sha256": c.pick.source},
+                            xUnit="s", yUnit="MPa", xQuantity="Time", yQuantity="Relaxation modulus"))
+        if not c.confirmed:
+            notes.append(f"{look.label} · {UNCONFIRMED}")
+        if c.pick.time_zero is not None:
+            notes.append(f"{look.label} · Time counts from {c.pick.time_zero:g} {c.pick.time_unit} of the file.")
+    if not traces:
+        raise ValueError(notes[0] if notes else "Show at least one curve")
+    notes.append("Measured points without a fit. Points that are left out of the fits are shown too.")
+    return [{"kind": "relaxation", "axes": {"x": axis_settings(fig.raw_axes.x, fig.time_unit, fig.log_time),
+                                            "y1": axis_settings(fig.raw_axes.y, "MPa", fig.log_modulus)}, "traces": traces}], notes
 
 
 def ea_text(sample):

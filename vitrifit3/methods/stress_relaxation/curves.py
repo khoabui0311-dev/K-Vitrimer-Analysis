@@ -14,7 +14,7 @@ from pydantic import Field, StrictBool, StrictInt, StrictStr
 from can_relax.core.kinetic_inputs import unqualified_reason
 from vitrifit2 import numeric_dataset as nd
 from vitrifit2 import numeric_relaxation as nr
-from vitrifit3.common import Source, Strict, canonical, digest, table
+from vitrifit3.common import Source, Strict, canonical, digest, source_of, table
 
 MIN_POINTS = 8  # same limit as the 2.1 interface
 
@@ -82,6 +82,14 @@ def points(source: Source, pick: Pick) -> dict:
            for i, row in enumerate(ds["rows"])]
     return {"dataset_id": ds["workbook"]["id"], "rows": [pick.first_row + i for i in range(len(out))],
             "time_s": [r[0] for r in out], "modulus_mpa": [r[1] for r in out]}
+
+
+def measured(curve: Curve, sources: dict) -> dict:
+    """The points of the file in seconds and MPa. Needs the columns and their units, and nothing that only a fit needs."""
+    lacking = [n for n, u in (("time", curve.pick.time_unit), ("modulus", curve.pick.modulus_unit)) if not u]
+    if lacking:
+        raise ValueError(f"Choose the unit of {' and '.join(lacking)}")
+    return points(source_of(sources, curve.pick.source, curve.name or curve.id), curve.pick)
 
 
 def request(curve: Curve, method: Method) -> dict:

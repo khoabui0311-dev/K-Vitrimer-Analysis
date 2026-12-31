@@ -27,6 +27,8 @@ of each are already in `vitrifit2/web/v3/catalog.ts`. The card appears when the 
 - `figure` and `panels`: a subclass of `figures.Style`, and a function that returns 2.1 plot snapshots with caption notes.
   Build them with `figures.trace` and `figures.axis_settings`.
 - `tables`: CSV exports, written with `tables.csv_text`.
+- `measured` and `measured_tables`, optional: plots and CSV of what was measured. They get the source files of the request, so they work before
+  anything is confirmed or calculated. DSC and TGA draw their stored `views` instead.
 
 `common.table` reads columns of a sheet as a 2.1 workbook dataset. `common.digest` treats 120.0 and 120 as the same number, as the
 browser does. Compare and sign results with it only.
@@ -45,6 +47,7 @@ browser does. Compare and sign results with it only.
 
 ## Rules for every method
 
+- Measured data can be seen, drawn and exported as soon as its columns and units are known. Only a calculation asks for the rest and for the confirmation.
 - Units, columns and conditions are proposals until confirmed. What a file does not state stays empty and is asked for.
 - Raw values never change. Rows left out are stored beside the data in row numbers of the file.
 - Warnings and reason codes of the engine are shown, in plain sentences.

@@ -32,10 +32,16 @@ class KineticSettings(Strict):
     exploratory: list[StrictStr] = Field(default_factory=list)  # curves with an unresolved two-mode time that the researcher includes
 
 
+class KeptPlateau(Strict):
+    plateau_mode: Literal["Zero", "Fit", "Fixed"]
+    fixed_plateau_mpa: float | None = None
+
+
 class Relaxation(Strict):
     """A stress-relaxation analysis. Several series (materials) can lie side by side."""
     curves: list[Curve] = Field(default_factory=list, max_length=MAX_CURVES)
     method: Method = Field(default_factory=Method)
+    kept_plateau: KeptPlateau | None = None  # the choice that comes back with a model that has a plateau. No result depends on it.
     fits: dict[StrictStr, dict[str, Any]] = Field(default_factory=dict)
     kinetic_settings: KineticSettings = Field(default_factory=KineticSettings)
     kinetics: dict[str, Any] | None = None

@@ -79,6 +79,11 @@ def _points(source: Source, pick: ForcePick) -> dict:
     return {"rows": rows, "temperature_c": temperature, "force_n": force}
 
 
+def measured(source: Source, pick: ForcePick) -> dict:
+    """Temperature in °C and force in N as measured. Needs no size and no confirmation."""
+    return _points(source, pick)
+
+
 def _build(source: Source, req: dict) -> dict:
     p = _points(source, ForcePick(**req["pick"]))
     force, temperature = p["force_n"], p["temperature_c"]

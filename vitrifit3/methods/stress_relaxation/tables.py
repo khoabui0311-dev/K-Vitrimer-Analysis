@@ -6,11 +6,33 @@ from vitrifit2.qualification import NOT_FLAGGED
 from vitrifit3.tables import csv_text
 
 from .advanced import current_spectra, master_request
+from .curves import measured
 from .kinetics import Relaxation, kinetic_request, report_text
 
 
 def _parameters(f):
     return "; ".join(f"{n}={v!r}" for n, v in zip(f["results"]["reliability"]["covariance_parameter_names"], f["results"]["parameters"]))
+
+
+def measured_csv(a: Relaxation, source_names: dict, sources: dict) -> str:
+    """Every point of the chosen rows in seconds and MPa. Nothing is confirmed, fitted or left out for this."""
+    rows, refused = [], []
+    for c in a.curves:
+        try:
+            p = measured(c, sources)
+        except ValueError as exc:
+            refused.append(f"{c.name}: {exc}")
+            continue
+        out = set(c.excluded_rows)
+        rows += [[c.series, c.name, source_names.get(c.pick.source), c.pick.sheet, c.pick.source, c.temperature, None if c.temperature is None else c.temperature_unit,
+                  c.pick.time_zero, c.pick.time_unit, r, t, g, "yes" if r in out else "no", "yes" if c.confirmed else "no"]
+                 for r, t, g in zip(p["rows"], p["time_s"], p["modulus_mpa"])]
+    if refused:  # a table that lacks a curve would not say so
+        raise ValueError(refused[0])
+    if not rows:
+        raise ValueError("There is no curve to export")
+    return csv_text(["series", "curve", "source_file", "sheet", "source_sha256", "temperature", "temperature_unit", "time_zero_in_file", "time_unit_in_file",
+                     "file_row", "time_s", "modulus_mpa", "removed_from_fit", "columns_confirmed"], rows)
 
 
 def fits_csv(a: Relaxation, source_names: dict) -> str:

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from vitrifit2.actuation_comparison import contraction_pct
+from vitrifit3.common import source_of
 from vitrifit3.tables import csv_text
 
+from . import blocking, cycles
 from .stability import Actuation, request
 
 ENDS = ("cold_start", "hot_endpoint", "cold_end")
@@ -22,6 +24,32 @@ def _current(a):
 
 def _place(m, point):
     return point.get("source_sheet", m.pick.sheets[0].sheet if len(m.pick.sheets) == 1 else None), point["source_row"]
+
+
+def _measured(runs, sources, read):
+    if not runs:
+        raise ValueError("There is no run to export")
+    for m in runs:  # a table that lacks a run would not say so, so one that cannot be read is an error
+        try:
+            yield m, read(source_of(sources, m.pick.source, m.name), m.pick)
+        except ValueError as exc:
+            raise ValueError(f"{m.name}: {exc}") from None
+
+
+def measured_csv(a: Actuation, source_names: dict, sources: dict) -> str:
+    """Every measured point of the chosen rows. No cycle and no confirmation is needed."""
+    rows = []
+    for m, p in _measured(a.measurements, sources, cycles.points):
+        parts = p["sheets"] or [{"sheet": m.pick.sheets[0].sheet, "first_index": 1, "last_index": len(p["rows"])}]
+        rows += [[m.specimen, m.name, source_names.get(m.pick.source), m.pick.source, s["sheet"], p["rows"][i], p["time_s"][i], p["temperature_c"][i], p["length_mm"][i],
+                  "yes" if m.confirmed else "no"] for s in parts for i in range(s["first_index"] - 1, s["last_index"])]
+    return csv_text(["specimen", "measurement", "source_file", "source_sha256", "sheet", "file_row", "time_s", "temperature_c", "length_mm", "columns_confirmed"], rows)
+
+
+def measured_force_csv(a: Actuation, source_names: dict, sources: dict) -> str:
+    rows = [[b.specimen, b.name, source_names.get(b.pick.source), b.pick.source, b.pick.sheet, r, t, f, "yes" if b.confirmed else "no"]
+            for b, p in _measured(a.blocking, sources, blocking.measured) for r, t, f in zip(p["rows"], p["temperature_c"], p["force_n"])]
+    return csv_text(["specimen", "measurement", "source_file", "source_sha256", "sheet", "file_row", "temperature_c", "force_n", "columns_confirmed"], rows)
 
 
 def cycles_csv(a: Actuation, source_names: dict) -> str:

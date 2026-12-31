@@ -4,7 +4,7 @@ import {PRONY, multi, uncertaintyNote} from "../../../src/relaxationSeries.ts";
 import {trimRegion} from "../../../src/trimRegion.ts";
 import {fmt, same} from "../../common.ts";
 import {intervalNumber} from "../../intervals.ts";
-import {withZero, fitState, looks, ordered, reasonText, seriesOf, temperatureNames, useInKinetics, type Curve, type Fit, type Method} from "./model.ts";
+import {chooseModel, choosePlateau, readable, withZero, fitState, looks, ordered, reasonText, seriesOf, temperatureNames, useInKinetics, type Curve, type Fit, type Method} from "./model.ts";
 import {light, post, postJson, download} from "../../files.ts";
 import {TrimTools, boxRows, parseRows, showRows, useHistory, type Drag} from "../../trim.tsx";
 import {Chart, Check, Chip, Field, NumberInput, Select} from "../../ui.tsx";
@@ -66,7 +66,7 @@ export default function FitStep({doc, setAnalysis, setFigure, go, fail, grids}: 
   /** Opens one curve, or all of them with "". A box for one curve must not turn into a box for all. */
   const choose = (id: string) => { if (!id) setDrag("zoom"); setSelected(id); };
   const showOnPlot = (ids: string[], on: boolean) => { const own = doc.figure.curves; setFigure({curves: {...own, ...Object.fromEntries(ids.map(id => [id, {...own?.[id], visible: on}]))}}); };
-  useEffect(() => { for (const c of ready) if (!wanted.current.has(key(c))) {
+  useEffect(() => { for (const c of curves) if (readable(c) && !wanted.current.has(key(c))) {
     wanted.current.add(key(c));
     postJson<Points>("stress_relaxation/points", {source: doc.sources[c.pick.source], pick: c.pick}).then(p => setPoints(o => ({...o, [key(c)]: p})), e => { wanted.current.delete(key(c)); setPoints(o => ({...o, [key(c)]: e.message})); });
   } }, [a.curves]);
@@ -89,7 +89,7 @@ export default function FitStep({doc, setAnalysis, setFigure, go, fail, grids}: 
     setAnalysis(x => ({...x, curves: x.curves.map(c => { const t = to.find(o => o.id === c.id && same({...o.pick, time_zero: 0}, {...c.pick, time_zero: 0})); return t ? {...c, ...t} : c; })}));
   });
   const method = (patch: Partial<Method>) => { setErrors({}); setAnalysis(x => ({...x, method: {...x.method, ...patch}})); };
-  const model = (m: string) => method({model: m, component: multi(m) ? "" : "characteristic", ...(m === "Dual_KWW" ? {plateau_mode: "Zero", fixed_plateau_mpa: null} : {})});
+  const model = (m: string) => { setErrors({}); setAnalysis(x => chooseModel(x, m, multi(m) ? "" : "characteristic")); };
 
   const todo = ready.filter(c => fitState(a, c) !== "current");
   const fitAll = async (list: Curve[]) => {
@@ -133,8 +133,9 @@ export default function FitStep({doc, setAnalysis, setFigure, go, fail, grids}: 
   }, [a, points, normal, log, selected, behind, shownSeries, look]);
   const cp = current && pointsOf(current), w = current ? windowOf(current, cp) : null;
   const region = useMemo(() => w && w.start < w.end ? trimRegion(w.start, w.end, log) : {trimShapes: [], trimHandles: []}, [w?.start, w?.end, log]);
-  const layout = useMemo(() => ({xaxis: {type: log ? "log" as const : "linear" as const, title: {text: "Time (s)"}, exponentformat: "power" as const}, uirevision: `${log}${shownSeries}${normal}${selected}${behind}`, shapes: (drag === "zoom" ? region.trimShapes : region.trimShapes.filter((_, i) => region.trimHandles[i] === null)) as any, showlegend: !selected && plotted.length <= 12, dragmode: drag === "zoom" ? "zoom" as const : "select" as const,
-    yaxis: {title: {text: normal ? "Modulus / first modulus in window" : "Relaxation modulus (MPa)"}, rangemode: selected && !behind ? "normal" as const : "tozero" as const}}), [log, normal, region, shownSeries, selected, behind, drag, plotted.length]);
+  // The handles of the fit window step aside while t₀ is picked, because one of them lies on the first point in use.
+  const layout = useMemo(() => ({xaxis: {type: log ? "log" as const : "linear" as const, title: {text: "Time (s)"}, exponentformat: "power" as const}, uirevision: `${log}${shownSeries}${normal}${selected}${behind}`, shapes: (drag === "zoom" && !pickZero ? region.trimShapes : region.trimShapes.filter((_, i) => region.trimHandles[i] === null)) as any, showlegend: !selected && plotted.length <= 12, dragmode: drag === "zoom" ? "zoom" as const : "select" as const,
+    yaxis: {title: {text: normal ? "Modulus / first modulus in window" : "Relaxation modulus (MPa)"}, rangemode: selected && !behind ? "normal" as const : "tozero" as const}}), [log, normal, region, shownSeries, selected, behind, drag, pickZero, plotted.length]);
   const gaps = cp && current ? cp.rows.filter((r, i) => (cp.time_s[i] === null || cp.modulus_mpa[i] === null || cp.modulus_mpa[i]! <= 0) && !current.excluded_rows.includes(r)) : [];
   const hidden = log ? shown.filter(c => pointsOf(c)?.time_s.some(t => t === 0)).length : 0;
   const boundary = (side: "start_s" | "end_s", v: number | null) => {
@@ -181,7 +182,7 @@ export default function FitStep({doc, setAnalysis, setFigure, go, fail, grids}: 
     <TrimTools drag={drag} setDrag={setDrag} history={history} one="the selected curve" all={`all ${plotted.length} curves on the plot`} selected={Boolean(current)} many={current ? 1 : plotted.length}/>
     {data.length ? <Chart data={data} layout={layout} label={`Stress relaxation of ${current ? look.curves[current.id].label : plotted.length + " curves"}. The values are in the table below.`} onPoint={toggle} onSelect={boxed}
       onShape={(i, x) => { const side = region.trimHandles[i]; if (side) boundary(side === "start" ? "start_s" : "end_s", x); }}/>
-      : <p className="empty">{!ready.length ? "Confirm the data first." : !shown.length ? "No curve is ticked for the plot." : "Reading the curves…"}</p>}
+      : <p className="empty">{!curves.some(readable) ? <>Choose the units of time and modulus first. <button className="link" onClick={() => go("Data")}>Check the data</button></> : !shown.length ? "No curve is ticked for the plot." : "Reading the curves…"}</p>}
     <div className="scroll"><table><thead><tr><th>Temperature</th>{names.length > 1 && <th>Series</th>}<th className="n">τ (s)</th><th className="n">β</th><th className="n">R²</th><th>Fit</th>
         <th className="tick"><label><All label="Every curve on the plot" on={visible.map(c => look.curves[c.id].visible)} set={on => showOnPlot(visible.map(c => c.id), on)}/>On the plot</label></th>
         <th className="tick"><label><All label="Every curve in the kinetics" on={visible.map(c => c.in_kinetics)} set={on => setAnalysis(x => useInKinetics(x, visible.map(c => c.id), on))}/>In kinetics</label></th></tr></thead>
@@ -196,22 +197,24 @@ export default function FitStep({doc, setAnalysis, setFigure, go, fail, grids}: 
           <td className="tick"><input type="checkbox" aria-label={`Plot ${look.curves[c.id].label}`} checked={look.curves[c.id].visible} onChange={e => showOnPlot([c.id], e.target.checked)}/></td>
           <td className="tick"><input type="checkbox" aria-label={`Kinetics with ${look.curves[c.id].label}`} checked={c.in_kinetics} onChange={e => setAnalysis(x => useInKinetics(x, [c.id], e.target.checked))}/>{!c.in_kinetics && <small>Left out</small>}</td></tr>;
       })}</tbody></table></div>
-    {any && <div className="next"><button onClick={() => csv("fits", "fit results.csv")}>Download results (CSV)</button><button onClick={() => csv("points", "curves and fits.csv")}>Download curves (CSV)</button></div>}
+    <div className="next">{any && <><button onClick={() => csv("fits", "fit results.csv")}>Download results (CSV)</button><button onClick={() => csv("points", "curves and fits.csv")}>Download curves (CSV)</button></>}
+      <button disabled={!curves.length || !curves.every(readable)} onClick={() => post("stress_relaxation/export/measured", {...light(doc), sources: doc.sources}).then(async r => download(await r.blob(), "measured data.csv"), fail)}>Download measured data (CSV)</button></div>
   </section><aside>
     {names.length > 1 && <Select label="Series shown" value={shownSeries} options={[["", "All series"], ...names.map((n): [string, string] => [n, n])]} onChange={v => { setShown(v); choose(""); }}/>}
     <Select label="Model" value={m.model} options={MODELS} onChange={model}/>
     {multi(m.model) && <Select label="Relaxation time to report" value={m.component} options={[["", "Choose…"], ["fast", "Fast mode"], ["slow", "Slow mode"]]} onChange={v => method({component: v})}/>}
     <Select label="Long-time plateau" value={m.plateau_mode} disabled={m.model === "Dual_KWW"} hint={m.model === "Dual_KWW" ? "Dual KWW has no plateau." : undefined}
-      options={[["Zero", "Zero"], ["Fit", "Fitted"], ["Fixed", "Fixed value"]]} onChange={v => method({plateau_mode: v, fixed_plateau_mpa: null})}/>
+      options={[["Zero", "Zero"], ["Fit", "Fitted"], ["Fixed", "Fixed value"]]} onChange={v => { setErrors({}); setAnalysis(x => choosePlateau(x, v)); }}/>
     {m.plateau_mode === "Fixed" && <Field label="Fixed plateau (MPa)">{id => <NumberInput id={id} min={0} value={m.fixed_plateau_mpa} onChange={v => method({fixed_plateau_mpa: v})}/>}</Field>}
     {busy ? <button className="primary" onClick={() => { stop.current?.abort(); }}>Stop ({busy.done} of {busy.of} fitted)</button>
       : <button className="primary" disabled={!ready.length || notReady} onClick={() => fitAll(todo.length ? todo : ready)}>{!todo.length && ready.length ? "All fits are current. Fit again" : todo.length === ready.length ? `Fit ${ready.length === 1 ? "this curve" : `all ${ready.length} curves`}` : `Fit ${todo.length} changed curve${todo.length > 1 ? "s" : ""}`}</button>}
     {unconfirmed > 0 && <p>{unconfirmed} curve{unconfirmed > 1 ? "s are" : " is"} not confirmed. <button className="link" onClick={() => go("Data")}>Check the data</button></p>}
+    {!any && <button disabled={!curves.some(readable)} onClick={() => go("Figure")}>Figure of the measured data</button>}
     <button disabled={!any} onClick={() => go("Kinetics")}>Continue to kinetics</button>
     {current && <div className="panel"><h2>Time zero t₀, {called[current.id]}</h2>
       <Select label="Time counts from" value={zeroChoice(current)} onChange={v => setZero([current], v as ZeroChoice)}
         options={[...(current.loading != null ? [["loading", `Loading, ${current.loading} ${current.pick.time_unit} (suggested)`] as [string, string]] : []), ["first", `First point, ${zeros(current).first ?? "?"} ${current.pick.time_unit}`], ["file", "Zero of the file"], ...(zeroChoice(current) === "own" ? [["own", "Your own value"] as [string, string]] : [])]}/>
-      <Field label={`t₀ in the file (${current.pick.time_unit})`} hint="Points before t₀ are not used.">{id => <NumberInput id={id} value={current.pick.time_zero ?? 0} onChange={v => change({[current.id]: withZero(current, v || undefined)})}/>}</Field>
+      <Field label={`t₀ in the file (${current.pick.time_unit})`} hint="Points before t₀ are not used. Empty means the zero of the file, with every point.">{id => <NumberInput id={id} placeholder="zero of the file" value={current.pick.time_zero ?? null} onChange={v => change({[current.id]: withZero(current, v ?? undefined)})}/>}</Field>
       <button aria-pressed={pickZero} onClick={() => setPickZero(!pickZero)}>{pickZero ? "Click the point that is t₀" : "Pick t₀ on the plot"}</button>
       {curves.some(c => c.id !== current.id && c.series.trim() === current.series.trim()) && <button onClick={() => {
         const v = zeroChoice(current), others = curves.filter(c => c.series.trim() === current.series.trim() && (v !== "loading" || c.loading != null));

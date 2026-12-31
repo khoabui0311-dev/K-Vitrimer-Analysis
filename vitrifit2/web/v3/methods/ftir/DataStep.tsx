@@ -13,9 +13,10 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
   const edit = (ids: string[], f: (s: Spectrum) => Spectrum) => setAnalysis(x => ({...x, spectra: x.spectra.map(s => ids.includes(s.id) ? f(s) : s)}));
   const pick = (s: Spectrum, patch: Partial<Pick>) => {
     // A unit chosen for one spectrum is also set for the others whose file states none. They stay unconfirmed, so it can still be corrected.
-    const key = (["x_unit", "signal"] as const).find(k => k in patch), others = key && !s.pick[key] ? all.filter(o => o.id !== s.id && !o.pick[key] && !o.confirmed) : [];
+    // Another column is other data, so it is confirmed again.
+    const other = "x_column" in patch || "y_column" in patch, key = other ? undefined : (["x_unit", "signal"] as const).find(k => k in patch), others = key && !s.pick[key] ? all.filter(o => o.id !== s.id && !o.pick[key] && !o.confirmed) : [];
     setFilled(key && others.length ? `${key === "signal" ? SIGNALS[patch.signal!] : patch.x_unit} was also set for ${others.length} other spectr${others.length > 1 ? "a" : "um"} whose file does not state it. Check the list.` : "");
-    edit([s.id], o => ({...o, pick: {...o.pick, ...patch}}));
+    edit([s.id], o => ({...o, pick: {...o.pick, ...patch}, ...(other ? {confirmed: false} : {})}));
     if (key) edit(others.map(o => o.id), o => ({...o, pick: {...o.pick, [key]: patch[key]}}));
   };
   const remove = (s: Spectrum) => setAnalysis(x => {
@@ -39,8 +40,8 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
     <div className="scroll ir-data"><table className="data"><thead><tr><th>Spectrum</th><th>Position</th><th>Signal</th><th>Check</th><th><span className="sr">Actions</span></th></tr></thead>
       <tbody>{all.map(s => { const need = missing(s), cells = cellsOf(s), p = s.pick; return [<tr key={s.id}>
         <td><TextInput aria-label={`Name of ${s.name}`} value={s.name} onChange={v => v.trim() && edit([s.id], o => ({...o, name: v.trim().slice(0, 200)}))}/><small>{doc.sources[p.source]?.name}{p.sheet && grids[p.source]?.length > 1 ? `, sheet ${p.sheet}` : ""}, rows {p.first_row} to {p.last_row}</small></td>
-        <td><ColumnPick what="Position" of={s.name} cells={cells} firstRow={p.first_row} column={p.x_column} unit={p.x_unit} units={X_UNITS} onColumn={v => pick(s, {x_column: v})} onUnit={v => pick(s, {x_unit: v})}/></td>
-        <td><ColumnPick what="Signal" of={s.name} cells={cells} firstRow={p.first_row} column={p.y_column} unit={SIGNALS[p.signal] ?? ""} units={Object.values(SIGNALS)} onColumn={v => pick(s, {y_column: v})} onUnit={v => pick(s, {signal: KEY[v]})}/></td>
+        <td><ColumnPick what="Position" of={s.name} cells={cells} firstRow={p.first_row} column={p.x_column} unit={p.x_unit} units={X_UNITS} onColumn={(v, u) => pick(s, {x_column: v, x_unit: u})} onUnit={v => pick(s, {x_unit: v})}/></td>
+        <td><ColumnPick what="Signal" of={s.name} cells={cells} firstRow={p.first_row} column={p.y_column} unit={SIGNALS[p.signal] ?? ""} units={Object.values(SIGNALS)} onColumn={(v, u) => pick(s, {y_column: v, signal: KEY[u] ?? ""})} onUnit={v => pick(s, {signal: KEY[v]})}/></td>
         <td>{need.length ? <Chip kind="warn">Enter {need[0]}</Chip> : s.confirmed ? <Chip kind="good">Confirmed</Chip> : <Chip kind={s.doubts.length ? "warn" : "plain"}>{s.doubts.length ? "Please check" : "Read from file"}</Chip>}
           {s.evidence && <small>File states {s.evidence}</small>}{s.doubts.map(d => <small key={d} className="doubt">{d}</small>)}</td>
         <td className="actions"><button className="link" aria-expanded={open === s.id} onClick={() => setOpen(open === s.id ? "" : s.id)}>Rows</button><button className="link" aria-label={`Remove ${s.name}`} onClick={() => remove(s)}>Remove</button></td></tr>,

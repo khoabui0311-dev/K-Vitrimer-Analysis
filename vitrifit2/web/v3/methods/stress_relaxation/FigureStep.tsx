@@ -1,5 +1,5 @@
 import {useMemo} from "react";
-import {figureSettings, fitState, kineticsCurrent, masterCurrent, masterSettings, ordered, spectrumOf, seriesOf, type Analysis, type FigureSettings} from "./model.ts";
+import {figureSettings, fitState, kineticsCurrent, masterCurrent, masterSettings, ordered, readable, spectrumOf, seriesOf, type Analysis, type FigureSettings} from "./model.ts";
 import {Axes, FigureFrame, Looks} from "../../FigureFrame.tsx";
 import {Check, Select} from "../../ui.tsx";
 import type {Step} from "../../method.ts";
@@ -12,11 +12,17 @@ export default function FigureStep(step: Step<Analysis, FigureSettings>) {
   // The plots of the master curve and the spectrum are offered once there is something to draw.
   const more: [string, string][] = [...(hasMaster || master ? [["master", "Master curve"], ["shifts", "Shift factors"]] as [string, string][] : []), ...(withSpectrum.length || spectral ? [["spectrum", "Relaxation spectrum"], ["rebuilt", "Curves from the spectrum"]] as [string, string][] : [])];
   const axes = {master: "master_axes", shifts: "shift_axes", spectrum: "spectrum_axes", rebuilt: "rebuilt_axes"} as const;
-  const missing = curves && !fitted ? <>There is no current fit. <button className="link" onClick={() => go("Fit")}>Fit the curves</button></>
+  const raw = f.plot === "raw";
+  const missing = raw ? a.curves.some(readable) ? null : <>The units of time and modulus are missing. <button className="link" onClick={() => go("Data")}>Check the data</button></>
+    : curves && !fitted ? <>There is no current fit. <button className="link" onClick={() => go("Fit")}>Fit the curves</button></>
     : kinetic && !kinetics ? <>There is no current kinetics result. <button className="link" onClick={() => go("Kinetics")}>Open kinetics</button></>
     : master && !hasMaster || spectral && !withSpectrum.length ? <>There is no current {master ? "master curve" : "spectrum"}. <button className="link" onClick={() => go("Kinetics")}>Open kinetics</button></> : null;
-  return <FigureFrame step={step} settings={f} missing={missing} title={{both: "figure", master: "master curve", shifts: "shift factors", rebuilt: "curves from the spectrum"}[f.plot as string] ?? f.plot} panels={f.plot === "both" ? 2 : 1}
-    plot={<Select label="Plot" value={f.plot} options={[["curves", "Relaxation curves"], ["kinetics", a.kinetic_settings.model + " plot"], ["both", "Both, side by side"], ...more]} onChange={v => setFigure({plot: v as "both"})}/>}>
+  return <FigureFrame step={step} settings={f} missing={missing} sources={raw ? a.curves.filter(c => f.curves[c.id].visible).map(c => c.pick.source) : undefined} title={{raw: "measured data", both: "figure", master: "master curve", shifts: "shift factors", rebuilt: "curves from the spectrum"}[f.plot as string] ?? f.plot} panels={f.plot === "both" ? 2 : 1}
+    plot={<Select label="Plot" value={f.plot} options={[["raw", "Measured data"], ["curves", "Relaxation curves"], ["kinetics", a.kinetic_settings.model + " plot"], ["both", "Both, side by side"], ...more]} onChange={v => setFigure({plot: v as "both"})}/>}>
+    {raw && <details open><summary>Measured data</summary>
+      <Select label="Time unit" value={f.time_unit} options={[["s", "s"], ["min", "min"], ["h", "h"]]} onChange={v => setFigure({time_unit: v})}/>
+      <Check label="Log time" checked={f.log_time} onChange={v => setFigure({log_time: v})}/><Check label="Log modulus" checked={f.log_modulus} onChange={v => setFigure({log_modulus: v})}/>
+      <Axes step={step} name="raw_axes" value={f.raw_axes}/><Looks step={step} name="curves" ids={ordered(a).map(c => c.id)} value={f.curves}/></details>}
     {curves && <details open><summary>Relaxation curves</summary>
       <Select label="Modulus" value={f.modulus} options={[["normalized", "Normalized to the first value"], ["absolute", "Absolute (MPa)"]]} onChange={v => setFigure({modulus: v as "absolute"})}/>
       <Select label="Time unit" value={f.time_unit} options={[["s", "s"], ["min", "min"], ["h", "h"]]} onChange={v => setFigure({time_unit: v})}/>

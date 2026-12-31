@@ -9,7 +9,7 @@ from pydantic import Field, StrictBool, StrictStr
 from vitrifit2 import numeric_thermal as nt
 from vitrifit2.vendor import kpa_dsc as core
 from vitrifit3 import thermal
-from vitrifit3.common import Source, Strict
+from vitrifit3.common import UNCONFIRMED, Source, Strict
 from vitrifit3.figures import Axes, Look, Style, axis_settings
 from vitrifit3.methods import Method
 
@@ -172,6 +172,10 @@ def panels(a: Dsc, fig: Figure):
             empty = sum(u is None or v is None for u, v in zip(t, y))
             traces.append(thermal.line(fig, look, "Heat flow", *thermal.thinned(t, [None if v is None else v + shift for v in y], list(range(p["first"], p["last"] + 1))),
                                        heat["unit"], label=", ".join([look.label, *values] if fig.show_values else [look.label])[:400]))
+            if not c.sign:
+                notes.append(f"{look.label} · The endothermic direction is not stated.")
+            if not c.confirmed:
+                notes.append(f"{look.label} · {UNCONFIRMED}")
             if empty:
                 notes.append(f"{look.label} · {empty} row(s) without a number are gaps.")
             if fig.show_constructions:

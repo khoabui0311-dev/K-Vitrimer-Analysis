@@ -62,6 +62,9 @@ export function stabilityRequest(a: Analysis) {
 }
 export const stabilityCurrent = (a: Analysis) => { const wanted = stabilityRequest(a); return Boolean(a.stability && wanted) && same(a.stability!.request, wanted); };
 
+/** Whether the measured points can be read. The specimen, its size and the confirmation matter only for a result. */
+export const readable = ({pick: p}: Measurement) => Boolean(p.time_unit && p.temperature_unit && p.length_unit) && new Set([p.time_column, p.temperature_column, p.length_column]).size === 3;
+export const readableForce = ({pick: p}: Blocking) => Boolean(p.temperature_unit && p.force_unit) && p.temperature_column !== p.force_column;
 /** What still has to be entered before the data can be confirmed. */
 export function missing(m: Measurement): string[] {
   const p = m.pick, out = [];
@@ -90,10 +93,10 @@ export function names(a: Analysis): Record<string, string> {
 }
 
 // ------------------------------------------------------------------ look
-export type Plot = "curves" | "cycles" | "both" | "work" | "blocking" | "stability";
+export type Plot = "raw" | "raw_force" | "curves" | "cycles" | "both" | "work" | "blocking" | "stability";
 type AxisPair = {x: AxisText; y: AxisText};
 export type FigureSettings = Style & {plot: Plot; curve_value: "contraction" | "length"; show_points: boolean; cycle_value: string; stability_value: string;
-  blocking_value: "stress" | "force"; time_unit: string; curve_axes: AxisPair; cycle_axes: AxisPair; work_axes: AxisPair; blocking_axes: AxisPair; stability_axes: AxisPair;
+  blocking_value: "stress" | "force"; time_unit: string; raw_axes: AxisPair; raw_temperature_axis: AxisText; raw_force_axes: AxisPair; curve_axes: AxisPair; cycle_axes: AxisPair; work_axes: AxisPair; blocking_axes: AxisPair; stability_axes: AxisPair;
   curves: Record<string, Partial<Look>>; series: Record<string, Partial<Look>>};
 export type Actuation = Doc<Analysis, FigureSettings>;
 export const CYCLE_VALUES: [string, string][] = [["cold_reference_contraction_pct", "Contraction"], ["retention_pct", "Contraction kept"],
@@ -116,16 +119,17 @@ export function looks(doc: Actuation): {curves: Record<string, Look>; series: Re
 }
 export const possible = (a: Analysis): Record<Plot, boolean> => {
   const current = a.measurements.filter(m => cycleState(a, m) === "current"), cycles = current.length > 0;
-  return {curves: cycles, cycles, both: cycles, work: current.some(m => a.results[m.id].cycles.some(c => c.work.heating_density_kj_m3 !== null)),
+  return {raw: a.measurements.some(readable), raw_force: a.blocking.some(readableForce), curves: cycles, cycles, both: cycles, work: current.some(m => a.results[m.id].cycles.some(c => c.work.heating_density_kj_m3 !== null)),
     blocking: a.blocking.some(b => blockingState(a, b) === "current"), stability: stabilityCurrent(a)};
 };
 /** Every setting of the figure. The document stores only what the researcher changed. */
 export function figureSettings(doc: Actuation, fonts: string[]): FigureSettings & {curves: Record<string, Look>; series: Record<string, Look>} {
-  const f = doc.figure, plot = f.plot ?? (!doc.analysis.measurements.length && doc.analysis.blocking.length ? "blocking" : "curves");
+  const f = doc.figure, {analysis: a} = doc, plot = f.plot ?? (!a.measurements.length && a.blocking.length ? Object.keys(a.blocking_results).length ? "blocking" : "raw_force" : Object.keys(a.results).length ? "curves" : "raw");
   const curve = f.curve_value ?? "contraction", cycle = f.cycle_value ?? CYCLE_VALUES[0][0], stability = f.stability_value ?? STABILITY_VALUES[0][0], blocking = f.blocking_value ?? "stress";
   const pair = (x: string, y: string, own?: AxisPair): AxisPair => ({x: axisText(x, own?.x), y: axisText(y, own?.y)}), title = (all: [string, string][], v: string) => all.find(o => o[0] === v)![1];
   return {...baseStyle(f, fonts, plot === "both" ? 2 : 1), plot, curve_value: curve, show_points: f.show_points ?? false, cycle_value: cycle, stability_value: stability,
     blocking_value: blocking, time_unit: f.time_unit ?? "h",
+    raw_axes: pair("Time", "Length", f.raw_axes), raw_temperature_axis: axisText("Temperature", f.raw_temperature_axis), raw_force_axes: pair("Temperature", "Force", f.raw_force_axes),
     curve_axes: pair("Temperature", curve === "contraction" ? "Contraction" : "Length", f.curve_axes), cycle_axes: pair("Cycle", title(CYCLE_VALUES, cycle), f.cycle_axes),
     work_axes: pair("Nominal stress", "Work density", f.work_axes), blocking_axes: pair("Temperature", blocking === "stress" ? "Blocking stress" : "Blocking force", f.blocking_axes),
     stability_axes: pair("Time at high temperature", title(STABILITY_VALUES, stability), f.stability_axes), ...looks(doc)};
