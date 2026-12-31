@@ -34,7 +34,7 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
   const edit = (id: string, patch: Partial<Sweep>) => change(s => s.id === id ? {...s, ...patch} : s);
   /** Other columns, units or rows are other data, so the sweep has to be confirmed again. */
   const pick = (s: Sweep, patch: Partial<Pick>) => {
-    const rows = Object.keys(patch).some(k => /row$|column$/.test(k)), unit = (["x_unit", "modulus_unit", "loss_unit"] as const).find(k => k in patch), at = unit === "x_unit" ? "x_column" : unit === "loss_unit" ? "loss_column" : "storage_column";
+    const rows = Object.keys(patch).some(k => /row$|column$/.test(k)), unit = rows ? undefined : (["x_unit", "modulus_unit", "loss_unit"] as const).find(k => k in patch), at = unit === "x_unit" ? "x_column" : unit === "loss_unit" ? "loss_column" : "storage_column";
     const other = unit === "modulus_unit" ? "loss_unit" : unit === "loss_unit" ? "modulus_unit" : null;
     // The two moduli mostly share a unit, so the one that has none gets the same.
     const withUnit = (p: Pick): Pick => ({...p, ...patch, ...(other && !p[other] ? {[other]: patch[unit!]} : {})});
@@ -71,9 +71,9 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
         return [<tr key={s.id}><td><TextInput aria-label={`Name of ${s.name}`} value={s.name} onChange={v => v.trim() && edit(s.id, {name: v.trim().slice(0, 200)})}/>
             <small>{doc.sources[p.source]?.name}{p.sheet ? `, sheet ${p.sheet}` : ""}, rows {p.first_row} to {p.last_row}</small></td>
           <td><select aria-label={`Type of ${s.name}`} value={s.kind} onChange={e => kind(s, e.target.value as Kind)}>{KINDS.map(([k, text]) => <option key={k} value={k}>{text}</option>)}</select>
-            <ColumnPick {...shared} what={X_NAME[s.kind]} column={p.x_column} unit={p.x_unit} units={UNITS[s.kind]} onColumn={v => pick(s, {x_column: v})} onUnit={v => pick(s, {x_unit: v})}/></td>
-          <td><ColumnPick {...shared} what="G′" column={p.storage_column} unit={p.modulus_unit} units={UNITS.stress} onColumn={v => pick(s, {storage_column: v})} onUnit={v => pick(s, {modulus_unit: v})}/></td>
-          <td><ColumnPick {...shared} what="G″" column={p.loss_column} unit={p.loss_unit} units={UNITS.stress} onColumn={v => pick(s, {loss_column: v})} onUnit={v => pick(s, {loss_unit: v})}/>
+            <ColumnPick {...shared} what={X_NAME[s.kind]} column={p.x_column} unit={p.x_unit} units={UNITS[s.kind]} onColumn={(v, u) => pick(s, {x_column: v, x_unit: u})} onUnit={v => pick(s, {x_unit: v})}/></td>
+          <td><ColumnPick {...shared} what="G′" column={p.storage_column} unit={p.modulus_unit} units={UNITS.stress} onColumn={(v, u) => pick(s, {storage_column: v, modulus_unit: u})} onUnit={v => pick(s, {modulus_unit: v})}/></td>
+          <td><ColumnPick {...shared} what="G″" column={p.loss_column} unit={p.loss_unit} units={UNITS.stress} onColumn={(v, u) => pick(s, {loss_column: v, loss_unit: u})} onUnit={v => pick(s, {loss_unit: v})}/>
             {p.modulus_unit && p.loss_unit && p.modulus_unit !== p.loss_unit && <small>G′ is in {p.modulus_unit} and G″ in {p.loss_unit}. Both are converted to Pa.</small>}</td>
           <td><div className="pair"><NumberInput aria-label={`Temperature of ${s.name}`} className="number" placeholder="unknown" value={c.temperature} onChange={v => condition(s, {temperature: v}, {doubts: noTemperatureDoubt(s)})}/>
             <select aria-label={`Temperature unit of ${s.name}`} className="unit" value={c.temperature_unit} onChange={e => condition(s, {temperature_unit: e.target.value as "°C"})}><option>°C</option><option>K</option></select></div>

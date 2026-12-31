@@ -1,18 +1,37 @@
 /** Choosing columns, units and rows of a source file. Shared by the methods that read tables. */
 import {columnLetter} from "../src/workbookModel.ts";
+import {knownUnit, unitInName} from "../src/importProposals.ts";
 import {Field, NumberInput} from "./ui.tsx";
 
 /** Header texts above the first data row, so a column can be recognised in the list. */
 const columnName = (cells: string[][], i: number, first: number) => columnLetter(i) + (cells.slice(Math.max(0, first - 4), first - 1).map(r => r[i]?.trim()).filter(Boolean).map(t => " · " + t).join("")).slice(0, 40);
 
-/** `what` is the quantity and `of` the data it belongs to. An empty unit is one the file does not state. */
+const NUMBER = /^[+-]?[\d.,]*\d[\d.,]*(e[+-]?\d+)?\s*%?$/i;
+/** The unit that the file states for one column: from the rows of names and units nearest above the data. "" when it states none, or two that differ. */
+export function statedUnit(cells: string[][], column: number, firstRow: number, units: string[]): string {
+  const words = (r: string[]) => r.some(c => c.trim()) && !r.some(c => NUMBER.test(c.trim()));
+  let last = firstRow - 2;
+  while (last >= 0 && !words(cells[last])) last--;
+  const found = new Set<string>();
+  for (let i = last; i >= 0 && i > last - 3 && words(cells[i]); i--) {
+    const text = (cells[i][column] ?? "").trim(), bare = text.replace(/^[([]\s*(.*?)\s*[)\]]$/, "$1"), unit = units.includes(bare) ? bare : knownUnit(text) ?? unitInName(text)?.unit;
+    if (unit) found.add(unit);
+  }
+  const [unit] = found;
+  return found.size === 1 && units.includes(unit) ? unit : "";
+}
+
+/** `what` is the quantity and `of` the data it belongs to. An empty unit is one the file does not state.
+ * Another column is other data: `onColumn` gets the unit that the file states for it, or "" when the researcher has to choose. */
 export function ColumnPick({what, of, cells, firstRow, column, unit, units, onColumn, onUnit}: {what: string; of: string; cells: string[][]; firstRow: number;
-  column: number; unit: string; units: string[]; onColumn: (v: number) => void; onUnit: (v: string) => void}) {
-  return <div className="pair">
-    <select aria-label={`${what} column of ${of}`} value={column} onChange={e => onColumn(Number(e.target.value))}>
+  column: number; unit: string; units: string[]; onColumn: (v: number, unit: string) => void; onUnit: (v: string) => void}) {
+  const stated = statedUnit(cells, column, firstRow, units);
+  return <><div className="pair">
+    <select aria-label={`${what} column of ${of}`} value={column} onChange={e => { const v = Number(e.target.value); onColumn(v, statedUnit(cells, v, firstRow, units)); }}>
       {Array.from({length: Math.max(cells[0]?.length ?? 0, column + 1)}, (_, i) => <option key={i} value={i}>{columnName(cells, i, firstRow)}</option>)}</select>
     <select aria-label={`${what} unit of ${of}`} className={unit ? "unit" : "unit empty"} value={unit} onChange={e => onUnit(e.target.value)}>
-      <option value="" disabled>Unit?</option>{units.map(u => <option key={u}>{u}</option>)}</select></div>;
+      <option value="" disabled>Unit?</option>{units.map(u => <option key={u}>{u}</option>)}</select></div>
+    {stated && unit && stated !== unit && <small className="doubt">The file states {stated}</small>}</>;
 }
 
 type Rows = {first_row: number; last_row: number; decimal_comma: boolean};

@@ -25,13 +25,14 @@ export function DataStep<C extends CurveBase>({step, columns, optional = [], cel
     if (others.length) setFilled(`This was also set for ${others.length} other curve${others.length > 1 ? "s" : ""} without a value. Check them in the list.`); else setFilled("");
     setAnalysis(x => ({...x, curves: x.curves.map(o => o.id === c.id || others.includes(o.id) ? {...o, ...patch} : o)}));
   };
-  const change = (c: C, patch: Partial<Pick>) => { setFilled(""); setAnalysis(x => ({...x, curves: x.curves.map(o => o.id === c.id ? pick(o, patch) : o)})); };
+  // Another column is other data, so the curve is confirmed again.
+  const change = (c: C, patch: Partial<Pick>) => { setFilled(""); setAnalysis(x => ({...x, curves: x.curves.map(o => o.id === c.id ? {...pick(o, patch), ...("columns" in patch ? {confirmed: false} : {})} : o)})); };
   const need = (c: C) => [...columns, ...optional].flatMap(s => c.pick.columns[s.key] && !c.pick.columns[s.key].unit ? [`${s.title.toLowerCase()} unit`] : [])
     .concat(new Set(Object.values(c.pick.columns).map(v => v.at)).size < Object.keys(c.pick.columns).length ? ["different columns"] : [], missing(c));
   const files = Object.keys(doc.sources).length, waiting = a.curves.filter(c => !c.confirmed), incomplete = a.curves.filter(c => need(c).length);
   const confirm = () => { setAnalysis(x => ({...x, curves: x.curves.map(c => ({...c, confirmed: true, doubts: []}))})); go(next); };
   const column = (c: C, s: ColumnSpec) => <ColumnPick what={s.title} of={c.name} cells={cellsOf(c)} firstRow={c.pick.first_row} column={c.pick.columns[s.key].at} unit={c.pick.columns[s.key].unit} units={s.units}
-    onColumn={at => change(c, {columns: {...c.pick.columns, [s.key]: {...c.pick.columns[s.key], at}}})} onUnit={u => setUnit(c, s, u)}/>;
+    onColumn={(at, unit) => change(c, {columns: {...c.pick.columns, [s.key]: {at, unit}}})} onUnit={u => setUnit(c, s, u)}/>;
   return <main className="thermal">
     <header className="title"><div><h1>Check the data</h1><p>{files} file{files === 1 ? "" : "s"}, {a.curves.length} curve{a.curves.length === 1 ? "" : "s"}. Check columns and units before analysing. The original files stay unchanged.</p></div>
       <div className="actions"><button onClick={add}>Add files</button><button onClick={paste}>Paste data</button></div></header>

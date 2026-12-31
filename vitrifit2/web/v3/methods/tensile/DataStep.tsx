@@ -14,7 +14,7 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
   const forget = (id: string) => setAnalysis(a => ({...a, cyclic: a.cyclic.map(c => c.specimen.id === id ? {...c, recipe: {...c.recipe, cycles: null}} : c)}));
   const pick = (s: Specimen, patch: Partial<Pick>) => {
     const other = ["first_row", "last_row", "stress_column", "strain_column"].some(k => k in patch);
-    edit(s.id, {pick: {...s.pick, ...patch}, ...(other ? {excluded_rows: [], break_row: null} : {}), ...("stress_from" in patch || "strain_from" in patch ? {doubts: []} : {})});
+    edit(s.id, {pick: {...s.pick, ...patch}, ...(other ? {excluded_rows: [], break_row: null} : {}), ...(Object.keys(patch).some(k => k.endsWith("_column")) ? {confirmed: false} : {}), ...("stress_from" in patch || "strain_from" in patch ? {doubts: []} : {})});
     if (other && cycles.has(s.id)) forget(s.id);
   };
   const setTest = (s: Specimen, cyclic: boolean) => setAnalysis(a => {
@@ -44,9 +44,9 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
           <td><TextInput aria-label={`Material of ${s.name}`} className="series" value={s.material} onChange={v => edit(s.id, {material: v.slice(0, 80)})}/></td>
           <td><select aria-label={`Test of ${s.name}`} value={cycles.has(s.id) ? "cyclic" : "break"} onChange={e => setTest(s, e.target.value === "cyclic")}><option value="break">To the break</option><option value="cyclic">Loading cycles</option></select></td>
           <td><select aria-label={`Stress of ${s.name} from`} value={p.stress_from} onChange={e => pick(s, {stress_from: e.target.value as StressFrom, stress_unit: ""})}>{Object.entries(STRESS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select>
-            <ColumnPick {...common} what={STRESS[p.stress_from].name} column={p.stress_column} unit={p.stress_unit} units={STRESS[p.stress_from].units} onColumn={v => pick(s, {stress_column: v})} onUnit={v => unit(s, "stress_unit", "stress_from", v)}/></td>
+            <ColumnPick {...common} what={STRESS[p.stress_from].name} column={p.stress_column} unit={p.stress_unit} units={STRESS[p.stress_from].units} onColumn={(v, u) => pick(s, {stress_column: v, stress_unit: u})} onUnit={v => unit(s, "stress_unit", "stress_from", v)}/></td>
           <td><select aria-label={`Strain of ${s.name} from`} value={p.strain_from} onChange={e => pick(s, {strain_from: e.target.value as StrainFrom, strain_unit: ""})}>{Object.entries(STRAIN).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select>
-            <ColumnPick {...common} what={STRAIN[p.strain_from].name} column={p.strain_column} unit={p.strain_unit} units={STRAIN[p.strain_from].units} onColumn={v => pick(s, {strain_column: v})} onUnit={v => unit(s, "strain_unit", "strain_from", v)}/></td>
+            <ColumnPick {...common} what={STRAIN[p.strain_from].name} column={p.strain_column} unit={p.strain_unit} units={STRAIN[p.strain_from].units} onColumn={(v, u) => pick(s, {strain_column: v, strain_unit: u})} onUnit={v => unit(s, "strain_unit", "strain_from", v)}/></td>
           <td>{size("Width", "width_mm", p.stress_from === "force")}{size("Thickness", "thickness_mm", p.stress_from === "force")}{size("Length L₀", "length_mm", p.strain_from !== "strain")}</td>
           <td>{need.length ? <Chip kind="warn">Enter {need[0]}</Chip> : s.confirmed ? <Chip kind="good">Confirmed</Chip> : <Chip kind={s.doubts.length ? "warn" : "plain"}>{s.doubts.length ? "Please check" : "Read from file"}</Chip>}
             {s.doubts.map(d => <small key={d} className="doubt">{d}</small>)}</td>

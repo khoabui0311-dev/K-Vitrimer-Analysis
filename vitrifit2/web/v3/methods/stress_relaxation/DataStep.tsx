@@ -11,7 +11,7 @@ type Step = Frame<Analysis, FigureSettings>;
 function Column({curve, cells, change, part}: {curve: Curve; cells: string[][]; change: (p: Partial<Pick>) => void; part: "time" | "modulus"}) {
   const p = curve.pick, column = `${part}_column` as const, unit = `${part}_unit` as const;
   return <ColumnPick what={part === "time" ? "Time" : "Modulus"} of={curve.name} cells={cells} firstRow={p.first_row} column={p[column]} unit={p[unit]}
-    units={part === "time" ? TIME_UNITS : MODULUS_UNITS} onColumn={v => change({[column]: v})} onUnit={v => change({[unit]: v})}/>;
+    units={part === "time" ? TIME_UNITS : MODULUS_UNITS} onColumn={(v, stated) => change({[column]: v, [unit]: stated})} onUnit={v => change({[unit]: v})}/>;
 }
 
 /** Readings of a temperature in the file name that the name itself leaves open, such as "-120C": minus 120, or 120 after a dash. */
@@ -30,10 +30,11 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
     setFilled("");
     const rows = "first_row" in patch || "last_row" in patch || "time_column" in patch || "modulus_column" in patch;
     // A unit chosen for one curve is offered to the other curves that state none. They stay unconfirmed, so it can still be corrected.
-    const unit = (["time_unit", "modulus_unit"] as const).find(k => k in patch), column = unit === "time_unit" ? "time_column" : "modulus_column";
+    // Another column is other data: it brings the unit that the file states for it, and the curve is confirmed again.
+    const other = "time_column" in patch || "modulus_column" in patch, unit = other ? undefined : (["time_unit", "modulus_unit"] as const).find(k => k in patch), column = unit === "time_unit" ? "time_column" : "modulus_column";
     const others = unit && !c.pick[unit] ? a.curves.filter(o => o.id !== c.id && !o.pick[unit] && !o.confirmed && header(o, o.pick[column]) === header(c, c.pick[column])) : [];
     if (unit && others.length) setFilled(`${patch[unit]} was also set for ${others.length} other curve${others.length > 1 ? "s" : ""} whose file states no unit. Check them in the list.`);
-    setAnalysis(x => ({...x, curves: x.curves.map(o => o.id === c.id ? {...o, pick: {...o.pick, ...patch, ...(rows ? {time_zero: undefined} : {})}, ...(rows ? {excluded_rows: [], start_s: null, end_s: null, loading: undefined} : {})}
+    setAnalysis(x => ({...x, curves: x.curves.map(o => o.id === c.id ? {...o, pick: {...o.pick, ...patch, ...(rows ? {time_zero: undefined} : {})}, ...(other ? {confirmed: false} : {}), ...(rows ? {excluded_rows: [], start_s: null, end_s: null, loading: undefined} : {})}
       : unit && others.some(q => q.id === o.id) ? {...o, pick: {...o.pick, [unit]: patch[unit]}} : o)}));
   };
   const remove = (c: Curve) => setAnalysis(x => {
