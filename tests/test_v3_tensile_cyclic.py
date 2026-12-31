@@ -150,3 +150,16 @@ def test_a_file_from_before_these_methods_opens():
     assert opened["cyclic"] == [] and opened["measures"]["window"] is None and opened["results"]["s1"]["raw"] == raw
     new = specimens.Tensile(**opened)
     assert new.current().keys() == {"s1"} and not specimens.check(new, {sha(src): Source(**src)})
+
+
+def test_a_peak_at_the_edge_of_the_tolerance_is_kept():
+    def text(peak):
+        up = [peak * i / 20 for i in range(21)]
+        strain = up + up[-2:4:-1]
+        return "time,displacement,force\ns,mm,N\n" + "".join(f"{i},{x:.6g},{x * (1 if i < 21 else .8):.6g}\n" for i, x in enumerate(strain))
+    srcs = [source(f"e{i}.csv", text(peak)) for i, peak in enumerate((6.0, 5.6, 6.2), 1)]  # mm over 20 mm: 30, 28 and 31 %
+    a = cyclic_analysis(*((s, confirmed(s, cyclic(s, f"c{i}", f"C{i}", material="M"))) for i, s in enumerate(srcs, 1)))
+    a["cycle_compare"] = {"cycle": 1, "target_peak_strain": .29, "peak_tolerance": .01}
+    found = post("summary", {"analysis": a}).json()["cyclic"]
+    assert [x["name"] for x in found["excluded"]] == ["C3"] and "not within" in found["excluded"][0]["reason"]
+    assert next(m for m in found["means"] if m["quantity"] == "peak_stress")["n"] == 2

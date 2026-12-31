@@ -206,6 +206,27 @@ def test_cycles_with_unlike_peaks_are_not_averaged():
     assert of(tc.compare_cyclic(cs, cycle=1, peak_tolerance=.001, averaging=True), "peak_stress")[0]["n"] == 0
 
 
+def test_a_peak_at_the_edge_of_the_tolerance_belongs_to_it():
+    for peaks, target, tol, n in (((.30, .28), .29, .01, 2), ((.57, .57), .57, 0, 2), ((1.1, .9), 1., .1, 2),
+                                  ((.3001, .28), .29, .01, 1), ((.5701, .57), .57, 0, 1)):
+        cs = Workspace().tensile.cyclic
+        for name, peak in zip("ab", peaks):
+            cyclic(cs, name, peak)
+        r = tc.compare_cyclic(cs, cycle=1, target_peak_strain=target, peak_tolerance=tol, averaging=True)
+        assert (len(r["specimens"]), len(r["excluded"])) == (n, 2 - n) and of(r, "peak_stress")[0]["n"] == n
+
+
+def test_the_edge_agrees_with_exact_decimals():
+    """Every target, tolerance and peak in tenths of a percent, stored as a percent column or as mm over a 20 mm gauge."""
+    for target in range(5, 3000, 37):
+        for tol in (0, 1, 2, 5, 10, 25, 100):
+            for off in (-tol - 1, -tol, 1 - tol, 0, tol - 1, tol, tol + 1):
+                peak = target + off
+                if peak > 0:
+                    for stored in ((peak / 10) * .01, (peak / 50) / 20, peak / 1000):
+                        assert tc._within(stored, target / 1000, tol / 1000) == (abs(off) <= tol), (stored, target, tol)
+
+
 def test_cyclic_values_of_other_parameters_are_apart():
     cs = Workspace().tensile.cyclic
     cyclic(cs, "c1", matched=.1, reference=0)
