@@ -55,7 +55,7 @@ export function FigureFrame({step, settings: f, missing, title, panels = 1, sour
     {missing && <p className="notes" role="status">{missing}</p>}
     {error && <p className="notes bad" role="alert">{error}</p>}
     {possible && !settled && <p className="notes" role="status">{preview ? "The preview is being updated. The figure below is the one before your last change." : "The preview is being drawn."}</p>}
-    {preview && <img className={settled ? "paper" : "paper pending"} aria-busy={!settled} style={{width: `min(100%, ${f.width_mm / 25.4 * 96 * (f.width_mm > 120 ? 1.35 : 1.8)}px)`}} src={preview.image} alt="Preview of the figure"/>}
+    {preview && <img className={settled ? "paper" : "paper pending"} aria-busy={!settled} style={{width: `min(100%, ${f.width_mm / 25.4 * 96 * (f.width_mm > 120 ? 1.35 : 1.8)}px, max(280px, calc((100vh - 200px) * ${f.width_mm / f.height_mm})))`}} src={preview.image} alt="Preview of the figure"/>}
     {preview && settled && preview.notes!.length > 0 && <><h2>Notes for the caption</h2><ul className="caption">{preview.notes!.map(n => <li key={n}>{n}</li>)}</ul></>}
   </section><aside>
     {plot}

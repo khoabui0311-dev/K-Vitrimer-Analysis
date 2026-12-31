@@ -101,11 +101,19 @@ def run(browser, shots, only=None):
                 ("Rheology", "r.csv", table([.1 * 1.2 ** i for i in range(24)], [1e4 + i for i in range(24)], [1e3 + i for i in range(24)], [10. + i for i in range(24)],
                                             header=[["Angular frequency", "Storage modulus", "Loss modulus", "Spare"], ["rad/s", "Pa", "Pa", "kPa"]]), "G′", "Pa", "kPa"),
                 ("TGA", "t.csv", table(grid, [10 - .01 * g for g in grid], [9000 - g for g in grid],
-                                       header=[["Temperature", "Mass", "Spare"], ["°C", "mg", "µg"]]), "Mass", "mg", "µg")):
+                                       header=[["Temperature", "Mass", "Spare"], ["°C", "mg", "µg"]]), "Mass", "mg", "µg"),
+                ("Tensile", "s.csv", table([.1 * i for i in range(40)], [.5 * i for i in range(40)], [700. + i for i in range(40)],
+                                           header=[["Strain", "Stress", "Spare"], ["%", "MPa", "kPa"]]), "Stress", "MPa", "kPa"),
+                ("DSC", "h.csv", table(grid, [.1 + .001 * g for g in grid], [5 + .01 * g for g in grid],
+                                       header=[["Temperature", "Heat Flow", "Spare"], ["°C", "W/g", "mW"]]), "Heat flow", "W/g", "mW"),
+                ("IR spectra", "i.csv", table([4000. - 10 * i for i in range(40)], [.1 + .01 * i for i in range(40)], [80. - i for i in range(40)],
+                                              header=[["Wavenumber", "Absorbance", "Spare"], ["cm⁻¹", "Absorbance", "%T"]]), "Signal", "Absorbance", ""),  # the scale of a transmittance is asked, not taken
+                ("LCE", "l.csv", table([10. * i for i in range(40)], grid, [15 - .01 * i for i in range(40)], [1.5 - .001 * i for i in range(40)],
+                                       header=[["Time", "Temperature", "Length", "Spare"], ["s", "°C", "mm", "cm"]]), "Length", "mm", "cm")):
             context = new_context()
             page = new_page(context)
             load(page, write(name, text), method=method)
-            unit, column = page.get_by_label(f"{what} unit of"), page.get_by_label(f"{what} column of")
+            unit, column = page.get_by_label(f"{what} unit of").first, page.get_by_label(f"{what} column of").first
             expect(unit).to_have_value(start)
             column.select_option(label=next(t for t in column.locator("option").all_inner_texts() if "Spare" in t))
             expect(unit).to_have_value(other)

@@ -36,7 +36,7 @@ td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: to
 .rows { display: grid; grid-template-columns: 130px 130px 1fr; gap: 12px 16px; align-items: end; padding: 6px 0 10px; } .rows .scroll { grid-column: 1 / -1; } .preview { width: auto; font-size: 13px; } .preview td, .preview th { padding: 3px 10px; } .preview .head { color: var(--muted); background: #f5f7f6; } .preview .used { background: var(--good); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 32px; } aside { display: flex; flex-direction: column; gap: 12px; align-self: start; } aside > button { width: 100%; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .field label { color: var(--muted); font-size: 13px; font-weight: 600; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .check { display: flex; gap: 8px; align-items: center; margin: 3px 0; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; } .chart { height: 480px; margin: 6px 0 14px; } .chart.low { height: 340px; } p.empty { padding: 60px 0; text-align: center; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; } .chart { height: clamp(270px, calc(100vh - 250px), 480px); margin: 6px 0 14px; } .chart.low { height: clamp(240px, calc(100vh - 300px), 340px); } p.empty { padding: 60px 0; text-align: center; }
 /* The shaded range lies over the points and must not take their clicks. Only its boundary lines are dragged. */
 .chart .shapelayer path[style*="stroke-width: 0px"] { pointer-events: none !important; }
 .pickcurve { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none !important; text-align: left; } .pickcurve:hover { text-decoration: underline; } .pickcurve i, .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; } .dot { margin-right: 8px; }
@@ -47,7 +47,11 @@ fieldset { margin: 10px 0; padding: 8px 10px 12px; border: 1px solid var(--line)
 .paper { display: block; height: auto; border: 1px solid var(--line); box-shadow: 0 2px 10px #0f5c631a; } .paper.pending { opacity: .35; } .caption { padding-left: 20px; color: var(--muted); }
 dialog { width: min(720px, 92vw); padding: 22px; border: 0; border-radius: 12px; box-shadow: 0 12px 50px #0005; } dialog::backdrop { background: #0f2b2e80; } dialog h2 { margin-top: 0; } dialog textarea { margin: 10px 0; font: 13px/1.4 ui-monospace, Consolas, monospace; } dialog .actions { justify-content: flex-end; }
 footer { padding: 12px 24px; color: var(--muted); font-size: 13px; }
-@media (max-width: 1000px) { .split { grid-template-columns: 1fr; } .title { flex-wrap: wrap; } .rows { grid-template-columns: 1fr 1fr; } .chart { height: 380px; } .bar { flex-wrap: wrap; } }
+@media (max-width: 1000px) { .split { grid-template-columns: minmax(0, 1fr) 250px; gap: 20px; } .title { flex-wrap: wrap; } .rows { grid-template-columns: 1fr 1fr; } .bar { flex-wrap: wrap; } }
+/* Narrower than this, the settings go below the plot. */
+@media (max-width: 780px) { .split { grid-template-columns: minmax(0, 1fr); } }
+/* A zoomed page or a low window: the frame takes less, so that the plot and the first settings are on screen together. */
+@media (max-height: 640px) { .bar { min-height: 48px; padding: 4px 24px; } nav button { padding: 8px 14px 5px; } main { padding: 12px 24px 28px; } h1 { font-size: 22px; } .title { margin-bottom: 6px; } aside { gap: 8px; } }
 .ask { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; } .ask span { flex: 1 1 300px; } .ask button { color: var(--ink); }
 .methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin: 22px 0 10px; padding: 0; list-style: none; } .methods button { width: 100%; height: 100%; padding: 16px; border-color: var(--line); border-radius: 12px; text-align: left; } .methods button:hover { border-color: var(--teal); } .methods b { display: block; font-size: 17px; } .methods small { font-weight: 400; }
 .methods svg { display: block; width: 76px; margin-bottom: 10px; fill: none; stroke: var(--teal); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }

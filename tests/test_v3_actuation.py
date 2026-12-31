@@ -337,3 +337,9 @@ def test_measured_data_needs_no_cycles_no_size_and_no_confirmation(forced):
         assert any("not confirmed" in n for n in out["notes"]), plot
     assert "missing" in refusal("actuation/figure/preview", {**body, "sources": {}, "figure": figure("raw")})
     assert "Confirm" in refusal("actuation/blocking", {"source": force, "measurement": b})
+
+
+def test_a_cross_section_outside_the_number_range_is_refused(forced):
+    src, b, _ = forced
+    for size in (1e-200, 1e200):
+        assert "cross-section" in refusal("actuation/blocking", {"source": src, "measurement": {**b, "width_mm": size, "thickness_mm": size}})
