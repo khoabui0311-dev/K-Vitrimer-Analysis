@@ -23,22 +23,29 @@ export function Looks({step, name, ids, value}: {step: Step; name: string; ids: 
     <TextInput aria-label={`Name of ${l.label}`} value={l.label} onChange={v => v.trim() && set(id, {label: v})}/></li>; })}</ul>;
 }
 
-/** `settings` is the complete figure model of the service. `missing` says what has to be done before there is something to draw. */
-export function FigureFrame({step, settings: f, missing, title, panels = 1, plot, children}: {step: Step; settings: Style; missing: ReactNode; title: string;
-  panels?: number; plot?: ReactNode; children?: ReactNode}) {
-  const {doc, setFigure, fonts, name} = step, possible = !missing, [preview, setPreview] = useState<{image: string; notes: string[]} | null>(null), [error, setError] = useState("");
+type Answer = {body: object; image?: string; notes?: string[]; error?: string};
+/** `settings` is the complete figure model of the service. `missing` says what has to be done before there is something to draw.
+ * `sources` names the source files that the figure itself reads, for a plot of the measured data. */
+export function FigureFrame({step, settings: f, missing, title, panels = 1, sources, plot, children}: {step: Step; settings: Style; missing: ReactNode; title: string;
+  panels?: number; sources?: string[]; plot?: ReactNode; children?: ReactNode}) {
+  const {doc, setFigure, fonts, name} = step, possible = !missing, [answer, setAnswer] = useState<Answer | null>(null), [failed, setFailed] = useState("");
   const [format, setFormat] = useState("pdf"), [dpi, setDpi] = useState("600"), [busy, setBusy] = useState(false);
-  const body = useMemo(() => ({...light(doc), figure: f}), [doc, f]);
+  const files = sources && [...new Set(sources)].sort().join();
+  const body = useMemo(() => ({...light(doc), figure: f, ...(files === undefined ? {} : {sources: Object.fromEntries(files.split(",").filter(k => doc.sources[k]).map(k => [k, doc.sources[k]]))})}), [doc, f, files]);
+  // The preview belongs to the request it answers. Only what the preview shows can be exported.
+  const settled = possible && answer?.body === body, error = failed || (settled ? answer!.error ?? "" : ""), preview = possible && answer?.image ? answer : null;
   useEffect(() => {
-    if (!possible) { setPreview(null); setError(""); return; }
+    setFailed("");
+    if (!possible) { setAnswer(null); return; }
     const control = new AbortController(), timer = setTimeout(() => postJson<{image: string; notes: string[]}>(`${doc.kind}/figure/preview`, body, control.signal)
-      .then(p => { setPreview(p); setError(""); }, e => { if (e.name !== "AbortError") setError(e.message); }), 250);
+      .then(p => { if (!control.signal.aborted) setAnswer({body, ...p}); }, e => { if (e.name !== "AbortError" && !control.signal.aborted) setAnswer({body, error: e.message}); }), 250);
     return () => { clearTimeout(timer); control.abort(); };
   }, [body, possible]);
   const save = async () => {
-    setBusy(true);
-    try { download(await (await post(`${doc.kind}/figure`, {...body, format, dpi: Number(dpi)})).blob(), `${name.replace(/\.vitrifit$/, "")} ${title}.${format}`); setError(""); }
-    catch (e: any) { setError(e.message); } finally { setBusy(false); }
+    if (!settled || error) return;
+    setBusy(true); setFailed("");
+    try { download(await (await post(`${doc.kind}/figure`, {...body, format, dpi: Number(dpi)})).blob(), `${name.replace(/\.vitrifit$/, "")} ${title}.${format}`); }
+    catch (e: any) { setFailed(e.message); } finally { setBusy(false); }
   };
   const width = f.width_mm === 84 || f.width_mm === 174 ? String(f.width_mm) : "custom", [custom, setCustom] = useState(width === "custom");
   const number = (label: string, key: "label_size" | "tick_size" | "legend_size" | "line_width" | "marker_size", min: number, max: number) =>
@@ -47,8 +54,9 @@ export function FigureFrame({step, settings: f, missing, title, panels = 1, plot
     <header className="title"><div><h1>Export a figure</h1><p>{f.width_mm} × {f.height_mm} mm. The preview shows the exported figure.</p></div></header>
     {missing && <p className="notes" role="status">{missing}</p>}
     {error && <p className="notes bad" role="alert">{error}</p>}
-    {preview && possible && <img className="paper" style={{width: `min(100%, ${f.width_mm / 25.4 * 96 * (f.width_mm > 120 ? 1.35 : 1.8)}px)`}} src={preview.image} alt="Preview of the figure"/>}
-    {preview && possible && preview.notes.length > 0 && <><h2>Notes for the caption</h2><ul className="caption">{preview.notes.map(n => <li key={n}>{n}</li>)}</ul></>}
+    {possible && !settled && <p className="notes" role="status">{preview ? "The preview is being updated. The figure below is the one before your last change." : "The preview is being drawn."}</p>}
+    {preview && <img className={settled ? "paper" : "paper pending"} aria-busy={!settled} style={{width: `min(100%, ${f.width_mm / 25.4 * 96 * (f.width_mm > 120 ? 1.35 : 1.8)}px)`}} src={preview.image} alt="Preview of the figure"/>}
+    {preview && settled && preview.notes!.length > 0 && <><h2>Notes for the caption</h2><ul className="caption">{preview.notes!.map(n => <li key={n}>{n}</li>)}</ul></>}
   </section><aside>
     {plot}
     <Select label="Width" value={custom ? "custom" : width} options={[["84", "One column, 84 mm"], ["174", "Two columns, 174 mm"], ["custom", "Other size"]]} onChange={v => { setCustom(v === "custom"); if (v !== "custom") setFigure({width_mm: Number(v)}); }}/>
@@ -57,7 +65,7 @@ export function FigureFrame({step, settings: f, missing, title, panels = 1, plot
     <Select label="Font" value={f.font} options={fonts.map(x => [x, x])} onChange={v => setFigure({font: v})}/>
     <div className="two"><Select label="File format" value={format} options={[["pdf", "PDF"], ["svg", "SVG"], ["png", "PNG"], ["tiff", "TIFF"]]} onChange={setFormat}/>
       {(format === "png" || format === "tiff") && <Select label="Resolution" value={dpi} options={[["300", "300 dpi"], ["600", "600 dpi"], ["1200", "1200 dpi"]]} onChange={setDpi}/>}</div>
-    <button className="primary" disabled={!possible || busy || Boolean(error)} onClick={save}>{busy ? "Exporting…" : "Export figure"}</button>
+    <button className="primary" disabled={!settled || busy || Boolean(answer?.error)} onClick={save}>{busy ? "Exporting…" : possible && !settled ? "Updating the preview…" : "Export figure"}</button>
     {children}
     <details><summary>Text, lines and legend</summary>
       <Select label="Legend" value={f.legend} options={[["best", "Where it fits best"], ["upper right", "Upper right"], ["upper left", "Upper left"], ["lower left", "Lower left"], ["lower right", "Lower right"], ["below", "Below the plot"], ["none", "No legend"]]} onChange={v => setFigure({legend: v})}/>

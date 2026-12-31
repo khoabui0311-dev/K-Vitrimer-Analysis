@@ -174,7 +174,8 @@ export default function App() {
       {recent.length ? <table><thead><tr><th>Analysis file</th><th>Method</th><th>Main result</th><th>Last used</th></tr></thead><tbody>{recent.map(r => <tr key={r.name}><td><button className="link" onClick={() => openRecent(r)}>{r.name}</button></td><td>{nameOf(r.kind ?? "stress_relaxation")}</td><td>{r.result}</td><td>{when(r.at)}</td></tr>)}</tbody></table>
         : <p>Files that you save or open appear here.</p>}
     </main>}
-    {step && View && <View {...step}/>}
+    {/* Another document gets a new view, so nothing on screen is left over from the one before. */}
+    {step && View && <View key={session.current} {...step}/>}
     <input ref={dataInput} hidden type="file" multiple accept={METHODS[doc?.kind ?? chosen]?.accept ?? ".csv,.txt,.tsv,.xlsx,.xls"} aria-label="Data files" onChange={e => { const f = Array.from(e.target.files ?? []); e.target.value = ""; addFiles(f); }}/>
     <input ref={openInput} hidden type="file" accept={[suffix, ...LEGACY()].join()} aria-label="Analysis file" onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) openFile(f, null); }}/>
     <dialog ref={dialog} aria-labelledby="paste-title" onClose={() => setPasting(null)}><h2 id="paste-title">Paste data</h2><p>Copy the cells with their column names from Excel or Origin and paste them here.</p>

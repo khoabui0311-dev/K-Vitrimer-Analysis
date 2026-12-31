@@ -5,8 +5,9 @@ import {SERIES_COLORS, fmt, same} from "../common.ts";
 import {download, light, post, postJson} from "../files.ts";
 import type {Step} from "../method.ts";
 import {Chart, Chip, Field, NumberInput, Select} from "../ui.tsx";
-import {conditions, longest, moved, newId, offered, requestOf, rowNear, scanName, scanOf, spanOf, stateOf, tasksOf, temperatureAt, valueText, viewOf,
+import {longest, moved, newId, offered, readable, requestOf, rowNear, scanName, scanOf, spanOf, stateOf, tasksOf, temperatureAt, valueText, viewOf,
   type Analysis, type CurveBase, type Metric, type Result, type Scan, type Span, type TaskBase, type View} from "./model.ts";
+import {useViews} from "./useViews.ts";
 import "./thermal.css";
 
 export type Interval = {key: string; label: string; span: Span; color: string; /** Only its ends are drawn. */ quiet?: boolean};
@@ -44,20 +45,11 @@ function Values({r}: {r: Result}) {
 export function AnalyseStep<C extends CurveBase, T extends TaskBase>({step, spec}: {step: Step<Analysis<C, T>, any>; spec: Spec<C, T>}) {
   const {doc, setAnalysis, go, fail} = step, a = doc.analysis, ready = a.curves.filter(c => c.confirmed);
   const [shown, setShown] = useState(ready[0]?.id ?? ""), [chosen, setChosen] = useState(a.tasks.find(t => t.curve === ready[0]?.id)?.id ?? ""), [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState<{done: number; of: number} | null>(null), stop = useRef<AbortController | null>(null), [failed, setFailed] = useState<Record<string, string>>({}), asked = useRef(new Set<string>());
+  const [busy, setBusy] = useState<{done: number; of: number} | null>(null), stop = useRef<AbortController | null>(null), failed = useViews(step, shown);
   const [past, setPast] = useState<Snapshot[]>([]), [future, setFuture] = useState<Snapshot[]>([]), [said, setSaid] = useState("");
-  const c = ready.find(c => c.id === shown) ?? ready[0], v = viewOf(a, c), task = a.tasks.find(t => t.id === chosen && t.curve === c?.id), result = task && a.results[task.id];
+  const c = a.curves.find(c => c.id === shown) ?? ready[0] ?? a.curves[0], v = viewOf(a, c), task = a.tasks.find(t => t.id === chosen && t.curve === c?.id), result = task && a.results[task.id];
   const color = (id: string) => SERIES_COLORS[a.curves.findIndex(c => c.id === id) % SERIES_COLORS.length], kindName = (m: string) => spec.kinds.find(k => k.key === m)?.name ?? m;
 
-  // The measured curves as the engine reads them, one request at a time.
-  useEffect(() => { let live = true; (async () => { for (const c of [...ready].sort((p, q) => Number(q.id === shown) - Number(p.id === shown))) {
-    const key = c.id + JSON.stringify(conditions(c));
-    if (viewOf(a, c) || asked.current.has(key)) continue;
-    asked.current.add(key);
-    try { const v = await postJson<View>(`${doc.kind}/view`, {source: doc.sources[c.pick.source], curve: c}); setFailed(({[c.id]: _, ...f}) => f); setAnalysis(x => x.curves.some(o => o.id === c.id) ? {...x, views: {...x.views, [c.id]: v}} : x); }
-    catch (e: any) { asked.current.delete(key); setFailed(f => ({...f, [c.id]: e.message})); }
-    if (!live) return;
-  } })(); return () => { live = false; }; }, [a.curves]);
   useEffect(() => () => stop.current?.abort(), []);
 
   const snapshot = (): Snapshot => ({tasks: a.tasks, results: a.results});
@@ -78,7 +70,7 @@ export function AnalyseStep<C extends CurveBase, T extends TaskBase>({step, spec
   const set = (patch: Partial<T>) => { if (!task) return; setErrors(({[task.id]: _, ...e}) => e); change(all => all.map(t => t.id === task.id ? {...t, ...patch} : t)); };
   const setCurve = (patch: Partial<C>) => setAnalysis(x => ({...x, curves: x.curves.map(o => o.id === c!.id ? {...o, ...patch} : o)}));
   const pick = (id: string, taskId?: string) => { setShown(id); setChosen(taskId ?? a.tasks.find(t => t.curve === id)?.id ?? ""); setSaid(""); };
-  const addTask = (method: string) => { if (!c || !v) return; const scan = task ? scanOf(v, task.region) : longest(v.scans) ?? {first: v.first_row, last: v.first_row + v.t.length - 1, direction: "heating"};
+  const addTask = (method: string) => { if (!c?.confirmed || !v) return; const scan = task ? scanOf(v, task.region) : longest(v.scans) ?? {first: v.first_row, last: v.first_row + v.t.length - 1, direction: "heating"};
     const t = {...spec.make(method, c, v, scan), id: newId("t"), curve: c.id} as T; change(all => [...all, t]); setChosen(t.id); };
   const spread = () => { if (!task || !v) return; const made: T[] = [], not: string[] = [];
     for (const o of ready) if (o.id !== c!.id && !a.tasks.some(t => t.curve === o.id && t.method === task.method)) { const to = viewOf(a, o), patch = to && moved(task, v, to); if (patch) made.push({...task, ...patch, id: newId("t"), curve: o.id}); else not.push(o.name); }
@@ -136,20 +128,21 @@ export function AnalyseStep<C extends CurveBase, T extends TaskBase>({step, spec
   if (!c) return <main><p className="empty">Confirm the data first. <button className="link" onClick={() => go("Data")}>Check the data</button></p></main>;
   return <main className="split thermal"><section>
     <header className="title"><div><h1>Analyse</h1><p>{task ? "Drag the dashed lines to set the intervals, then calculate." : "Choose what to determine for this curve."}</p></div></header>
-    <div className="toolbar tools"><div className="add" role="group" aria-label="Add an analysis">{v && spec.kinds.filter(k => !k.offer || k.offer(c, v)).map(k => <button key={k.key} onClick={() => addTask(k.key)}>+ {k.name}</button>)}</div>
+    <div className="toolbar tools"><div className="add" role="group" aria-label="Add an analysis">{v && spec.kinds.filter(k => !k.offer || k.offer(c, v)).map(k => <button key={k.key} disabled={!c.confirmed} onClick={() => addTask(k.key)}>+ {k.name}</button>)}</div>
       <button disabled={!past.length} onClick={undo}>Undo</button><button disabled={!future.length} onClick={redo}>Redo</button></div>
+    {!c.confirmed && <p className="notes" role="status">This is the measured curve. Confirm the data before you analyse it. <button className="link" onClick={() => go("Data")}>Check the data</button></p>}
     {said && <p className="notes" role="status">{said}</p>}{v && spec.note?.(c, v, setCurve, task?.region ?? (scan ? spanOf(v, scan) : [v.first_row, v.first_row + v.t.length - 1]))}
-    {v ? <Chart data={data} layout={layout} label={`${c.name} over temperature. The results are in the table below.`} onShape={(i, x) => { const h = handles[i]; if (h) place(h.key, h.side, x); }}/> : <p className="empty">{failed[c.id] ? <span className="bad" role="alert">{failed[c.id]} <button className="link" onClick={() => go("Data")}>Check the data</button></span> : "Reading the curve…"}</p>}
-    <div className="scroll"><table><thead><tr><th>Curve</th><th>Analysis</th><th>Result</th><th>State</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{ready.flatMap(o => { const list = tasksOf(a, o) as T[];
+    {v ? <Chart data={data} layout={layout} label={`${c.name} over temperature. The results are in the table below.`} onShape={(i, x) => { const h = handles[i]; if (h) place(h.key, h.side, x); }}/> : <p className="empty">{failed[c.id] ? <span className="bad" role="alert">{failed[c.id]} <button className="link" onClick={() => go("Data")}>Check the data</button></span> : readable(c) ? "Reading the curve…" : "Choose the units of this curve on the Data page first."}</p>}
+    <div className="scroll"><table><thead><tr><th>Curve</th><th>Analysis</th><th>Result</th><th>State</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{a.curves.flatMap(o => { const list = tasksOf(a, o) as T[];
       const name = <button className="pickcurve" aria-pressed={o.id === c.id} onClick={() => pick(o.id)}><i style={{background: color(o.id)}}/>{o.name}</button>;
-      if (!list.length) return [<tr key={o.id} className={o.id === c.id ? "on" : ""}><td>{name}</td><td colSpan={4}><small>No analysis yet</small></td></tr>];
+      if (!list.length) return [<tr key={o.id} className={o.id === c.id ? "on" : ""}><td>{name}</td><td colSpan={4}><small>{o.confirmed ? "No analysis yet" : "Not confirmed"}</small></td></tr>];
       return list.map((t, i) => { const r = a.results[t.id], s = stateOf(a, t); return <tr key={t.id} className={t.id === task?.id ? "on" : ""}><td>{i === 0 && name}</td><td><button className="link" aria-pressed={t.id === task?.id} onClick={() => pick(o.id, t.id)}>{kindName(t.method)}</button></td>
         <td>{r ? <dl className="values">{spec.main(t, r).map(m => <div key={m.name}><dt>{m.name}</dt><dd>{valueText(m)}</dd></div>)}</dl> : "—"}{errors[t.id] && <small className="doubt" role="alert">{errors[t.id]}</small>}</td>
         <td>{s === "current" ? <Chip kind="good">Current</Chip> : s === "stale" ? <Chip kind="warn">Stale, calculate again</Chip> : <Chip kind="plain">Not calculated</Chip>}</td>
         <td className="actions"><button className="link" aria-label={`Remove ${kindName(t.method)} of ${o.name}`} onClick={() => change(all => all.filter(x => x.id !== t.id), [t.id])}>Remove</button></td></tr>; }); })}</tbody></table></div>
-    {ready.length > 0 && <div className="next"><button disabled={!any} onClick={() => csv("results", "results.csv")}>Download results (CSV)</button><button disabled={!v} onClick={() => csv("curves", "curves.csv")}>Download curves (CSV)</button></div>}
+    {a.curves.length > 0 && <div className="next"><button disabled={!any} onClick={() => csv("results", "results.csv")}>Download results (CSV)</button><button disabled={!v} onClick={() => csv("curves", "curves.csv")}>Download curves (CSV)</button></div>}
   </section><aside>
-    <Select label="Curve" value={c.id} options={ready.map(o => [o.id, o.name])} onChange={v => pick(v)}/>
+    <Select label="Curve" value={c.id} options={a.curves.map(o => [o.id, o.name])} onChange={v => pick(v)}/>
     {busy ? <button className="primary" onClick={() => stop.current?.abort()}>Stop ({busy.done} of {busy.of})</button>
       : <button className="primary" disabled={!a.tasks.length || !todo.length} onClick={() => calculate(todo)}>{!a.tasks.length ? "Calculate" : !todo.length ? "All results are current" : todo.length === 1 ? "Calculate" : `Calculate ${todo.length} analyses`}</button>}
     <button disabled={!v} onClick={() => go("Figure")}>Continue to the figure</button>

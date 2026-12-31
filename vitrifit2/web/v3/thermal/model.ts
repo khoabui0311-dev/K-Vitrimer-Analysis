@@ -26,6 +26,8 @@ const NO_CONDITION = ["id", "name", "evidence", "doubts", "confirmed", "rate", "
 const without = (o: object, keys: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
 export const conditions = (c: CurveBase) => without(c, NO_CONDITION);
 export const requestOf = (c: CurveBase, t: TaskBase) => ({curve: conditions(c), task: without(t, ["id", "curve"])});
+/** Whether the measured curve can be read. The conditions of an analysis and the confirmation are asked for later. */
+export const readable = (c: CurveBase) => { const all = Object.values(c.pick.columns); return all.every(v => v.unit) && new Set(all.map(v => v.at)).size === all.length; };
 export const viewOf = (a: Analysis, c?: CurveBase): View | undefined => c && a.views[c.id] && same(a.views[c.id].request, conditions(c)) ? a.views[c.id] : undefined;
 export function stateOf(a: Analysis, t: TaskBase): State {
   const r = a.results[t.id], c = a.curves.find(c => c.id === t.curve);

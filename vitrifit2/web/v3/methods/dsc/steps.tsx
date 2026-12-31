@@ -3,7 +3,8 @@ import {Axes, FigureFrame, Looks} from "../../FigureFrame.tsx";
 import type {Step} from "../../method.ts";
 import {AnalyseStep, type Interval, type OptionProps, type Spec} from "../../thermal/AnalyseStep.tsx";
 import {DataStep, type Cell} from "../../thermal/DataStep.tsx";
-import {proposed, viewOf, type Span} from "../../thermal/model.ts";
+import {useViews} from "../../thermal/useViews.ts";
+import {proposed, readable, viewOf, type Span} from "../../thermal/model.ts";
 import {Check, Field, NumberInput, Select} from "../../ui.tsx";
 import {HEAT_UNITS, KINDS, MASS_UNITS, RATE_UNITS, figureSettings, main, make, total, traces, type Analysis, type Curve, type Figure, type Task} from "./model.ts";
 
@@ -48,8 +49,9 @@ const spec: Spec<Curve, Task> = {kinds: KINDS.map(k => k.key === "cycles" ? {...
 export const AnalysePage = (step: Props) => <AnalyseStep step={step as Step<any, any>} spec={spec}/>;
 
 export function FigurePage(step: Props) {
+  const failed = useViews(step as Step<any, any>);
   const {doc, fonts, setFigure, go} = step, f = useMemo(() => figureSettings(doc, fonts), [doc, fonts]), a = doc.analysis, list = traces(a);
-  return <FigureFrame step={step} settings={f} title="DSC" missing={!a.curves.some(c => viewOf(a, c)) ? <>No curve has been read yet. <button className="link" onClick={() => go("Analyse")}>Open Analyse</button></> : null}>
+  return <FigureFrame step={step} settings={f} title="DSC" missing={!a.curves.some(c => viewOf(a, c)) ? <>{Object.values(failed)[0] ?? (a.curves.some(readable) ? "Reading the curves…" : "Choose the units first.")} <button className="link" onClick={() => go("Data")}>Check the data</button></> : null}>
     <details open><summary>Curves</summary><Check label="Show baselines and points" checked={f.show_constructions} onChange={show_constructions => setFigure({show_constructions})}/><Check label="Write the values in the legend" checked={f.show_values} onChange={show_values => setFigure({show_values})}/>
       <Field label="Shift between curves" hint="In the unit of the heat flow. The caption notes say it.">{id => <NumberInput id={id} value={f.offset} onChange={x => setFigure({offset: x ?? 0})}/>}</Field>
       <Axes step={step} name="axes" value={f.axes}/><Looks step={step} name="curves" ids={list.map(t => t.id)} value={f.curves}/></details></FigureFrame>;

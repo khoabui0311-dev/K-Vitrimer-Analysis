@@ -4,8 +4,9 @@ import {Axes, FigureFrame, Looks} from "../../FigureFrame.tsx";
 import {Check, Select} from "../../ui.tsx";
 import type {Step} from "../../method.ts";
 
-const PLOTS: [Plot, string][] = [["curves", "Contraction against temperature"], ["cycles", "Values per cycle"], ["both", "Both, side by side"], ["work", "Work density against stress"], ["blocking", "Blocking force"], ["stability", "Thermal stability"]];
-const NEEDS: Record<Plot, [string, string, string]> = {curves: ["There are no current cycles.", "Cycles", "Find the cycles"], cycles: ["There are no current cycles.", "Cycles", "Find the cycles"], both: ["There are no current cycles.", "Cycles", "Find the cycles"],
+const PLOTS: [Plot, string][] = [["raw", "Measured length and temperature"], ["raw_force", "Measured force"], ["curves", "Contraction against temperature"], ["cycles", "Values per cycle"], ["both", "Both, side by side"], ["work", "Work density against stress"], ["blocking", "Blocking force"], ["stability", "Thermal stability"]];
+const NEEDS: Record<Plot, [string, string, string]> = {raw: ["The columns or units of the length runs are missing.", "Data", "Check the data"], raw_force: ["The columns or units of the force runs are missing.", "Data", "Check the data"],
+  curves: ["There are no current cycles.", "Cycles", "Find the cycles"], cycles: ["There are no current cycles.", "Cycles", "Find the cycles"], both: ["There are no current cycles.", "Cycles", "Find the cycles"],
   work: ["No cycle has a confirmed load.", "Cycles", "Enter the load"], blocking: ["There is no current blocking force.", "Blocking force", "Open blocking force"], stability: ["There is no current stability series.", "Stability", "Open stability"]};
 
 export default function FigureStep(step: Step<Analysis, FigureSettings>) {
@@ -14,8 +15,11 @@ export default function FigureStep(step: Step<Analysis, FigureSettings>) {
   // Another quantity gets its own title and limits.
   const choose = (key: keyof FigureSettings, axes: "curve_axes" | "cycle_axes" | "stability_axes" | "blocking_axes", v: string) => setFigure({[key]: v, [axes]: {...doc.figure[axes], y: undefined}} as Partial<FigureSettings>);
   const runs = a.measurements.map(m => m.id);
-  return <FigureFrame step={step} settings={f} missing={can[f.plot] ? null : <>{text} <button className="link" onClick={() => go(where)}>{action}</button></>} title={f.plot === "both" ? "figure" : f.plot} panels={f.plot === "both" ? 2 : 1}
+  const measured = f.plot === "raw" ? a.measurements : f.plot === "raw_force" ? a.blocking : null;
+  return <FigureFrame step={step} settings={f} sources={measured?.filter(m => f.series[m.id].visible).map(m => m.pick.source)} missing={can[f.plot] ? null : <>{text} <button className="link" onClick={() => go(where)}>{action}</button></>} title={f.plot === "both" ? "figure" : f.plot === "raw" ? "measured data" : f.plot === "raw_force" ? "measured force" : f.plot} panels={f.plot === "both" ? 2 : 1}
     plot={<Select label="Plot" value={f.plot} options={PLOTS.filter(([k]) => can[k] || k === f.plot || k === "curves" && runs.length > 0)} onChange={v => setFigure({plot: v as Plot})}/>}>
+    {measured && <details open><summary>Measured data</summary><Check label="Mark every point" checked={f.show_points} onChange={v => setFigure({show_points: v})}/>
+      <Axes step={step} name={f.plot === "raw" ? "raw_axes" : "raw_force_axes"} value={f.plot === "raw" ? f.raw_axes : f.raw_force_axes}/><Looks step={step} name="series" ids={measured.map(m => m.id)} value={f.series}/></details>}
     {curves && <details open><summary>Curves</summary>
       <Select label="Show" value={f.curve_value} options={[["contraction", "Contraction (%)"], ["length", "Length (mm)"]]} onChange={v => choose("curve_value", "curve_axes", v)}/>
       <Check label="Mark every point" checked={f.show_points} onChange={v => setFigure({show_points: v})}/>

@@ -177,3 +177,15 @@ def test_refusals_say_what_to_do():
     assert "baseline interval" in ask(method="tangent")
     assert "different column" in ask({**c, "gas_column": 2})
     assert hashlib.sha256(b"").hexdigest() not in str(c)
+
+
+def test_measured_mass_needs_no_reference_atmosphere_or_confirmation():
+    src = example("th02/TGA-One.csv")
+    for open_choice in ({"reference": ""}, {"reference": "row"}, {"reference": "mass"}):
+        c = curve(src, gas="", confirmed=False, **open_choice)
+        shown = tga.post("view", {"source": src, "curve": c}).json()
+        assert shown["curves"][0]["unit"] == "mg" and shown["curves"][0]["y"] == [r[0] for r in rows_of(src, (2,))]
+        figure = {**STYLE, "plot": "mass", "marks": "none", "show_values": True, "axes": {"x": AXIS, "y": AXIS}, "dtg_axis": AXIS, "curves": {"c": LOOK}}
+        notes = tga.post("figure/preview", {"analysis": {"curves": [c], "views": {"c": shown}}, "figure": figure}).json()["notes"]
+        assert any("not stated" in n for n in notes) and any("not confirmed" in n for n in notes)
+        assert "Confirm" in tga.refusal("run", {"source": src, "curve": c, "task": task("mass")})

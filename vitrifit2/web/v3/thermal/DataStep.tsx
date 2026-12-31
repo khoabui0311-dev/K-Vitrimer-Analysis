@@ -3,7 +3,7 @@ import {Fragment, useState, type ReactNode} from "react";
 import {ColumnPick, RowsPick} from "../columns.tsx";
 import {Check, Chip, TextInput} from "../ui.tsx";
 import type {Step} from "../method.ts";
-import {removeCurve, type Analysis, type CurveBase, type Pick} from "./model.ts";
+import {readable, removeCurve, type Analysis, type CurveBase, type Pick} from "./model.ts";
 import "./thermal.css";
 
 export type ColumnSpec = {key: string; title: string; units: string[]};
@@ -57,6 +57,7 @@ export function DataStep<C extends CurveBase>({step, columns, optional = [], cel
       </Fragment>; })}</tbody></table></div>
     <div className="next">{waiting.length ? <button className="primary" disabled={incomplete.length > 0 || !a.curves.length} onClick={confirm}>Confirm {waiting.length === 1 ? "this curve" : `${waiting.length} curves`} and continue</button>
       : <button className="primary" disabled={!a.curves.length || incomplete.length > 0} onClick={() => go(next)}>Continue</button>}
+      {waiting.length > 0 && <button disabled={!a.curves.some(readable)} onClick={() => go(next)}>View without confirming</button>}
       <p>{incomplete.length ? `${incomplete.length} curve${incomplete.length > 1 ? "s need" : " needs"} a value the file does not state.` : hint}</p></div>
   </main>;
 }

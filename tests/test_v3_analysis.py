@@ -443,3 +443,42 @@ def test_an_older_file_can_be_given_the_settings_it_lacks(monkeypatch):
     assert opened["analysis"]["new_setting"] == 1
     monkeypatch.undo()
     assert opened["analysis"] == {"new_setting": 1, **client.post("/api/open", content=data).json()["analysis"]}
+
+
+def test_t0_at_zero_is_a_choice_and_not_the_zero_of_the_file():
+    t = [-5, -4, -3, -2, -1] + [.5 * i for i in range(76)]
+    src = source("loading.csv", ("Time,Modulus\ns,MPa\n" + "\n".join(f"{v},{2 * math.exp(-v / 12) if v >= 0 else .1!r}" for v in t)).encode())
+    maxwell = {**KWW, "model": "Maxwell"}
+    out = post("fit", {"source": src, "curve": curve("a", src, 140, len(t) + 2, pick={"time_zero": 0}), "method": maxwell}).json()
+    assert out["results"]["tau_s"] == pytest.approx(12) and len(out["mapping"]["source_rows"]) == 76 and out["request"]["pick"]["time_zero"] == 0
+    assert "negative" in refusal("fit", {"source": src, "curve": curve("a", src, 140, len(t) + 2), "method": maxwell})
+
+
+def test_measured_data_needs_columns_and_units_only():
+    src = source("raw.csv", b"Time,Modulus\nmin,kPa\n0,2000\n1,1500\n2,\n3,800\n")
+    c = curve("a", src, None, 6, series="", units=("min", "kPa"), confirmed=False, excluded_rows=[4])
+    a = {"curves": [c], "method": KWW}
+    body = {"analysis": a, "source_names": {c["pick"]["source"]: "raw.csv"}, "sources": {c["pick"]["source"]: src}}
+    rows = list(csv.DictReader(io.StringIO(post("export/measured", body).content.decode("utf-8-sig"))))
+    assert [(r["file_row"], r["time_s"], r["modulus_mpa"], r["removed_from_fit"]) for r in rows] == [
+        ("3", "0.0", "2.0", "no"), ("4", "60.0", "1.5", "yes"), ("5", "120.0", "", "no"), ("6", "180.0", "0.8", "no")]
+    assert rows[0]["temperature"] == "" and rows[0]["columns_confirmed"] == "no"
+    drawn = {**body, "figure": figure(a, plot="raw", log_time=False)}
+    notes = post("figure/preview", drawn).json()["notes"]
+    assert any("not confirmed" in n for n in notes)
+    assert post("figure", {**drawn, "format": "pdf"}).content.startswith(b"%PDF")
+    # Points come from the file with the stated SHA-256 or not at all
+    assert "missing" in refusal("figure/preview", {**drawn, "sources": {}})
+    other = source("raw.csv", b"Time,Modulus\nmin,kPa\n0,9000\n1,1500\n2,\n3,800\n")
+    assert "is not the file" in refusal("export/measured", {**body, "sources": {c["pick"]["source"]: other}})
+    c["pick"]["modulus_unit"] = ""
+    assert "unit of modulus" in refusal("export/measured", body)
+
+
+def test_the_kept_plateau_is_saved_and_changes_no_result(arrhenius):
+    pairs, a = arrhenius
+    doc = document_of(pairs, {**a, "kept_plateau": {"plateau_mode": "Fixed", "fixed_plateau_mpa": .2}})
+    opened = client.post("/api/open", content=post("save", doc).content).json()
+    assert opened["analysis"]["kept_plateau"] == {"plateau_mode": "Fixed", "fixed_plateau_mpa": .2}
+    body = {"source_names": {}}
+    assert post("export/fits", {**body, "analysis": opened["analysis"]}).content == post("export/fits", {**body, "analysis": by_browser(a)}).content

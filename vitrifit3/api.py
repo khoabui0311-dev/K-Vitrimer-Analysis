@@ -37,9 +37,10 @@ async def refused(request, exc):
 
 
 class Analysis(Strict):
-    """The open analysis without the contents of its source files."""
+    """The open analysis. The contents of the source files come along only where the measured data itself is drawn or exported."""
     analysis: dict[str, Any]
     source_names: dict[StrictStr, StrictStr] = {}
+    sources: dict[StrictStr, Source] = {}
 
 
 class Drawing(Analysis):
@@ -65,7 +66,8 @@ def _method(kind):
 def _draw(kind, req, fmt, **more):
     method = _method(kind)
     settings = _read(method.figure, req.figure)
-    snaps, notes = method.panels(_read(method.analysis, req.analysis), settings)
+    analysis, measured = _read(method.analysis, req.analysis), method.measured.get(getattr(settings, "plot", None))
+    snaps, notes = measured(analysis, settings, req.sources) if measured else method.panels(analysis, settings)
     return figures.render(snaps, notes, settings, fmt, req.dpi, **more)
 
 
@@ -108,9 +110,12 @@ def figure(kind: str, req: Drawing):
 @app.post("/api/{kind}/export/{table}")
 def export(kind: str, table: str, req: Analysis):
     method = _method(kind)
-    if table not in method.tables:
+    if table in method.measured_tables:
+        text = method.measured_tables[table](_read(method.analysis, req.analysis), req.source_names, req.sources)
+    elif table in method.tables:
+        text = method.tables[table](_read(method.analysis, req.analysis), req.source_names)
+    else:
         raise ValueError("This method has no such table")
-    text = method.tables[table](_read(method.analysis, req.analysis), req.source_names)
     return Response("\ufeff" + text, media_type="text/csv; charset=utf-8")
 
 

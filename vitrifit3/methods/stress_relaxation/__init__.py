@@ -55,4 +55,5 @@ METHOD = Method(
     analysis=kinetics.Relaxation, check=kinetics.check, router=router, figure=figures.Figure, panels=figures.panels,
     tables={"fits": tables.fits_csv, "points": tables.points_csv, "kinetics": tables.kinetics_csv,
             "master": tables.master_csv, "overlap": tables.overlap_csv, "spectrum": tables.spectrum_csv, "spectrum_points": tables.spectrum_points_csv},
+    measured={"raw": figures.raw_panel}, measured_tables={"measured": tables.measured_csv},
     info={"reasons": kinetics.REASONS, "curves": kinetics.MAX_CURVES})

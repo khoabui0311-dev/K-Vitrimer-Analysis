@@ -36,6 +36,11 @@ class BlockingRequest(Strict):
     measurement: blocking.Blocking
 
 
+class ForceRequest(Strict):
+    source: Source
+    pick: blocking.ForcePick
+
+
 class StabilityRequest(Strict):
     analysis: stability.Actuation
 
@@ -43,6 +48,11 @@ class StabilityRequest(Strict):
 @router.post("/points")
 def points(req: TraceRequest):
     return cycles.points(req.source, req.pick)
+
+
+@router.post("/force")
+def force(req: ForceRequest):
+    return blocking.measured(req.source, req.pick)
 
 
 @router.post("/find")
@@ -74,4 +84,6 @@ METHOD = Method(
     analysis=stability.Actuation, check=stability.check, router=router, figure=figures.Figure, panels=figures.panels,
     tables={"cycles": tables.cycles_csv, "curves": tables.curves_csv, "stability": tables.stability_csv,
             "blocking": tables.blocking_csv},
+    measured={"raw": figures.raw_panel, "raw_force": figures.raw_force_panel},
+    measured_tables={"measured": tables.measured_csv, "measured_force": tables.measured_force_csv},
     info={"definitions": [*LIMITATIONS, *WORK_LIMITATIONS[3:], blocking.DEFINITION], "measurements": stability.MAX_MEASUREMENTS})

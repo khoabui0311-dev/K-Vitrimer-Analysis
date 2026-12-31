@@ -1,6 +1,6 @@
 import {useState} from "react";
 import {temperaturesInName} from "../../../src/importProposals.ts";
-import {MODULUS_UNITS, TIME_UNITS, missing, ordered, type Curve, type Pick} from "./model.ts";
+import {MODULUS_UNITS, TIME_UNITS, missing, ordered, readable, type Curve, type Pick} from "./model.ts";
 import {ColumnPick, RowsPick} from "../../columns.tsx";
 import {Chip, NumberInput, TextInput} from "../../ui.tsx";
 import type {Step as Frame} from "../../method.ts";
@@ -78,6 +78,7 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
       })}</tbody></table></div>
     <div className="next">{waiting.length ? <button className="primary" disabled={incomplete.length > 0} onClick={confirm}>Confirm {waiting.length === 1 ? "this curve" : `${waiting.length} curves`} and continue</button>
       : <button className="primary" onClick={() => go("Fit")}>Continue to fit</button>}
+      {waiting.length > 0 && <button disabled={!curves.some(readable)} onClick={() => go("Fit")}>View without confirming</button>}
       <p>{incomplete.length ? `${incomplete.length} curve${incomplete.length > 1 ? "s need" : " needs"} a value the file does not state.` : "A series is one material measured at several temperatures."}</p></div>
   </main>;
 }

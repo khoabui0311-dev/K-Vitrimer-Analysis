@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {FORCE_UNITS, LENGTH_UNITS, TEMPERATURE_UNITS, TIME_UNITS, missing, missingForce, type Analysis, type Blocking, type FigureSettings, type ForcePick, type Measurement, type Pick} from "./model.ts";
+import {FORCE_UNITS, LENGTH_UNITS, TEMPERATURE_UNITS, TIME_UNITS, missing, missingForce, readable, readableForce, type Analysis, type Blocking, type FigureSettings, type ForcePick, type Measurement, type Pick} from "./model.ts";
 import {propose} from "./propose.ts";
 import {ColumnPick, RowsPick} from "../../columns.tsx";
 import {Chip, NumberInput, Select, TextInput} from "../../ui.tsx";
@@ -80,6 +80,7 @@ export default function DataStep({doc, setAnalysis, grids, add, paste, go, notes
       })}</tbody></table></div></>}
     <div className="next">{waiting ? <button className="primary" disabled={incomplete > 0} onClick={confirm}>Confirm {waiting === 1 ? "this run" : `${waiting} runs`} and continue</button>
       : <button className="primary" onClick={() => go(next)}>Continue</button>}
+      {waiting > 0 && <button disabled={!a.measurements.some(readable) && !a.blocking.some(readableForce)} onClick={() => go(next)}>View without confirming</button>}
       {incomplete > 0 && <p>{incomplete} run{incomplete > 1 ? "s need" : " needs"} a value the file does not state.</p>}</div>
   </main>;
 }

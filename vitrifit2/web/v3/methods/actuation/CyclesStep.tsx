@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import type {Data} from "plotly.js";
 import {fmt} from "../../common.ts";
-import {FORCE, STRESS, cycleRequest, cycleState, looks, names, newCycle, type Analysis, type Cycle, type FigureSettings, type LoadMode, type Measurement, type Points, type Result} from "./model.ts";
+import {FORCE, STRESS, cycleRequest, cycleState, looks, names, newCycle, readable, type Analysis, type Cycle, type FigureSettings, type LoadMode, type Measurement, type Points, type Result} from "./model.ts";
 import {forceAt, size} from "./propose.ts";
 import {download, light, post, postJson} from "../../files.ts";
 import {Chart, Check, Chip, Field, NumberInput, Select} from "../../ui.tsx";
@@ -49,10 +49,10 @@ export default function CyclesStep({doc, setAnalysis, grids, go, fail}: Step) {
   const [chosen, setChosen] = useState(""), m = a.measurements.find(o => o.id === chosen) ?? a.measurements[0];
   const [points, setPoints] = useState<Record<string, Points | string>>({}), wanted = useRef(new Set<string>()), key = m ? JSON.stringify(m.pick) : "";
   const [selected, setSelected] = useState<number | null>(null), [moving, setMoving] = useState<"" | End>(""), [view, setView] = useState<"time" | "temperature">("time"), [found, setFound] = useState(""), [first, setFirst] = useState(1);
-  useEffect(() => { if (!m?.confirmed || wanted.current.has(key)) return;
+  useEffect(() => { if (!m || !readable(m) || wanted.current.has(key)) return;
     wanted.current.add(key);
     postJson<Points>("actuation/points", {source: doc.sources[m.pick.source], pick: m.pick}).then(p => setPoints(o => ({...o, [key]: p})), e => { wanted.current.delete(key); setPoints(o => ({...o, [key]: e.message})); });
-  }, [key, m?.confirmed]);
+  }, [key]);
   useEffect(() => { setSelected(null); setMoving(""); setFound(""); setView("time"); }, [m?.id]);
   const p = m && typeof points[key] === "object" ? points[key] as Points : undefined, result = m && a.results[m.id], state = m ? cycleState(a, m) : "none", current = state === "current";
   const edit = (patch: Partial<Measurement>) => setAnalysis(x => ({...x, measurements: x.measurements.map(o => o.id === m!.id ? {...o, ...patch} : o)}));
@@ -116,7 +116,7 @@ export default function CyclesStep({doc, setAnalysis, grids, go, fail}: Step) {
     <header className="title"><div><h1>Cycles of {label[m.id]}</h1><p>{moving && on ? `Click the plot to place the ${ENDS.find(e => e[0] === moving)![1].toLowerCase()} of cycle ${on.number}.` : "Each cycle goes from a cold start to a hot end and back to a cold end. Select a cycle to move its points."}</p></div>
       <div className="choice" role="group" aria-label="Plot against">{([["time", "Time"], ["temperature", "Temperature"]] as const).map(([v, t]) => <button key={v} aria-pressed={view === v} disabled={v === "temperature" && !result} onClick={() => setView(v)}>{t}</button>)}</div></header>
     {error && <p className="notes bad" role="alert">{error}</p>}
-    {p ? <Chart data={data} layout={layout} label={`Length and temperature of ${label[m.id]}. The values are in the table below.`} onPoint={click}/> : !error && <p className="empty">{m.confirmed ? "Reading the run…" : <>Confirm the data first. <button className="link" onClick={() => go("Data")}>Check the data</button></>}</p>}
+    {p ? <Chart data={data} layout={layout} label={`Length and temperature of ${label[m.id]}. The values are in the table below.`} onPoint={click}/> : !error && <p className="empty">{readable(m) ? "Reading the run…" : <>Choose the units first. <button className="link" onClick={() => go("Data")}>Check the data</button></>}</p>}
     {found && <p className="notes" role="status">{found}</p>}
     {m.cycles.length > 0 && <div className="scroll"><table className="cycles"><thead><tr><th>Cycle</th><th>Use</th><th className="n">Cold start</th><th className="n">Hot end</th><th className="n">Cold end</th><th className="n">Contraction (%)</th><th className="n">Kept (%)</th><th className="n">Change after cycle (%)</th>
       {columns.map(([k, t]) => <th key={k}>{t}</th>)}{columns.length > 0 && <th className="n">Work density (kJ/m³)</th>}<th><span className="sr">Actions</span></th></tr></thead>
@@ -128,8 +128,11 @@ export default function CyclesStep({doc, setAnalysis, grids, go, fail}: Step) {
           <td className="n"><b>{fmt(r?.cold_reference_contraction_pct)}</b></td><td className="n">{fmt(r?.retention_pct)}</td><td className="n">{fmt(r?.cold_end_drift_pct, 3)}</td>
           {columns.map(([k, t]) => <td key={k}><NumberInput aria-label={`${t} of cycle ${c.number}`} className="number" min={0} value={c[k]} onChange={v => cycle(i, {[k]: v})}/></td>)}{columns.length > 0 && <td className="n"><b>{fmt(r?.work.heating_density_kj_m3)}</b></td>}
           <td><button className="link" aria-label={`Remove cycle ${c.number}`} onClick={() => { edit({cycles: m.cycles.filter((_, k) => k !== i)}); setSelected(null); setMoving(""); }}>Remove</button></td></tr>; })}</tbody></table></div>}
-    {m.cycles.length > 0 && !error && !current && <p role="status">Calculating…</p>}
+    {!m.confirmed && p && <p role="status">This is the measured run. Nothing is calculated until the data is confirmed. <button className="link" onClick={() => go("Data")}>Check the data</button></p>}
+    {m.confirmed && m.cycles.length > 0 && !error && !current && <p role="status">Calculating…</p>}
     {current && result!.warnings.length > 0 && <><h2>Please check</h2><ul className="caption">{result!.warnings.map(w => <li key={w}>{w}</li>)}</ul></>}
+    {!any && <div className="next"><button disabled={!a.measurements.every(readable)} onClick={() => post("actuation/export/measured", {...light(doc), sources: doc.sources}).then(async r => download(await r.blob(), "measured data.csv"), fail)}>Download measured data (CSV)</button>
+      <button disabled={!p} onClick={() => go("Figure")}>Figure of the measured data</button></div>}
     {any && <div className="next"><button onClick={() => csv("cycles", "cycles.csv")}>Download cycles (CSV)</button><button onClick={() => csv("curves", "cycle curves.csv")}>Download curves (CSV)</button><button className="primary" onClick={() => go("Figure")}>Make a figure</button></div>}
   </section><aside>
     {a.measurements.length > 1 && <div className="field"><b>Run</b><div className="runs">{a.measurements.map(o => <button key={o.id} aria-pressed={o === m} onClick={() => setChosen(o.id)}><span>{label[o.id]}</span>{cycleState(a, o) === "current" ? <Chip kind="good">{o.cycles.length}</Chip> : <Chip kind="plain">To do</Chip>}</button>)}</div></div>}

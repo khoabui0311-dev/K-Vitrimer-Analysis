@@ -125,6 +125,15 @@ def read_file(source: Source) -> dict:
     return {"name": source.name, "sha256": hashlib.sha256(data).hexdigest(), "sheets": _sheets(source.name, data)}
 
 
+def source_of(sources: dict, sha256: str, name: str) -> Source:
+    if sha256 not in sources:
+        raise ValueError(f"The source file of {name} is missing")
+    return sources[sha256]
+
+
+UNCONFIRMED = "Columns and units are not confirmed yet."
+
+
 def cell_value(text, decimal_comma):
     """A blank cell is None, a number is a float, and anything else stays the text it is."""
     text = text.strip()
