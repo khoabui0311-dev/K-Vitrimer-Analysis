@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 
 from . import engine, tensile, tensile_mechanics as tm
 from .engine import DMAError, digest
 from .vendor import kpa_tensile_mech as mech
 
-COMPARE_VERSION = "vitrifit-tensile-compare-3"
+COMPARE_VERSION = "vitrifit-tensile-compare-4"     # 4: peak strains at the edge of the tolerance belong to it
 MAX_TRANSFER_POINTS = 100_000
 PALETTE = ["#176b73", "#c2571a", "#4b5fa8", "#8a3b7a", "#5c7f2a", "#a33b3b", "#6b5a2e", "#2f6f9f"]
 
@@ -167,11 +168,17 @@ def _text(parameters):
     return "; ".join(f"{k}: {v}" for k, v in parameters.items())
 
 
+def _within(a, b, tolerance):
+    """|a − b| ≤ tolerance, with 30 % within 1 % of 29 % as it is on paper. Beyond the tolerance it allows only one unit
+    in the last place of each number. That also holds at tolerance 0: a recorded 57 % is stored as 0.5700000000000001."""
+    return abs(a - b) - tolerance <= math.ulp(a) + math.ulp(b) + math.ulp(tolerance)
+
+
 def _unlike(vals, tolerance):
     """Why these values have no common strain target. None when each strain agrees within the tolerance."""
     for name in vals[0][1]["strains"] if vals else ():
         seen = [r["strains"][name] for _, r in vals]
-        if max(seen) - min(seen) > tolerance * (1 + 1e-12):
+        if not _within(max(seen), min(seen), tolerance):
             return (f"Not averaged: the {name} goes from {min(seen) * 100:.6g} to {tm.percent(float(f'{max(seen):.6g}'))}, more than the "
                     f"tolerance of {tm.percent(tolerance)}. Set the peak strain to compare")
     return None
@@ -234,7 +241,7 @@ def compare_cyclic(cs, *, sample_ids=None, cycle=1, target_peak_strain=None, pea
         if cyc is None:
             excluded.append({**info, "reason": f"No confirmed cycle {cycle}"})
             continue
-        if target is not None and abs(cyc["peak_strain"] - target) > tol:
+        if target is not None and not _within(cyc["peak_strain"], target, tol):
             excluded.append({**info, "reason": f"Cycle {cycle} peak strain {cyc['peak_strain']:.6g} is not within "
                                                f"{tol:g} of {target:g}: unmatched condition"})
             continue
