@@ -90,6 +90,8 @@ def _build(source: Source, req: dict) -> dict:
     if req["width_mm"] is None or req["thickness_mm"] is None:
         raise ValueError("Enter the width and thickness of the specimen")
     area = req["width_mm"] * req["thickness_mm"]
+    if not area or not math.isfinite(area):  # a product of two possible numbers can still leave the number range
+        raise ValueError("The cross-section, width × thickness, is outside the number range. Check the width and thickness in mm.")
     top = force.index(max(force))  # the first of equal highest points
     at = lambda i: {"source_row": p["rows"][i], "temperature_c": temperature[i], "force_n": force[i]}
     rise = force[top] - force[0]

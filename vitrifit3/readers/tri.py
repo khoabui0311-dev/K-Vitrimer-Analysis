@@ -2,7 +2,7 @@
 
 TA does not publish this format. The layout and the meaning of each code below were found by comparing files with the Excel export
 that TRIOS wrote from the same measurement. Only values that agreed with the export in every row are given. The file holds more
-signals. They are counted in the notes and left out.
+signals. They are named by their codes in the notes and left out.
 
 Two kinds of record are read:
 - a value: its code (16 bytes), its type (2 is float64, 4 is text) and the value, in SI units;
@@ -135,9 +135,10 @@ def _sheet(title, signals, first, start, size, film):
     else:
         notes.append("A tensile analysis calculates engineering stress and strain from the force, the length and the size. A TRIOS export shows the same "
                      "stress only when “Use constant volume (true stress/strain)” is off. A .tri file does not say whether it was on.")
-    left = len(set(signals) - {c for c, *_ in SIGNALS} - {TIME, *PHASES})
+    left = sorted(set(signals) - {c for c, *_ in SIGNALS} - {TIME, *PHASES})
     if left:
-        notes.append(f"{left} more signals are in the file. Their meaning is not known, so they are left out.")
+        notes.append(f"{len(left)} more signal{'s are' if len(left) > 1 else ' is'} in the file, but the meaning is not known, so nothing of it is shown. "
+                     f"Code{'s' if len(left) > 1 else ''} in the file: {', '.join(left)}.")
     if missing := sum(not v for _, _, values in known for v in values):
         notes.append(f"{missing} cells are empty, because the file holds no number there.")
     names, units, values = zip(*known)

@@ -1,4 +1,4 @@
-"""What was measured, chosen and shown stays what is fitted and exported. These are the four P1 cases of the review in issue 89.
+"""What was measured, chosen and shown stays what is fitted and exported. These are the four P1 cases of the review in issue 89, and the low window.
 
 Synthetic data only.
 
@@ -6,6 +6,7 @@ M  measured data can be seen, exported as CSV and drawn before anything is confi
    direction, TGA without atmosphere and reference, LCE length without cycles, LCE force without a size. No analysis is requested
 Z  t0 = 0, typed and picked on the plot, is a choice of its own: same rows and same relaxation time; an empty field is the zero of the file
 P  the plateau chosen for Single KWW comes back after Dual KWW, in the next fit and in the saved file
+L  in a low window (a laptop at 150 %) most of the plot and the main button are on screen together, without scrolling
 F  a figure can be exported only while the preview shows it: while a preview is delayed, without curves, after an error, in another document
 """
 import csv
@@ -216,7 +217,19 @@ def run(browser, shots, only=None):
         expect(ready).to_be_enabled()
         page.context.close()
 
-    for name, part in (("measured", measured), ("zero", zero), ("plateau", plateau), ("preview", preview)):
+    def low():
+        page = open_page()
+        page.set_viewport_size({"width": 911, "height": 512})
+        load(page, "Stress relaxation", relaxation("Material A 140C.csv"))
+        button(page, "Confirm this curve and continue").click()
+        for step, plot in (("Fit", ".chart"), ("Figure", "img.paper")):
+            button(page, step, exact=True).click()
+            expect(page.locator(plot)).to_be_visible()
+            box, main = page.locator(plot).bounding_box(), page.locator("aside button.primary").bounding_box()
+            assert 512 - box["y"] > .8 * box["height"] and main["y"] + main["height"] < 512, (step, box, main)
+        page.context.close()
+
+    for name, part in (("low", low), ("measured", measured), ("zero", zero), ("plateau", plateau), ("preview", preview)):
         if only in (None, name):
             part()
     assert not problems, problems

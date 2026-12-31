@@ -60,7 +60,7 @@ def test_steps_names_units_and_exact_values():
     assert len(first) == 8 and len(second) == 6 and all(len(r) == 6 for r in first + second)
     assert second[3][:2] == ["87.75", "1.0"]
     assert np.float32(float(first[5][3])) == np.float32(0.3)  # the text gives the stored number back
-    assert any(n.startswith("2 more signals") for n in sheets[1]["notes"])
+    assert any(n.startswith("2 more signals") and str(UUID(int=1)) in n and str(UUID(int=2)) in n for n in sheets[1]["notes"])
     assert not any("more signals" in n for n in sheets[2]["notes"])
 
 

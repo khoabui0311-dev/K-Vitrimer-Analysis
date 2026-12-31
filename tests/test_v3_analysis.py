@@ -482,3 +482,13 @@ def test_the_kept_plateau_is_saved_and_changes_no_result(arrhenius):
     assert opened["analysis"]["kept_plateau"] == {"plateau_mode": "Fixed", "fixed_plateau_mpa": .2}
     body = {"source_names": {}}
     assert post("export/fits", {**body, "analysis": opened["analysis"]}).content == post("export/fits", {**body, "analysis": by_browser(a)}).content
+
+
+def test_a_file_without_one_of_its_parts_is_refused_by_name(arrhenius):
+    whole = json.loads(post("save", document_of(*arrhenius)).content)
+    for part, words in (("app", "version that saved it is missing"), ("saved_at", "time of saving is missing"), ("sources", "source files is missing"),
+                        ("analysis", "the analysis is missing"), ("figure", "figure settings is missing")):
+        for damaged, said in (({k: v for k, v in whole.items() if k != part}, words), ({**whole, part: 7}, "cannot be read")):
+            damaged["digest"] = document._digest(damaged)
+            r = client.post("/api/open", content=json.dumps(damaged).encode())
+            assert r.status_code == 422 and said in r.json()["detail"], (part, r.text)

@@ -57,8 +57,9 @@ UTF-8 JSON, `"format": "vitrifit-analysis"`, `"schema": 1`.
 | `figure` | the figure settings the researcher changed |
 | `digest` | SHA-256 of all other parts |
 
-Opening checks the digest, every source, and that each fit and regression belongs to its data. It calculates nothing, and it says so
-when another version of the fit engine made the results. A newer schema, an unknown kind or a damaged file is refused. The digests
+Opening checks the digest, every source, and that each fit and regression belongs to its data. It makes no fit
+again and replaces no saved value. A result that is plain arithmetic, such as a cycle strain or a blocking force, is worked out again
+and compared, and a difference refuses the file. It says so when another version of the fit engine made the results. A newer schema, an unknown kind or a damaged file is refused. The digests
 find damage and careless edits; they are no signature.
 
 Independent qualification of this file format is pending.
